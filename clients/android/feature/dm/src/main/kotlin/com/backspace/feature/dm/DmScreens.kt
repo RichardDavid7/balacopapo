@@ -1,10 +1,15 @@
 package com.backspace.feature.dm
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,8 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -46,6 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,11 +66,13 @@ import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.DmChannel
 import com.backspace.core.model.FriendItem
 import com.backspace.core.model.FriendRequestItem
+import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.User
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DmListScreen(
     instanceUrl: String,
@@ -78,9 +90,17 @@ fun DmListScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = AetherTheme.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
     val myUserId = snapshot.currentUser?.id
+    val sortedDms = remember(snapshot.dmChannels, snapshot.messagesByChannel) {
+        snapshot.dmChannels.sortedByDescending { dm ->
+            val latestLoaded = snapshot.messagesByChannel[dm.id]?.maxOfOrNull { it.createdAt } ?: 0L
+            maxOf(dm.lastMessageAt ?: 0L, dm.updatedAt ?: 0L, latestLoaded)
+        }
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Conversas, 1 = Amigos
     var friends by remember { mutableStateOf<List<FriendItem>>(emptyList()) }
@@ -211,6 +231,17 @@ fun DmListScreen(
                 ?.let { hex -> runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull() }
                 ?: colors.accentPrimary.copy(alpha = 0.35f)
         }
+        var lastFm by remember(profileUser.id) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+        var copiedLinkLabel by remember(profileUser.id) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(profileUser.id, profileUser.lastfmUsername, profileUser.lastfmShowNowPlaying) {
+            lastFm = null
+            if (!profileUser.lastfmUsername.isNullOrBlank() && profileUser.lastfmShowNowPlaying) {
+                runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, profileUser.id) }
+                    .onSuccess { lastFm = it }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = {
                 if (!openingProfileDm) selectedProfileUser = null
@@ -256,22 +287,30 @@ fun DmListScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!profileUser.customStatus.isNullOrBlank()) {
+                val customStatus = profileUser.customStatus
+                val bio = profileUser.bio
+                val lfm = lastFm
+                val track = lfm?.track
+                val hasTrack = lfm != null && track != null && (track.name.isNotBlank() || track.artist.isNotBlank())
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!customStatus.isNullOrBlank()) {
                         Surface(
                             color = colors.bgElevated,
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = profileUser.customStatus!!,
+                                text = customStatus,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textPrimary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
                     }
-                    if (!profileUser.bio.isNullOrBlank()) {
+                    if (!bio.isNullOrBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "SOBRE",
@@ -279,13 +318,118 @@ fun DmListScreen(
                                 color = colors.textTertiary,
                             )
                             Text(
-                                text = profileUser.bio!!,
+                                text = bio,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
                         }
                     }
-                    if (profileUser.customStatus.isNullOrBlank() && profileUser.bio.isNullOrBlank()) {
+                    if (hasTrack && lfm != null && track != null) {
+                        val openUrl = track.trackUrl?.takeIf { it.isNotBlank() }
+                            ?: lfm.profileUrl?.takeIf { it.isNotBlank() }
+                        Surface(
+                            color = colors.bgElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !openUrl.isNullOrBlank()) {
+                                    openUrl?.let { url ->
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                    }
+                                },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = if (lfm.isPlaying) "🎧 Last.fm · Ouvindo agora" else "🎧 Last.fm · Última faixa",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (lfm.isPlaying) colors.accentMint else colors.accentSky,
+                                )
+                                if (track.name.isNotBlank()) {
+                                    Text(
+                                        text = track.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (track.artist.isNotBlank()) {
+                                    Text(
+                                        text = track.artist,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (profileUser.socialConnections.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "LINKS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textTertiary,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                profileUser.socialConnections.forEach { conn ->
+                                    val platformName = friendlyPlatformName(conn.platform)
+                                    val labelText = conn.displayLabel.trim().ifBlank { conn.url.trim() }
+                                    val chipText = if (labelText.isNotBlank()) "$platformName · $labelText" else platformName
+                                    Surface(
+                                        color = colors.bgElevated,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, colors.borderSoft),
+                                        modifier = Modifier.clickable {
+                                            val rawUrl = conn.url.trim()
+                                            if (rawUrl.isNotBlank()) {
+                                                val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                                                    rawUrl
+                                                } else {
+                                                    "https://$rawUrl"
+                                                }
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                                                }
+                                            } else if (conn.displayLabel.isNotBlank()) {
+                                                clipboard.setText(AnnotatedString(conn.displayLabel))
+                                                copiedLinkLabel = "Copiado: ${conn.displayLabel}"
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            text = chipText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.accentSky,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            val copiedMsg = copiedLinkLabel
+                            if (!copiedMsg.isNullOrBlank()) {
+                                Text(
+                                    text = copiedMsg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentMint,
+                                )
+                            }
+                        }
+                    }
+                    if (customStatus.isNullOrBlank() && bio.isNullOrBlank() && profileUser.socialConnections.isEmpty() && !hasTrack) {
                         Text(
                             text = "Status: ${profileUser.status}",
                             style = MaterialTheme.typography.bodySmall,
@@ -373,13 +517,13 @@ fun DmListScreen(
         Spacer(Modifier.height(10.dp))
 
         if (selectedTab == 0) {
-            if (snapshot.dmChannels.isEmpty()) {
+            if (sortedDms.isEmpty()) {
                 AetherSurfaceCard {
                     Text(text = emptyText, color = colors.textSecondary)
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(snapshot.dmChannels, key = { it.id }) { dm ->
+                    items(sortedDms, key = { it.id }) { dm ->
                         val other = dm.members.firstOrNull { it.id != myUserId }
                         val unreadCount = snapshot.unreadDmCounts[dm.id] ?: 0
                         AetherSurfaceCard(
@@ -604,4 +748,18 @@ fun DmListScreen(
             }
         }
     }
+}
+
+private fun friendlyPlatformName(platform: String): String = when (platform.trim().lowercase()) {
+    "steam" -> "Steam"
+    "discord" -> "Discord"
+    "youtube" -> "YouTube"
+    "spotify" -> "Spotify"
+    "tidal" -> "Tidal"
+    "qobuz" -> "Qobuz"
+    "instagram" -> "Instagram"
+    "facebook" -> "Facebook"
+    "epic", "epicgames", "epic_games" -> "Epic"
+    "website", "site", "web" -> "Site"
+    else -> platform.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Site" }
 }

@@ -1,5 +1,8 @@
 package com.backspace.feature.spaces
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +10,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -53,7 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.backspace.core.designsystem.AetherAvatar
@@ -66,6 +76,7 @@ import com.backspace.core.model.ChannelCategory
 import com.backspace.core.model.ChannelTreeBuilder
 import com.backspace.core.model.ChosenUserStatus
 import com.backspace.core.model.ExploreSpaceItem
+import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.PermissionBits
 import com.backspace.core.model.Space
@@ -238,6 +249,8 @@ fun SpacesScreen(
     selectedProfileMember?.let { member ->
         UserProfileDialog(
             instanceUrl = instanceUrl,
+            jwtToken = jwtToken,
+            restClient = restClient,
             member = member,
             isMe = member.userId == snapshot.currentUser?.id,
             canModerate = isSpaceAdmin && member.userId != snapshot.currentUser?.id,
@@ -757,9 +770,12 @@ private fun MembersListDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UserProfileDialog(
     instanceUrl: String,
+    jwtToken: String,
+    restClient: BackspaceRestClient,
     member: MemberWithUser,
     isMe: Boolean,
     canModerate: Boolean,
@@ -770,10 +786,26 @@ private fun UserProfileDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = AetherTheme.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val user = member.user
     val roleColor = member.highestRoleColorHex?.let {
         runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull()
     } ?: colors.textPrimary
+
+    var lastFm by remember(member.userId) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+    var copiedLinkLabel by remember(member.userId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(member.userId, user?.lastfmUsername, user?.lastfmShowNowPlaying) {
+        lastFm = null
+        val lfmUser = user?.lastfmUsername
+        val showNowPlaying = user?.lastfmShowNowPlaying ?: false
+        val targetId = user?.id?.takeIf { it.isNotBlank() } ?: member.userId
+        if (!lfmUser.isNullOrBlank() && showNowPlaying && targetId.isNotBlank()) {
+            runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, targetId) }
+                .onSuccess { lastFm = it }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -794,12 +826,21 @@ private fun UserProfileDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!user?.customStatus.isNullOrBlank()) {
-                    Text(text = user?.customStatus!!, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
+            val customStatus = user?.customStatus
+            val bio = user?.bio
+            val socialConnections = user?.socialConnections.orEmpty()
+            val lfm = lastFm
+            val track = lfm?.track
+            val hasTrack = lfm != null && track != null && (track.name.isNotBlank() || track.artist.isNotBlank())
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!customStatus.isNullOrBlank()) {
+                    Text(text = customStatus, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
                 }
-                if (!user?.bio.isNullOrBlank()) {
-                    Text(text = user?.bio!!, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
+                if (!bio.isNullOrBlank()) {
+                    Text(text = bio, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
                 }
                 val visibleRoles = member.roles.filter { !it.isEveryone && it.name.isNotBlank() }
                 if (visibleRoles.isNotEmpty()) {
@@ -808,6 +849,111 @@ private fun UserProfileDialog(
                         color = colors.accentSky,
                         style = MaterialTheme.typography.labelMedium,
                     )
+                }
+                if (hasTrack && lfm != null && track != null) {
+                    val openUrl = track.trackUrl?.takeIf { it.isNotBlank() }
+                        ?: lfm.profileUrl?.takeIf { it.isNotBlank() }
+                    Surface(
+                        color = colors.bgElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, colors.borderSoft),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !openUrl.isNullOrBlank()) {
+                                openUrl?.let { url ->
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (lfm.isPlaying) "🎧 Last.fm · Ouvindo agora" else "🎧 Last.fm · Última faixa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (lfm.isPlaying) colors.accentMint else colors.accentSky,
+                            )
+                            if (track.name.isNotBlank()) {
+                                Text(
+                                    text = track.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (track.artist.isNotBlank()) {
+                                Text(
+                                    text = track.artist,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (socialConnections.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "LINKS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            socialConnections.forEach { conn ->
+                                val platformName = friendlyPlatformName(conn.platform)
+                                val labelText = conn.displayLabel.trim().ifBlank { conn.url.trim() }
+                                val chipText = if (labelText.isNotBlank()) "$platformName · $labelText" else platformName
+                                Surface(
+                                    color = colors.bgElevated,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, colors.borderSoft),
+                                    modifier = Modifier.clickable {
+                                        val rawUrl = conn.url.trim()
+                                        if (rawUrl.isNotBlank()) {
+                                            val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                                                rawUrl
+                                            } else {
+                                                "https://$rawUrl"
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                                            }
+                                        } else if (conn.displayLabel.isNotBlank()) {
+                                            clipboard.setText(AnnotatedString(conn.displayLabel))
+                                            copiedLinkLabel = "Copiado: ${conn.displayLabel}"
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        text = chipText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accentSky,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                        val copiedMsg = copiedLinkLabel
+                        if (!copiedMsg.isNullOrBlank()) {
+                            Text(
+                                text = copiedMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accentMint,
+                            )
+                        }
+                    }
                 }
                 if (!isMe) {
                     Spacer(Modifier.height(4.dp))
@@ -829,6 +975,20 @@ private fun UserProfileDialog(
             }
         },
     )
+}
+
+private fun friendlyPlatformName(platform: String): String = when (platform.trim().lowercase()) {
+    "steam" -> "Steam"
+    "discord" -> "Discord"
+    "youtube" -> "YouTube"
+    "spotify" -> "Spotify"
+    "tidal" -> "Tidal"
+    "qobuz" -> "Qobuz"
+    "instagram" -> "Instagram"
+    "facebook" -> "Facebook"
+    "epic", "epicgames", "epic_games" -> "Epic"
+    "website", "site", "web" -> "Site"
+    else -> platform.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Site" }
 }
 
 @Composable

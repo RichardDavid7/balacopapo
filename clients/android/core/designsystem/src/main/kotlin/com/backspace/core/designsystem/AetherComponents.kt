@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -127,11 +128,22 @@ fun AetherAvatar(
             }
         }
         if (status != null) {
-            AetherStatusDot(
-                status = status,
-                size = (size.value * 0.32f).coerceIn(8f, 14f).dp,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
+            val dotSize = (size.value * 0.32f).coerceIn(8f, 14f).dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 2.dp, y = 2.dp)
+                    .size(dotSize + 4.dp)
+                    .clip(CircleShape)
+                    .background(colors.bgBase)
+                    .padding(2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AetherStatusDot(
+                    status = status,
+                    size = dotSize,
+                )
+            }
         }
     }
 }

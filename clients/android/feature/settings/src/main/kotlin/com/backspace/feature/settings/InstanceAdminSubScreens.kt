@@ -77,6 +77,7 @@ import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.ActiveIpBan
 import com.backspace.core.model.AdminInviteItem
 import com.backspace.core.model.AdminInviteRedemption
+import com.backspace.core.model.AdminLastFmConfigResponse
 import com.backspace.core.model.AdminOidcConfigResponse
 import com.backspace.core.model.AdminOidcUserItem
 import com.backspace.core.model.AdminSpaceRetentionItem
@@ -299,6 +300,22 @@ fun InstanceGeneralSubScreen(
     var isSaving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
+    var lastFmConfig by remember { mutableStateOf<AdminLastFmConfigResponse?>(null) }
+    var isLoadingLastFm by remember { mutableStateOf(true) }
+    var lastFmApiKeyInput by remember { mutableStateOf("") }
+    var isSavingLastFm by remember { mutableStateOf(false) }
+    var lastFmFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    LaunchedEffect(instanceUrl, token) {
+        isLoadingLastFm = true
+        runCatching { restClient.getAdminLastFm(instanceUrl, token) }
+            .onSuccess { lastFmConfig = it }
+            .onFailure { err ->
+                lastFmFeedback = "Erro ao carregar Last.fm: ${err.message ?: "desconhecido"}" to true
+            }
+        isLoadingLastFm = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -500,6 +517,137 @@ fun InstanceGeneralSubScreen(
                 }
             },
         )
+
+        AetherSurfaceCard {
+            Text(
+                text = "Integração Last.fm da Instância",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Permite que usuários desta instância exibam no perfil o que estão ouvindo no Last.fm.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            if (isLoadingLastFm) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accentPrimary,
+                    trackColor = colors.interactiveMuted,
+                )
+            } else {
+                val cfg = lastFmConfig
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Status:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    if (cfg != null && cfg.configured) {
+                        AdminBadge(
+                            text = "Configurado via ${cfg.source}",
+                            color = colors.accentMint,
+                        )
+                    } else {
+                        AdminBadge(
+                            text = "Não configurado",
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                val keyPreview = cfg?.keyPreview
+                if (!keyPreview.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Chave ativa: $keyPreview",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+
+            if (lastFmFeedback != null) {
+                Spacer(Modifier.height(8.dp))
+                AdminStatusBanner(
+                    message = lastFmFeedback?.first,
+                    isError = lastFmFeedback?.second == true,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = lastFmApiKeyInput,
+                onValueChange = { lastFmApiKeyInput = it },
+                label = { Text("Nova API Key do Last.fm") },
+                placeholder = { Text("Cole a chave API obtida no Last.fm") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                enabled = !isSavingLastFm,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    enabled = !isSavingLastFm && lastFmApiKeyInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.textPrimary,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        scope.launch {
+                            isSavingLastFm = true
+                            lastFmFeedback = null
+                            runCatching {
+                                restClient.updateAdminLastFm(instanceUrl, token, lastFmApiKeyInput.trim())
+                            }.onSuccess { updated ->
+                                lastFmConfig = updated
+                                lastFmApiKeyInput = ""
+                                lastFmFeedback = "Chave API do Last.fm salva com sucesso." to false
+                            }.onFailure { err ->
+                                lastFmFeedback = "Erro ao salvar chave: ${err.message ?: "desconhecido"}" to true
+                            }
+                            isSavingLastFm = false
+                        }
+                    },
+                ) {
+                    Text(if (isSavingLastFm) "Salvando..." else "Salvar chave")
+                }
+                OutlinedButton(
+                    enabled = !isSavingLastFm && (lastFmConfig?.configured == true),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        scope.launch {
+                            isSavingLastFm = true
+                            lastFmFeedback = null
+                            runCatching {
+                                restClient.updateAdminLastFm(instanceUrl, token, null)
+                            }.onSuccess { updated ->
+                                lastFmConfig = updated
+                                lastFmApiKeyInput = ""
+                                lastFmFeedback = "Chave API do Last.fm removida." to false
+                            }.onFailure { err ->
+                                lastFmFeedback = "Erro ao limpar chave: ${err.message ?: "desconhecido"}" to true
+                            }
+                            isSavingLastFm = false
+                        }
+                    },
+                ) {
+                    Text("Limpar chave", color = colors.accentPeach)
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
     }
 }

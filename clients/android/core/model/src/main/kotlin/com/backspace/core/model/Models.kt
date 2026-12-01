@@ -77,6 +77,51 @@ data class InstanceStreamingLimits(
 )
 
 @Serializable
+data class UserSocialConnection(
+    val id: String = "",
+    val platform: String = "website",
+    val url: String = "",
+    val displayLabel: String = "",
+)
+
+@Serializable
+data class LastFmTrackInfo(
+    val name: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val coverUrl: String? = null,
+    val trackUrl: String? = null,
+)
+
+@Serializable
+data class LastFmNowPlayingResponse(
+    val configured: Boolean = false,
+    val username: String? = null,
+    val profileUrl: String? = null,
+    val showNowPlaying: Boolean = true,
+    val isPlaying: Boolean = false,
+    val privateProfile: Boolean = false,
+    val errorCode: Int? = null,
+    val track: LastFmTrackInfo? = null,
+    val cachedAt: Long? = null,
+)
+
+@Serializable
+data class AdminLastFmConfigResponse(
+    val configured: Boolean = false,
+    val source: String = "none",
+    val keyPreview: String? = null,
+)
+
+data class P2PSignalEvent(
+    val fromUserId: String = "",
+    val roomKey: String = "",
+    val kind: String = "",
+    val payload: String? = null,
+    val receivedAtMs: Long = 0L,
+)
+
+@Serializable
 data class User(
     val id: String,
     val username: String,
@@ -94,6 +139,9 @@ data class User(
     val homeInstance: String? = null,
     val federationHomeOrphaned: Boolean = false,
     val detachedHomeInstance: String? = null,
+    val socialConnections: List<UserSocialConnection> = emptyList(),
+    val lastfmUsername: String? = null,
+    val lastfmShowNowPlaying: Boolean = true,
 ) {
     val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
     fun avatarUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, avatar)
@@ -274,6 +322,7 @@ data class UserAudioPreferences(
     val screenShareResolution: Int = 720, // 720 ou 1080
     val screenShareFps: Int = 30, // 15, 30 ou 60
     val jitterBufferMs: Int = 0, // 0 = Auto, 40, 80, 120
+    val p2pEnabled: Boolean = true,
 )
 
 data class IncomingCallEvent(

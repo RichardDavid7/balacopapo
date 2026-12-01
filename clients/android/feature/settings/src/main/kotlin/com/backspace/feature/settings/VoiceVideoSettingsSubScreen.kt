@@ -449,6 +449,29 @@ fun VoiceVideoSettingsSubScreen(
             }
         }
 
+        // ── Card 5: Malha P2P Híbrida ──
+        AetherSurfaceCard {
+            Text(
+                text = "Malha P2P Híbrida",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Prioriza conexão direta (peer-to-peer) entre participantes quando compensa para reduzir latência e mantém fallback automático para a instância caso a rede bloqueie ou a instância oscile.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            VoiceToggleRow(
+                label = "Habilitar P2P (latência reduzida e modo sobrevivência)",
+                checked = prefs.p2pEnabled,
+                onCheckedChange = { next ->
+                    voiceEngine.updateUserAudioPreferences { it.copy(p2pEnabled = next) }
+                },
+            )
+        }
+
         // ── Restaurar padrões de áudio ──
         OutlinedButton(
             onClick = { showResetDialog = true },

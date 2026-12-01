@@ -110,6 +110,8 @@ data class VoiceSessionState(
     val participantVolumes: Map<String, Float> = emptyMap(),
     val localMutedUsers: Set<String> = emptySet(),
     val telemetry: VoiceTelemetry = VoiceTelemetry(),
+    val instanceRttMs: Int? = null,
+    val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
     val soundboardVolume: Float = 0.8f,
     val lastSoundboardEvent: String? = null,
     val streamPointers: List<StreamPointerEvent> = emptyList(),
@@ -363,6 +365,8 @@ class BackspaceVoiceEngine(
                 videoTiles = emptyList(),
                 streamPointers = emptyList(),
                 telemetry = VoiceTelemetry(),
+                instanceRttMs = null,
+                p2pPeerLastSeenMs = emptyMap(),
                 errorMessage = null,
             )
         }
@@ -412,15 +416,18 @@ class BackspaceVoiceEngine(
     }
 
     private fun applyInstantMicGate(lkRoom: Room, enabled: Boolean) {
-        val localAudio = lkRoom.localParticipant.audioTrackPublications
+        val micPub = lkRoom.localParticipant.audioTrackPublications
             .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
-            ?.second as? LocalAudioTrack
-        if (localAudio != null) {
-            localAudio.enabled = enabled
-        } else {
+        if (enabled && (micPub == null || micPub.first.muted || micPub.second == null)) {
             scope.launch {
-                lkRoom.localParticipant.setMicrophoneEnabled(enabled)
+                runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                val refreshedAudio = lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (p, _) -> p.source == Track.Source.MICROPHONE }
+                    ?.second as? LocalAudioTrack
+                refreshedAudio?.enabled = true
             }
+        } else {
+            (micPub?.second as? LocalAudioTrack)?.enabled = enabled
         }
     }
 
@@ -604,6 +611,26 @@ class BackspaceVoiceEngine(
         wsClient.sendVoiceDisconnect(spaceId, targetUserId)
     }
 
+    fun sendP2PHelloToRoom(): Int {
+        val chId = _state.value.channelId ?: return 0
+        val roomKey = if (_state.value.spaceId == null) "dm:$chId" else "ch:$chId"
+        val remotes = _state.value.participants.filterNot { it.isLocal }
+        var sent = 0
+        remotes.forEach { peer ->
+            if (peer.userId.isNotBlank()) {
+                wsClient.sendP2PSignal(
+                    targetUserId = peer.userId,
+                    roomKey = roomKey,
+                    kind = "hello",
+                )
+                sent += 1
+            }
+        }
+        return sent
+    }
+
+    fun getP2PPeerLastSeenMs(): Map<String, Long> = wsClient.snapshot.value.p2pPeerLastSeenMs
+
     fun sendStreamPointer(streamIdentity: String, x: Double, y: Double, mode: String) {
         val lkRoom = room ?: return
         val clampedX = round(x.coerceIn(0.0, 1.0) * 10_000.0) / 10_000.0
@@ -718,6 +745,7 @@ class BackspaceVoiceEngine(
     }
 
     private suspend fun applyMuteDeafenState(isMuted: Boolean, isDeafened: Boolean) {
+        idleSuspendJob?.cancel()
         _state.update {
             it.copy(
                 isMuted = isMuted,
@@ -727,7 +755,33 @@ class BackspaceVoiceEngine(
         }
 
         val lkRoom = room ?: return
-        applyInstantMicGate(lkRoom, computeDesiredMicEnabled(_state.value))
+        val txMode = _state.value.userPrefs.transmissionMode
+        if (!isMuted && !isDeafened) {
+            when (txMode) {
+                TransmissionMode.VOICE_ACTIVITY -> {
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                    val localAudio = lkRoom.localParticipant.audioTrackPublications
+                        .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                        ?.second as? LocalAudioTrack
+                    localAudio?.enabled = true
+                }
+                TransmissionMode.PUSH_TO_TALK -> {
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                    val localAudio = lkRoom.localParticipant.audioTrackPublications
+                        .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                        ?.second as? LocalAudioTrack
+                    localAudio?.enabled = _state.value.isPttPressed
+                }
+            }
+        } else {
+            val localAudio = lkRoom.localParticipant.audioTrackPublications
+                .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                ?.second as? LocalAudioTrack
+            localAudio?.enabled = false
+            if (txMode == TransmissionMode.VOICE_ACTIVITY) {
+                runCatching { lkRoom.localParticipant.setMicrophoneEnabled(false) }
+            }
+        }
         applyRemoteAudioVolume(lkRoom, muted = isDeafened)
         publishDeafenDataChannel(lkRoom, isDeafened)
         wsClient.sendVoiceStatus(
@@ -884,6 +938,8 @@ class BackspaceVoiceEngine(
     private fun startTelemetryLoop() {
         telemetryJob?.cancel()
         telemetryJob = scope.launch {
+            var lastRttCheckMs = 0L
+            var rttInFlight = false
             while (isActive) {
                 delay(350L)
                 val lkRoom = room ?: continue
@@ -891,6 +947,22 @@ class BackspaceVoiceEngine(
                 if (lkRoom.state == Room.State.DISCONNECTED && _state.value.status == VoiceConnectionStatus.CONNECTED) {
                     leaveChannel()
                     break
+                }
+                val nowMs = System.currentTimeMillis()
+                val instUrl = currentInstanceUrl
+                if (instUrl != null && !rttInFlight && (nowMs - lastRttCheckMs >= 8_000L)) {
+                    lastRttCheckMs = nowMs
+                    rttInFlight = true
+                    scope.launch {
+                        try {
+                            val rtt = restClient.measureInstanceHealthRttMs(instUrl)
+                            if (_state.value.status == VoiceConnectionStatus.CONNECTED) {
+                                _state.update { it.copy(instanceRttMs = rtt) }
+                            }
+                        } finally {
+                            rttInFlight = false
+                        }
+                    }
                 }
                 val effective = _state.value.effectiveAudio
                 val channelsMode = if (effective.stereo) AudioChannelsMode.STEREO else AudioChannelsMode.MONO
@@ -900,10 +972,12 @@ class BackspaceVoiceEngine(
                     0f
                 }
                 val quality = lkRoom.localParticipant.connectionQuality.name
+                val peerLastSeen = wsClient.snapshot.value.p2pPeerLastSeenMs
                 _state.update {
                     it.copy(
                         micInputLevel = localLevel,
                         connectionQuality = quality,
+                        p2pPeerLastSeenMs = peerLastSeen,
                         telemetry = it.telemetry.copy(
                             sendBitrateKbps = if (it.isMuted || it.isIdleSuspended) 0 else effective.bitrateKbps,
                             codec = "opus",

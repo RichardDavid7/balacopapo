@@ -38,12 +38,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
@@ -100,6 +103,7 @@ import com.backspace.core.designsystem.AetherAvatar
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.GifItem
+import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.Message
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.PermissionBits
@@ -211,7 +215,7 @@ fun ChatChannelScreen(
     val pendingAttachments = remember { mutableStateListOf<PendingAttachmentPayload>() }
 
     val messages = remember(allMessages, searchQuery, showSearchBar) {
-        if (!showSearchBar || searchQuery.isBlank()) {
+        val filtered = if (!showSearchBar || searchQuery.isBlank()) {
             allMessages
         } else {
             val q = searchQuery.trim().lowercase()
@@ -219,6 +223,7 @@ fun ChatChannelScreen(
                 it.safeContent.lowercase().contains(q) || it.authorLabel.lowercase().contains(q)
             }
         }
+        filtered.sortedBy { it.createdAt }
     }
 
     fun attachUris(uris: List<Uri>) {
@@ -435,6 +440,84 @@ fun ChatChannelScreen(
     val currentDm = remember(snapshot.dmChannels, channelId, isDm) {
         if (isDm) snapshot.dmChannels.firstOrNull { it.id == channelId } else null
     }
+    val isGroupDm = currentDm != null && (currentDm.isGroup || currentDm.members.size > 2)
+    val otherDmUser = remember(currentDm, isGroupDm, myUserId) {
+        if (currentDm != null && !isGroupDm) {
+            currentDm.members.firstOrNull { it.id != myUserId } ?: currentDm.members.firstOrNull()
+        } else {
+            null
+        }
+    }
+    var showGroupDmMembersDialog by remember { mutableStateOf(false) }
+
+    if (showGroupDmMembersDialog && isGroupDm && currentDm != null) {
+        val groupMembers = currentDm.members
+        AlertDialog(
+            onDismissRequest = { showGroupDmMembersDialog = false },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = "Participantes (${groupMembers.size})",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(groupMembers, key = { it.id }) { member ->
+                        Surface(
+                            color = colors.bgElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showGroupDmMembersDialog = false
+                                    selectedProfileTarget = ChatProfileTarget(user = member)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AetherAvatar(
+                                    imageUrl = member.avatarUrl(instanceUrl),
+                                    fallbackLabel = member.label,
+                                    size = 36.dp,
+                                    status = member.status,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = member.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "@${member.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGroupDmMembersDialog = false }) {
+                    Text("Fechar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
 
     fun resolveProfileTarget(msg: Message): ChatProfileTarget? {
         val uid = msg.user?.id?.takeIf { it.isNotBlank() }
@@ -488,6 +571,17 @@ fun ChatChannelScreen(
             profileUser.id.isNotBlank() &&
             profileUser.id != myUserId &&
             !isCurrentOneToOneDm
+
+        var lastFm by remember(profileUser.id) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+        var copiedLinkLabel by remember(profileUser.id) { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(profileUser.id, profileUser.lastfmUsername, profileUser.lastfmShowNowPlaying) {
+            lastFm = null
+            if (!profileUser.lastfmUsername.isNullOrBlank() && profileUser.lastfmShowNowPlaying) {
+                runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, profileUser.id) }
+                    .onSuccess { lastFm = it }
+            }
+        }
 
         AlertDialog(
             onDismissRequest = {
@@ -547,22 +641,30 @@ fun ChatChannelScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!profileUser.customStatus.isNullOrBlank()) {
+                val customStatus = profileUser.customStatus
+                val bio = profileUser.bio
+                val lfm = lastFm
+                val track = lfm?.track
+                val hasTrack = lfm != null && track != null && (track.name.isNotBlank() || track.artist.isNotBlank())
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!customStatus.isNullOrBlank()) {
                         Surface(
                             color = colors.bgElevated,
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = profileUser.customStatus!!,
+                                text = customStatus,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textPrimary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
                     }
-                    if (!profileUser.bio.isNullOrBlank()) {
+                    if (!bio.isNullOrBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "SOBRE",
@@ -570,7 +672,7 @@ fun ChatChannelScreen(
                                 color = colors.textTertiary,
                             )
                             Text(
-                                text = profileUser.bio!!,
+                                text = bio,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
@@ -619,7 +721,112 @@ fun ChatChannelScreen(
                             }
                         }
                     }
-                    if (profileUser.customStatus.isNullOrBlank() && profileUser.bio.isNullOrBlank() && target.roles.isEmpty()) {
+                    if (hasTrack && lfm != null && track != null) {
+                        val openUrl = track.trackUrl?.takeIf { it.isNotBlank() }
+                            ?: lfm.profileUrl?.takeIf { it.isNotBlank() }
+                        Surface(
+                            color = colors.bgElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !openUrl.isNullOrBlank()) {
+                                    openUrl?.let { url ->
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                    }
+                                },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = if (lfm.isPlaying) "🎧 Last.fm · Ouvindo agora" else "🎧 Last.fm · Última faixa",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (lfm.isPlaying) colors.accentMint else colors.accentSky,
+                                )
+                                if (track.name.isNotBlank()) {
+                                    Text(
+                                        text = track.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (track.artist.isNotBlank()) {
+                                    Text(
+                                        text = track.artist,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (profileUser.socialConnections.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "LINKS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textTertiary,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                profileUser.socialConnections.forEach { conn ->
+                                    val platformName = friendlyPlatformName(conn.platform)
+                                    val labelText = conn.displayLabel.trim().ifBlank { conn.url.trim() }
+                                    val chipText = if (labelText.isNotBlank()) "$platformName · $labelText" else platformName
+                                    Surface(
+                                        color = colors.bgElevated,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, colors.borderSoft),
+                                        modifier = Modifier.clickable {
+                                            val rawUrl = conn.url.trim()
+                                            if (rawUrl.isNotBlank()) {
+                                                val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                                                    rawUrl
+                                                } else {
+                                                    "https://$rawUrl"
+                                                }
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+                                                }
+                                            } else if (conn.displayLabel.isNotBlank()) {
+                                                clipboard.setText(AnnotatedString(conn.displayLabel))
+                                                copiedLinkLabel = "Copiado: ${conn.displayLabel}"
+                                            }
+                                        },
+                                    ) {
+                                        Text(
+                                            text = chipText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.accentSky,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            val copiedMsg = copiedLinkLabel
+                            if (!copiedMsg.isNullOrBlank()) {
+                                Text(
+                                    text = copiedMsg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentMint,
+                                )
+                            }
+                        }
+                    }
+                    if (customStatus.isNullOrBlank() && bio.isNullOrBlank() && target.roles.isEmpty() && profileUser.socialConnections.isEmpty() && !hasTrack) {
                         Text(
                             text = "Status: ${profileUser.status}",
                             style = MaterialTheme.typography.bodySmall,
@@ -880,13 +1087,65 @@ fun ChatChannelScreen(
                         tint = colors.textPrimary,
                     )
                 }
-                Text(
-                    text = if (isDm) channelName else "# $channelName",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (isDm) {
+                    val headerUser = otherDmUser
+                    val dmSubtitle = when {
+                        isGroupDm && currentDm != null -> "${currentDm.members.size} participantes"
+                        headerUser != null -> "Toque para ver perfil"
+                        else -> null
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = currentDm != null && (isGroupDm || headerUser != null)) {
+                                if (isGroupDm) {
+                                    showGroupDmMembersDialog = true
+                                } else if (headerUser != null) {
+                                    selectedProfileTarget = ChatProfileTarget(user = headerUser)
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        if (!isGroupDm && headerUser != null) {
+                            AetherAvatar(
+                                imageUrl = headerUser.avatarUrl(instanceUrl),
+                                fallbackLabel = headerUser.label,
+                                size = 34.dp,
+                                status = headerUser.status,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = channelName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (dmSubtitle != null) {
+                                Text(
+                                    text = dmSubtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "# $channelName",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Row {
                 IconButton(
@@ -956,7 +1215,9 @@ fun ChatChannelScreen(
                     item(key = "load_older") {
                         TextButton(
                             onClick = {
-                                val firstId = allMessages.firstOrNull()?.id ?: return@TextButton
+                                val firstId = messages.firstOrNull()?.id
+                                    ?: allMessages.minByOrNull { it.createdAt }?.id
+                                    ?: return@TextButton
                                 scope.launch {
                                     runCatching {
                                         val older = restClient.getChannelMessages(instanceUrl, jwtToken, channelId, before = firstId)
@@ -972,6 +1233,7 @@ fun ChatChannelScreen(
                 }
                 items(messages, key = { it.id }) { msg ->
                     val isMine = msg.userId == myUserId
+                    val showSenderHeader = !isMine && (!isDm || isGroupDm)
                     val authorColor = roleColorByUserId[msg.userId]
                         ?: if (isMine) colors.accentMint else colors.accentSky
                     val formattedTime = if (msg.createdAt > 0L) {
@@ -979,257 +1241,191 @@ fun ChatChannelScreen(
                     } else {
                         ""
                     }
+                    val bubbleShape = if (isMine) {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+                    }
+                    val bubbleColor = if (isMine) {
+                        colors.accentPrimary.copy(alpha = 0.24f)
+                    } else {
+                        colors.bgChannel
+                    }
+                    val bubbleBorder = if (isMine) {
+                        BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.42f))
+                    } else {
+                        BorderStroke(1.dp, colors.borderSoft)
+                    }
+                    val bubbleMaxWidth = if (showSenderHeader) 285.dp else 310.dp
 
-                    AetherSurfaceCard(
-                        modifier = Modifier.combinedClickable(
-                            onClick = {},
-                            onLongClick = { selectedMessageForActions = msg },
-                        ),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        // Preview da mensagem respondida
-                        msg.replyTo?.let { reply ->
-                            Surface(
-                                color = colors.bgBase.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(8.dp),
+                        if (showSenderHeader) {
+                            AetherAvatar(
+                                imageUrl = msg.user?.avatarUrl(instanceUrl),
+                                fallbackLabel = msg.authorLabel,
+                                size = 32.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp),
-                            ) {
-                                Text(
-                                    text = "↩ ${reply.authorLabel}: ${reply.safeContent.ifBlank { "[anexo]" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
+                                    .clip(CircleShape)
+                                    .clickable { selectedProfileTarget = resolveProfileTarget(msg) },
+                            )
+                            Spacer(Modifier.width(6.dp))
                         }
 
-                        // Cabeçalho: avatar pequeno + nome sempre à esquerda, hora à direita
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            color = bubbleColor,
+                            shape = bubbleShape,
+                            border = bubbleBorder,
+                            modifier = Modifier
+                                .widthIn(max = bubbleMaxWidth)
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { selectedMessageForActions = msg },
+                                ),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { selectedProfileTarget = resolveProfileTarget(msg) }
-                                    .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
-                                AetherAvatar(
-                                    imageUrl = msg.user?.avatarUrl(instanceUrl),
-                                    fallbackLabel = msg.authorLabel,
-                                    size = 24.dp,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = msg.authorLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = authorColor,
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (msg.retainFiles) {
+                                // Nome do autor no topo do balão (apenas em Grupos ou Grupos Diretos, para outras pessoas)
+                                if (showSenderHeader) {
                                     Text(
-                                        text = "🔒 Retido",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.accentMint,
+                                        text = msg.authorLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = authorColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { selectedProfileTarget = resolveProfileTarget(msg) }
+                                            .padding(bottom = 3.dp),
                                     )
                                 }
-                                Text(
-                                    text = formattedTime,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textTertiary,
-                                )
-                            }
-                        }
 
-                        val stickerImgUrl = StickerTokenParser.extractImageUrl(msg.safeContent)
-                        if (stickerImgUrl != null) {
-                            Spacer(Modifier.height(6.dp))
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(stickerImgUrl)
-                                    .addHeader("Authorization", "Bearer $jwtToken")
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = "Sticker",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .size(140.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { fullscreenImageUrl = stickerImgUrl },
-                            )
-                        } else if (msg.safeContent.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            MarkdownMessageText(
-                                text = msg.safeContent,
-                                edited = msg.editedAt != null,
-                            )
-
-                            // Cartão de Convite de Grupo clicável quando a mensagem contém /invite/<código>
-                            val inviteMatch = Regex("""https?://[^\s]+/invite/([a-zA-Z0-9_-]+)""").find(msg.safeContent)
-                            if (inviteMatch != null) {
-                                val inviteCode = inviteMatch.groupValues[1]
-                                Spacer(Modifier.height(6.dp))
-                                Surface(
-                                    color = colors.bgElevated,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Convite de Grupo", style = MaterialTheme.typography.labelLarge, color = colors.accentPrimary)
-                                            Text(inviteCode, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    runCatching {
-                                                        val joined = restClient.joinSpaceByInvite(instanceUrl, jwtToken, inviteCode)
-                                                        wsClient.refreshSpaceDetail(joined.id)
-                                                    }.onFailure { err -> errorText = err.message }
-                                                }
-                                            },
-                                        ) {
-                                            Text("Entrar", color = colors.accentMint)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Embeds ricos recebidos
-                        if (msg.embeds.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                msg.embeds.forEach { embed ->
+                                // Preview da mensagem respondida
+                                msg.replyTo?.let { reply ->
                                     Surface(
-                                        color = colors.bgElevated,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(enabled = embed.url.isNotBlank()) {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(embed.url)))
-                                                }
-                                            },
+                                        color = colors.bgBase.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.padding(bottom = 6.dp),
                                     ) {
-                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (!embed.siteName.isNullOrBlank()) {
-                                                Text(embed.siteName!!, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
-                                            }
-                                            if (!embed.title.isNullOrBlank()) {
-                                                Text(embed.title!!, style = MaterialTheme.typography.titleSmall, color = colors.accentSky)
-                                            }
-                                            if (!embed.description.isNullOrBlank()) {
-                                                Text(
-                                                    embed.description!!,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = colors.textSecondary,
-                                                    maxLines = 3,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                            val img = embed.imageUrl?.takeIf { it.isNotBlank() }
-                                                ?: embed.thumbnailUrl?.takeIf { it.isNotBlank() }
-                                            if (img != null) {
-                                                AsyncImage(
-                                                    model = ImageRequest.Builder(context).data(img).crossfade(true).build(),
-                                                    contentDescription = embed.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(140.dp)
-                                                        .clip(RoundedCornerShape(8.dp)),
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = "↩ ${reply.authorLabel}: ${reply.safeContent.ifBlank { "[anexo]" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
                                     }
                                 }
-                            }
-                        }
 
-                        // Anexos recebidos: prévia compacta para imagens + card para outros arquivos
-                        if (msg.attachments.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                msg.attachments.forEach { att ->
-                                    val fullUrl = att.resolvedFileUrl(instanceUrl)
-                                    if (att.isImage && fullUrl.isNotBlank()) {
-                                        var activeUrl by remember(att.id) {
-                                            mutableStateOf(att.resolvedThumbnailUrl(instanceUrl))
-                                        }
-                                        val req = remember(activeUrl) {
-                                            ImageRequest.Builder(context)
-                                                .data(activeUrl)
-                                                .addHeader("Authorization", "Bearer $jwtToken")
-                                                .crossfade(true)
-                                                .build()
-                                        }
-                                        AsyncImage(
-                                            model = req,
-                                            contentDescription = att.displayName,
-                                            contentScale = ContentScale.Crop,
-                                            onError = {
-                                                if (activeUrl != fullUrl) {
-                                                    activeUrl = fullUrl
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth(0.75f)
-                                                .height(170.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(colors.bgBase)
-                                                .clickable { fullscreenImageUrl = fullUrl },
-                                        )
-                                    } else {
+                                val stickerImgUrl = StickerTokenParser.extractImageUrl(msg.safeContent)
+                                if (stickerImgUrl != null) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(stickerImgUrl)
+                                            .addHeader("Authorization", "Bearer $jwtToken")
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "Sticker",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(140.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { fullscreenImageUrl = stickerImgUrl },
+                                    )
+                                } else if (msg.safeContent.isNotBlank()) {
+                                    MarkdownMessageText(
+                                        text = msg.safeContent,
+                                        edited = msg.editedAt != null,
+                                    )
+
+                                    // Cartão de Convite de Grupo clicável quando a mensagem contém /invite/<código>
+                                    val inviteMatch = Regex("""https?://[^\s]+/invite/([a-zA-Z0-9_-]+)""").find(msg.safeContent)
+                                    if (inviteMatch != null) {
+                                        val inviteCode = inviteMatch.groupValues[1]
+                                        Spacer(Modifier.height(6.dp))
                                         Surface(
                                             color = colors.bgElevated,
                                             shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    runCatching {
-                                                        context.startActivity(
-                                                            Intent(Intent.ACTION_VIEW, Uri.parse(fullUrl)),
-                                                        )
-                                                    }
-                                                },
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Description,
-                                                    contentDescription = null,
-                                                    tint = colors.accentPrimary,
-                                                )
-                                                Spacer(Modifier.width(8.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = att.displayName,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = colors.textPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    if (att.size > 0) {
+                                                    Text("Convite de Grupo", style = MaterialTheme.typography.labelLarge, color = colors.accentPrimary)
+                                                    Text(inviteCode, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            runCatching {
+                                                                val joined = restClient.joinSpaceByInvite(instanceUrl, jwtToken, inviteCode)
+                                                                wsClient.refreshSpaceDetail(joined.id)
+                                                            }.onFailure { err -> errorText = err.message }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text("Entrar", color = colors.accentMint)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Embeds ricos recebidos
+                                if (msg.embeds.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        msg.embeds.forEach { embed ->
+                                            val siteName = embed.siteName
+                                            val embedTitle = embed.title
+                                            val embedDesc = embed.description
+                                            Surface(
+                                                color = colors.bgElevated,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(enabled = embed.url.isNotBlank()) {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(embed.url)))
+                                                        }
+                                                    },
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    if (!siteName.isNullOrBlank()) {
+                                                        Text(siteName, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+                                                    }
+                                                    if (!embedTitle.isNullOrBlank()) {
+                                                        Text(embedTitle, style = MaterialTheme.typography.titleSmall, color = colors.accentSky)
+                                                    }
+                                                    if (!embedDesc.isNullOrBlank()) {
                                                         Text(
-                                                            text = formatFileSize(att.size),
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = colors.textTertiary,
+                                                            embedDesc,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = colors.textSecondary,
+                                                            maxLines = 3,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    val img = embed.imageUrl?.takeIf { it.isNotBlank() }
+                                                        ?: embed.thumbnailUrl?.takeIf { it.isNotBlank() }
+                                                    if (img != null) {
+                                                        AsyncImage(
+                                                            model = ImageRequest.Builder(context).data(img).crossfade(true).build(),
+                                                            contentDescription = embedTitle,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(140.dp)
+                                                                .clip(RoundedCornerShape(8.dp)),
                                                         )
                                                     }
                                                 }
@@ -1237,36 +1433,141 @@ fun ChatChannelScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
 
-                        // Reações agrupadas
-                        if (msg.reactions.isNotEmpty()) {
-                            Spacer(Modifier.height(8.dp))
-                            val grouped = msg.reactions.groupBy { it.emoji }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                grouped.forEach { (emoji, list) ->
-                                    val iReacted = list.any { it.userId == myUserId }
-                                    Surface(
-                                        color = if (iReacted) colors.accentPrimary.copy(alpha = 0.28f) else colors.bgElevated,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.clickable {
-                                            if (iReacted) {
-                                                wsClient.sendReactionRemove(msg.id, emoji)
+                                // Anexos recebidos: prévia compacta para imagens + card para outros arquivos
+                                if (msg.attachments.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        msg.attachments.forEach { att ->
+                                            val fullUrl = att.resolvedFileUrl(instanceUrl)
+                                            if (att.isImage && fullUrl.isNotBlank()) {
+                                                var activeUrl by remember(att.id) {
+                                                    mutableStateOf(att.resolvedThumbnailUrl(instanceUrl))
+                                                }
+                                                val req = remember(activeUrl) {
+                                                    ImageRequest.Builder(context)
+                                                        .data(activeUrl)
+                                                        .addHeader("Authorization", "Bearer $jwtToken")
+                                                        .crossfade(true)
+                                                        .build()
+                                                }
+                                                AsyncImage(
+                                                    model = req,
+                                                    contentDescription = att.displayName,
+                                                    contentScale = ContentScale.Crop,
+                                                    onError = {
+                                                        if (activeUrl != fullUrl) {
+                                                            activeUrl = fullUrl
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .widthIn(min = 180.dp, max = 240.dp)
+                                                        .height(170.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(colors.bgBase)
+                                                        .clickable { fullscreenImageUrl = fullUrl },
+                                                )
                                             } else {
-                                                wsClient.sendReactionAdd(msg.id, emoji)
+                                                Surface(
+                                                    color = colors.bgElevated,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable {
+                                                            runCatching {
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, Uri.parse(fullUrl)),
+                                                                )
+                                                            }
+                                                        },
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Description,
+                                                            contentDescription = null,
+                                                            tint = colors.accentPrimary,
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = att.displayName,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = colors.textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                            if (att.size > 0) {
+                                                                Text(
+                                                                    text = formatFileSize(att.size),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = colors.textTertiary,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        },
+                                        }
+                                    }
+                                }
+
+                                // Reações agrupadas
+                                if (msg.reactions.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    val grouped = msg.reactions.groupBy { it.emoji }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text(
-                                            text = "$emoji ${list.size}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.textPrimary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
+                                        grouped.forEach { (emoji, list) ->
+                                            val iReacted = list.any { it.userId == myUserId }
+                                            Surface(
+                                                color = if (iReacted) colors.accentPrimary.copy(alpha = 0.28f) else colors.bgElevated,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.clickable {
+                                                    if (iReacted) {
+                                                        wsClient.sendReactionRemove(msg.id, emoji)
+                                                    } else {
+                                                        wsClient.sendReactionAdd(msg.id, emoji)
+                                                    }
+                                                },
+                                            ) {
+                                                Text(
+                                                    text = "$emoji ${list.size}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.textPrimary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Rodapé discreto à direita: 🔒 Retido + horário
+                                if (msg.retainFiles || formattedTime.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.align(Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (msg.retainFiles) {
+                                            Text(
+                                                text = "🔒 Retido",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.accentMint,
+                                            )
+                                        }
+                                        if (formattedTime.isNotBlank()) {
+                                            Text(
+                                                text = formattedTime,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textTertiary,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1276,34 +1577,47 @@ fun ChatChannelScreen(
 
                 // Mensagens na fila offline
                 items(queuedForChannel, key = { it.localId }) { q ->
-                    AetherSurfaceCard {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        Surface(
+                            color = colors.accentPrimary.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
+                            border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.widthIn(max = 310.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = null,
-                                tint = colors.accentAmber,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = queuedLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.accentAmber,
-                            )
-                        }
-                        if (!q.content.isNullOrBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(text = q.content!!, color = colors.textSecondary)
-                        }
-                        if (q.attachments.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = q.attachments.joinToString(", ") { "📎 ${it.fileName}" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textTertiary,
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = colors.accentAmber,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = queuedLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accentAmber,
+                                    )
+                                }
+                                val queuedContent = q.content
+                                if (!queuedContent.isNullOrBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(text = queuedContent, color = colors.textSecondary)
+                                }
+                                if (q.attachments.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = q.attachments.joinToString(", ") { "📎 ${it.fileName}" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textTertiary,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1834,4 +2148,18 @@ private suspend fun readUriPayload(
     val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
         ?: throw IllegalStateException("Cannot read selected file")
     Triple(fileName, mimeType, bytes)
+}
+
+private fun friendlyPlatformName(platform: String): String = when (platform.trim().lowercase()) {
+    "steam" -> "Steam"
+    "discord" -> "Discord"
+    "youtube" -> "YouTube"
+    "spotify" -> "Spotify"
+    "tidal" -> "Tidal"
+    "qobuz" -> "Qobuz"
+    "instagram" -> "Instagram"
+    "facebook" -> "Facebook"
+    "epic", "epicgames", "epic_games" -> "Epic"
+    "website", "site", "web" -> "Site"
+    else -> platform.trim().replaceFirstChar { it.uppercase() }.ifBlank { "Site" }
 }

@@ -9,6 +9,7 @@ import com.backspace.core.model.AdminInviteWrapperResponse
 import com.backspace.core.model.AdminInvitesListResponse
 import com.backspace.core.model.AdminIpBanWrapperResponse
 import com.backspace.core.model.AdminIpBansResponse
+import com.backspace.core.model.AdminLastFmConfigResponse
 import com.backspace.core.model.AdminOidcConfigResponse
 import com.backspace.core.model.AdminOidcLinkTokenResponse
 import com.backspace.core.model.AdminOidcUserItem
@@ -46,6 +47,7 @@ import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.InstanceUpdateStatusResponse
 import com.backspace.core.model.InviteCodeExtractor
 import com.backspace.core.model.IpBanFeedInfoResponse
+import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.LiveKitTokenResponse
 import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.Message
@@ -72,6 +74,7 @@ import com.backspace.core.model.StorageCleanupResult
 import com.backspace.core.model.StorageStatsResponse
 import com.backspace.core.model.User
 import com.backspace.core.model.UserMutualsResponse
+import com.backspace.core.model.UserSocialConnection
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -926,6 +929,10 @@ class BackspaceRestClient(
         discoverable: Boolean? = null,
         showActivity: Boolean? = null,
         username: String? = null,
+        socialConnections: List<UserSocialConnection>? = null,
+        lastfmUsername: String? = null,
+        clearLastfmUsername: Boolean = false,
+        lastfmShowNowPlaying: Boolean? = null,
     ): User {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val effectiveAccent = accentColor ?: bannerColor
@@ -941,6 +948,31 @@ class BackspaceRestClient(
             if (effectiveAccent != null) put("accentColor", JsonPrimitive(effectiveAccent))
             if (discoverable != null) put("discoverable", JsonPrimitive(discoverable))
             if (showActivity != null) put("showActivity", JsonPrimitive(showActivity))
+            if (socialConnections != null) {
+                put(
+                    "socialConnections",
+                    buildJsonArray {
+                        socialConnections.forEach { conn ->
+                            add(
+                                buildJsonObject {
+                                    put("id", JsonPrimitive(conn.id))
+                                    put("platform", JsonPrimitive(conn.platform))
+                                    put("url", JsonPrimitive(conn.url))
+                                    put("displayLabel", JsonPrimitive(conn.displayLabel))
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            if (clearLastfmUsername) {
+                put("lastfmUsername", JsonNull)
+            } else if (lastfmUsername != null) {
+                put("lastfmUsername", JsonPrimitive(lastfmUsername))
+            }
+            if (lastfmShowNowPlaying != null) {
+                put("lastfmShowNowPlaying", JsonPrimitive(lastfmShowNowPlaying))
+            }
         }.toString()
         return executePatch(
             url = "$base/api/users/@me",
@@ -964,6 +996,10 @@ class BackspaceRestClient(
         discoverable: Boolean? = null,
         showActivity: Boolean? = null,
         username: String? = null,
+        socialConnections: List<UserSocialConnection>? = null,
+        lastfmUsername: String? = null,
+        clearLastfmUsername: Boolean = false,
+        lastfmShowNowPlaying: Boolean? = null,
     ): User = updateMyStatus(
         instanceUrl = instanceUrl,
         token = token,
@@ -979,6 +1015,10 @@ class BackspaceRestClient(
         discoverable = discoverable,
         showActivity = showActivity,
         username = username,
+        socialConnections = socialConnections,
+        lastfmUsername = lastfmUsername,
+        clearLastfmUsername = clearLastfmUsername,
+        lastfmShowNowPlaying = lastfmShowNowPlaying,
     )
 
     // ── Conta (@me) ──
@@ -2284,6 +2324,60 @@ class BackspaceRestClient(
             body = payload,
             token = token,
         )
+    }
+
+    // ── Last.fm & Health RTT ──
+
+    suspend fun getUserLastFm(
+        instanceUrl: String,
+        token: String,
+        userId: String,
+    ): LastFmNowPlayingResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/users/$userId/lastfm", token = token)
+    }
+
+    suspend fun getAdminLastFm(
+        instanceUrl: String,
+        token: String,
+    ): AdminLastFmConfigResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/admin/lastfm", token = token)
+    }
+
+    suspend fun updateAdminLastFm(
+        instanceUrl: String,
+        token: String,
+        apiKey: String?,
+    ): AdminLastFmConfigResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            if (apiKey == null) {
+                put("apiKey", JsonNull)
+            } else {
+                put("apiKey", JsonPrimitive(apiKey))
+            }
+        }.toString()
+        return executePatch(
+            url = "$base/api/admin/lastfm",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun measureInstanceHealthRttMs(instanceUrl: String): Int? = withContext(Dispatchers.IO) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val req = Request.Builder()
+            .url("$base/api/health")
+            .get()
+            .build()
+        runCatching {
+            val startNs = System.nanoTime()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+            }
+        }.getOrNull()
     }
 
     private fun decodeOverridesResponse(raw: String): OverridesResponse {

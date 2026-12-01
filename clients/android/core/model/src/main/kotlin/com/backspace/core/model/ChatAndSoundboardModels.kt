@@ -105,6 +105,8 @@ data class DmChannel(
     val icon: String? = null,
     val ownerId: String? = null,
     val createdAt: Long = 0L,
+    val lastMessageAt: Long? = null,
+    val updatedAt: Long? = null,
     val members: List<User> = emptyList(),
 ) {
     val isGroup: Boolean get() = members.size > 2 || !name.isNullOrBlank()

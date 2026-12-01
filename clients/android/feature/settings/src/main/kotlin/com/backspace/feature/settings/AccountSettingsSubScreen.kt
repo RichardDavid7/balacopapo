@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,8 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.backspace.core.designsystem.AetherAvatar
@@ -63,7 +67,9 @@ import com.backspace.core.designsystem.AetherStatusDot
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.User
+import com.backspace.core.model.UserSocialConnection
 import com.backspace.core.network.BackspaceRestClient
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +96,38 @@ private val AccentColorPresets = listOf(
 )
 
 private val UsernameRegex = Regex("^[a-z0-9_]{3,32}$")
+
+private val SocialPlatforms = listOf(
+    "steam" to "Steam",
+    "epic" to "Epic Games",
+    "discord" to "Discord",
+    "youtube" to "YouTube",
+    "spotify" to "Spotify",
+    "tidal" to "Tidal",
+    "qobuz" to "Qobuz",
+    "instagram" to "Instagram",
+    "facebook" to "Facebook",
+    "website" to "Site",
+)
+
+private fun socialPlatformLabel(platform: String): String =
+    SocialPlatforms.firstOrNull { it.first.equals(platform, ignoreCase = true) }?.second
+        ?: platform.replaceFirstChar { it.uppercase() }
+
+private fun defaultSocialDisplayLabel(platform: String, rawValue: String): String {
+    val trimmed = rawValue.trim()
+    if (platform == "discord" || platform == "epic") {
+        return trimmed
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .trimEnd('/')
+    }
+    val withoutScheme = trimmed
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .removePrefix("www.")
+    return withoutScheme.substringBefore("/").ifBlank { trimmed }
+}
 
 private fun parseHexColorOrNull(hex: String?): Color? {
     val cleaned = hex?.trim().orEmpty()
@@ -129,6 +167,26 @@ fun AccountSettingsSubScreen(
     var isSavingProfile by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
     var profileFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    // Links e Conexões no Perfil
+    val socialConnections = currentUser?.socialConnections.orEmpty()
+    var showAddLinkDialog by remember { mutableStateOf(false) }
+    var newLinkPlatform by remember { mutableStateOf("steam") }
+    var newLinkUrlOrHandle by remember { mutableStateOf("") }
+    var newLinkLabel by remember { mutableStateOf("") }
+    var isSavingLinks by remember { mutableStateOf(false) }
+    var linksFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var addLinkDialogError by remember { mutableStateOf<String?>(null) }
+
+    // Last.fm (Ouvindo agora)
+    var lastfmUsernameInput by remember(currentUser?.lastfmUsername) {
+        mutableStateOf(currentUser?.lastfmUsername.orEmpty())
+    }
+    var lastfmShowNowPlaying by remember(currentUser?.lastfmShowNowPlaying) {
+        mutableStateOf(currentUser?.lastfmShowNowPlaying ?: true)
+    }
+    var isSavingLastfm by remember { mutableStateOf(false) }
+    var lastfmFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     // Alterar senha
     var currentPassword by remember { mutableStateOf("") }
@@ -656,6 +714,228 @@ fun AccountSettingsSubScreen(
             )
         }
 
+        // ── Links e Conexões no Perfil ──
+        AetherSurfaceCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Links e Conexões no Perfil",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "${socialConnections.size}/15",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Adicione links de jogos, redes sociais ou streaming ao seu perfil (máx. 15).",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            if (socialConnections.isEmpty()) {
+                Text(
+                    text = "Nenhum link adicionado ainda.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    socialConnections.forEachIndexed { index, conn ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${socialPlatformLabel(conn.platform)} • ${conn.displayLabel.ifBlank { conn.url }}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (conn.url.isNotBlank()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = conn.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    enabled = !isSavingLinks,
+                                    onClick = {
+                                        scope.launch {
+                                            isSavingLinks = true
+                                            linksFeedback = null
+                                            val nextList = socialConnections.filterIndexed { idx, _ -> idx != index }
+                                            runCatching {
+                                                restClient.updateProfile(
+                                                    instanceUrl = instanceUrl,
+                                                    token = token,
+                                                    socialConnections = nextList,
+                                                )
+                                            }.onSuccess { updated ->
+                                                onProfileSaved(updated)
+                                                linksFeedback = "Link removido do perfil." to true
+                                            }.onFailure { err ->
+                                                linksFeedback = (err.message ?: "Erro ao remover link") to false
+                                            }
+                                            isSavingLinks = false
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Remover link",
+                                        tint = colors.accentPeach,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val currentLinksFb = linksFeedback
+            if (currentLinksFb != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = currentLinksFb.first,
+                    color = if (currentLinksFb.second) colors.accentMint else colors.accentPeach,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    newLinkPlatform = "steam"
+                    newLinkUrlOrHandle = ""
+                    newLinkLabel = ""
+                    addLinkDialogError = null
+                    showAddLinkDialog = true
+                },
+                enabled = !isSavingLinks && socialConnections.size < 15,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (socialConnections.size >= 15) "Limite de 15 links atingido" else "+ Adicionar Link",
+                    color = if (socialConnections.size >= 15) colors.textTertiary else colors.accentSky,
+                )
+            }
+        }
+
+        // ── Last.fm (Ouvindo agora) ──
+        AetherSurfaceCard {
+            Text(
+                text = "Last.fm (Ouvindo agora)",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Conecte sua conta Last.fm para mostrar no perfil o que você está ouvindo em tempo real.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = lastfmUsernameInput,
+                onValueChange = { lastfmUsernameInput = it },
+                label = { Text("Usuário ou URL do Last.fm") },
+                placeholder = { Text("ex: seu_usuario ou https://last.fm/user/...") },
+                singleLine = true,
+                enabled = !isSavingLastfm,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Mostrar o que estou ouvindo no perfil",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textPrimary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                )
+                Switch(
+                    checked = lastfmShowNowPlaying,
+                    enabled = !isSavingLastfm,
+                    onCheckedChange = { lastfmShowNowPlaying = it },
+                )
+            }
+
+            val currentLastfmFb = lastfmFeedback
+            if (currentLastfmFb != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = currentLastfmFb.first,
+                    color = if (currentLastfmFb.second) colors.accentMint else colors.accentPeach,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            AetherPrimaryButton(
+                text = if (isSavingLastfm) "Salvando..." else "Salvar Last.fm",
+                enabled = !isSavingLastfm,
+                onClick = {
+                    scope.launch {
+                        isSavingLastfm = true
+                        lastfmFeedback = null
+                        val trimmed = lastfmUsernameInput.trim()
+                        runCatching {
+                            restClient.updateProfile(
+                                instanceUrl = instanceUrl,
+                                token = token,
+                                lastfmUsername = trimmed.ifEmpty { null },
+                                clearLastfmUsername = trimmed.isEmpty(),
+                                lastfmShowNowPlaying = lastfmShowNowPlaying,
+                            )
+                        }.onSuccess { updated ->
+                            lastfmUsernameInput = updated.lastfmUsername.orEmpty()
+                            lastfmShowNowPlaying = updated.lastfmShowNowPlaying
+                            onProfileSaved(updated)
+                            lastfmFeedback = if (trimmed.isEmpty()) {
+                                "Last.fm desconectado do perfil." to true
+                            } else {
+                                "Last.fm salvo com sucesso!" to true
+                            }
+                        }.onFailure { err ->
+                            lastfmFeedback = (err.message ?: "Erro ao salvar Last.fm") to false
+                        }
+                        isSavingLastfm = false
+                    }
+                },
+            )
+        }
+
         // ── Alterar Senha ──
         AetherSurfaceCard {
             Text(
@@ -860,6 +1140,139 @@ fun AccountSettingsSubScreen(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showAddLinkDialog) {
+        val acceptsHandle = newLinkPlatform == "discord" || newLinkPlatform == "epic"
+        AlertDialog(
+            onDismissRequest = { if (!isSavingLinks) showAddLinkDialog = false },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = "Adicionar Link ao Perfil",
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Plataforma",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SocialPlatforms.forEach { (key, label) ->
+                            FilterChip(
+                                selected = newLinkPlatform == key,
+                                onClick = {
+                                    newLinkPlatform = key
+                                    addLinkDialogError = null
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newLinkUrlOrHandle,
+                        onValueChange = {
+                            newLinkUrlOrHandle = it
+                            addLinkDialogError = null
+                        },
+                        label = {
+                            Text(if (acceptsHandle) "URL ou Handle (@usuario)" else "URL completa")
+                        },
+                        placeholder = {
+                            Text(if (acceptsHandle) "@usuario ou https://..." else "https://...")
+                        },
+                        singleLine = true,
+                        enabled = !isSavingLinks,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newLinkLabel,
+                        onValueChange = { newLinkLabel = it },
+                        label = { Text("Rótulo de exibição (opcional)") },
+                        placeholder = { Text("Se vazio, usa handle ou domínio") },
+                        singleLine = true,
+                        enabled = !isSavingLinks,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val dlgErr = addLinkDialogError
+                    if (!dlgErr.isNullOrBlank()) {
+                        Text(
+                            text = dlgErr,
+                            color = colors.accentPeach,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingLinks,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.textPrimary,
+                    ),
+                    onClick = {
+                        val rawValue = newLinkUrlOrHandle.trim()
+                        if (rawValue.isEmpty()) {
+                            addLinkDialogError = if (acceptsHandle) {
+                                "Informe uma URL ou handle."
+                            } else {
+                                "Informe a URL completa."
+                            }
+                            return@Button
+                        }
+                        val finalLabel = newLinkLabel.trim().ifBlank {
+                            defaultSocialDisplayLabel(newLinkPlatform, rawValue)
+                        }
+                        val newConn = UserSocialConnection(
+                            id = UUID.randomUUID().toString(),
+                            platform = newLinkPlatform,
+                            url = rawValue,
+                            displayLabel = finalLabel,
+                        )
+                        val nextList = socialConnections + newConn
+                        scope.launch {
+                            isSavingLinks = true
+                            addLinkDialogError = null
+                            linksFeedback = null
+                            runCatching {
+                                restClient.updateProfile(
+                                    instanceUrl = instanceUrl,
+                                    token = token,
+                                    socialConnections = nextList,
+                                )
+                            }.onSuccess { updated ->
+                                onProfileSaved(updated)
+                                showAddLinkDialog = false
+                                linksFeedback = "Link adicionado ao perfil!" to true
+                            }.onFailure { err ->
+                                addLinkDialogError = err.message ?: "Erro ao salvar link."
+                            }
+                            isSavingLinks = false
+                        }
+                    },
+                ) {
+                    Text(if (isSavingLinks) "Salvando..." else "Adicionar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAddLinkDialog = false },
+                    enabled = !isSavingLinks,
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
     }
 
     if (showDeleteDialog) {

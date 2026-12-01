@@ -138,6 +138,8 @@ fun VoiceRoomScreen(
     var fullscreenVideoSize by remember(fullscreenTileId) { mutableStateOf(IntSize.Zero) }
     var selectedParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
+    var showP2PDialog by remember { mutableStateOf(false) }
+    var lastProbeSentCount by remember { mutableStateOf<Int?>(null) }
     var showChatOverlay by remember { mutableStateOf(false) }
     var sawActiveCall by remember { mutableStateOf(state.status != VoiceConnectionStatus.IDLE) }
     var didPopBack by remember { mutableStateOf(false) }
@@ -554,6 +556,160 @@ fun VoiceRoomScreen(
         )
     }
 
+    // Modal Mapa da Malha P2P & Latência acessível pela pílula "P2P" no topo
+    if (showP2PDialog) {
+        val remoteParticipants = state.participants.filterNot { it.isLocal }
+        val rttLabel = state.instanceRttMs?.let { "${it} ms" } ?: "Medindo..."
+        val peerSeenMap = state.p2pPeerLastSeenMs.ifEmpty { voiceEngine.getP2PPeerLastSeenMs() }
+        val nowMs = System.currentTimeMillis()
+        AlertDialog(
+            onDismissRequest = { showP2PDialog = false },
+            containerColor = colors.bgChannel,
+            title = { Text("Malha P2P & Latência", color = colors.textPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Modo P2P Híbrido",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = if (state.userPrefs.p2pEnabled) "Ativo" else "Desativado",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.userPrefs.p2pEnabled) colors.accentMint else colors.textTertiary,
+                            )
+                        }
+                        Switch(
+                            checked = state.userPrefs.p2pEnabled,
+                            onCheckedChange = { checked ->
+                                voiceEngine.updateUserAudioPreferences { it.copy(p2pEnabled = checked) }
+                            },
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.bgElevated,
+                        border = BorderStroke(1.dp, colors.borderSoft),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Latência até a instância",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                            Text(
+                                text = rttLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (state.instanceRttMs != null) colors.accentSky else colors.textTertiary,
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            lastProbeSentCount = voiceEngine.sendP2PHelloToRoom()
+                        },
+                        enabled = state.userPrefs.p2pEnabled && remoteParticipants.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Sondar Malha P2P",
+                            color = if (state.userPrefs.p2pEnabled && remoteParticipants.isNotEmpty()) {
+                                colors.accentMint
+                            } else {
+                                colors.textTertiary
+                            },
+                        )
+                    }
+
+                    val probeSent = lastProbeSentCount
+                    if (probeSent != null) {
+                        Text(
+                            text = "Sonda P2P enviada para $probeSent participante(s).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.accentSky,
+                        )
+                    }
+
+                    Text(
+                        text = "Participantes remotos (${remoteParticipants.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                    )
+
+                    if (remoteParticipants.isEmpty()) {
+                        Text(
+                            text = "Nenhum outro participante na sala no momento.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textTertiary,
+                        )
+                    } else {
+                        remoteParticipants.forEach { peer ->
+                            val lastSeen = peerSeenMap[peer.userId]
+                            val (statusText, statusColor) = when {
+                                !state.userPrefs.p2pEnabled -> "P2P desativado" to colors.textTertiary
+                                lastSeen != null && (nowMs - lastSeen) < 30_000L -> {
+                                    val secs = ((nowMs - lastSeen) / 1000L).coerceAtLeast(0L)
+                                    "Sinal P2P ativo (${secs}s atrás)" to colors.accentMint
+                                }
+                                lastSeen != null -> "Visto na malha" to colors.accentSky
+                                else -> "Via instância (aguardando sonda)" to colors.textSecondary
+                            }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.bgElevated,
+                                border = BorderStroke(1.dp, colors.borderSoft),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = peer.username,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showP2PDialog = false }) {
+                    Text("Fechar", color = colors.accentPrimary)
+                }
+            },
+        )
+    }
+
     Scaffold(
         containerColor = colors.bgBase,
         topBar = {
@@ -587,7 +743,26 @@ fun VoiceRoomScreen(
                         )
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val p2pColor = if (state.userPrefs.p2pEnabled) colors.accentMint else colors.textTertiary
+                    val rttMs = state.instanceRttMs
+                    Surface(
+                        onClick = {
+                            lastProbeSentCount = null
+                            showP2PDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = p2pColor.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, p2pColor.copy(alpha = 0.45f)),
+                        modifier = Modifier.padding(end = 4.dp),
+                    ) {
+                        Text(
+                            text = if (rttMs != null) "P2P · ${rttMs}ms" else "P2P",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p2pColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                     if (chatSheetContent != null) {
                         IconButton(onClick = { showChatOverlay = true }) {
                             Icon(

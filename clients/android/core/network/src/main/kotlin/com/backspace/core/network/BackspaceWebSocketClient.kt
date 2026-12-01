@@ -9,6 +9,7 @@ import com.backspace.core.model.IncomingCallEvent
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.Message
 import com.backspace.core.model.MessageReaction
+import com.backspace.core.model.P2PSignalEvent
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.QueuedOutgoingMessage
 import com.backspace.core.model.Space
@@ -17,13 +18,17 @@ import com.backspace.core.model.StatusRevertDuration
 import com.backspace.core.model.User
 import com.backspace.core.model.VoiceUserState
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -67,6 +72,7 @@ data class RealtimeSnapshot(
     val channelMentionCounts: Map<String, Int> = emptyMap(),
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
+    val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
     val lastError: String? = null,
 ) {
     val totalUnreadDms: Int get() = unreadDmCounts.values.sum()
@@ -84,6 +90,10 @@ class BackspaceWebSocketClient(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _snapshot = MutableStateFlow(RealtimeSnapshot())
     val snapshot: StateFlow<RealtimeSnapshot> = _snapshot.asStateFlow()
+
+    private val _p2pSignals = MutableSharedFlow<P2PSignalEvent>(extraBufferCapacity = 64)
+    val p2pSignals: SharedFlow<P2PSignalEvent> = _p2pSignals.asSharedFlow()
+    private val p2pHelloReplyLastMs = ConcurrentHashMap<String, Long>()
 
     @Volatile private var webSocket: WebSocket? = null
     @Volatile private var activeInstanceUrl: String? = null
@@ -116,9 +126,29 @@ class BackspaceWebSocketClient(
         shouldReconnect = false
         heartbeatJob?.cancel()
         reconnectJob?.cancel()
+        p2pHelloReplyLastMs.clear()
         webSocket?.close(1000, "client_disconnect")
         webSocket = null
         _snapshot.value = RealtimeSnapshot(connectionState = WsConnectionState.DISCONNECTED)
+    }
+
+    fun sendP2PSignal(
+        targetUserId: String,
+        roomKey: String,
+        kind: String,
+        payload: String? = null,
+    ) {
+        sendJson(
+            buildJsonObject {
+                put("type", "p2p_signal")
+                put("targetUserId", targetUserId)
+                put("roomKey", roomKey)
+                put("kind", kind)
+                if (payload != null) {
+                    put("payload", payload)
+                }
+            },
+        )
     }
 
     fun sendVoiceJoin(channelId: String) {
@@ -251,8 +281,29 @@ class BackspaceWebSocketClient(
     fun appendLocalMessage(channelId: String, message: Message) {
         _snapshot.update { current ->
             val existing = current.messagesByChannel[channelId].orEmpty()
-            if (existing.any { it.id == message.id }) return@update current
-            current.copy(messagesByChannel = current.messagesByChannel + (channelId to (existing + message)))
+            val nextMessages = if (existing.any { it.id == message.id }) {
+                current.messagesByChannel
+            } else {
+                current.messagesByChannel + (channelId to (existing + message))
+            }
+            val dmTs = if (message.createdAt > 0L) message.createdAt else System.currentTimeMillis()
+            val hasDm = current.dmChannels.any { it.id == channelId }
+            val nextDms = if (hasDm) {
+                current.dmChannels.map { dm ->
+                    if (dm.id == channelId) {
+                        val prevTs = dm.lastMessageAt ?: 0L
+                        dm.copy(lastMessageAt = maxOf(prevTs, dmTs))
+                    } else {
+                        dm
+                    }
+                }
+            } else {
+                current.dmChannels
+            }
+            current.copy(
+                messagesByChannel = nextMessages,
+                dmChannels = nextDms,
+            )
         }
     }
 
@@ -540,6 +591,40 @@ class BackspaceWebSocketClient(
             "dm_call_incoming" -> handleDmCallIncoming(obj)
             "dm_call_accepted", "dm_call_rejected", "dm_call_ended" -> {
                 _snapshot.update { it.copy(incomingCall = null) }
+            }
+            "p2p_signal" -> handleP2PSignal(obj)
+        }
+    }
+
+    private fun handleP2PSignal(obj: JsonObject) {
+        val fromUserId = obj["fromUserId"]?.jsonPrimitive?.contentOrNull ?: return
+        val roomKey = obj["roomKey"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val kind = obj["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val payload = obj["payload"]?.let { elem ->
+            if (elem is JsonPrimitive) elem.contentOrNull else elem.toString()
+        }
+        val now = System.currentTimeMillis()
+        val event = P2PSignalEvent(
+            fromUserId = fromUserId,
+            roomKey = roomKey,
+            kind = kind,
+            payload = payload,
+            receivedAtMs = now,
+        )
+        _p2pSignals.tryEmit(event)
+        _snapshot.update { cur ->
+            cur.copy(p2pPeerLastSeenMs = cur.p2pPeerLastSeenMs + (fromUserId to now))
+        }
+        if (kind == "hello" && roomKey.isNotBlank()) {
+            val replyKey = "$fromUserId:$roomKey"
+            val lastReply = p2pHelloReplyLastMs[replyKey] ?: 0L
+            if (now - lastReply >= 5_000L) {
+                p2pHelloReplyLastMs[replyKey] = now
+                sendP2PSignal(
+                    targetUserId = fromUserId,
+                    roomKey = roomKey,
+                    kind = "hello",
+                )
             }
         }
     }
