@@ -65,8 +65,8 @@ class VoiceForegroundService : Service() {
             }
         }
 
-        val channelName = intent?.getStringExtra(VoiceServiceActions.EXTRA_CHANNEL_NAME) ?: "Voice"
-        val spaceName = intent?.getStringExtra(VoiceServiceActions.EXTRA_SPACE_NAME) ?: "Backspace"
+        val channelName = intent?.getStringExtra(VoiceServiceActions.EXTRA_CHANNEL_NAME) ?: "Voz"
+        val spaceName = intent?.getStringExtra(VoiceServiceActions.EXTRA_SPACE_NAME) ?: "Balacopapo"
         val isMuted = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_MUTED, false) ?: false
         val isDeafened = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_DEAFENED, false) ?: false
         val isScreenSharing = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_SCREEN_SHARING, false) ?: false
@@ -109,10 +109,10 @@ class VoiceForegroundService : Service() {
         if (existing == null) {
             val channel = NotificationChannel(
                 NOTIFICATION_CHANNEL_ID,
-                "Backspace Voice",
+                "Balacopapo Voz",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Active voice channel connection"
+                description = "Conexão ativa de canal de voz"
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -174,7 +174,7 @@ class VoiceForegroundService : Service() {
     }
 
     companion object {
-        const val NOTIFICATION_CHANNEL_ID = "backspace_voice_active"
+        const val NOTIFICATION_CHANNEL_ID = "balacopapo_voice_active"
         const val NOTIFICATION_ID = 4201
 
         fun startOrUpdate(

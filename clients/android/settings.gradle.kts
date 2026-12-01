@@ -21,7 +21,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "backspace-android"
+rootProject.name = "balacopapo-android"
 
 include(":app")
 include(":core:model")

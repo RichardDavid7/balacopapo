@@ -71,7 +71,11 @@ jobs:
             ### Clientes anexados nesta Release
             - **Windows:** instalador `.exe` (NSIS) e `.msi`
             - **Linux:** `.AppImage` e `.deb`
-            - **Android:** `.apk` (compatível com Obtainium) + `SHA256SUMS-android.txt`
+            - **Android:** `Balacopapo-${{ steps.meta.outputs.tag_name }}-android.apk` + `SHA256SUMS-android.txt` + `obtainium.json`
+
+            ### Atualizar Android pelo Obtainium
+            1. Importe o arquivo [`obtainium.json`](https://raw.githubusercontent.com/${{ github.repository }}/main/clients/android/obtainium.json) no Obtainium, **ou**
+            2. Adicione manualmente `https://github.com/${{ github.repository }}` com **Incluir pré-releases**, **Voltar para releases anteriores (Fallback)** e filtro de APK `Balacopapo-.*-android\.apk$`.
 
   server-docker:
     needs: prepare-release
@@ -275,4 +279,5 @@ jobs:
           files: |
             clients/android/dist/*.apk
             clients/android/dist/SHA256SUMS-android.txt
+            clients/android/obtainium.json
           prerelease: ${{ needs.prepare-release.outputs.is_prerelease == 'true' }}

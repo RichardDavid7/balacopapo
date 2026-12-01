@@ -4,9 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.URLEncoder
 
 @Serializable
 data class GitHubAssetDto(
@@ -20,6 +22,8 @@ data class GitHubReleaseDto(
     @SerialName("tag_name")
     val tagName: String = "",
     val name: String = "",
+    val draft: Boolean = false,
+    val prerelease: Boolean = false,
     @SerialName("html_url")
     val htmlUrl: String = "",
     val assets: List<GitHubAssetDto> = emptyList(),
@@ -36,19 +40,58 @@ class GitHubReleaseUpdater(
     private val okHttpClient: OkHttpClient,
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
+    /**
+     * Consulta as releases recentes do monorepo e seleciona a release mais recente
+     * que realmente possua um asset `.apk` (ignorando releases de desktop/utilities sem APK).
+     */
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersion: String,
     ): UpdateCheckResult? = withContext(Dispatchers.IO) {
         if (repoSlug.isBlank()) return@withContext null
-        val request = Request.Builder()
+        val listRequest = Request.Builder()
+            .url("https://api.github.com/repos/$repoSlug/releases?per_page=20")
+            .header("Accept", "application/vnd.github+json")
+            .get()
+            .build()
+
+        val fromList = runCatching {
+            okHttpClient.newCall(listRequest).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string().orEmpty()
+                val releases = json.decodeFromString(
+                    ListSerializer(GitHubReleaseDto.serializer()),
+                    raw,
+                )
+                val target = releases.firstOrNull { rel ->
+                    !rel.draft && rel.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                } ?: releases.firstOrNull { !it.draft } ?: return@use null
+
+                val apkAsset = target.assets.firstOrNull {
+                    it.name.endsWith("-android.apk", ignoreCase = true)
+                } ?: target.assets.firstOrNull {
+                    it.name.endsWith(".apk", ignoreCase = true)
+                }
+
+                UpdateCheckResult(
+                    currentVersion = currentVersion,
+                    latestTag = target.tagName,
+                    updateAvailable = isNewerVersion(target.tagName, currentVersion),
+                    downloadUrl = apkAsset?.downloadUrl?.ifBlank { target.htmlUrl } ?: target.htmlUrl,
+                )
+            }
+        }.getOrNull()
+
+        if (fromList != null) return@withContext fromList
+
+        val fallbackRequest = Request.Builder()
             .url("https://api.github.com/repos/$repoSlug/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .get()
             .build()
 
         runCatching {
-            okHttpClient.newCall(request).execute().use { resp ->
+            okHttpClient.newCall(fallbackRequest).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val raw = resp.body?.string().orEmpty()
                 val dto = json.decodeFromString(GitHubReleaseDto.serializer(), raw)
@@ -149,6 +192,26 @@ class GitHubReleaseUpdater(
             val remote = parseSemVer(remoteTag) ?: return false
             val current = parseSemVer(currentVersion) ?: return false
             return remote > current
+        }
+
+        const val OBTAINIUM_INSTALL_URL = "https://github.com/ImranR98/Obtainium/releases/latest"
+
+        /**
+         * Gera o link `obtainium://add/...` pré-configurado para o monorepo do Balacopapo
+         * com filtro regex `Balacopapo-.*-android\.apk$` e `fallbackToOlderReleases=true`.
+         */
+        fun buildObtainiumAddUrl(
+            repoSlug: String = "RichardDavid7/balacopapo",
+            appId: String = "com.balacopapo.android",
+            appName: String = "Balacopapo",
+        ): String {
+            val cleanSlug = repoSlug.trim().ifBlank { "RichardDavid7/balacopapo" }
+            val author = cleanSlug.substringBefore('/', "RichardDavid7")
+            val additional = """{"includePrereleases":true,"fallbackToOlderReleases":true,"verifyLatestTag":false,"sortMethodChoice":"date","apkFilterRegEx":"Balacopapo-.*-android\\.apk$","invertAPKFilter":false,"autoApkFilterByArch":false,"appName":"$appName","appAuthor":"$author"}"""
+            val escapedAdditional = additional.replace("\\", "\\\\").replace("\"", "\\\"")
+            val configJson = """{"id":"$appId","url":"https://github.com/$cleanSlug","author":"$author","name":"$appName","additionalSettings":"$escapedAdditional"}"""
+            val encoded = URLEncoder.encode(configJson, "UTF-8").replace("+", "%20")
+            return "obtainium://add/$encoded"
         }
     }
 }

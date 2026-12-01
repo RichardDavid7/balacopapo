@@ -401,6 +401,35 @@ fun AppAboutSettingsSubScreen(
                     Text("Baixar / Abrir Release", color = colors.accentMint)
                 }
             }
+
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    val obtainiumUrl = GitHubReleaseUpdater.buildObtainiumAddUrl(
+                        repoSlug = repoSlug.ifBlank { "RichardDavid7/balacopapo" },
+                    )
+                    val opened = runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(obtainiumUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                    }.isSuccess
+                    if (!opened) {
+                        updateStatusMessage = "Obtainium não encontrado — abrindo página de download do Obtainium."
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(GitHubReleaseUpdater.OBTAINIUM_INSTALL_URL)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                },
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Adicionar / Atualizar pelo Obtainium", color = colors.accentSky)
+            }
         }
 
         // ── Código-fonte & Licença (AGPL-3.0 §13) ──

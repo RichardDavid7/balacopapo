@@ -1,40 +1,50 @@
-# Backspace Android
+# Balacopapo Android
 
-Native Android client (**Kotlin + Jetpack Compose + LiveKit native WebRTC**) for self-hosted [Backspace](https://github.com/TheZwiss/backspace) instances, focused on low-latency, battery-efficient voice communication.
+Cliente Android nativo (**Kotlin + Jetpack Compose + LiveKit WebRTC nativo**) para instâncias self-hosted do [Balacopapo](https://github.com/RichardDavid7/balacopapo), focado em baixa latência, eficiência de bateria estilo Mumble/Mumla e paridade completa com a versão web.
 
-## Features (v0.1)
-- **Multi-instance support:** connect to any self-hosted Backspace instance over HTTPS/WSS.
-- **Native low-latency voice:**
-  - `livekit-android` (native C++ WebRTC + Opus)
-  - Persistent `ForegroundService` with quick notification controls (*Mute / Deafen / Leave*)
-  - Native Android audio routing (Bluetooth SCO/LE, Speaker, Wired Headset, Earpiece)
-  - Configurable Opus settings (Voice vs. Music mode, Stereo, Auto/Manual bitrate, DTX & RED)
-  - Live connection telemetry and idle audio suspension for battery savings
-- **Aether Drift design system** + **5 languages** (`en`, `pt-BR`, `de`, `ru`, `zh-CN`).
-- **Automated APK builds** via GitHub Actions (`.github/workflows/build-apk.yml`).
+- **Application ID:** `com.balacopapo.android`
+- **Deep Links:** `balacopapo://join/<código>` e `balacopapo://auth?oidc_ticket=<ticket>`
 
-## Documentation
-- [docs/architecture.md](./docs/architecture.md) — Multi-module architecture and roadmap.
-- [docs/api-contract.md](./docs/api-contract.md) — REST, WebSocket, and LiveKit protocol reference.
-- [AGENTS.md](./AGENTS.md) — Architecture rules and development guidelines.
+## Recursos Principais
+- **Autenticação completa:** login por senha, registro por convite e **OIDC (SSO)** com handoff no navegador + deep link `balacopapo://`.
+- **Voz e Vídeo de baixa latência:**
+  - `livekit-android` (WebRTC nativo + Opus configurável em hierarquia)
+  - `ForegroundService` persistente com controles na notificação (*Mudo / Ensurdecer / Sair*)
+  - Roteamento nativo (Bluetooth, Alto-falante, Fone com fio, Auricular), PTT (tela e botões Volume+/Volume-), Buffer contra jitter, Picture-in-Picture (PiP), Screen Share configurável e **Apontar na Stream** (mira arrastável no fullscreen)
+  - Soundboard integrado + Chat na chamada + `GlobalVoiceMiniBar`
+- **Grupos, Canais, DMs & Administração:**
+  - Menu vertical de Configurações (Conta com troca de `@username`, Aparência 5 idiomas, Voz & Vídeo, Privacidade, Conexões, Notificações, Aplicativo/Obtainium)
+  - **12 painéis de Administração da Instância** (Geral, Registro & Convites, Federação, Transmissão + Orçamento de upload, Áudio Opus, Soundboard, Armazenamento + Retenção de Grupos, Usuários, OIDC, Ban por IP + feeds OPNsense/Nginx, Atualizações e Telemetria)
+  - Administração completa de **Grupos, Canais, Categorias, Cargos (23 permissões) e Retenção de Arquivos** (Grupo / Canal / Mensagem)
 
-## Building & Updating (Obtainium-ready)
+## Instalação e Atualizações Automáticas com Obtainium
 
-### Obtainium
-Releases publish a single predictable APK asset (`backspace-android-<tag>.apk`) + `SHA256SUMS.txt` with `versionName` matched to the tag and monotonically increasing `versionCode`.
-1. Open **Obtainium** → **Add App** → paste this repository URL.
-2. Enable **Include prereleases** if you want `-alpha` / `-beta` builds.
+As GitHub Releases (`v*`) do repositório publicam o APK padronizado `Balacopapo-<tag>-android.apk` + `SHA256SUMS-android.txt` + `obtainium.json`.
 
-### GitHub Actions
-- Push to `main` builds and uploads an APK artifact.
-- Push a `v*` tag (e.g. `v0.2.0-alpha`) to publish an Obtainium-ready GitHub Release.
-- Optional repository secrets for persistent release signing (required for seamless in-place updates across builds): `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+### Opção 1 — 1 clique pelo próprio app
+Abra **Configurações → Aplicativo e Atualizações → Adicionar / Atualizar pelo Obtainium**.
 
-### Local Build
-1. Install **JDK 21** and the **Android SDK** (API 35).
-2. Configure `JAVA_HOME` and `ANDROID_HOME`.
-3. Run:
+### Opção 2 — Importar configuração pronta (`obtainium.json`)
+Baixe ou importe [obtainium.json](./obtainium.json) diretamente no **Obtainium** (*Importar / Exportar → Importar*).
+
+### Opção 3 — Configuração manual no Obtainium
+1. Abra o **Obtainium** → **Adicionar App** → cole `https://github.com/RichardDavid7/balacopapo`.
+2. Ative **Incluir pré-releases** (para versões `-alpha`/`-beta`).
+3. Ative **Voltar para releases anteriores (Fallback to older releases)** *(necessário porque o monorepo também publica releases de desktop/utilities sem APK)*.
+4. Em **Expressão regular para filtrar APKs**, informe:
+   ```regex
+   Balacopapo-.*-android\.apk$
+   ```
+
+## GitHub Actions
+- `.github/workflows/android-ci.yml`: roda `check-i18n.mjs`, testes unitários e `assembleDebug` sempre que `clients/android/**` é alterado.
+- `.github/workflows/release.yml`: ao enviar uma tag `v*`, compila o APK (assinado se os secrets `ANDROID_KEYSTORE_*` estiverem configurados) e publica na GitHub Release pronto para o Obtainium.
+
+## Build Local
+1. Instale **JDK 21** e **Android SDK (API 35)**.
+2. Configure `JAVA_HOME` e `ANDROID_HOME`.
+3. Execute:
    ```bash
    ./gradlew assembleDebug
    ```
-   Output: `app/build/outputs/apk/debug/app-debug.apk`.
+   Saída: `app/build/outputs/apk/debug/app-debug.apk`.
