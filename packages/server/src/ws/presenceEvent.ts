@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import type { Activity, ActivityAssets, ActivityTimestamps, ActivityType, PresenceIdentity, ServerEvent } from '@backspace/shared';
+import type { Activity, ActivityAssets, ActivityPlayback, ActivityTimestamps, ActivityType, PresenceIdentity, ServerEvent } from '@backspace/shared';
 import { ACTIVITY_LIMITS } from '@backspace/shared/src/activities.js';
 import { getDb, schema } from '../db/index.js';
 
@@ -70,6 +70,7 @@ export function snapshotActivities(live: Activity[], customStatus: string | null
 
 const VALID_ACTIVITY_TYPES = new Set<string>(['custom', 'playing', 'looking_to_play', 'listening', 'watching', 'streaming']);
 const MAX_TIMESTAMP = 4102444800000;
+const MAX_PLAYBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Validate and normalize an activity list from a client or a peer. Null when
@@ -103,6 +104,30 @@ export function validateActivities(raw: unknown): Activity[] | null {
       if (typeof tsObj.start === 'number' && tsObj.start >= 0 && tsObj.start <= MAX_TIMESTAMP) ts.start = tsObj.start;
       if (typeof tsObj.end === 'number' && tsObj.end >= 0 && tsObj.end <= MAX_TIMESTAMP) ts.end = tsObj.end;
       if (ts.start !== undefined || ts.end !== undefined) activity.timestamps = ts;
+    }
+
+    if (obj.playback && typeof obj.playback === 'object') {
+      const playbackObj = obj.playback as Record<string, unknown>;
+      const positionMs = playbackObj.positionMs;
+      const durationMs = playbackObj.durationMs;
+      if (
+        typeof positionMs === 'number'
+        && Number.isFinite(positionMs)
+        && positionMs >= 0
+        && positionMs <= MAX_PLAYBACK_MS
+      ) {
+        const playback: ActivityPlayback = { positionMs };
+        if (
+          typeof durationMs === 'number'
+          && Number.isFinite(durationMs)
+          && durationMs > 0
+          && durationMs <= MAX_PLAYBACK_MS
+        ) {
+          playback.durationMs = durationMs;
+          playback.positionMs = Math.min(positionMs, durationMs);
+        }
+        activity.playback = playback;
+      }
     }
 
     if (obj.assets && typeof obj.assets === 'object') {

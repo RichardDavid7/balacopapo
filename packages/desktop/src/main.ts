@@ -16,7 +16,23 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { pathToFileURL } from 'url';
-import { startActivityDetection, stopActivityDetection, getCurrentActivity } from './activityDetector';
+import {
+  startActivityDetection,
+  stopActivityDetection,
+  getCurrentActivity,
+  getCurrentActivities,
+  applyIpcActivity,
+} from './activityDetector';
+import {
+  startRichPresenceIpcServer,
+  stopRichPresenceIpcServer,
+} from './richPresenceIpc';
+import {
+  startMediaDetection,
+  stopMediaDetection,
+  getCurrentMediaActivity,
+} from './mediaDetector';
+import { resolveGameIcon } from './gameIcons';
 import { KeybindManager } from './keybindManager';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayEvent } from './overlay/types';
@@ -1554,11 +1570,36 @@ if (!gotTheLock) {
 
     initAutoUpdater();
 
-    // Activity detection (game/app process scanning)
-    startActivityDetection((activity) => {
-      mainWindow?.webContents.send('activity-detected', activity);
+    // Activity detection (Steam/GOG/Flatpak/Wine/Launchers/games.json + Discord IPC + Media SMTC/MPRIS)
+    const getEffectiveActivity = () => getCurrentActivity() ?? getCurrentMediaActivity();
+    const emitEffectiveActivity = () => {
+      mainWindow?.webContents.send('activity-detected', getEffectiveActivity());
+    };
+    startActivityDetection(() => {
+      emitEffectiveActivity();
     });
-    ipcMain.handle('get-current-activity', () => getCurrentActivity());
+    startMediaDetection(() => {
+      emitEffectiveActivity();
+    });
+    void startRichPresenceIpcServer({
+      onActivity: (push) => {
+        applyIpcActivity(push);
+      },
+    }).catch((err) => {
+      console.warn('[RichPresenceIPC] Failed to start IPC server:', err);
+    });
+    ipcMain.handle('get-current-activity', () => getEffectiveActivity());
+    ipcMain.handle('get-current-activities', () => {
+      const games = getCurrentActivities();
+      const media = getCurrentMediaActivity();
+      return media ? [...games, media] : games;
+    });
+    ipcMain.handle('get-game-icon', async (_event, name: string) => {
+      if (typeof name !== 'string' || !name.trim()) return null;
+      const icon = await resolveGameIcon(name);
+      if (!icon) return null;
+      return { mime: icon.mime, dataUrl: `data:${icon.mime};base64,${icon.bytes.toString('base64')}` };
+    });
 
     // Linux/AppImage path-refresh ONLY. On Windows and macOS the OS is the source
     // of truth for openAtLogin (Task 4) and we must not override user changes made
@@ -1653,6 +1694,8 @@ if (!gotTheLock) {
     winProcessAudio.stop();
     overlayManager.destroy();
     isQuitting = true;
+    stopRichPresenceIpcServer();
+    stopMediaDetection();
     stopActivityDetection();
     keybindManager.stop();
   });
