@@ -1104,6 +1104,7 @@ function initAutoUpdater(): void {
     // on a real machine, since it is stored twice) and the whole cycle repeats
     // on the next check. Turning the download off removes the wasted transfer,
     // the wasted disk, and the spurious install error all at once.
+    autoUpdater.channel = 'latest';
     autoUpdater.allowPrerelease = true;
     autoUpdater.allowDowngrade = false;
     autoUpdater.autoDownload = capability === 'auto';
