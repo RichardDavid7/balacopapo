@@ -471,11 +471,13 @@ private fun BackspaceRootApp(
                 callConfirmAction = stringResource(R.string.dm_call_confirm_action),
                 cancelLabel = stringResource(R.string.common_cancel),
                 onStartCall = {
+                    container.wsClient.sendDmCallStart(dmId)
                     container.voiceEngine.joinDmCall(
                         instanceUrl = active.instanceUrl,
                         jwtToken = active.token,
                         dmChannelId = dmId,
                         dmTitle = dmTitle,
+                        isOutgoing = true,
                     )
                     navController.navigate("voice")
                 },
@@ -639,6 +641,7 @@ private fun BackspaceRootApp(
                         jwtToken = activeSession.token,
                         dmChannelId = dmId,
                         dmTitle = incomingCall.callerName,
+                        isOutgoing = false,
                     )
                     navController.navigate("voice")
                 }

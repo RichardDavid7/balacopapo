@@ -49,18 +49,21 @@ fun GlobalVoiceMiniBar(
     if (voiceState.status == VoiceConnectionStatus.IDLE) return
 
     val colors = LocalAetherColors.current
-    val statusColor = when (voiceState.status) {
-        VoiceConnectionStatus.CONNECTED -> colors.accentMint
-        VoiceConnectionStatus.CONNECTING, VoiceConnectionStatus.RECONNECTING -> colors.accentAmber
-        VoiceConnectionStatus.ERROR -> colors.accentPeach
-        VoiceConnectionStatus.IDLE -> colors.statusOffline
+    val statusColor = when {
+        voiceState.isOutgoingRinging -> colors.accentAmber
+        voiceState.status == VoiceConnectionStatus.CONNECTED -> colors.accentMint
+        voiceState.status == VoiceConnectionStatus.CONNECTING ||
+            voiceState.status == VoiceConnectionStatus.RECONNECTING -> colors.accentAmber
+        voiceState.status == VoiceConnectionStatus.ERROR -> colors.accentPeach
+        else -> colors.statusOffline
     }
 
-    val subtitle = when (voiceState.status) {
-        VoiceConnectionStatus.CONNECTING -> "Conectando..."
-        VoiceConnectionStatus.RECONNECTING -> "Reconectando..."
-        VoiceConnectionStatus.ERROR -> voiceState.errorMessage?.takeIf { it.isNotBlank() } ?: "Erro na conexão"
-        VoiceConnectionStatus.CONNECTED -> {
+    val subtitle = when {
+        voiceState.isOutgoingRinging -> "Chamando..."
+        voiceState.status == VoiceConnectionStatus.CONNECTING -> "Conectando..."
+        voiceState.status == VoiceConnectionStatus.RECONNECTING -> "Reconectando..."
+        voiceState.status == VoiceConnectionStatus.ERROR -> voiceState.errorMessage?.takeIf { it.isNotBlank() } ?: "Erro na conexão"
+        voiceState.status == VoiceConnectionStatus.CONNECTED -> {
             val opusInfo = "Opus ${voiceState.effectiveAudio.bitrateKbps} kbps"
             if (voiceState.spaceName.isNotBlank()) {
                 "${voiceState.spaceName} · $opusInfo"
@@ -68,7 +71,7 @@ fun GlobalVoiceMiniBar(
                 opusInfo
             }
         }
-        VoiceConnectionStatus.IDLE -> ""
+        else -> ""
     }
 
     Surface(
@@ -134,7 +137,7 @@ fun GlobalVoiceMiniBar(
                     icon = if (voiceState.isDeafened) Icons.Default.HeadsetOff else Icons.Default.Headset,
                     contentDescription = if (voiceState.isDeafened) "Ativar áudio" else "Ensurdecer áudio",
                     tint = if (voiceState.isDeafened) colors.accentPeach else colors.textPrimary,
-                    background = if (voiceState.isDeafened) colors.accentPeach.copy(alpha = 0.16f) else colors.bgElevated,
+                    background = if (voiceState.isDeafened) colors.accentPeach.copy(alpha = 0.22f) else colors.bgElevated,
                     onClick = onToggleDeafen,
                 )
                 MiniBarActionButton(

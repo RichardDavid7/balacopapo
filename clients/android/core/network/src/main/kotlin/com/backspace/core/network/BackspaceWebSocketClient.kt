@@ -645,6 +645,24 @@ class BackspaceWebSocketClient(
         }
     }
 
+    fun sendDmCallStart(dmChannelId: String) {
+        sendJson(
+            buildJsonObject {
+                put("type", "dm_call_start")
+                put("dmChannelId", dmChannelId)
+            },
+        )
+    }
+
+    fun sendDmCallEnd(dmChannelId: String) {
+        sendJson(
+            buildJsonObject {
+                put("type", "dm_call_end")
+                put("dmChannelId", dmChannelId)
+            },
+        )
+    }
+
     fun sendDmCallAccept(dmChannelId: String?, federatedCallId: String? = null) {
         sendJson(
             buildJsonObject {

@@ -2,6 +2,9 @@ package com.backspace.core.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
+import java.util.concurrent.ConcurrentHashMap
 import com.backspace.core.model.AudioChannelsMode
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.AudioOutputRoute
@@ -53,6 +56,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.round
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -81,6 +85,7 @@ data class VoiceParticipantUi(
     val username: String,
     val isSpeaking: Boolean = false,
     val isMuted: Boolean = false,
+    val isDeafened: Boolean = false,
     val hasVideo: Boolean = false,
     val isLocal: Boolean = false,
 )
@@ -91,6 +96,8 @@ data class VoiceSessionState(
     val spaceName: String = "",
     val channelId: String? = null,
     val channelName: String = "",
+    val isDmCall: Boolean = false,
+    val isOutgoingRinging: Boolean = false,
     val isMuted: Boolean = false,
     val isDeafened: Boolean = false,
     val isPttPressed: Boolean = false,
@@ -152,11 +159,14 @@ class BackspaceVoiceEngine(
     private var room: Room? = null
     private var roomEventsJob: Job? = null
     private var policyObserverJob: Job? = null
+    private var voiceStatusObserverJob: Job? = null
+    private var ringbackJob: Job? = null
     private var idleSuspendJob: Job? = null
     private var telemetryJob: Job? = null
     private var pttReleaseJob: Job? = null
     private var pointerSweepJob: Job? = null
     private val streamPointerMap = LinkedHashMap<String, StreamPointerEvent>()
+    private val deafenedIdentities = ConcurrentHashMap.newKeySet<String>()
 
     private val pointerPalette = listOf(
         "#a78bfa",
@@ -211,6 +221,8 @@ class BackspaceVoiceEngine(
                     spaceName = space.name,
                     channelId = channel.id,
                     channelName = channel.name,
+                    isDmCall = false,
+                    isOutgoingRinging = false,
                     effectiveAudio = effective,
                     outputRoute = preferredRoute,
                     isIdleSuspended = false,
@@ -254,6 +266,7 @@ class BackspaceVoiceEngine(
                 _state.update { it.copy(status = VoiceConnectionStatus.CONNECTED) }
                 refreshParticipants(lkRoom)
                 startPolicyObserver()
+                startVoiceStatusObserver()
                 startTelemetryLoop()
                 scheduleIdleSuspendCheck()
             }.onFailure { err ->
@@ -274,6 +287,7 @@ class BackspaceVoiceEngine(
         jwtToken: String,
         dmChannelId: String,
         dmTitle: String,
+        isOutgoing: Boolean = true,
     ) {
         scope.launch {
             if (_state.value.channelId == dmChannelId && _state.value.status == VoiceConnectionStatus.CONNECTED) {
@@ -296,11 +310,17 @@ class BackspaceVoiceEngine(
                     spaceName = "DM",
                     channelId = dmChannelId,
                     channelName = dmTitle,
+                    isDmCall = true,
+                    isOutgoingRinging = isOutgoing,
                     effectiveAudio = effective,
                     outputRoute = preferredRoute,
                     isIdleSuspended = false,
                     errorMessage = null,
                 )
+            }
+
+            if (isOutgoing) {
+                startOutgoingRingbackLoop()
             }
 
             runCatching {
@@ -329,6 +349,7 @@ class BackspaceVoiceEngine(
 
                 _state.update { it.copy(status = VoiceConnectionStatus.CONNECTED) }
                 refreshParticipants(lkRoom)
+                startVoiceStatusObserver()
                 startTelemetryLoop()
                 scheduleIdleSuspendCheck()
             }.onFailure { err ->
@@ -336,6 +357,8 @@ class BackspaceVoiceEngine(
                 _state.update {
                     it.copy(
                         status = VoiceConnectionStatus.ERROR,
+                        isDmCall = false,
+                        isOutgoingRinging = false,
                         errorMessage = err.message ?: "DM call failed",
                     )
                 }
@@ -343,8 +366,35 @@ class BackspaceVoiceEngine(
         }
     }
 
+    private fun startOutgoingRingbackLoop() {
+        ringbackJob?.cancel()
+        ringbackJob = scope.launch(Dispatchers.IO) {
+            var tone: ToneGenerator? = null
+            try {
+                tone = runCatching {
+                    ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55)
+                }.getOrNull()
+                while (
+                    isActive &&
+                    _state.value.isDmCall &&
+                    _state.value.isOutgoingRinging &&
+                    _state.value.participants.none { !it.isLocal } &&
+                    _state.value.status != VoiceConnectionStatus.IDLE
+                ) {
+                    runCatching { tone?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1200) }
+                    delay(3200L)
+                }
+            } finally {
+                runCatching { tone?.stopTone() }
+                runCatching { tone?.release() }
+            }
+        }
+    }
+
     fun leaveChannel() {
         val wasConnected = _state.value.status == VoiceConnectionStatus.CONNECTED
+        val wasOutgoingDmCall = _state.value.isDmCall && _state.value.isOutgoingRinging
+        val dmChannelIdToEnd = _state.value.channelId
         val uiSoundsOn = _state.value.userPrefs.uiSoundsEnabled
         val lkRoomToRelease = detachRoomImmediately()
 
@@ -356,6 +406,8 @@ class BackspaceVoiceEngine(
                 spaceName = "",
                 channelId = null,
                 channelName = "",
+                isDmCall = false,
+                isOutgoingRinging = false,
                 isIdleSuspended = false,
                 isPttPressed = false,
                 micInputLevel = 0f,
@@ -373,6 +425,9 @@ class BackspaceVoiceEngine(
 
         if (wasConnected) {
             uiSounds.play(VoiceUiSound.DISCONNECT, uiSoundsOn)
+        }
+        if (wasOutgoingDmCall && !dmChannelIdToEnd.isNullOrBlank()) {
+            runCatching { wsClient.sendDmCallEnd(dmChannelIdToEnd) }
         }
         runCatching { wsClient.sendVoiceLeave() }
         runCatching { VoiceForegroundService.stop(appContext) }
@@ -810,6 +865,7 @@ class BackspaceVoiceEngine(
             bitrateKbps = _state.value.effectiveAudio.bitrateKbps,
             isScreenSharing = _state.value.isScreenSharing,
         )
+        refreshParticipants(lkRoom)
         scheduleIdleSuspendCheck()
     }
 
@@ -940,6 +996,22 @@ class BackspaceVoiceEngine(
                 if (newEffective != _state.value.effectiveAudio) {
                     _state.update { it.copy(effectiveAudio = newEffective) }
                     reapplyLiveKitAudioSettings(newEffective)
+                }
+            }
+        }
+    }
+
+    private fun startVoiceStatusObserver() {
+        voiceStatusObserverJob?.cancel()
+        voiceStatusObserverJob = scope.launch {
+            var lastVoiceUserStates = wsClient.snapshot.value.voiceUserStates
+            wsClient.snapshot.collect { snap ->
+                if (snap.voiceUserStates != lastVoiceUserStates) {
+                    lastVoiceUserStates = snap.voiceUserStates
+                    val lkRoom = room
+                    if (lkRoom != null && _state.value.status == VoiceConnectionStatus.CONNECTED) {
+                        refreshParticipants(lkRoom)
+                    }
                 }
             }
         }
@@ -1078,18 +1150,22 @@ class BackspaceVoiceEngine(
             )
         }
 
+        val voiceUserStates = wsClient.snapshot.value.voiceUserStates
         val list = mutableListOf(
             VoiceParticipantUi(
                 userId = localIdParts.getOrElse(0) { "me" },
                 username = localName,
                 isSpeaking = local.isSpeaking,
                 isMuted = _state.value.isMuted || _state.value.isIdleSuspended,
+                isDeafened = _state.value.isDeafened,
                 hasVideo = tiles.any { it.isLocal },
                 isLocal = true,
             ),
         )
         lkRoom.remoteParticipants.values.forEach { remote ->
-            val parts = (remote.identity?.value ?: "").split(":")
+            val rawIdentity = remote.identity?.value.orEmpty()
+            val parts = rawIdentity.split(":")
+            val remoteUserId = parts.getOrElse(0) { remote.sid.value }
             val remoteName = parts.getOrElse(1) { remote.name ?: "User" }
             var remoteHasVideo = false
 
@@ -1109,21 +1185,36 @@ class BackspaceVoiceEngine(
                 }
             }
 
+            val wsDeafened = voiceUserStates[remoteUserId]?.isDeafened == true
+            val dcDeafened = deafenedIdentities.contains(remoteUserId) ||
+                (rawIdentity.isNotBlank() && deafenedIdentities.contains(rawIdentity)) ||
+                deafenedIdentities.contains(remote.sid.value)
+
             list.add(
                 VoiceParticipantUi(
-                    userId = parts.getOrElse(0) { remote.sid.value },
+                    userId = remoteUserId,
                     username = remoteName,
                     isSpeaking = remote.isSpeaking,
                     isMuted = !remote.isMicrophoneEnabled(),
+                    isDeafened = wsDeafened || dcDeafened,
                     hasVideo = remoteHasVideo,
                     isLocal = false,
                 ),
             )
         }
+        val hasRemoteParticipants = lkRoom.remoteParticipants.isNotEmpty()
+        val nextOutgoingRinging = if (hasRemoteParticipants) {
+            ringbackJob?.cancel()
+            ringbackJob = null
+            false
+        } else {
+            _state.value.isOutgoingRinging
+        }
         _state.update {
             it.copy(
                 isCameraOn = actualLocalCamera,
                 isScreenSharing = actualLocalScreenShare,
+                isOutgoingRinging = nextOutgoingRinging,
                 participants = list,
                 videoTiles = tiles,
             )
@@ -1165,6 +1256,10 @@ class BackspaceVoiceEngine(
 
     private fun handleDataReceived(event: RoomEvent.DataReceived) {
         val raw = runCatching { event.data.toString(Charsets.UTF_8) }.getOrNull() ?: return
+        if (raw.contains("\"deafen\"")) {
+            handleDeafenData(raw, event)
+            return
+        }
         if (raw.contains("\"stream_pointer\"")) {
             handleStreamPointerData(raw, event)
             return
@@ -1184,6 +1279,28 @@ class BackspaceVoiceEngine(
         val effectiveVol = (_state.value.soundboardVolume * payload.volumeScale.toFloat()).coerceIn(0f, 1f)
         soundboardPlayer.play("$baseUrl${payload.fileUrl}", effectiveVol, maxConcurrent)
         _state.update { it.copy(lastSoundboardEvent = "${payload.emoji} ${payload.name}") }
+    }
+
+    private fun handleDeafenData(raw: String, event: RoomEvent.DataReceived) {
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        if (obj["type"]?.jsonPrimitive?.contentOrNull != "deafen") return
+        val deafened = obj["deafened"]?.jsonPrimitive?.booleanOrNull ?: return
+
+        val participant = event.participant ?: return
+        val rawIdentity = participant.identity?.value.orEmpty()
+        val userId = rawIdentity.split(":").firstOrNull().orEmpty()
+        val sid = participant.sid.value
+
+        if (deafened) {
+            if (userId.isNotBlank()) deafenedIdentities.add(userId)
+            if (rawIdentity.isNotBlank()) deafenedIdentities.add(rawIdentity)
+            if (sid.isNotBlank()) deafenedIdentities.add(sid)
+        } else {
+            if (userId.isNotBlank()) deafenedIdentities.remove(userId)
+            if (rawIdentity.isNotBlank()) deafenedIdentities.remove(rawIdentity)
+            if (sid.isNotBlank()) deafenedIdentities.remove(sid)
+        }
+        room?.let { refreshParticipants(it) }
     }
 
     private fun handleStreamPointerData(raw: String, event: RoomEvent.DataReceived) {
@@ -1289,13 +1406,18 @@ class BackspaceVoiceEngine(
 
     private fun detachRoomImmediately(): Room? {
         soundboardPlayer.stopAll()
+        ringbackJob?.cancel()
+        ringbackJob = null
         pttReleaseJob?.cancel()
         roomEventsJob?.cancel()
         policyObserverJob?.cancel()
+        voiceStatusObserverJob?.cancel()
+        voiceStatusObserverJob = null
         idleSuspendJob?.cancel()
         telemetryJob?.cancel()
         pointerSweepJob?.cancel()
         pointerSweepJob = null
+        deafenedIdentities.clear()
         synchronized(streamPointerMap) {
             streamPointerMap.clear()
         }

@@ -7,10 +7,17 @@ import android.content.pm.ActivityInfo
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -37,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
@@ -48,6 +56,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
@@ -57,6 +66,7 @@ import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -73,19 +83,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -137,6 +151,9 @@ fun VoiceRoomScreen(
     val policy = state.effectiveAudio.policy
     var fullscreenTileId by remember { mutableStateOf<String?>(null) }
     var isLandscapeForced by remember { mutableStateOf(false) }
+    var showFullscreenControls by remember { mutableStateOf(true) }
+    var fullscreenFillMode by remember { mutableStateOf(false) }
+    var showLocalPipPreview by remember { mutableStateOf(true) }
     var pointerModeEnabled by remember(fullscreenTileId) { mutableStateOf(false) }
     var dragAimOffset by remember(fullscreenTileId) { mutableStateOf<Offset?>(null) }
     var fullscreenVideoSize by remember(fullscreenTileId) { mutableStateOf(IntSize.Zero) }
@@ -187,12 +204,18 @@ fun VoiceRoomScreen(
 
     val fullscreenTile = state.videoTiles.firstOrNull { it.id == fullscreenTileId }
 
+    LaunchedEffect(fullscreenTile != null) {
+        if (fullscreenTile != null) {
+            showFullscreenControls = true
+            fullscreenFillMode = false
+            showLocalPipPreview = true
+        }
+    }
+
     DisposableEffect(fullscreenTile != null) {
         onDispose {
-            if (isLandscapeForced) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                isLandscapeForced = false
-            }
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            isLandscapeForced = false
         }
     }
 
@@ -201,6 +224,28 @@ fun VoiceRoomScreen(
         val fingerOffsetPx = with(density) { 64.dp.toPx() }
         val halfReticlePx = with(density) { 18.dp.toPx() }.roundToInt()
         val activeFullscreenPointers = state.streamPointers.filter { it.streamIdentity == fullscreenTile.id }
+        val currentScalingType = if (fullscreenFillMode) {
+            RendererCommon.ScalingType.SCALE_ASPECT_FILL
+        } else {
+            RendererCommon.ScalingType.SCALE_ASPECT_FIT
+        }
+        val otherTiles = state.videoTiles.filter { it.id != fullscreenTile.id }
+        val pipTile = if (!fullscreenTile.isLocal) {
+            otherTiles.firstOrNull { it.isLocal && !it.isScreenShare }
+                ?: otherTiles.firstOrNull { it.isLocal }
+                ?: otherTiles.firstOrNull()
+        } else {
+            otherTiles.firstOrNull { !it.isLocal && !it.isScreenShare }
+                ?: otherTiles.firstOrNull { !it.isLocal }
+                ?: otherTiles.firstOrNull()
+        }
+        val exitFullscreen: () -> Unit = {
+            pointerModeEnabled = false
+            dragAimOffset = null
+            fullscreenTileId = null
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            isLandscapeForced = false
+        }
 
         Box(
             modifier = Modifier
@@ -212,13 +257,24 @@ fun VoiceRoomScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .onSizeChanged { fullscreenVideoSize = it },
+                    .onSizeChanged { fullscreenVideoSize = it }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (!pointerModeEnabled) {
+                            showFullscreenControls = !showFullscreenControls
+                        }
+                    },
             ) {
-                LiveKitVideoBox(
-                    tile = fullscreenTile,
-                    voiceEngine = voiceEngine,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                key(fullscreenTile.id) {
+                    LiveKitVideoBox(
+                        tile = fullscreenTile,
+                        voiceEngine = voiceEngine,
+                        scalingType = currentScalingType,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 StreamPointersOverlay(
                     pointers = activeFullscreenPointers,
                     modifier = Modifier.fillMaxSize(),
@@ -318,7 +374,7 @@ fun VoiceRoomScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(bottom = 18.dp),
+                                    .padding(bottom = if (showFullscreenControls) 128.dp else 22.dp),
                             ) {
                                 Text(
                                     text = "Arraste para apontar (mira acima do dedo)",
@@ -331,60 +387,301 @@ fun VoiceRoomScreen(
                     }
                 }
             }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+
+            // Barra superior no Fullscreen (visível quando showFullscreenControls == true)
+            if (showFullscreenControls) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent),
+                            ),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        IconButton(
+                            onClick = exitFullscreen,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Minimizar vídeo",
+                                tint = Color.White,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (fullscreenTile.isLocal) "Você" else fullscreenTile.participantName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (fullscreenTile.isScreenShare) "Tela" else "Câmera",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.75f),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (fullscreenTile.isScreenShare) {
+                            Surface(
+                                onClick = {
+                                    pointerModeEnabled = !pointerModeEnabled
+                                    if (!pointerModeEnabled) {
+                                        dragAimOffset = null
+                                    }
+                                },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (pointerModeEnabled) colors.accentPrimary else Color.Black.copy(alpha = 0.6f),
+                            ) {
+                                Text(
+                                    text = if (pointerModeEnabled) "🎯 Apontando" else "🎯 Apontar",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                        if (pipTile != null && !showLocalPipPreview) {
+                            IconButton(
+                                onClick = { showLocalPipPreview = true },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureInPictureAlt,
+                                    contentDescription = "Mostrar prévia",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { fullscreenFillMode = !fullscreenFillMode },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (fullscreenFillMode) colors.accentPrimary.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.55f),
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = if (fullscreenFillMode) Icons.Default.AspectRatio else Icons.Default.ZoomOutMap,
+                                contentDescription = if (fullscreenFillMode) "Ajustar vídeo" else "Preencher tela",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                isLandscapeForced = !isLandscapeForced
+                                activity?.requestedOrientation = if (isLandscapeForced) {
+                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                } else {
+                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                }
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ScreenRotation,
+                                contentDescription = "Rotacionar tela",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pop-up flutuante estilo WhatsApp (inverte ao clicar!)
+            if (pipTile != null && showLocalPipPreview) {
                 Surface(
-                    onClick = {
-                        pointerModeEnabled = !pointerModeEnabled
-                        if (!pointerModeEnabled) {
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black,
+                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 14.dp,
+                            bottom = if (showFullscreenControls) 122.dp else 20.dp,
+                        )
+                        .width(112.dp)
+                        .height(158.dp)
+                        .clickable {
+                            pointerModeEnabled = false
                             dragAimOffset = null
-                        }
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (pointerModeEnabled) colors.accentPrimary else Color.Black.copy(alpha = 0.6f),
+                            fullscreenTileId = pipTile.id
+                        },
                 ) {
-                    Text(
-                        text = if (pointerModeEnabled) "🎯 Apontando" else "🎯 Apontar",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        key(pipTile.id) {
+                            LiveKitVideoBox(
+                                tile = pipTile,
+                                voiceEngine = voiceEngine,
+                                scalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable { showLocalPipPreview = false },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Ocultar prévia",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.62f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(5.dp),
+                        ) {
+                            Text(
+                                text = if (pipTile.isLocal) "Você" else pipTile.participantName,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        isLandscapeForced = !isLandscapeForced
-                        activity?.requestedOrientation = if (isLandscapeForced) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+
+            // Dock inferior completo no Fullscreen (quando showFullscreenControls == true)
+            if (showFullscreenControls) {
+                val fsSpeakerIcon = when (state.outputRoute) {
+                    AudioOutputRoute.SPEAKER -> Icons.Default.VolumeUp
+                    AudioOutputRoute.BLUETOOTH -> Icons.Default.BluetoothAudio
+                    AudioOutputRoute.WIRED_HEADSET -> Icons.Default.Headset
+                    AudioOutputRoute.EARPIECE -> Icons.Default.PhoneInTalk
+                }
+                val fsSpeakerLabel = when (state.outputRoute) {
+                    AudioOutputRoute.SPEAKER -> "Viva-voz"
+                    AudioOutputRoute.BLUETOOTH -> "Bluetooth"
+                    AudioOutputRoute.WIRED_HEADSET -> "Fone"
+                    AudioOutputRoute.EARPIECE -> "Ouvido"
+                }
+                val fsSpeakerTint = when (state.outputRoute) {
+                    AudioOutputRoute.SPEAKER -> colors.accentPrimary
+                    AudioOutputRoute.BLUETOOTH -> colors.accentSky
+                    else -> Color.White
+                }
+                val fsSpeakerBg = when (state.outputRoute) {
+                    AudioOutputRoute.SPEAKER -> colors.accentPrimary.copy(alpha = 0.28f)
+                    AudioOutputRoute.BLUETOOTH -> colors.accentSky.copy(alpha = 0.24f)
+                    else -> Color.White.copy(alpha = 0.14f)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        DockControlButton(
+                            icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            label = if (state.isMuted) "Mudo" else "Mic",
+                            tint = if (state.isMuted) colors.accentPeach else colors.accentMint,
+                            bg = if (state.isMuted) colors.accentPeach.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f),
+                            labelColor = if (state.isMuted) colors.accentPeach else Color.White,
+                            onClick = { voiceEngine.toggleMute() },
+                        )
+                        DockControlButton(
+                            icon = fsSpeakerIcon,
+                            label = fsSpeakerLabel,
+                            tint = fsSpeakerTint,
+                            bg = fsSpeakerBg,
+                            labelColor = if (state.outputRoute == AudioOutputRoute.SPEAKER) colors.accentPrimary else Color.White,
+                            onClick = { voiceEngine.toggleSpeakerphone() },
+                        )
+                        DockControlButton(
+                            icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            label = "Câmera",
+                            tint = if (state.isCameraOn) colors.accentMint else Color.White,
+                            bg = if (state.isCameraOn) colors.accentMint.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f),
+                            labelColor = if (state.isCameraOn) colors.accentMint else Color.White,
+                            onClick = { voiceEngine.toggleCamera() },
+                        )
+                        if (state.isCameraOn) {
+                            DockControlButton(
+                                icon = Icons.Default.Cameraswitch,
+                                label = "Virar câm.",
+                                tint = colors.accentSky,
+                                bg = colors.accentSky.copy(alpha = 0.22f),
+                                labelColor = Color.White,
+                                onClick = { voiceEngine.switchCamera() },
+                            )
                         } else {
-                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            DockControlButton(
+                                icon = if (state.isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                                label = "Tela",
+                                tint = if (state.isScreenSharing) colors.accentSky else Color.White,
+                                bg = if (state.isScreenSharing) colors.accentSky.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f),
+                                labelColor = if (state.isScreenSharing) colors.accentSky else Color.White,
+                                onClick = {
+                                    if (state.isScreenSharing) {
+                                        voiceEngine.stopScreenShare()
+                                    } else {
+                                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                        screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                                    }
+                                },
+                            )
                         }
-                    },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
-                ) {
-                    Icon(Icons.Default.ScreenRotation, contentDescription = "Rotate", tint = Color.White)
-                }
-                IconButton(
-                    onClick = {
-                        pointerModeEnabled = false
-                        dragAimOffset = null
-                        fullscreenTileId = null
-                        if (isLandscapeForced) {
-                            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            isLandscapeForced = false
-                        }
-                    },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f)),
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close fullscreen", tint = Color.White)
+                        DockControlButton(
+                            icon = Icons.Default.CallEnd,
+                            label = "Desligar",
+                            tint = Color.White,
+                            bg = Color(0xFFD94A5A),
+                            labelColor = colors.accentPeach,
+                            onClick = {
+                                exitFullscreen()
+                                voiceEngine.leaveChannel()
+                                safeBack()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -736,14 +1033,18 @@ fun VoiceRoomScreen(
                     }
                     Column {
                         Text(
-                            text = state.channelName.ifBlank { "Voice" },
+                            text = state.channelName.ifBlank { "Voz" },
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = "${state.spaceName} · Opus ${state.effectiveAudio.bitrateKbps} kbps",
+                            text = if (state.isOutgoingRinging) {
+                                "Chamando..."
+                            } else {
+                                "${state.spaceName} · Opus ${state.effectiveAudio.bitrateKbps} kbps"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
+                            color = if (state.isOutgoingRinging) colors.accentAmber else colors.textSecondary,
                         )
                     }
                 }
@@ -983,6 +1284,12 @@ fun VoiceRoomScreen(
                 )
             }
 
+            if (state.isOutgoingRinging) {
+                OutgoingRingingCard(
+                    targetName = state.channelName.ifBlank { "contato" },
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1064,7 +1371,7 @@ fun VoiceRoomScreen(
                                 AetherStatusDot(status = if (p.isSpeaking) "online" else "offline")
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = if (p.isLocal) "${p.username} (You)" else p.username,
+                                    text = if (p.isLocal) "${p.username} (Você)" else p.username,
                                     color = if (p.isSpeaking) colors.accentMint else colors.textPrimary,
                                 )
                             }
@@ -1079,10 +1386,17 @@ fun VoiceRoomScreen(
                                         color = if (localMuted) colors.accentPeach else colors.accentSky,
                                     )
                                 }
+                                if (p.isDeafened) {
+                                    Icon(
+                                        imageVector = Icons.Default.HeadsetOff,
+                                        contentDescription = "Ensurdecido",
+                                        tint = colors.accentPeach,
+                                    )
+                                }
                                 if (p.isMuted) {
                                     Icon(
                                         imageVector = Icons.Default.MicOff,
-                                        contentDescription = null,
+                                        contentDescription = "Silenciado",
                                         tint = colors.accentPeach,
                                     )
                                 }
@@ -1289,9 +1603,90 @@ private fun SecondaryDockChip(
 }
 
 @Composable
+private fun OutgoingRingingCard(
+    targetName: String,
+) {
+    val colors = AetherTheme.colors
+    val infiniteTransition = rememberInfiniteTransition(label = "outgoingRing")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.38f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ringScale",
+    )
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ringAlpha",
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.bgChannel,
+        border = BorderStroke(1.dp, colors.accentMint.copy(alpha = 0.35f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier.size(74.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .scale(pulseScale)
+                        .border(2.5.dp, colors.accentMint.copy(alpha = pulseAlpha), CircleShape),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentMint.copy(alpha = 0.18f))
+                        .border(1.5.dp, colors.accentMint.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneInTalk,
+                        contentDescription = null,
+                        tint = colors.accentMint,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            Text(
+                text = "Chamando $targetName...",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "Aguardando atendimento",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
 private fun LiveKitVideoBox(
     tile: VoiceVideoTile,
     voiceEngine: BackspaceVoiceEngine,
+    scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
     modifier: Modifier = Modifier,
 ) {
     val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
@@ -1312,14 +1707,14 @@ private fun LiveKitVideoBox(
             TextureViewRenderer(ctx).also { renderer ->
                 voiceEngine.initVideoRenderer(renderer)
                 renderer.setEnableHardwareScaler(true)
-                renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                renderer.setScalingType(scalingType)
                 tile.videoTrack.addRenderer(renderer)
                 rendererHolder[0] = renderer
             }
         },
         update = { renderer ->
             renderer.setEnableHardwareScaler(true)
-            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            renderer.setScalingType(scalingType)
             if (rendererHolder[0] !== renderer) {
                 rendererHolder[0] = renderer
             }

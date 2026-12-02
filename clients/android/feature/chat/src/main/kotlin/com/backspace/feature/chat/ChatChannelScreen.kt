@@ -5,8 +5,11 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -18,6 +21,7 @@ import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
@@ -64,18 +70,23 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,18 +94,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -114,12 +130,14 @@ import com.backspace.core.model.User
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 private val QUICK_EMOJIS = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
 private val PICKER_EMOJIS = listOf(
@@ -130,13 +148,171 @@ private val PICKER_EMOJIS = listOf(
     "🚀", "👀", "💀", "🤡", "🫡", "🫶", "✅", "❌",
 )
 
+private data class ReactionEmojiEntry(
+    val emoji: String,
+    val category: String,
+    val keywords: String,
+)
+
+private val REACTION_CATEGORIES = listOf(
+    "Rostos",
+    "Gestos",
+    "Corações",
+    "Objetos",
+    "Símbolos",
+    "Figurinhas",
+)
+
+private val REACTION_EMOJI_CATALOG: List<ReactionEmojiEntry> = listOf(
+    // Rostos (35)
+    ReactionEmojiEntry("😀", "Rostos", "feliz sorriso alegre grin happy"),
+    ReactionEmojiEntry("😃", "Rostos", "feliz sorriso smile"),
+    ReactionEmojiEntry("😄", "Rostos", "riso feliz smile"),
+    ReactionEmojiEntry("😁", "Rostos", "dentes sorriso feliz"),
+    ReactionEmojiEntry("😆", "Rostos", "rindo gargalhada haha"),
+    ReactionEmojiEntry("😂", "Rostos", "chorando rir haha lol kkk"),
+    ReactionEmojiEntry("🤣", "Rostos", "rolando rir rofl kkk"),
+    ReactionEmojiEntry("😊", "Rostos", "corado feliz fofo blush"),
+    ReactionEmojiEntry("😇", "Rostos", "anjo santo inocente angel"),
+    ReactionEmojiEntry("🙂", "Rostos", "leve sorriso ok"),
+    ReactionEmojiEntry("😉", "Rostos", "piscadinha wink"),
+    ReactionEmojiEntry("😍", "Rostos", "apaixonado amor olhos coracao love"),
+    ReactionEmojiEntry("🥰", "Rostos", "carinho amor fofo love"),
+    ReactionEmojiEntry("😘", "Rostos", "beijo kiss"),
+    ReactionEmojiEntry("😋", "Rostos", "delicia gostoso yummy"),
+    ReactionEmojiEntry("😜", "Rostos", "lingua brincadeira wink tongue"),
+    ReactionEmojiEntry("🤪", "Rostos", "doido louco zany crazy"),
+    ReactionEmojiEntry("😎", "Rostos", "oculos descolado cool"),
+    ReactionEmojiEntry("🤩", "Rostos", "estrela incrivel wow star"),
+    ReactionEmojiEntry("🥳", "Rostos", "festa parabens party"),
+    ReactionEmojiEntry("😏", "Rostos", "malicioso smirk"),
+    ReactionEmojiEntry("😒", "Rostos", "tedio desconfiado unamused"),
+    ReactionEmojiEntry("🙄", "Rostos", "revirando olhos eye roll"),
+    ReactionEmojiEntry("🤔", "Rostos", "pensando duvida hmm think"),
+    ReactionEmojiEntry("🤨", "Rostos", "sobrancelha suspeito sus"),
+    ReactionEmojiEntry("😮", "Rostos", "surpreso uau wow"),
+    ReactionEmojiEntry("😲", "Rostos", "chocado espantado"),
+    ReactionEmojiEntry("🤯", "Rostos", "mente explodindo mindblown"),
+    ReactionEmojiEntry("😳", "Rostos", "vergonha corado flushed"),
+    ReactionEmojiEntry("🥺", "Rostos", "pidonho fofo por favor please"),
+    ReactionEmojiEntry("😢", "Rostos", "triste chorando sad cry"),
+    ReactionEmojiEntry("😭", "Rostos", "chorando muito triste sob"),
+    ReactionEmojiEntry("😤", "Rostos", "bravo bufando"),
+    ReactionEmojiEntry("😡", "Rostos", "raiva bravo furioso angry"),
+    ReactionEmojiEntry("😴", "Rostos", "sono dormindo zzz sleep"),
+    ReactionEmojiEntry("🤡", "Rostos", "palhaco clown"),
+    ReactionEmojiEntry("💀", "Rostos", "caveira morto skull rip"),
+    ReactionEmojiEntry("🫡", "Rostos", "continencia respeito salute"),
+    ReactionEmojiEntry("🫣", "Rostos", "espiando vergonha peek"),
+    ReactionEmojiEntry("🫠", "Rostos", "derretendo calor melt"),
+    // Gestos (25)
+    ReactionEmojiEntry("👍", "Gestos", "joinha legal ok sim like thumbs up"),
+    ReactionEmojiEntry("👎", "Gestos", "deslike nao ruim thumbs down"),
+    ReactionEmojiEntry("👏", "Gestos", "palmas parabens clap"),
+    ReactionEmojiEntry("🙌", "Gestos", "comemorar maos cima yay"),
+    ReactionEmojiEntry("👐", "Gestos", "maos abertas"),
+    ReactionEmojiEntry("🤝", "Gestos", "aperto mao acordo handshake"),
+    ReactionEmojiEntry("🙏", "Gestos", "obrigado por favor amem pray"),
+    ReactionEmojiEntry("✌️", "Gestos", "paz vitoria peace"),
+    ReactionEmojiEntry("🤞", "Gestos", "dedos cruzados sorte luck"),
+    ReactionEmojiEntry("🤟", "Gestos", "rock amor"),
+    ReactionEmojiEntry("🤘", "Gestos", "rock metal"),
+    ReactionEmojiEntry("👌", "Gestos", "ok perfeito top"),
+    ReactionEmojiEntry("🤌", "Gestos", "italiano chef kiss"),
+    ReactionEmojiEntry("🤏", "Gestos", "pouquinho pequeno"),
+    ReactionEmojiEntry("👈", "Gestos", "esquerda apontar"),
+    ReactionEmojiEntry("👉", "Gestos", "direita apontar"),
+    ReactionEmojiEntry("👆", "Gestos", "cima apontar"),
+    ReactionEmojiEntry("👇", "Gestos", "baixo apontar"),
+    ReactionEmojiEntry("✋", "Gestos", "pare mao high five"),
+    ReactionEmojiEntry("👋", "Gestos", "oi tchau aceno wave"),
+    ReactionEmojiEntry("🤙", "Gestos", "de boa shaka call"),
+    ReactionEmojiEntry("💪", "Gestos", "forca forte treino muscle"),
+    ReactionEmojiEntry("🫶", "Gestos", "coracao maos amor"),
+    ReactionEmojiEntry("👀", "Gestos", "olhos olhando curioso eyes"),
+    ReactionEmojiEntry("🧠", "Gestos", "cerebro inteligente brain"),
+    // Corações (20)
+    ReactionEmojiEntry("❤️", "Corações", "coracao vermelho amor love heart"),
+    ReactionEmojiEntry("🧡", "Corações", "coracao laranja"),
+    ReactionEmojiEntry("💛", "Corações", "coracao amarelo"),
+    ReactionEmojiEntry("💚", "Corações", "coracao verde"),
+    ReactionEmojiEntry("💙", "Corações", "coracao azul"),
+    ReactionEmojiEntry("💜", "Corações", "coracao roxo"),
+    ReactionEmojiEntry("🖤", "Corações", "coracao preto"),
+    ReactionEmojiEntry("🤍", "Corações", "coracao branco"),
+    ReactionEmojiEntry("🤎", "Corações", "coracao marrom"),
+    ReactionEmojiEntry("💔", "Corações", "coracao partido triste broken"),
+    ReactionEmojiEntry("❤️‍🔥", "Corações", "coracao fogo paixao"),
+    ReactionEmojiEntry("💕", "Corações", "dois coracoes amor"),
+    ReactionEmojiEntry("💞", "Corações", "coracoes girando"),
+    ReactionEmojiEntry("💓", "Corações", "coracao batendo"),
+    ReactionEmojiEntry("💗", "Corações", "coracao crescendo"),
+    ReactionEmojiEntry("💖", "Corações", "coracao brilhando"),
+    ReactionEmojiEntry("💘", "Corações", "coracao flecha cupido"),
+    ReactionEmojiEntry("💝", "Corações", "coracao presente"),
+    ReactionEmojiEntry("💋", "Corações", "beijo batom kiss"),
+    ReactionEmojiEntry("💯", "Corações", "cem perfeito 100"),
+    // Objetos (28)
+    ReactionEmojiEntry("🔥", "Objetos", "fogo brabo top fire lit"),
+    ReactionEmojiEntry("⭐", "Objetos", "estrela favorito star"),
+    ReactionEmojiEntry("🌟", "Objetos", "estrela brilho"),
+    ReactionEmojiEntry("✨", "Objetos", "brilho magica sparkles"),
+    ReactionEmojiEntry("⚡", "Objetos", "raio rapido energia zap"),
+    ReactionEmojiEntry("💥", "Objetos", "explosao boom"),
+    ReactionEmojiEntry("🎉", "Objetos", "festa confete parabens party"),
+    ReactionEmojiEntry("🎊", "Objetos", "confete comemoracao"),
+    ReactionEmojiEntry("🎈", "Objetos", "balao festa"),
+    ReactionEmojiEntry("🎁", "Objetos", "presente gift"),
+    ReactionEmojiEntry("🏆", "Objetos", "trofeu campeao vitoria trophy"),
+    ReactionEmojiEntry("🥇", "Objetos", "medalha ouro primeiro"),
+    ReactionEmojiEntry("🎮", "Objetos", "game controle jogar videogame"),
+    ReactionEmojiEntry("🎧", "Objetos", "fone musica audio"),
+    ReactionEmojiEntry("🎵", "Objetos", "nota musica"),
+    ReactionEmojiEntry("🎶", "Objetos", "notas musica"),
+    ReactionEmojiEntry("🎤", "Objetos", "microfone cantar voz"),
+    ReactionEmojiEntry("🎬", "Objetos", "filme cinema"),
+    ReactionEmojiEntry("📸", "Objetos", "camera foto"),
+    ReactionEmojiEntry("💻", "Objetos", "notebook computador dev codigo"),
+    ReactionEmojiEntry("📱", "Objetos", "celular telefone"),
+    ReactionEmojiEntry("🚀", "Objetos", "foguete lancamento rocket"),
+    ReactionEmojiEntry("☕", "Objetos", "cafe coffee"),
+    ReactionEmojiEntry("🍕", "Objetos", "pizza comida"),
+    ReactionEmojiEntry("🍔", "Objetos", "hamburguer lanche"),
+    ReactionEmojiEntry("🍺", "Objetos", "cerveja brinde"),
+    ReactionEmojiEntry("🍿", "Objetos", "pipoca filme"),
+    ReactionEmojiEntry("💰", "Objetos", "dinheiro grana money"),
+    // Símbolos (22)
+    ReactionEmojiEntry("✅", "Símbolos", "ok check feito confirmado"),
+    ReactionEmojiEntry("❌", "Símbolos", "erro nao cancelar x"),
+    ReactionEmojiEntry("❓", "Símbolos", "pergunta duvida interrogacao"),
+    ReactionEmojiEntry("❗", "Símbolos", "atencao exclamacao importante"),
+    ReactionEmojiEntry("‼️", "Símbolos", "urgente exclamacao"),
+    ReactionEmojiEntry("⚠️", "Símbolos", "aviso alerta cuidado warning"),
+    ReactionEmojiEntry("🚫", "Símbolos", "proibido bloqueado"),
+    ReactionEmojiEntry("🔴", "Símbolos", "vermelho circulo gravando"),
+    ReactionEmojiEntry("🟠", "Símbolos", "laranja circulo"),
+    ReactionEmojiEntry("🟡", "Símbolos", "amarelo circulo"),
+    ReactionEmojiEntry("🟢", "Símbolos", "verde circulo online"),
+    ReactionEmojiEntry("🔵", "Símbolos", "azul circulo"),
+    ReactionEmojiEntry("🟣", "Símbolos", "roxo circulo"),
+    ReactionEmojiEntry("⭕", "Símbolos", "circulo o"),
+    ReactionEmojiEntry("➕", "Símbolos", "mais adicionar"),
+    ReactionEmojiEntry("➖", "Símbolos", "menos remover"),
+    ReactionEmojiEntry("♾️", "Símbolos", "infinito"),
+    ReactionEmojiEntry("🔔", "Símbolos", "sino notificacao"),
+    ReactionEmojiEntry("🔕", "Símbolos", "silenciado mudo"),
+    ReactionEmojiEntry("📌", "Símbolos", "fixado pin"),
+    ReactionEmojiEntry("🔒", "Símbolos", "cadeado fechado privado"),
+    ReactionEmojiEntry("🏁", "Símbolos", "bandeira chegada fim"),
+)
+
 private data class ChatProfileTarget(
     val user: User,
     val roles: List<Role> = emptyList(),
     val nickname: String? = null,
 )
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatChannelScreen(
     instanceUrl: String,
@@ -162,6 +338,10 @@ fun ChatChannelScreen(
     val colors = AetherTheme.colors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val maxSwipePx = remember(density) { with(density) { 72.dp.toPx() } }
+    val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
     val scope = rememberCoroutineScope()
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
     val allMessages = snapshot.messagesByChannel[channelId].orEmpty()
@@ -202,6 +382,7 @@ fun ChatChannelScreen(
     var replyingTo by remember { mutableStateOf<Message?>(null) }
     var editingMessage by remember { mutableStateOf<Message?>(null) }
     var selectedMessageForActions by remember { mutableStateOf<Message?>(null) }
+    var reactionPickerMessage by remember { mutableStateOf<Message?>(null) }
     var messagePendingDelete by remember { mutableStateOf<Message?>(null) }
     var selectedProfileTarget by remember { mutableStateOf<ChatProfileTarget?>(null) }
     var openingProfileDm by remember { mutableStateOf(false) }
@@ -212,6 +393,9 @@ fun ChatChannelScreen(
     var searchQuery by remember { mutableStateOf("") }
     var lastTypingSentMs by remember { mutableStateOf(0L) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    var pendingOlderAnchorId by remember(channelId) { mutableStateOf<String?>(null) }
+    var isLoadingOlder by remember(channelId) { mutableStateOf(false) }
     val pendingAttachments = remember { mutableStateListOf<PendingAttachmentPayload>() }
 
     val messages = remember(allMessages, searchQuery, showSearchBar) {
@@ -224,6 +408,24 @@ fun ChatChannelScreen(
             }
         }
         filtered.sortedBy { it.createdAt }
+    }
+    val hasLoadOlderItem = !isDm && allMessages.size >= 50 && !showSearchBar
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(1_600L)
+            highlightedMessageId = null
+        }
+    }
+
+    LaunchedEffect(messages, pendingOlderAnchorId) {
+        val anchorId = pendingOlderAnchorId ?: return@LaunchedEffect
+        val anchorIndex = messages.indexOfFirst { it.id == anchorId }
+        if (anchorIndex > 0) {
+            val targetIndex = anchorIndex + if (hasLoadOlderItem) 1 else 0
+            listState.scrollToItem(targetIndex)
+            pendingOlderAnchorId = null
+        }
     }
 
     fun attachUris(uris: List<Uri>) {
@@ -300,8 +502,7 @@ fun ChatChannelScreen(
         val total = messages.size + queuedForChannel.size
         if (total > 0 && currentLastKey != null && currentLastKey != previousLastKey) {
             previousLastKey = currentLastKey
-            val hasLoadOlder = !isDm && allMessages.size >= 50 && !showSearchBar
-            val targetIndex = (total - 1) + if (hasLoadOlder) 1 else 0
+            val targetIndex = (total - 1) + if (hasLoadOlderItem) 1 else 0
             listState.animateScrollToItem(targetIndex)
         }
     }
@@ -875,76 +1076,212 @@ fun ChatChannelScreen(
         )
     }
 
-    // Menu de interações da mensagem (Reagir, Responder, Apagar)
+    // Menu de interações da mensagem (ModalBottomSheet com reações rápidas + ações)
     selectedMessageForActions?.let { targetMsg ->
-        AlertDialog(
+        val isAuthor = targetMsg.userId == myUserId
+        val canDeleteTarget = isAuthor ||
+            isSpaceAdmin ||
+            PermissionBits.hasPermission(currentSpace?.myPermissions, PermissionBits.MANAGE_MESSAGES)
+        val previewBody = when {
+            StickerTokenParser.extractImageUrl(targetMsg.safeContent) != null -> "[Figurinha]"
+            targetMsg.safeContent.isNotBlank() -> targetMsg.safeContent
+            targetMsg.attachments.isNotEmpty() -> "[Anexo]"
+            else -> ""
+        }
+        val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+        ModalBottomSheet(
             onDismissRequest = { selectedMessageForActions = null },
+            sheetState = actionSheetState,
             containerColor = colors.bgChannel,
-            title = {
-                Text(
-                    text = targetMsg.authorLabel,
-                    color = colors.textPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Prévia da mensagem no topo
+                Surface(
+                    color = colors.bgElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.borderSoft),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        QUICK_EMOJIS.forEach { emoji ->
+                        Text(
+                            text = targetMsg.authorLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (previewBody.isNotBlank()) {
                             Text(
-                                text = emoji,
-                                style = MaterialTheme.typography.headlineSmall,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        val alreadyReacted = targetMsg.reactions.any {
-                                            it.userId == myUserId && it.emoji == emoji
-                                        }
-                                        if (alreadyReacted) {
-                                            wsClient.sendReactionRemove(targetMsg.id, emoji)
-                                        } else {
-                                            wsClient.sendReactionAdd(targetMsg.id, emoji)
-                                        }
-                                        selectedMessageForActions = null
-                                    }
-                                    .padding(6.dp),
+                                text = previewBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
+                }
 
+                // Faixa de reações rápidas em círculos + botão ➕ para seletor completo
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QUICK_EMOJIS.forEach { emoji ->
+                        val alreadyReacted = targetMsg.reactions.any {
+                            it.userId == myUserId && it.emoji == emoji
+                        }
+                        Surface(
+                            color = if (alreadyReacted) {
+                                colors.accentPrimary.copy(alpha = 0.28f)
+                            } else {
+                                colors.bgElevated
+                            },
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (alreadyReacted) colors.accentPrimary else colors.borderSoft,
+                            ),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (alreadyReacted) {
+                                        wsClient.sendReactionRemove(targetMsg.id, emoji)
+                                    } else {
+                                        wsClient.sendReactionAdd(targetMsg.id, emoji)
+                                    }
+                                    selectedMessageForActions = null
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = colors.bgElevated,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.borderSoft),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                selectedMessageForActions = null
+                                reactionPickerMessage = targetMsg
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Mais reações",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = colors.borderSoft)
+
+                // Lista estilizada de ações
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 replyingTo = targetMsg
                                 editingMessage = null
                                 selectedMessageForActions = null
                             }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = colors.accentSky)
-                        Spacer(Modifier.width(10.dp))
-                        Text(replyActionLabel, color = colors.textPrimary)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Reply,
+                            contentDescription = null,
+                            tint = colors.accentSky,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            text = "Responder",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textPrimary,
+                        )
                     }
 
                     if (targetMsg.safeContent.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     clipboard.setText(AnnotatedString(targetMsg.safeContent))
                                     selectedMessageForActions = null
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = colors.textSecondary)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Copiar texto", color = colors.textPrimary)
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = "Copiar texto",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    }
+
+                    if (isAuthor) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    editingMessage = targetMsg
+                                    replyingTo = null
+                                    draft = targetMsg.safeContent
+                                    selectedMessageForActions = null
+                                }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                tint = colors.accentAmber,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = "Editar mensagem",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.textPrimary,
+                            )
                         }
                     }
 
@@ -952,6 +1289,7 @@ fun ChatChannelScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     val targetId = targetMsg.id
                                     val nextRetain = !targetMsg.retainFiles
@@ -968,62 +1306,70 @@ fun ChatChannelScreen(
                                         }.onFailure { err -> errorText = err.message }
                                     }
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = colors.accentMint)
-                            Spacer(Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = colors.accentMint,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
                             Text(
                                 text = if (targetMsg.retainFiles) {
                                     "Remover proteção de arquivos"
                                 } else {
                                     "Proteger arquivos (Retenção)"
                                 },
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = colors.textPrimary,
                             )
                         }
                     }
 
-                    if (targetMsg.userId == myUserId) {
+                    if (canDeleteTarget) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    editingMessage = targetMsg
-                                    replyingTo = null
-                                    draft = targetMsg.safeContent
-                                    selectedMessageForActions = null
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, tint = colors.accentAmber)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Editar", color = colors.textPrimary)
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     selectedMessageForActions = null
                                     messagePendingDelete = targetMsg
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = colors.accentPeach)
-                            Spacer(Modifier.width(10.dp))
-                            Text(deleteActionLabel, color = colors.accentPeach)
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = colors.accentPeach,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = "Apagar mensagem",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.accentPeach,
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Seletor completo de emojis e figurinhas para reação
+    reactionPickerMessage?.let { targetMsg ->
+        ReactionEmojiPickerSheet(
+            instanceUrl = instanceUrl,
+            jwtToken = jwtToken,
+            restClient = restClient,
+            onSelectReaction = { emoji ->
+                wsClient.sendReactionAdd(targetMsg.id, emoji)
+                reactionPickerMessage = null
             },
-            confirmButton = {
-                TextButton(onClick = { selectedMessageForActions = null }) {
-                    Text("OK", color = colors.textSecondary)
-                }
-            },
+            onDismiss = { reactionPickerMessage = null },
         )
     }
 
@@ -1211,23 +1557,41 @@ fun ChatChannelScreen(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!isDm && allMessages.size >= 50 && !showSearchBar) {
+                if (hasLoadOlderItem) {
                     item(key = "load_older") {
                         TextButton(
+                            enabled = !isLoadingOlder,
                             onClick = {
-                                val firstId = messages.firstOrNull()?.id
+                                val anchorId = messages.firstOrNull()?.id
                                     ?: allMessages.minByOrNull { it.createdAt }?.id
                                     ?: return@TextButton
+                                isLoadingOlder = true
+                                pendingOlderAnchorId = anchorId
                                 scope.launch {
                                     runCatching {
-                                        val older = restClient.getChannelMessages(instanceUrl, jwtToken, channelId, before = firstId)
-                                        wsClient.mergeChannelHistory(channelId, older)
+                                        val older = restClient.getChannelMessages(
+                                            instanceUrl,
+                                            jwtToken,
+                                            channelId,
+                                            before = anchorId,
+                                        )
+                                        if (older.isEmpty()) {
+                                            pendingOlderAnchorId = null
+                                        } else {
+                                            wsClient.mergeChannelHistory(channelId, older)
+                                        }
+                                    }.onFailure {
+                                        pendingOlderAnchorId = null
                                     }
+                                    isLoadingOlder = false
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Carregar mensagens anteriores", color = colors.accentSky)
+                            Text(
+                                text = if (isLoadingOlder) "Carregando..." else "Carregar mensagens anteriores",
+                                color = colors.accentSky,
+                            )
                         }
                     }
                 }
@@ -1246,80 +1610,180 @@ fun ChatChannelScreen(
                     } else {
                         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
                     }
-                    val bubbleColor = if (isMine) {
+                    val baseBubbleColor = if (isMine) {
                         colors.accentPrimary.copy(alpha = 0.24f)
                     } else {
                         colors.bgChannel
                     }
-                    val bubbleBorder = if (isMine) {
-                        BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.42f))
+                    val baseBorderColor = if (isMine) {
+                        colors.accentPrimary.copy(alpha = 0.42f)
                     } else {
-                        BorderStroke(1.dp, colors.borderSoft)
+                        colors.borderSoft
                     }
+                    val isHighlighted = msg.id == highlightedMessageId
+                    val bubbleColor by animateColorAsState(
+                        targetValue = if (isHighlighted) {
+                            colors.accentPrimary.copy(alpha = 0.38f)
+                        } else {
+                            baseBubbleColor
+                        },
+                        label = "bubbleBg",
+                    )
+                    val animatedBorderColor by animateColorAsState(
+                        targetValue = if (isHighlighted) colors.accentPrimary else baseBorderColor,
+                        label = "bubbleBorder",
+                    )
+                    val bubbleBorder = BorderStroke(if (isHighlighted) 2.dp else 1.dp, animatedBorderColor)
                     val bubbleMaxWidth = if (showSenderHeader) 285.dp else 310.dp
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-                        verticalAlignment = Alignment.Bottom,
+                    // Swipe-to-Reply para a direita estilo WhatsApp/Telegram
+                    var dragOffsetPx by remember(msg.id) { mutableFloatStateOf(0f) }
+                    var hapticTriggered by remember(msg.id) { mutableStateOf(false) }
+                    val animatedOffsetPx by animateFloatAsState(
+                        targetValue = dragOffsetPx,
+                        label = "swipeReplyOffset",
+                    )
+                    val swipeProgress = (animatedOffsetPx / swipeThresholdPx).coerceIn(0f, 1f)
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(msg.id) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        hapticTriggered = false
+                                    },
+                                    onDragEnd = {
+                                        if (dragOffsetPx >= swipeThresholdPx) {
+                                            replyingTo = msg
+                                            editingMessage = null
+                                        }
+                                        dragOffsetPx = 0f
+                                        hapticTriggered = false
+                                    },
+                                    onDragCancel = {
+                                        dragOffsetPx = 0f
+                                        hapticTriggered = false
+                                    },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        val next = (dragOffsetPx + dragAmount).coerceIn(0f, maxSwipePx)
+                                        dragOffsetPx = next
+                                        if (next >= swipeThresholdPx && !hapticTriggered) {
+                                            hapticTriggered = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    },
+                                )
+                            },
                     ) {
-                        if (showSenderHeader) {
-                            AetherAvatar(
-                                imageUrl = msg.user?.avatarUrl(instanceUrl),
-                                fallbackLabel = msg.authorLabel,
-                                size = 32.dp,
-                                modifier = Modifier.clickable { selectedProfileTarget = resolveProfileTarget(msg) },
-                            )
-                            Spacer(Modifier.width(6.dp))
+                        if (swipeProgress > 0.05f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 8.dp)
+                                    .alpha(swipeProgress)
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (swipeProgress >= 1f) {
+                                            colors.accentPrimary.copy(alpha = 0.25f)
+                                        } else {
+                                            colors.bgElevated
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = null,
+                                    tint = if (swipeProgress >= 1f) colors.accentPrimary else colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
 
-                        Surface(
-                            color = bubbleColor,
-                            shape = bubbleShape,
-                            border = bubbleBorder,
+                        Row(
                             modifier = Modifier
-                                .widthIn(max = bubbleMaxWidth)
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { selectedMessageForActions = msg },
-                                ),
+                                .fillMaxWidth()
+                                .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) },
+                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+                            verticalAlignment = Alignment.Bottom,
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                // Nome do autor no topo do balão (apenas em Grupos ou Grupos Diretos, para outras pessoas)
-                                if (showSenderHeader) {
-                                    Text(
-                                        text = msg.authorLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = authorColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { selectedProfileTarget = resolveProfileTarget(msg) }
-                                            .padding(bottom = 3.dp),
-                                    )
-                                }
+                            if (showSenderHeader) {
+                                AetherAvatar(
+                                    imageUrl = msg.user?.avatarUrl(instanceUrl),
+                                    fallbackLabel = msg.authorLabel,
+                                    size = 32.dp,
+                                    modifier = Modifier.clickable { selectedProfileTarget = resolveProfileTarget(msg) },
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
 
-                                // Preview da mensagem respondida
-                                msg.replyTo?.let { reply ->
-                                    Surface(
-                                        color = colors.bgBase.copy(alpha = 0.55f),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.padding(bottom = 6.dp),
-                                    ) {
+                            Surface(
+                                color = bubbleColor,
+                                shape = bubbleShape,
+                                border = bubbleBorder,
+                                modifier = Modifier
+                                    .widthIn(max = bubbleMaxWidth)
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = { selectedMessageForActions = msg },
+                                    ),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    // Nome do autor no topo do balão (apenas em Grupos ou Grupos Diretos, para outras pessoas)
+                                    if (showSenderHeader) {
                                         Text(
-                                            text = "↩ ${reply.authorLabel}: ${reply.safeContent.ifBlank { "[anexo]" }}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textSecondary,
+                                            text = msg.authorLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = authorColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { selectedProfileTarget = resolveProfileTarget(msg) }
+                                                .padding(bottom = 3.dp),
                                         )
                                     }
-                                }
+
+                                    // Preview da mensagem respondida (clicável para saltar até a original)
+                                    msg.replyTo?.let { reply ->
+                                        Surface(
+                                            color = colors.bgBase.copy(alpha = 0.55f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier
+                                                .padding(bottom = 6.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    val idx = messages.indexOfFirst { it.id == reply.id }
+                                                    if (idx >= 0) {
+                                                        val targetListIndex = idx + if (hasLoadOlderItem) 1 else 0
+                                                        highlightedMessageId = reply.id
+                                                        scope.launch {
+                                                            listState.animateScrollToItem(targetListIndex)
+                                                        }
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "Mensagem mais antiga — toque em Carregar mensagens anteriores",
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    }
+                                                },
+                                        ) {
+                                            Text(
+                                                text = "↩ ${reply.authorLabel}: ${reply.safeContent.ifBlank { "[anexo]" }}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
 
                                 val stickerImgUrl = StickerTokenParser.extractImageUrl(msg.safeContent)
                                 if (stickerImgUrl != null) {
@@ -1522,6 +1986,7 @@ fun ChatChannelScreen(
                                     ) {
                                         grouped.forEach { (emoji, list) ->
                                             val iReacted = list.any { it.userId == myUserId }
+                                            val stickerReactionUrl = StickerTokenParser.extractImageUrl(emoji)
                                             Surface(
                                                 color = if (iReacted) colors.accentPrimary.copy(alpha = 0.28f) else colors.bgElevated,
                                                 shape = RoundedCornerShape(12.dp),
@@ -1533,12 +1998,38 @@ fun ChatChannelScreen(
                                                     }
                                                 },
                                             ) {
-                                                Text(
-                                                    text = "$emoji ${list.size}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = colors.textPrimary,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                )
+                                                if (stickerReactionUrl != null) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = ImageRequest.Builder(context)
+                                                                .data(stickerReactionUrl)
+                                                                .addHeader("Authorization", "Bearer $jwtToken")
+                                                                .crossfade(true)
+                                                                .build(),
+                                                            contentDescription = "Figurinha",
+                                                            contentScale = ContentScale.Fit,
+                                                            modifier = Modifier
+                                                                .size(18.dp)
+                                                                .clip(RoundedCornerShape(4.dp)),
+                                                        )
+                                                        Text(
+                                                            text = "${list.size}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = colors.textPrimary,
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = "$emoji ${list.size}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = colors.textPrimary,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1570,6 +2061,7 @@ fun ChatChannelScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -2127,6 +2619,218 @@ private fun MediaPickerDialog(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReactionEmojiPickerSheet(
+    instanceUrl: String,
+    jwtToken: String,
+    restClient: BackspaceRestClient,
+    onSelectReaction: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(REACTION_CATEGORIES.first()) }
+    var stickers by remember { mutableStateOf<List<StickerItem>>(emptyList()) }
+    var stickersLoaded by remember { mutableStateOf(false) }
+    var stickerError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedCategory) {
+        if (selectedCategory == "Figurinhas" && !stickersLoaded) {
+            stickerError = null
+            runCatching { restClient.getStickers(instanceUrl, jwtToken) }
+                .onSuccess {
+                    stickers = it
+                    stickersLoaded = true
+                }
+                .onFailure { stickerError = it.message }
+        }
+    }
+
+    val filteredEmojis = remember(searchQuery, selectedCategory) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isNotBlank()) {
+            REACTION_EMOJI_CATALOG.filter { entry ->
+                entry.emoji.contains(q) ||
+                    entry.category.lowercase().contains(q) ||
+                    entry.keywords.lowercase().contains(q)
+            }
+        } else {
+            REACTION_EMOJI_CATALOG.filter { it.category == selectedCategory }
+        }
+    }
+
+    val filteredStickers = remember(stickers, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) {
+            stickers
+        } else {
+            stickers.filter { it.name.lowercase().contains(q) }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.bgChannel,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Reagir com emoji ou figurinha",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+            )
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Buscar emoji, categoria ou figurinha...") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                    )
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(REACTION_CATEGORIES, key = { it }) { category ->
+                    FilterChip(
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                        label = { Text(category) },
+                    )
+                }
+            }
+
+            if (selectedCategory == "Figurinhas") {
+                val errMsg = stickerError
+                if (!errMsg.isNullOrBlank()) {
+                    Text(
+                        text = errMsg,
+                        color = colors.accentPeach,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (!stickersLoaded && errMsg == null) {
+                    Text(
+                        text = "Carregando figurinhas...",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else if (filteredStickers.isEmpty()) {
+                    Text(
+                        text = "Nenhuma figurinha encontrada.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filteredStickers.chunked(4)) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                row.forEach { st ->
+                                    val stUrl = st.assetUrl(instanceUrl)
+                                    val stToken = st.sendToken(instanceUrl)
+                                    Surface(
+                                        color = colors.bgElevated,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, colors.borderSoft),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(70.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectReaction(stToken) },
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(stUrl)
+                                                .addHeader("Authorization", "Bearer $jwtToken")
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = st.name,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp),
+                                        )
+                                    }
+                                }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (filteredEmojis.isEmpty()) {
+                    Text(
+                        text = "Nenhum emoji encontrado.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(filteredEmojis.chunked(7)) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                row.forEach { entry ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectReaction(entry.emoji) },
+                                    ) {
+                                        Text(
+                                            text = entry.emoji,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                        )
+                                    }
+                                }
+                                repeat(7 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
