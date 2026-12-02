@@ -425,8 +425,8 @@ function createWindow(forceShow = false): void {
       : {}),
     minWidth: 940,
     minHeight: 500,
-    title: 'Backspace',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    title: 'Balacopapo',
+    icon: path.join(__dirname, '..', 'resources', process.platform === 'win32' ? 'tray-icon.ico' : 'tray-icon.png'),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform !== 'darwin' ? {
       titleBarOverlay: {
@@ -1354,10 +1354,11 @@ if (process.platform === 'linux') {
 
 app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
 
-// Windows: AppUserModelId so toast notifications attribute correctly to Backspace
-// (without this, recovery / update notifications appear under "electron.exe").
+// Windows: AppUserModelId must match electron-builder's appId (com.balacopapo.desktop)
+// so taskbar/Start Menu icons & toast notifications never collide with Backspace
+// when both apps are installed side by side.
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.backspace.desktop');
+  app.setAppUserModelId('com.balacopapo.desktop');
 }
 
 /**
