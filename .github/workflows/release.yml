@@ -91,6 +91,14 @@ jobs:
         id: meta_commit
         run: echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Sync workspace package.json version to release tag
+        run: |
+          VER="${{ needs.prepare-release.outputs.version }}"
+          BASE_VER="${VER%%-*}"
+          if [[ "$BASE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            node scripts/bump-version.mjs "$BASE_VER"
+          fi
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
