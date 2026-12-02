@@ -7,6 +7,7 @@ import type { TFunction } from 'i18next';
 import { formatters, useFormatters } from '../../i18n/formatters';
 import type { MessageWithUser, Embed, Reaction, User } from '@backspace/shared';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { PollCard, extractPollIdFromContent } from './PollCard';
 import { InlineMessageText } from './InlineMessageText';
 import { Avatar } from '../ui/Avatar';
 import { ProfileAvatar } from '../ui/ProfileAvatar';
@@ -667,16 +668,22 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
               </>
             ) : (
               <>
-                {message.content && (
-                  <div className="text-txt-message text-[15px] leading-[1.5] break-words whitespace-pre-wrap selection:bg-accent-primary/30">
-                    {isSticker
-                      ? <StickerMessage token={message.content} />
-                      : <MarkdownRenderer content={message.content} channelId={mentionChannelId} />}
-                    {message.editedAt && (
-                      <span className="text-[10px] text-txt-tertiary ml-1 select-none font-medium">{t('chat:message.edited')}</span>
-                    )}
-                  </div>
-                )}
+                {message.content && (() => {
+                  const pollId = !isSticker ? extractPollIdFromContent(message.content) : null;
+                  if (pollId) {
+                    return <PollCard pollId={pollId} channelId={mentionChannelId ?? message.channelId} />;
+                  }
+                  return (
+                    <div className="text-txt-message text-[15px] leading-[1.5] break-words whitespace-pre-wrap selection:bg-accent-primary/30">
+                      {isSticker
+                        ? <StickerMessage token={message.content} />
+                        : <MarkdownRenderer content={message.content} channelId={mentionChannelId} />}
+                      {message.editedAt && (
+                        <span className="text-[10px] text-txt-tertiary ml-1 select-none font-medium">{t('chat:message.edited')}</span>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Embeds */}
                 {!isEditing && !isSticker && message.embeds && message.embeds.length > 0 && (

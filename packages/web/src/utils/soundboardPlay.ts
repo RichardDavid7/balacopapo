@@ -63,7 +63,8 @@ export function triggerSoundboardSound(
 
   const clipScale = Math.max(0, Math.min(1, (sound.volumeOverride ?? 100) / 100));
 
-  if (!voice.isDeafened && !voice.soundboardMuted && voice.soundboardVolume > 0) {
+  const isSoundLocallyMuted = voice.soundboardMutedSoundIds.has(sound.id);
+  if (!voice.isDeafened && !voice.soundboardMuted && !isSoundLocallyMuted && voice.soundboardVolume > 0) {
     void import('../audio/AudioManager')
       .then(({ AudioManager }) => {
         AudioManager.getInstance().setSoundboardVolume(voice.soundboardVolume, voice.soundboardMuted);

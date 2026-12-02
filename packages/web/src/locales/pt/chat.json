@@ -97,7 +97,8 @@
       "named_many": "{{names}} estão digitando",
       "named_other": "{{names}} estão digitando",
       "several": "Várias pessoas estão digitando"
-    }
+    },
+    "moreActions": "Mais ações"
   },
   "menu": {
     "saveImage": "Salvar imagem",
@@ -115,7 +116,8 @@
     "linkCopied": "Link copiado",
     "linkCopyFailed": "Falha ao copiar o link",
     "retainFiles": "Manter arquivos",
-    "unretainFiles": "Remover retenção de arquivos"
+    "unretainFiles": "Remover retenção de arquivos",
+    "reportMessage": "Denunciar mensagem"
   },
   "attachment": {
     "progress": {
@@ -233,5 +235,42 @@
     "action": "Cutucar",
     "received": "{{actor}} cutucou {{target}}",
     "disconnected": "Não foi possível cutucar: sem conexão com o servidor"
+  },
+  "polls": {
+    "createAction": "Criar enquete",
+    "createTitle": "Criar enquete",
+    "questionLabel": "Pergunta",
+    "questionPlaceholder": "Faça uma pergunta...",
+    "optionsLabel": "Opções",
+    "addOption": "+ Adicionar opção",
+    "optionPlaceholder": "Opção {{index}}",
+    "removeOption": "Remover opção",
+    "maxSelectionsLabel": "Opções simultâneas",
+    "singleChoice": "Escolha única",
+    "multiChoiceCount": "Até {{n}} opções",
+    "upToChoices": "Marque até {{n}}",
+    "durationLabel": "Duração",
+    "durations": {
+      "none": "Sem limite",
+      "1h": "1 hora",
+      "6h": "6 horas",
+      "24h": "24 horas",
+      "3d": "3 dias",
+      "7d": "7 dias"
+    },
+    "anonymousLabel": "Votação anônima",
+    "anonymousHint": "Ocultar quem votou em cada opção",
+    "anonymousBadge": "Anônima",
+    "submit": "Publicar enquete",
+    "createFailed": "Não foi possível criar a enquete.",
+    "closedBadge": "Encerrada",
+    "endsAt": "Encerra em {{time}}",
+    "maxReached": "Você pode marcar no máximo {{n}} opções.",
+    "voteFailed": "Não foi possível registrar seu voto.",
+    "closeFailed": "Não foi possível encerrar a enquete.",
+    "hideVoters": "Ocultar votantes",
+    "showVoters": "Ver votantes ({{n}})",
+    "votersCount": "{{n}} participantes",
+    "closePoll": "Encerrar enquete"
   }
 }

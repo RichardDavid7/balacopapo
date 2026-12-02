@@ -170,5 +170,25 @@
       "comma-decimal": "点千位、逗号小数 (1.234,56)",
       "dot-decimal": "逗号千位、点小数 (1,234.56)"
     }
+  },
+  "reports": {
+    "titleMessage": "举报消息",
+    "titleUser": "举报 {{name}}",
+    "description": "向本实例管理员发送举报以供审核。",
+    "reasonLabel": "原因",
+    "reasons": {
+      "spam": "垃圾信息或不良链接",
+      "harassment": "骚扰或辱骂",
+      "hate_speech": "仇恨言论",
+      "nsfw": "不当内容",
+      "impersonation": "冒充他人",
+      "other": "其他"
+    },
+    "detailsLabel": "详细信息（可选）",
+    "detailsPlaceholder": "向实例管理员提供更多说明...",
+    "submit": "提交举报",
+    "submitted": "举报已提交给实例管理员。",
+    "submitFailed": "无法提交举报。",
+    "reportUser": "举报用户"
   }
 }

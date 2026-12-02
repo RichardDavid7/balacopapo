@@ -91,7 +91,8 @@
     "typing": {
       "named_other": "{{names}} 正在输入",
       "several": "多人正在输入"
-    }
+    },
+    "moreActions": "更多操作"
   },
   "menu": {
     "saveImage": "保存图片",
@@ -109,7 +110,8 @@
     "linkCopied": "已复制链接",
     "linkCopyFailed": "复制链接失败",
     "retainFiles": "保留文件",
-    "unretainFiles": "取消保留文件"
+    "unretainFiles": "取消保留文件",
+    "reportMessage": "举报消息"
   },
   "attachment": {
     "progress": {
@@ -217,5 +219,42 @@
     "action": "戳一戳",
     "received": "{{actor}} 戳了戳 {{target}}",
     "disconnected": "连接已断开，戳一戳未发送"
+  },
+  "polls": {
+    "createAction": "创建投票",
+    "createTitle": "创建投票",
+    "questionLabel": "问题",
+    "questionPlaceholder": "提出一个问题...",
+    "optionsLabel": "选项",
+    "addOption": "+ 添加选项",
+    "optionPlaceholder": "选项 {{index}}",
+    "removeOption": "移除选项",
+    "maxSelectionsLabel": "每人最多可选",
+    "singleChoice": "单选",
+    "multiChoiceCount": "最多 {{n}} 项",
+    "upToChoices": "最多选择 {{n}} 项",
+    "durationLabel": "持续时间",
+    "durations": {
+      "none": "无限制",
+      "1h": "1 小时",
+      "6h": "6 小时",
+      "24h": "24 小时",
+      "3d": "3 天",
+      "7d": "7 天"
+    },
+    "anonymousLabel": "匿名投票",
+    "anonymousHint": "隐藏每个选项的投票人",
+    "anonymousBadge": "匿名",
+    "submit": "发布投票",
+    "createFailed": "无法创建投票。",
+    "closedBadge": "已结束",
+    "endsAt": "结束于 {{time}}",
+    "maxReached": "最多只能选择 {{n}} 个选项。",
+    "voteFailed": "无法提交投票。",
+    "closeFailed": "无法结束投票。",
+    "hideVoters": "隐藏投票人",
+    "showVoters": "查看投票人（{{n}}）",
+    "votersCount": "{{n}} 人参与",
+    "closePoll": "结束投票"
   }
 }

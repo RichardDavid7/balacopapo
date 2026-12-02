@@ -382,7 +382,8 @@
       "audio": "Аудио",
       "oidc": "OIDC",
       "ipBans": "Блокировка IP",
-      "lastfm": "Last.fm"
+      "lastfm": "Last.fm",
+      "reports": "Жалобы"
     },
     "lastfm": {
       "title": "Интеграция Last.fm",
@@ -401,6 +402,29 @@
       "removeButton": "Удалить сохранённый ключ",
       "saved": "Ключ API Last.fm сохранён",
       "cleared": "Сохранённый ключ Last.fm удалён"
+    },
+    "reports": {
+      "title": "Жалобы экземпляра",
+      "description": "Просматривайте сообщения и пользователей, на которых пожаловались участники.",
+      "loadFailed": "Не удалось загрузить жалобы.",
+      "updated": "Жалоба обновлена.",
+      "updateFailed": "Не удалось обновить жалобу.",
+      "empty": "Жалоб по этому фильтру нет.",
+      "typeMessage": "Сообщение",
+      "typeUser": "Пользователь",
+      "reporterLabel": "Отправитель",
+      "targetLabel": "Нарушитель",
+      "detailsLabel": "Подробности",
+      "notePlaceholder": "Заметка администратора (необязательно)...",
+      "resolve": "Решить",
+      "dismiss": "Отклонить",
+      "reopen": "Открыть снова",
+      "filters": {
+        "open": "Открытые",
+        "resolved": "Решённые",
+        "dismissed": "Отклонённые",
+        "all": "Все"
+      }
     }
   },
   "keybinds": {

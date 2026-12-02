@@ -197,7 +197,10 @@
     "pointModeHint": "Shift+clique (ou ative Apontar) para marcar um ponto na tela",
     "dragAimHint": "Arraste a mira (deslocada acima do dedo) e solte para apontar",
     "buffer": "Buffer da transmissão",
-    "bufferAuto": "Auto"
+    "bufferAuto": "Auto",
+    "viewersTitle": "{{n}} assistindo",
+    "viewersHeading": "Assistindo ({{n}})",
+    "noViewers": "Ninguém assistindo ainda"
   },
   "streamDiagnostics": {
     "publisherNetwork": "A rede de quem transmite está instável",
@@ -398,7 +401,9 @@
     "showInSpace": "Exibir neste grupo",
     "overrideVolume": "Volume no grupo",
     "resetOverride": "Redefinir",
-    "decibels": "{{value}} dB"
+    "decibels": "{{value}} dB",
+    "muteSound": "Silenciar este som para mim",
+    "unmuteSound": "Reativar este som"
   },
   "p2p": {
     "openMeshTitle": "Abrir mapa da malha P2P",
@@ -464,6 +469,10 @@
     },
     "mirrorLabel": "Espelhar minha visão",
     "mirrorHint": "Inverte apenas como você se vê — os outros participantes veem normal.",
-    "confirm": "Ligar câmera"
+    "confirm": "Ligar câmera",
+    "flickerLabel": "Anticintilação (frequência da rede)",
+    "flicker": {
+      "auto": "Automático"
+    }
   }
 }

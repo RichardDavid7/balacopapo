@@ -170,5 +170,25 @@
       "comma-decimal": "Dot thousands, comma decimal (1.234,56)",
       "dot-decimal": "Comma thousands, dot decimal (1,234.56)"
     }
+  },
+  "reports": {
+    "titleMessage": "Report Message",
+    "titleUser": "Report {{name}}",
+    "description": "Send a report to the administrators of this instance for review.",
+    "reasonLabel": "Reason",
+    "reasons": {
+      "spam": "Spam or unwanted links",
+      "harassment": "Harassment or abuse",
+      "hate_speech": "Hate speech",
+      "nsfw": "Inappropriate content",
+      "impersonation": "Impersonation",
+      "other": "Other"
+    },
+    "detailsLabel": "Details (optional)",
+    "detailsPlaceholder": "Provide extra context for the instance admins...",
+    "submit": "Submit Report",
+    "submitted": "Report submitted to instance admins.",
+    "submitFailed": "Could not submit report.",
+    "reportUser": "Report user"
   }
 }

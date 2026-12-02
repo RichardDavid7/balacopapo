@@ -94,7 +94,8 @@
       "named_one": "{{names}} is typing",
       "named_other": "{{names}} are typing",
       "several": "Several people are typing"
-    }
+    },
+    "moreActions": "More actions"
   },
   "menu": {
     "saveImage": "Save Image",
@@ -112,7 +113,8 @@
     "linkCopied": "Copied link",
     "linkCopyFailed": "Failed to copy link",
     "retainFiles": "Retain Files",
-    "unretainFiles": "Remove File Retention"
+    "unretainFiles": "Remove File Retention",
+    "reportMessage": "Report Message"
   },
   "attachment": {
     "progress": {
@@ -225,5 +227,42 @@
     "action": "Poke",
     "received": "{{actor}} poked {{target}}",
     "disconnected": "Disconnected. Poke was not sent."
+  },
+  "polls": {
+    "createAction": "Create Poll",
+    "createTitle": "Create Poll",
+    "questionLabel": "Question",
+    "questionPlaceholder": "Ask a question...",
+    "optionsLabel": "Options",
+    "addOption": "+ Add option",
+    "optionPlaceholder": "Option {{index}}",
+    "removeOption": "Remove option",
+    "maxSelectionsLabel": "Max choices per user",
+    "singleChoice": "Single choice",
+    "multiChoiceCount": "Up to {{n}} choices",
+    "upToChoices": "Select up to {{n}}",
+    "durationLabel": "Duration",
+    "durations": {
+      "none": "No limit",
+      "1h": "1 hour",
+      "6h": "6 hours",
+      "24h": "24 hours",
+      "3d": "3 days",
+      "7d": "7 days"
+    },
+    "anonymousLabel": "Anonymous voting",
+    "anonymousHint": "Hide who voted for each option",
+    "anonymousBadge": "Anonymous",
+    "submit": "Post Poll",
+    "createFailed": "Could not create poll.",
+    "closedBadge": "Closed",
+    "endsAt": "Ends {{time}}",
+    "maxReached": "You can select at most {{n}} options.",
+    "voteFailed": "Could not register your vote.",
+    "closeFailed": "Could not close poll.",
+    "hideVoters": "Hide voters",
+    "showVoters": "View voters ({{n}})",
+    "votersCount": "{{n}} participants",
+    "closePoll": "Close poll"
   }
 }

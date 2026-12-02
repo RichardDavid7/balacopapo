@@ -6,7 +6,7 @@ import { wsSend } from '../hooks/useWebSocket';
 import { getChannelOrigin, getMyUserIdForOrigin, useSpaceStore } from '../stores/spaceStore';
 import { broadcastVoiceStatus, broadcastDeafenViaLiveKit, preArmMicrophone } from './voice';
 import { dmCallOrigin, dmCallRoomKey, sendDmCallEnd } from './dmCall';
-import { getCameraCaptureSpec, stopScreenShare } from './screenShare';
+import { applyCameraFlickerConstraint, getCameraCaptureSpec, stopScreenShare } from './screenShare';
 import { openScreenShareSetup } from '../stores/screenShareSetupStore';
 
 /**
@@ -108,8 +108,8 @@ export async function handleCameraAction(): Promise<void> {
   try {
     const willEnable = !isCameraOn;
     if (willEnable) {
-      const { cameraDeviceId, cameraQuality } = useVoiceStore.getState();
-      const spec = getCameraCaptureSpec(cameraQuality);
+      const { cameraDeviceId, cameraQuality, cameraFlickerFrequency } = useVoiceStore.getState();
+      const spec = getCameraCaptureSpec(cameraQuality, cameraFlickerFrequency);
       const captureOpts: VideoCaptureOptions = {
         resolution: spec.resolution,
         frameRate: spec.encoding.maxFramerate,
@@ -132,6 +132,10 @@ export async function handleCameraAction(): Promise<void> {
           await room.localParticipant.setCameraEnabled(true, {}, publishOpts);
         }
       }
+      // Best-effort hardware anti-flicker constraint (50Hz / 60Hz)
+      const camPub = room.localParticipant.getTrackPublicationByName('camera')
+        ?? Array.from(room.localParticipant.videoTrackPublications.values()).find((p) => p.source === 'camera');
+      void applyCameraFlickerConstraint(camPub?.track?.mediaStreamTrack, cameraFlickerFrequency);
     } else {
       // Mark this disable as intentional so the track-`ended` handler skips
       // its unplug/permission-revoke probe + toast.

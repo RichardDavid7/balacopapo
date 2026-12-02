@@ -680,6 +680,11 @@ export interface ActivityTimestamps {
   end?: number;
 }
 
+export interface ActivityPlayback {
+  positionMs: number;
+  durationMs?: number;
+}
+
 export interface ActivityAssets {
   largeImage?: string;
   largeText?: string;
@@ -693,6 +698,7 @@ export interface Activity {
   details?: string;
   state?: string;
   timestamps?: ActivityTimestamps;
+  playback?: ActivityPlayback;
   assets?: ActivityAssets;
   url?: string;
 }
@@ -883,7 +889,8 @@ export type ServerEvent =
   // The space's roles or a member's roles changed: what the receiver may see
   // or do there, and how its roles and members look, may be different now.
   // The client refetches that space's detail (docs/systems/websocket.md).
-  | { type: 'space_access_changed'; spaceId: string };
+  | { type: 'space_access_changed'; spaceId: string }
+  | { type: 'poll_updated'; poll: PollSummary };
 
 // ─── API Request/Response Types ─────────────────────────────────────────────
 
@@ -2508,4 +2515,105 @@ export interface AdminLastFmConfigResponse {
 
 export interface AdminLastFmUpdateRequest {
   apiKey: string | null;
+}
+
+// ─── Instance Reports (Moderation / Abuse Reports for Instance Admins) ────────
+
+export type ReportTargetType = 'message' | 'user';
+export type ReportStatus = 'open' | 'resolved' | 'dismissed';
+export type ReportReason = 'spam' | 'harassment' | 'hate_speech' | 'nsfw' | 'impersonation' | 'other';
+
+export interface InstanceReportUserSummary {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
+  avatarColor: string | null;
+}
+
+export interface InstanceReport {
+  id: string;
+  reporterId: string;
+  reporter: InstanceReportUserSummary | null;
+  targetType: ReportTargetType;
+  targetUserId: string | null;
+  targetUser: InstanceReportUserSummary | null;
+  targetMessageId: string | null;
+  channelId: string | null;
+  spaceId: string | null;
+  reason: ReportReason | string;
+  details: string | null;
+  messageSnapshot: string | null;
+  status: ReportStatus;
+  resolvedBy: string | null;
+  resolver: InstanceReportUserSummary | null;
+  resolutionNote: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface CreateReportRequest {
+  targetType: ReportTargetType;
+  targetUserId?: string;
+  targetMessageId?: string;
+  channelId?: string;
+  spaceId?: string;
+  reason: ReportReason;
+  details?: string;
+  messageSnapshot?: string;
+}
+
+export interface UpdateReportRequest {
+  status: ReportStatus;
+  resolutionNote?: string | null;
+}
+
+// ─── Polls (Interactive Chat Polls with Anonymous & Multi-Select Support) ─────
+
+export interface PollVoterSummary {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
+  avatarColor: string | null;
+}
+
+export interface PollOptionSummary {
+  id: string;
+  label: string;
+  position: number;
+  voteCount: number;
+  /** Empty when `poll.isAnonymous` is true. */
+  voters: PollVoterSummary[];
+}
+
+export interface PollSummary {
+  id: string;
+  channelId: string;
+  spaceId: string | null;
+  messageId: string | null;
+  creatorId: string;
+  creatorName: string | null;
+  question: string;
+  isAnonymous: boolean;
+  maxSelections: number;
+  closesAt: number | null;
+  closedAt: number | null;
+  isClosed: boolean;
+  createdAt: number;
+  totalVotes: number;
+  totalVoters: number;
+  /** Option IDs voted by the requesting user (omitted on shared WS broadcasts). */
+  myOptionIds?: string[];
+  options: PollOptionSummary[];
+}
+
+export interface CreatePollRequest {
+  channelId: string;
+  question: string;
+  options: string[];
+  isAnonymous?: boolean;
+  maxSelections?: number;
+  /** Optional duration in hours (null = no automatic expiration). */
+  durationHours?: number | null;
 }

@@ -380,7 +380,8 @@
       "audio": "Ton",
       "oidc": "OIDC",
       "ipBans": "IP-Sperren",
-      "lastfm": "Last.fm"
+      "lastfm": "Last.fm",
+      "reports": "Meldungen"
     },
     "lastfm": {
       "title": "Last.fm-Integration",
@@ -399,6 +400,29 @@
       "removeButton": "Gespeicherten Schlüssel entfernen",
       "saved": "Last.fm-API-Schlüssel gespeichert",
       "cleared": "Gespeicherter Last.fm-Schlüssel entfernt"
+    },
+    "reports": {
+      "title": "Moderationsmeldungen",
+      "description": "Prüfe gemeldete Nachrichten und Benutzer dieser Instanz.",
+      "loadFailed": "Meldungen konnten nicht geladen werden.",
+      "updated": "Meldung aktualisiert.",
+      "updateFailed": "Meldung konnte nicht aktualisiert werden.",
+      "empty": "Keine Meldungen in diesem Filter.",
+      "typeMessage": "Nachricht",
+      "typeUser": "Benutzer",
+      "reporterLabel": "Gemeldet von",
+      "targetLabel": "Gemeldeter Benutzer",
+      "detailsLabel": "Einzelheiten",
+      "notePlaceholder": "Interne Admin-Notiz (optional)...",
+      "resolve": "Erledigen",
+      "dismiss": "Verwerfen",
+      "reopen": "Wieder öffnen",
+      "filters": {
+        "open": "Offen",
+        "resolved": "Erledigt",
+        "dismissed": "Verworfen",
+        "all": "Alle"
+      }
     }
   },
   "keybinds": {

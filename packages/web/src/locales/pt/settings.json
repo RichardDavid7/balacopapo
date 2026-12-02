@@ -381,7 +381,8 @@
       "audio": "Áudio",
       "oidc": "OIDC",
       "ipBans": "Ban IP",
-      "lastfm": "Last.fm"
+      "lastfm": "Last.fm",
+      "reports": "Denúncias"
     },
     "lastfm": {
       "title": "Integração com Last.fm",
@@ -400,6 +401,29 @@
       "removeButton": "Remover chave salva",
       "saved": "Chave de API do Last.fm salva",
       "cleared": "Chave salva do Last.fm removida"
+    },
+    "reports": {
+      "title": "Denúncias da Instância",
+      "description": "Analise mensagens e usuários denunciados por membros desta instância.",
+      "loadFailed": "Não foi possível carregar as denúncias.",
+      "updated": "Denúncia atualizada.",
+      "updateFailed": "Não foi possível atualizar a denúncia.",
+      "empty": "Nenhuma denúncia neste filtro.",
+      "typeMessage": "Mensagem",
+      "typeUser": "Usuário",
+      "reporterLabel": "Denunciante",
+      "targetLabel": "Denunciado",
+      "detailsLabel": "Detalhes",
+      "notePlaceholder": "Nota interna do administrador (opcional)...",
+      "resolve": "Resolver",
+      "dismiss": "Dispensar",
+      "reopen": "Reabrir",
+      "filters": {
+        "open": "Abertas",
+        "resolved": "Resolvidas",
+        "dismissed": "Dispensadas",
+        "all": "Todas"
+      }
     }
   },
   "keybinds": {

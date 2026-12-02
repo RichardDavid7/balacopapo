@@ -5,6 +5,7 @@ import { buildImageMenuItems } from './imageMenuItems';
 import { isStickerMessage } from '../../utils/stickerMessages';
 import { useUIStore } from '../../stores/uiStore';
 import { useTransferStore } from '../../stores/transferStore';
+import { openReportModal } from '../modals/ReportModal';
 import i18n from '../../i18n';
 
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮'];
@@ -256,6 +257,30 @@ export function buildMessageMenuItems(params: MessageMenuParams): ContextMenuIte
         </svg>
       ),
       onClick: onToggleRetainFiles,
+    });
+  }
+
+  // ── Report Message (other users' messages) ──────────────────────────────
+  if (!isAuthor) {
+    items.push({
+      key: 'report',
+      type: 'action',
+      label: i18n.t('chat:menu.reportMessage'),
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7" />
+        </svg>
+      ),
+      onClick: () => {
+        openReportModal({
+          targetType: 'message',
+          targetMessageId: message.id,
+          targetUserId: message.userId ?? undefined,
+          channelId: message.channelId,
+          messageSnapshot: message.content ?? undefined,
+        });
+      },
+      danger: true,
     });
   }
 

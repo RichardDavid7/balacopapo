@@ -197,7 +197,10 @@
     "pointModeHint": "Shift+点击（或开启指向模式）在画面上标记位置",
     "dragAimHint": "拖动准星（位于手指上方）并在松开时标记位置",
     "buffer": "直播缓冲",
-    "bufferAuto": "自动"
+    "bufferAuto": "自动",
+    "viewersTitle": "{{n}} 人正在观看",
+    "viewersHeading": "正在观看（{{n}}）",
+    "noViewers": "暂时无人观看"
   },
   "streamDiagnostics": {
     "publisherNetwork": "推流端网络不稳定",
@@ -394,7 +397,9 @@
     "showInSpace": "在此空间中显示",
     "overrideVolume": "空间音量",
     "resetOverride": "重置",
-    "decibels": "{{value}} dB"
+    "decibels": "{{value}} dB",
+    "muteSound": "仅为我静音此音效",
+    "unmuteSound": "取消静音此音效"
   },
   "p2p": {
     "openMeshTitle": "打开 P2P 网格延迟地图",
@@ -460,6 +465,10 @@
     },
     "mirrorLabel": "镜像预览自己",
     "mirrorHint": "仅翻转您自己的画面，其他成员看到的仍是正常画面。",
-    "confirm": "开启摄像头"
+    "confirm": "开启摄像头",
+    "flickerLabel": "防闪烁（电源频率）",
+    "flicker": {
+      "auto": "自动"
+    }
   }
 }

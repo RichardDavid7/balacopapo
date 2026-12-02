@@ -913,3 +913,59 @@ export const spaceApiKeys = sqliteTable('space_api_keys', {
   hashUnique: uniqueIndex('idx_space_api_keys_hash').on(table.keyHash),
   spaceIdx: index('idx_space_api_keys_space_id').on(table.spaceId),
 }));
+
+export const instanceReports = sqliteTable('instance_reports', {
+  id: text('id').primaryKey(),
+  reporterId: text('reporter_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  targetType: text('target_type').notNull(), // 'message' | 'user'
+  targetUserId: text('target_user_id').references(() => users.id, { onDelete: 'set null' }),
+  targetMessageId: text('target_message_id'),
+  channelId: text('channel_id'),
+  spaceId: text('space_id'),
+  reason: text('reason').notNull(),
+  details: text('details'),
+  messageSnapshot: text('message_snapshot'),
+  status: text('status').notNull().default('open'), // 'open' | 'resolved' | 'dismissed'
+  resolvedBy: text('resolved_by').references(() => users.id, { onDelete: 'set null' }),
+  resolutionNote: text('resolution_note'),
+  createdAt: integer('created_at').notNull(),
+  resolvedAt: integer('resolved_at'),
+}, (table) => ({
+  statusCreatedIdx: index('idx_instance_reports_status_created').on(table.status, table.createdAt),
+  targetUserIdx: index('idx_instance_reports_target_user').on(table.targetUserId),
+}));
+
+export const polls = sqliteTable('polls', {
+  id: text('id').primaryKey(),
+  channelId: text('channel_id').notNull(),
+  spaceId: text('space_id'),
+  messageId: text('message_id'),
+  creatorId: text('creator_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  question: text('question').notNull(),
+  isAnonymous: integer('is_anonymous').notNull().default(0),
+  maxSelections: integer('max_selections').notNull().default(1),
+  closesAt: integer('closes_at'),
+  closedAt: integer('closed_at'),
+  createdAt: integer('created_at').notNull(),
+}, (table) => ({
+  channelIdx: index('idx_polls_channel').on(table.channelId, table.createdAt),
+}));
+
+export const pollOptions = sqliteTable('poll_options', {
+  id: text('id').primaryKey(),
+  pollId: text('poll_id').notNull().references(() => polls.id, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  position: integer('position').notNull().default(0),
+}, (table) => ({
+  pollIdx: index('idx_poll_options_poll').on(table.pollId, table.position),
+}));
+
+export const pollVotes = sqliteTable('poll_votes', {
+  pollId: text('poll_id').notNull().references(() => polls.id, { onDelete: 'cascade' }),
+  optionId: text('option_id').notNull().references(() => pollOptions.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: integer('created_at').notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.pollId, table.optionId, table.userId] }),
+  pollUserIdx: index('idx_poll_votes_poll_user').on(table.pollId, table.userId),
+}));

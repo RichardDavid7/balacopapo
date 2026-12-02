@@ -380,7 +380,8 @@
       "audio": "Audio",
       "oidc": "OIDC",
       "ipBans": "IP Bans",
-      "lastfm": "Last.fm"
+      "lastfm": "Last.fm",
+      "reports": "Reports"
     },
     "lastfm": {
       "title": "Last.fm Integration",
@@ -399,6 +400,29 @@
       "removeButton": "Remove saved key",
       "saved": "Last.fm API key saved",
       "cleared": "Saved Last.fm API key removed"
+    },
+    "reports": {
+      "title": "Moderation Reports",
+      "description": "Review messages and users reported by members of this instance.",
+      "loadFailed": "Could not load reports.",
+      "updated": "Report updated.",
+      "updateFailed": "Could not update report.",
+      "empty": "No reports in this filter.",
+      "typeMessage": "Message",
+      "typeUser": "User",
+      "reporterLabel": "Reporter",
+      "targetLabel": "Reported user",
+      "detailsLabel": "Details",
+      "notePlaceholder": "Admin resolution note (optional)...",
+      "resolve": "Resolve",
+      "dismiss": "Dismiss",
+      "reopen": "Reopen",
+      "filters": {
+        "open": "Open",
+        "resolved": "Resolved",
+        "dismissed": "Dismissed",
+        "all": "All"
+      }
     }
   },
   "keybinds": {

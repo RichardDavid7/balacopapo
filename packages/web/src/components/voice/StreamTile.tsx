@@ -96,6 +96,22 @@ function StreamQualityItem() {
   );
 }
 
+function StreamWatcherRow({ participant }: { participant: StreamTileType['participant'] }) {
+  const { displayName, avatar, user } = useVoiceParticipantMeta(participant);
+  return (
+    <div className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-white/[0.04]">
+      <Avatar
+        src={avatar}
+        name={displayName}
+        size={20}
+        userId={participant.homeUserId ?? participant.userId}
+        user={user ?? undefined}
+      />
+      <span className="text-xs text-txt-primary truncate">{displayName}</span>
+    </div>
+  );
+}
+
 /** Wrapper component for stream volume slider — needs store subscription. */
 function StreamVolumeItem({ userId }: { userId: string }) {
   const { t } = useTranslation(['voice', 'common']);
@@ -260,6 +276,30 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const voiceConnectionStatus = useVoiceStore((s) => s.voiceConnectionStatus);
   const localConnectionQuality = useVoiceStore((s) => s.connectionQuality);
   const publisherConnectionQuality = useVoiceStore((s) => s.connectionQualities.get(participant.identity) ?? 'unknown');
+  const streamWatchersMap = useVoiceStore((s) => s.streamWatchers);
+  const participants = useVoiceStore((s) => s.participants);
+  const [viewersOpen, setViewersOpen] = useState(false);
+
+  const watcherSet = streamWatchersMap.get(participant.identity);
+  const watcherList = React.useMemo(() => {
+    const out: Array<StreamTileType['participant']> = [];
+    const seen = new Set<string>();
+    const addParticipant = (identity: string) => {
+      if (seen.has(identity) || identity === participant.identity) return;
+      seen.add(identity);
+      const p = participants.find((item) => item.identity === identity);
+      if (p) out.push(p);
+    };
+    if (watcherSet) {
+      for (const id of watcherSet) addParticipant(id);
+    }
+    // Include ourselves in the viewer list when we are watching someone else's stream
+    if (!isLocal && isWatching) {
+      const localP = participants.find((p) => p.isLocal);
+      if (localP) addParticipant(localP.identity);
+    }
+    return out;
+  }, [watcherSet, participants, participant.identity, isLocal, isWatching]);
 
   const liveScreenTrack = tile.screenTrack?.readyState === 'live' ? tile.screenTrack : null;
   const liveLkScreenTrack = liveScreenTrack ? tile.lkScreenTrack : null;
@@ -881,11 +921,53 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         </div>
       )}
 
-      {/* LIVE badge + Point-on-stream toggle + Zoom reset pill — top left */}
+      {/* LIVE badge + Viewers badge + Point-on-stream toggle + Zoom reset pill — top left */}
       <div className={`absolute top-2 left-2 flex items-center gap-1.5 transition-opacity duration-300 ease-out ${overlayFade}`}>
         <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
           {t('voice:badges.live')}
         </div>
+        {(isLocal || watcherList.length > 0) && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setViewersOpen((prev) => !prev);
+              }}
+              title={t('voice:stream.viewersTitle', { n: watcherList.length })}
+              aria-label={t('voice:stream.viewersTitle', { n: watcherList.length })}
+              aria-expanded={viewersOpen}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/75 hover:bg-black/90 border border-white/15 text-[11px] font-semibold text-white/95 tabular-nums transition-colors cursor-pointer"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span>{watcherList.length}</span>
+            </button>
+            {viewersOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute left-0 top-full mt-1.5 z-30 min-w-[180px] max-w-[240px] rounded-lg bg-surface-elevated/95 backdrop-blur-md border border-border-soft shadow-xl p-2 space-y-1.5"
+              >
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-txt-tertiary px-1">
+                  {t('voice:stream.viewersHeading', { n: watcherList.length })}
+                </div>
+                {watcherList.length === 0 ? (
+                  <div className="text-xs text-txt-tertiary px-1 py-1">
+                    {t('voice:stream.noViewers')}
+                  </div>
+                ) : (
+                  <div className="space-y-1 max-h-40 overflow-y-auto scrollbar-thin">
+                    {watcherList.map((w) => (
+                      <StreamWatcherRow key={w.identity} participant={w} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {hasVideo && isWatching && (
           <button
             type="button"

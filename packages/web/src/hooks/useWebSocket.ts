@@ -1413,6 +1413,12 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       void refreshSpaceAccess(origin, event.spaceId);
       break;
 
+    case 'poll_updated':
+      void import('../stores/pollStore').then(({ usePollStore }) => {
+        usePollStore.getState().applyServerUpdate(event.poll);
+      });
+      break;
+
     case 'error': {
       console.error(`WebSocket error (${origin || 'home'}):`, event.message);
       // A refused dm_call_start names its DM: the call this client is placing

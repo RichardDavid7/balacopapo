@@ -133,6 +133,7 @@ export interface VoiceState {
   cameraDeviceId: string | null; // null = auto-select on next camera enable
   mirrorLocalCamera: boolean;
   cameraQuality: '720p30' | '1080p30' | '720p60';
+  cameraFlickerFrequency: 'auto' | '50hz' | '60hz';
   cameraPreviewOpen: boolean;
   focusedParticipantId: string | null;
   screenShareConfig: ScreenShareConfig;
@@ -172,6 +173,8 @@ export interface VoiceState {
   setSoundboardMuted: (muted: boolean) => void;
   soundboardMutedUserIds: Set<string>;
   setUserSoundboardMuted: (userId: string, muted: boolean) => void;
+  soundboardMutedSoundIds: Set<string>;
+  setSoundboardSoundMuted: (soundId: string, muted: boolean) => void;
   activeSoundboardUsers: Map<string, { emoji: string; name: string; until: number }>;
   markUserPlayingSoundboard: (userId: string, emoji: string, name: string, durationMs: number) => void;
   activeSoundboardClips: Map<string, number>;
@@ -233,6 +236,7 @@ export interface VoiceState {
   setCameraDeviceId: (deviceId: string | null) => void;
   setMirrorLocalCamera: (mirror: boolean) => void;
   setCameraQuality: (quality: '720p30' | '1080p30' | '720p60') => void;
+  setCameraFlickerFrequency: (freq: 'auto' | '50hz' | '60hz') => void;
   setCameraPreviewOpen: (open: boolean) => void;
   pruneStaleDevices: () => Promise<void>;
   pttActive: boolean;
@@ -354,6 +358,7 @@ export const useVoiceStore = create<VoiceState>()(
       cameraDeviceId: null,
       mirrorLocalCamera: true,
       cameraQuality: '720p30',
+      cameraFlickerFrequency: 'auto',
       cameraPreviewOpen: false,
       focusedParticipantId: null,
       screenShareConfig: { height: 720, fps: 60, mode: 'gaming', customBitrateKbps: null, shareAudio: !isElectron(), codec: 'vp9' },
@@ -390,6 +395,15 @@ export const useVoiceStore = create<VoiceState>()(
           if (muted) next.add(userId);
           else next.delete(userId);
           return { soundboardMutedUserIds: next };
+        });
+      },
+      soundboardMutedSoundIds: new Set(),
+      setSoundboardSoundMuted: (soundId, muted) => {
+        set((state) => {
+          const next = new Set(state.soundboardMutedSoundIds);
+          if (muted) next.add(soundId);
+          else next.delete(soundId);
+          return { soundboardMutedSoundIds: next };
         });
       },
       activeSoundboardUsers: new Map(),
@@ -684,6 +698,7 @@ export const useVoiceStore = create<VoiceState>()(
       setCameraDeviceId: (deviceId) => set({ cameraDeviceId: deviceId }),
       setMirrorLocalCamera: (mirror) => set({ mirrorLocalCamera: mirror }),
       setCameraQuality: (quality) => set({ cameraQuality: quality }),
+      setCameraFlickerFrequency: (freq) => set({ cameraFlickerFrequency: freq }),
       setCameraPreviewOpen: (open) => set({ cameraPreviewOpen: open }),
 
       pruneStaleDevices: async () => {
@@ -985,6 +1000,7 @@ export const useVoiceStore = create<VoiceState>()(
         cameraDeviceId: null,
       mirrorLocalCamera: true,
       cameraQuality: '720p30',
+      cameraFlickerFrequency: 'auto',
       cameraPreviewOpen: false,
         focusedParticipantId: null,
         participantVolumes: new Map(),
@@ -1094,6 +1110,7 @@ export const useVoiceStore = create<VoiceState>()(
         cameraDeviceId: state.cameraDeviceId,
         mirrorLocalCamera: state.mirrorLocalCamera,
         cameraQuality: state.cameraQuality,
+        cameraFlickerFrequency: state.cameraFlickerFrequency,
         screenShareConfig: state.screenShareConfig,
         lastScreenShareSourceId: state.lastScreenShareSourceId,
         echoCancellation: state.echoCancellation,
@@ -1103,6 +1120,7 @@ export const useVoiceStore = create<VoiceState>()(
         soundboardVolume: state.soundboardVolume,
         soundboardMuted: state.soundboardMuted,
         soundboardMutedUserIds: Array.from(state.soundboardMutedUserIds),
+        soundboardMutedSoundIds: Array.from(state.soundboardMutedSoundIds),
         messageSoundAllChannels: state.messageSoundAllChannels,
         pipEnabled: state.pipEnabled,
         hideNonVideoParticipants: state.hideNonVideoParticipants,
@@ -1151,6 +1169,9 @@ export const useVoiceStore = create<VoiceState>()(
         merged.soundboardMutedUserIds = Array.isArray(persistedState?.soundboardMutedUserIds)
           ? new Set(persistedState.soundboardMutedUserIds.filter((id: unknown): id is string => typeof id === 'string'))
           : currentState.soundboardMutedUserIds;
+        merged.soundboardMutedSoundIds = Array.isArray(persistedState?.soundboardMutedSoundIds)
+          ? new Set(persistedState.soundboardMutedSoundIds.filter((id: unknown): id is string => typeof id === 'string'))
+          : currentState.soundboardMutedSoundIds;
         return merged;
       },
     }

@@ -17,8 +17,10 @@ import { AudioPanel } from '../instanceSettingsPanels/AudioPanel';
 import { OidcPanel } from '../instanceSettingsPanels/OidcPanel';
 import { IpBansPanel } from '../instanceSettingsPanels/IpBansPanel';
 import { LastFmPanel } from '../instanceSettingsPanels/LastFmPanel';
+import { ReportsPanel } from '../instanceSettingsPanels/ReportsPanel';
+import { api } from '../../../api/client';
 
-type SubTab = 'general' | 'registration' | 'oidc' | 'ipBans' | 'lastfm' | 'federation' | 'streaming' | 'audio' | 'storage' | 'users' | 'updates' | 'telemetry';
+type SubTab = 'general' | 'registration' | 'oidc' | 'ipBans' | 'reports' | 'lastfm' | 'federation' | 'streaming' | 'audio' | 'storage' | 'users' | 'updates' | 'telemetry';
 
 export function InstancePanel() {
   const { t } = useTranslation(['settings']);
@@ -31,6 +33,7 @@ export function InstancePanel() {
 
   const [subTab, setSubTab] = useState<SubTab>('general');
   const [approvalCount, setApprovalCount] = useState(0);
+  const [openReportCount, setOpenReportCount] = useState(0);
   const updateBadge = useInstanceUpdateBadge();
 
   const sections = useMemo<SettingsSection[]>(() => [
@@ -38,6 +41,7 @@ export function InstancePanel() {
     { id: 'registration', label: t('settings:instance.tabs.registration') },
     { id: 'oidc', label: t('settings:instance.tabs.oidc') },
     { id: 'ipBans', label: t('settings:instance.tabs.ipBans') },
+    { id: 'reports', label: t('settings:instance.tabs.reports'), badgeCount: openReportCount },
     { id: 'lastfm', label: t('settings:instance.tabs.lastfm') },
     { id: 'federation', label: t('settings:instance.tabs.federation'), badgeCount: approvalCount },
     { id: 'streaming', label: t('settings:instance.tabs.streaming') },
@@ -53,7 +57,7 @@ export function InstancePanel() {
       // the status is still loading, and an unknown state invites nothing.
       invite: telemetry !== null && telemetry.enabled !== true,
     },
-  ], [approvalCount, updateBadge, telemetry, t]);
+  ], [approvalCount, openReportCount, updateBadge, telemetry, t]);
 
   const handleNavigate = useCallback((id: string) => {
     setSubTab(id as SubTab);
@@ -69,6 +73,7 @@ export function InstancePanel() {
     // how it can say when the load failed.
     // Failure leaves `telemetry` null, which shows the plain entry.
     void fetchTelemetry().catch(() => undefined);
+    void api.admin.reports.list('open').then((res) => setOpenReportCount(res.openCount)).catch(() => undefined);
   }, [fetchInstanceSettings, fetchTelemetry]);
 
   return (
@@ -127,6 +132,7 @@ export function InstancePanel() {
         {subTab === 'registration' && <RegistrationPanel />}
         {subTab === 'oidc' && <OidcPanel />}
         {subTab === 'ipBans' && <IpBansPanel />}
+        {subTab === 'reports' && <ReportsPanel onOpenCountChange={setOpenReportCount} />}
         {subTab === 'lastfm' && <LastFmPanel />}
         {subTab === 'federation' && <FederationPanel onApprovalCountChange={setApprovalCount} />}
         {subTab === 'streaming' && <StreamingPanel />}

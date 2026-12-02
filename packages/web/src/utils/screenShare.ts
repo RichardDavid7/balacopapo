@@ -50,6 +50,7 @@ export interface ScreenShareBuildResult {
 // ---------------------------------------------------------------------------
 
 export type CameraQualityPreset = '720p30' | '1080p30' | '720p60';
+export type CameraFlickerFrequency = 'auto' | '50hz' | '60hz';
 
 export const CAMERA_PRESET = {
   resolution: { width: 1280, height: 720 },
@@ -57,22 +58,59 @@ export const CAMERA_PRESET = {
   codec: 'h264' as const,
 } as const;
 
-export function getCameraCaptureSpec(quality: CameraQualityPreset = '720p30') {
-  if (quality === '1080p30') {
-    return {
-      resolution: { width: 1920, height: 1080 },
-      encoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
-      codec: 'h264' as const,
-    };
+export function getCameraCaptureSpec(
+  quality: CameraQualityPreset = '720p30',
+  flicker: CameraFlickerFrequency = 'auto',
+) {
+  const base =
+    quality === '1080p30'
+      ? {
+          resolution: { width: 1920, height: 1080 },
+          encoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
+          codec: 'h264' as const,
+        }
+      : quality === '720p60'
+        ? {
+            resolution: { width: 1280, height: 720 },
+            encoding: { maxBitrate: 4_500_000, maxFramerate: 60 },
+            codec: 'h264' as const,
+          }
+        : {
+            resolution: { ...CAMERA_PRESET.resolution },
+            encoding: { ...CAMERA_PRESET.encoding },
+            codec: CAMERA_PRESET.codec,
+          };
+
+  // Match power-line frequency to avoid fluorescent/LED banding flicker:
+  // 50Hz mains -> 25/50fps; 60Hz mains -> 30/60fps.
+  if (flicker === '50hz') {
+    base.encoding.maxFramerate = base.encoding.maxFramerate >= 60 ? 50 : 25;
+  } else if (flicker === '60hz') {
+    base.encoding.maxFramerate = base.encoding.maxFramerate >= 60 ? 60 : 30;
   }
-  if (quality === '720p60') {
-    return {
-      resolution: { width: 1280, height: 720 },
-      encoding: { maxBitrate: 4_500_000, maxFramerate: 60 },
-      codec: 'h264' as const,
-    };
+
+  return base;
+}
+
+/**
+ * Best-effort hardware anti-flicker constraint (`powerLineFrequency`) for UVC
+ * webcams in Chromium/Electron. Silently ignored on browsers/drivers that do
+ * not expose the constraint.
+ */
+export async function applyCameraFlickerConstraint(
+  track: MediaStreamTrack | null | undefined,
+  flicker: CameraFlickerFrequency,
+): Promise<void> {
+  if (!track || typeof track.applyConstraints !== 'function') return;
+  if (flicker === 'auto') return;
+  const hz = flicker === '50hz' ? 50 : 60;
+  try {
+    await track.applyConstraints({
+      advanced: [{ powerLineFrequency: hz } as MediaTrackConstraintSet],
+    });
+  } catch {
+    // Hardware/browser does not support powerLineFrequency — frameRate matching still applies.
   }
-  return CAMERA_PRESET;
 }
 
 export const CAMERA_OVERDRIVE: OverdriveOptions = {

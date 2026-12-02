@@ -11,6 +11,7 @@ import { Username } from '../ui/Username';
 import { ProfileBio } from '../ui/ProfileBio';
 import { LastFmStatus } from '../profile/LastFmStatus';
 import { SocialConnectionsView } from '../profile/SocialConnectionsView';
+import { openReportModal } from './ReportModal';
 import { RichPresenceCard } from '../presence/RichPresenceCard';
 import { useUIStore, type ProfileMemberContext } from '../../stores/uiStore';
 import { useSpaceStore, getApiForOrigin } from '../../stores/spaceStore';
@@ -526,6 +527,24 @@ export function UserProfileModal() {
                 {friendActionLoading ? '...' : t('social:friend.remove')}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                openReportModal({
+                  targetType: 'user',
+                  targetUserId: user.id,
+                  targetUserLabel: displayName,
+                });
+              }}
+              title={t('common:reports.reportUser')}
+              aria-label={t('common:reports.reportUser')}
+              className="py-2 px-2.5 rounded-lg text-txt-tertiary hover:text-txt-danger border border-white/[0.06] hover:border-accent-rose/30 hover:bg-accent-rose/10 transition-colors shrink-0"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7" />
+              </svg>
+            </button>
           </div>
         )}
       </div>

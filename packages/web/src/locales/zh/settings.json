@@ -379,7 +379,8 @@
       "audio": "音频",
       "oidc": "OIDC",
       "ipBans": "IP 封禁",
-      "lastfm": "Last.fm"
+      "lastfm": "Last.fm",
+      "reports": "举报管理"
     },
     "lastfm": {
       "title": "Last.fm 集成",
@@ -398,6 +399,29 @@
       "removeButton": "移除已保存的密钥",
       "saved": "Last.fm API 密钥已保存",
       "cleared": "已移除保存的 Last.fm 密钥"
+    },
+    "reports": {
+      "title": "实例举报列表",
+      "description": "审核本实例成员提交的消息和用户举报。",
+      "loadFailed": "无法加载举报列表。",
+      "updated": "举报状态已更新。",
+      "updateFailed": "无法更新举报状态。",
+      "empty": "当前筛选条件下没有举报。",
+      "typeMessage": "消息",
+      "typeUser": "用户",
+      "reporterLabel": "举报人",
+      "targetLabel": "被举报用户",
+      "detailsLabel": "详细信息",
+      "notePlaceholder": "管理员处理备注（可选）...",
+      "resolve": "标记已解决",
+      "dismiss": "忽略",
+      "reopen": "重新打开",
+      "filters": {
+        "open": "待处理",
+        "resolved": "已解决",
+        "dismissed": "已忽略",
+        "all": "全部"
+      }
     }
   },
   "keybinds": {

@@ -94,7 +94,8 @@
       "named_one": "{{names}} schreibt",
       "named_other": "{{names}} schreiben",
       "several": "Mehrere Personen schreiben"
-    }
+    },
+    "moreActions": "Weitere Aktionen"
   },
   "menu": {
     "saveImage": "Bild speichern",
@@ -112,7 +113,8 @@
     "linkCopied": "Link kopiert",
     "linkCopyFailed": "Link konnte nicht kopiert werden",
     "retainFiles": "Dateien behalten",
-    "unretainFiles": "Dateiaufbewahrung entfernen"
+    "unretainFiles": "Dateiaufbewahrung entfernen",
+    "reportMessage": "Nachricht melden"
   },
   "attachment": {
     "progress": {
@@ -225,5 +227,42 @@
     "action": "Anstupsen",
     "received": "{{actor}} hat {{target}} angestupst",
     "disconnected": "Verbindung getrennt. Anstupsen wurde nicht gesendet."
+  },
+  "polls": {
+    "createAction": "Umfrage erstellen",
+    "createTitle": "Umfrage erstellen",
+    "questionLabel": "Frage",
+    "questionPlaceholder": "Stelle eine Frage...",
+    "optionsLabel": "Optionen",
+    "addOption": "+ Option hinzufügen",
+    "optionPlaceholder": "Antwort {{index}}",
+    "removeOption": "Option entfernen",
+    "maxSelectionsLabel": "Max. Auswahl pro Person",
+    "singleChoice": "Einzelauswahl",
+    "multiChoiceCount": "Bis zu {{n}} Optionen",
+    "upToChoices": "Bis zu {{n}} wählen",
+    "durationLabel": "Dauer",
+    "durations": {
+      "none": "Kein Limit",
+      "1h": "1 Stunde",
+      "6h": "6 Stunden",
+      "24h": "24 Stunden",
+      "3d": "3 Tage",
+      "7d": "7 Tage"
+    },
+    "anonymousLabel": "Anonyme Abstimmung",
+    "anonymousHint": "Verbergen, wer für welche Option gestimmt hat",
+    "anonymousBadge": "Anonym",
+    "submit": "Umfrage posten",
+    "createFailed": "Umfrage konnte nicht erstellt werden.",
+    "closedBadge": "Beendet",
+    "endsAt": "Endet {{time}}",
+    "maxReached": "Du kannst höchstens {{n}} Optionen wählen.",
+    "voteFailed": "Stimme konnte nicht gespeichert werden.",
+    "closeFailed": "Umfrage konnte nicht beendet werden.",
+    "hideVoters": "Abstimmende ausblenden",
+    "showVoters": "Abstimmende anzeigen ({{n}})",
+    "votersCount": "{{n}} Teilnehmende",
+    "closePoll": "Umfrage beenden"
   }
 }

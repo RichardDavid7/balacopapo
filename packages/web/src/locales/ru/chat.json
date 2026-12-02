@@ -100,7 +100,8 @@
       "named_many": "{{names}} печатают",
       "named_other": "{{names}} печатают",
       "several": "Несколько человек печатают"
-    }
+    },
+    "moreActions": "Другие действия"
   },
   "menu": {
     "saveImage": "Сохранить изображение",
@@ -118,7 +119,8 @@
     "linkCopied": "Ссылка скопирована",
     "linkCopyFailed": "Не удалось скопировать ссылку",
     "retainFiles": "Сохранять файлы",
-    "unretainFiles": "Отменить сохранение файлов"
+    "unretainFiles": "Отменить сохранение файлов",
+    "reportMessage": "Пожаловаться на сообщение"
   },
   "attachment": {
     "progress": {
@@ -241,5 +243,42 @@
     "action": "Толкнуть",
     "received": "{{actor}} толкнул(а) {{target}}",
     "disconnected": "Соединение разорвано. Действие не отправлено."
+  },
+  "polls": {
+    "createAction": "Создать опрос",
+    "createTitle": "Создать опрос",
+    "questionLabel": "Вопрос",
+    "questionPlaceholder": "Задайте вопрос...",
+    "optionsLabel": "Варианты",
+    "addOption": "+ Добавить вариант",
+    "optionPlaceholder": "Вариант {{index}}",
+    "removeOption": "Удалить вариант",
+    "maxSelectionsLabel": "Макс. вариантов на человека",
+    "singleChoice": "Один вариант",
+    "multiChoiceCount": "До {{n}} вариантов",
+    "upToChoices": "Выберите до {{n}}",
+    "durationLabel": "Длительность",
+    "durations": {
+      "none": "Без ограничения",
+      "1h": "1 час",
+      "6h": "6 часов",
+      "24h": "24 часа",
+      "3d": "3 дня",
+      "7d": "7 дней"
+    },
+    "anonymousLabel": "Анонимное голосование",
+    "anonymousHint": "Скрыть, кто за какой вариант проголосовал",
+    "anonymousBadge": "Анонимный",
+    "submit": "Опубликовать опрос",
+    "createFailed": "Не удалось создать опрос.",
+    "closedBadge": "Закрыт",
+    "endsAt": "Завершится {{time}}",
+    "maxReached": "Можно выбрать не более {{n}} вариантов.",
+    "voteFailed": "Не удалось сохранить голос.",
+    "closeFailed": "Не удалось закрыть опрос.",
+    "hideVoters": "Скрыть участников",
+    "showVoters": "Показать участников ({{n}})",
+    "votersCount": "Участников: {{n}}",
+    "closePoll": "Закрыть опрос"
   }
 }

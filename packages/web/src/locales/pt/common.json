@@ -170,5 +170,25 @@
       "comma-decimal": "Ponto milhar, vírgula decimal (1.234,56)",
       "dot-decimal": "Vírgula milhar, ponto decimal (1,234.56)"
     }
+  },
+  "reports": {
+    "titleMessage": "Denunciar mensagem",
+    "titleUser": "Denunciar {{name}}",
+    "description": "Envie uma denúncia para os administradores desta instância analisarem.",
+    "reasonLabel": "Motivo",
+    "reasons": {
+      "spam": "Spam ou links indesejados",
+      "harassment": "Assédio ou abuso",
+      "hate_speech": "Discurso de ódio",
+      "nsfw": "Conteúdo impróprio",
+      "impersonation": "Falsidade ideológica",
+      "other": "Outro"
+    },
+    "detailsLabel": "Detalhes (opcional)",
+    "detailsPlaceholder": "Adicione contexto extra para os administradores...",
+    "submit": "Enviar denúncia",
+    "submitted": "Denúncia enviada aos administradores da instância.",
+    "submitFailed": "Não foi possível enviar a denúncia.",
+    "reportUser": "Denunciar usuário"
   }
 }

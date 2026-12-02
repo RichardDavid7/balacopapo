@@ -11,6 +11,7 @@ import { wsSend } from '../../hooks/useWebSocket';
 import { MentionPopover } from './MentionPopover';
 import { TypingIndicator } from './TypingIndicator';
 import { InputPopover, type InputPopoverTab } from './InputPopover';
+import { CreatePollModal } from './CreatePollModal';
 import { StagedTransferTiles } from './StagedTransferTiles';
 import { ChatDropOverlay } from './ChatDropOverlay';
 import { DmP2PSendButton } from '../voice/P2PMeshModal';
@@ -71,6 +72,27 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
 
   // UI-only state stays local
   const [activePopover, setActivePopover] = useState<InputPopoverTab | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [attachMenuOpen]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -826,19 +848,64 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
         />
 
         <div className="flex items-center gap-1 desktop:gap-0 pl-2 desktop:pl-[10px] pr-2 desktop:pr-1">
-          {/* File attach button */}
-          {canAttachFiles && (
+          {/* Branched "+" actions menu (Upload file, Create poll, etc.) */}
+          <div ref={attachMenuRef} className="relative flex-shrink-0">
             <button
-              onClick={() => fileInputRef.current?.click()}
-              className="w-10 h-10 desktop:w-[34px] desktop:h-[34px] flex items-center justify-center rounded-[6px] text-txt-tertiary hover:text-txt-secondary transition-colors flex-shrink-0"
-              title={t('chat:composer.attachFile')}
-              aria-label={t('chat:composer.attachFile')}
+              type="button"
+              onClick={() => setAttachMenuOpen((prev) => !prev)}
+              className={`w-10 h-10 desktop:w-[34px] desktop:h-[34px] flex items-center justify-center rounded-[6px] transition-colors ${
+                attachMenuOpen
+                  ? 'text-txt-primary bg-white/[0.08]'
+                  : 'text-txt-tertiary hover:text-txt-secondary'
+              }`}
+              title={t('chat:composer.moreActions')}
+              aria-label={t('chat:composer.moreActions')}
+              aria-expanded={attachMenuOpen}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform duration-150 ${attachMenuOpen ? 'rotate-45' : ''}`}>
                 <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2z" />
               </svg>
             </button>
-          )}
+
+            {attachMenuOpen && (
+              <div
+                role="menu"
+                className="absolute bottom-full left-0 mb-2 z-[220] w-52 rounded-xl bg-surface-elevated border border-border-soft shadow-2xl p-1.5 space-y-0.5 animate-fade-in"
+              >
+                {canAttachFiles && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-txt-primary hover:bg-interactive-hover transition-colors text-left"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent-primary shrink-0" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+                    </svg>
+                    <span>{t('chat:composer.attachFile')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAttachMenuOpen(false);
+                    setPollModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-txt-primary hover:bg-interactive-hover transition-colors text-left"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent-mint shrink-0" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h10M4 18h14" />
+                  </svg>
+                  <span>{t('chat:polls.createAction')}</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <CreatePollModal open={pollModalOpen} channelId={channelId} onClose={() => setPollModalOpen(false)} />
           <input
             ref={fileInputRef}
             type="file"

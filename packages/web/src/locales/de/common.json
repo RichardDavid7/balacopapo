@@ -170,5 +170,25 @@
       "comma-decimal": "Punkt Tausender, Komma Dezimal (1.234,56)",
       "dot-decimal": "Komma Tausender, Punkt Dezimal (1,234.56)"
     }
+  },
+  "reports": {
+    "titleMessage": "Nachricht melden",
+    "titleUser": "{{name}} melden",
+    "description": "Sende eine Meldung zur Prüfung an die Administratoren dieser Instanz.",
+    "reasonLabel": "Grund",
+    "reasons": {
+      "spam": "Spam oder unerwünschte Links",
+      "harassment": "Belästigung oder Missbrauch",
+      "hate_speech": "Hassrede",
+      "nsfw": "Unangemessener Inhalt",
+      "impersonation": "Identitätsmissbrauch",
+      "other": "Sonstiges"
+    },
+    "detailsLabel": "Einzelheiten (optional)",
+    "detailsPlaceholder": "Zusätzlicher Kontext für die Instanz-Admins...",
+    "submit": "Meldung senden",
+    "submitted": "Meldung an die Instanz-Admins gesendet.",
+    "submitFailed": "Meldung konnte nicht gesendet werden.",
+    "reportUser": "Benutzer melden"
   }
 }

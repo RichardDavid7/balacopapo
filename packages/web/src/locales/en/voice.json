@@ -197,7 +197,10 @@
     "pointModeHint": "Shift+click (or toggle Point) to mark a spot on the stream",
     "dragAimHint": "Drag to aim above your finger, release to point on the stream",
     "buffer": "Stream Buffer (A/V)",
-    "bufferAuto": "Auto"
+    "bufferAuto": "Auto",
+    "viewersTitle": "{{n}} watching",
+    "viewersHeading": "Watching ({{n}})",
+    "noViewers": "No one is watching yet"
   },
   "streamDiagnostics": {
     "publisherNetwork": "The streamer's network is unstable",
@@ -396,7 +399,9 @@
     "showInSpace": "Show in this space",
     "overrideVolume": "Space volume",
     "resetOverride": "Reset",
-    "decibels": "{{value}} dB"
+    "decibels": "{{value}} dB",
+    "muteSound": "Mute this sound for me",
+    "unmuteSound": "Unmute this sound"
   },
   "p2p": {
     "openMeshTitle": "Open P2P mesh latency map",
@@ -462,6 +467,10 @@
     },
     "mirrorLabel": "Mirror my preview",
     "mirrorHint": "Flips only your own view — everyone else sees you normally.",
-    "confirm": "Turn on camera"
+    "confirm": "Turn on camera",
+    "flickerLabel": "Anti-flicker (power line frequency)",
+    "flicker": {
+      "auto": "Auto"
+    }
   }
 }

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
-import { getCameraCaptureSpec, type CameraQualityPreset } from '../../utils/screenShare';
+import {
+  applyCameraFlickerConstraint,
+  getCameraCaptureSpec,
+  type CameraFlickerFrequency,
+  type CameraQualityPreset,
+} from '../../utils/screenShare';
 import { handleCameraAction } from '../../utils/voiceActions';
 import { Toggle } from '../ui/Toggle';
 
@@ -12,6 +17,7 @@ interface CameraPreviewModalProps {
 }
 
 const QUALITY_OPTIONS: readonly CameraQualityPreset[] = ['720p30', '1080p30', '720p60'];
+const FLICKER_OPTIONS: readonly CameraFlickerFrequency[] = ['auto', '50hz', '60hz'];
 
 export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: CameraPreviewModalProps = {}) {
   const { t } = useTranslation(['voice', 'common']);
@@ -25,6 +31,8 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
   const setMirrorLocalCamera = useVoiceStore((s) => s.setMirrorLocalCamera);
   const cameraQuality = useVoiceStore((s) => s.cameraQuality);
   const setCameraQuality = useVoiceStore((s) => s.setCameraQuality);
+  const cameraFlickerFrequency = useVoiceStore((s) => s.cameraFlickerFrequency);
+  const setCameraFlickerFrequency = useVoiceStore((s) => s.setCameraFlickerFrequency);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -53,7 +61,7 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
 
     const startPreview = async () => {
       stopPreviewStream();
-      const spec = getCameraCaptureSpec(cameraQuality);
+      const spec = getCameraCaptureSpec(cameraQuality, cameraFlickerFrequency);
       const videoConstraint: MediaTrackConstraints = {
         width: { ideal: spec.resolution.width },
         height: { ideal: spec.resolution.height },
@@ -84,6 +92,7 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
       }
 
       streamRef.current = stream;
+      void applyCameraFlickerConstraint(stream.getVideoTracks()[0], cameraFlickerFrequency);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
@@ -103,7 +112,7 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
       cancelled = true;
       stopPreviewStream();
     };
-  }, [open, cameraDeviceId, cameraQuality, t]);
+  }, [open, cameraDeviceId, cameraQuality, cameraFlickerFrequency, t]);
 
   if (!open) return null;
 
@@ -193,6 +202,28 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
                 }`}
               >
                 {t(`voice:cameraPreview.qualities.${q}`)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Anti-flicker (power-line frequency) */}
+        <div className="space-y-1">
+          <div className="text-[11px] font-medium text-txt-secondary">{t('voice:cameraPreview.flickerLabel')}</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {FLICKER_OPTIONS.map((freq) => (
+              <button
+                key={freq}
+                type="button"
+                onClick={() => setCameraFlickerFrequency(freq)}
+                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  cameraFlickerFrequency === freq
+                    ? 'bg-accent-primary text-white border-accent-primary'
+                    : 'bg-surface-base text-txt-secondary border-border-soft hover:text-txt-primary'
+                }`}
+              >
+                {/* i18n-check: allow-literal "50 Hz" and "60 Hz" are SI frequency units */}
+                {freq === 'auto' ? t('voice:cameraPreview.flicker.auto') : freq === '50hz' ? '50 Hz' : '60 Hz'}
               </button>
             ))}
           </div>

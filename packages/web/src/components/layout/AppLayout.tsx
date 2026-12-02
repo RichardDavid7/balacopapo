@@ -29,6 +29,7 @@ import { PictureInPicture } from '../voice/PictureInPicture';
 import { SoundController } from '../voice/SoundController';
 import { GlobalAudioRenderer } from '../voice/GlobalAudioRenderer';
 import { CameraPreviewModal } from '../voice/CameraPreviewModal';
+import { GlobalReportModal } from '../modals/ReportModal';
 import { P2PTransferTray } from '../voice/P2PMeshModal';
 import { NotificationController } from '../NotificationController';
 import { UserProfilePopoutLayer } from '../ui/UserProfilePopoutLayer';
@@ -442,6 +443,7 @@ export function AppLayout() {
         <SoundController />
         <GlobalAudioRenderer />
         <CameraPreviewModal />
+        <GlobalReportModal />
         <P2PTransferTray />
         <NotificationController />
         <UpdateToast />
@@ -489,6 +491,7 @@ export function AppLayout() {
       <SoundController />
       <GlobalAudioRenderer />
       <CameraPreviewModal />
+      <GlobalReportModal />
       <P2PTransferTray />
       <NotificationController />
       <UpdateToast />

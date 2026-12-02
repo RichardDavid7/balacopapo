@@ -197,7 +197,10 @@
     "pointModeHint": "Shift+Klick (oder Zeigen aktivieren), um auf den Stream zu zeigen",
     "dragAimHint": "Ziehen zum Zielen (oberhalb des Fingers) und loslassen zum Markieren",
     "buffer": "Stream-Puffer",
-    "bufferAuto": "Auto"
+    "bufferAuto": "Auto",
+    "viewersTitle": "{{n}} schauen zu",
+    "viewersHeading": "Zuschauer ({{n}})",
+    "noViewers": "Noch schaut niemand zu"
   },
   "streamDiagnostics": {
     "publisherNetwork": "Das Netzwerk des Streamers ist instabil",
@@ -396,7 +399,9 @@
     "showInSpace": "In diesem Space anzeigen",
     "overrideVolume": "Space-Lautstärke",
     "resetOverride": "Zurücksetzen",
-    "decibels": "{{value}} dB"
+    "decibels": "{{value}} dB",
+    "muteSound": "Diesen Sound für mich stummschalten",
+    "unmuteSound": "Stummschaltung für diesen Sound aufheben"
   },
   "p2p": {
     "openMeshTitle": "P2P-Mesh-Latenzkarte öffnen",
@@ -462,6 +467,10 @@
     },
     "mirrorLabel": "Eigene Ansicht spiegeln",
     "mirrorHint": "Spiegelt nur deine eigene Vorschau — alle anderen sehen dich normal.",
-    "confirm": "Kamera einschalten"
+    "confirm": "Kamera einschalten",
+    "flickerLabel": "Anti-Flimmern (Netzfrequenz)",
+    "flicker": {
+      "auto": "Automatisch"
+    }
   }
 }

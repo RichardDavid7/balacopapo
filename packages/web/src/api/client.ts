@@ -107,6 +107,12 @@ import type {
   LastFmNowPlayingResponse,
   AdminLastFmConfigResponse,
   AdminLastFmUpdateRequest,
+  InstanceReport,
+  CreateReportRequest,
+  UpdateReportRequest,
+  ReportStatus,
+  PollSummary,
+  CreatePollRequest,
 } from '@backspace/shared';
 import { MESSAGE_PAGING_AFTER, MESSAGE_PAGING_HEADER } from '@backspace/shared';
 
@@ -490,6 +496,11 @@ export class BackspaceApiClient {
       getConfig: () => Promise<AdminLastFmConfigResponse>;
       updateConfig: (data: AdminLastFmUpdateRequest) => Promise<AdminLastFmConfigResponse>;
     };
+    reports: {
+      list: (status?: ReportStatus | 'all') => Promise<{ reports: InstanceReport[]; openCount: number }>;
+      update: (id: string, data: UpdateReportRequest) => Promise<InstanceReport>;
+      delete: (id: string) => Promise<void>;
+    };
   };
 
   stickers: {
@@ -534,6 +545,17 @@ export class BackspaceApiClient {
 
   readonly lastfm: {
     getNowPlaying: (userId: string) => Promise<LastFmNowPlayingResponse>;
+  };
+
+  readonly reports: {
+    create: (data: CreateReportRequest) => Promise<InstanceReport>;
+  };
+
+  readonly polls: {
+    create: (data: CreatePollRequest) => Promise<PollSummary>;
+    get: (id: string) => Promise<PollSummary>;
+    vote: (id: string, optionIds: string[]) => Promise<PollSummary>;
+    close: (id: string) => Promise<PollSummary>;
   };
 
   constructor(baseUrl: string, getToken: () => string | null, onUnauthorized?: () => void) {
@@ -1186,6 +1208,16 @@ export class BackspaceApiClient {
         updateConfig: (data: AdminLastFmUpdateRequest) =>
           request<AdminLastFmConfigResponse>('PATCH', '/admin/lastfm', data),
       },
+      reports: {
+        list: (status?: ReportStatus | 'all') => {
+          const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+          return request<{ reports: InstanceReport[]; openCount: number }>('GET', `/admin/reports${qs}`);
+        },
+        update: (id: string, data: UpdateReportRequest) =>
+          request<InstanceReport>('PATCH', `/admin/reports/${encodeURIComponent(id)}`, data),
+        delete: (id: string) =>
+          request<void>('DELETE', `/admin/reports/${encodeURIComponent(id)}`),
+      },
     };
 
     this.music = {
@@ -1216,6 +1248,17 @@ export class BackspaceApiClient {
     this.lastfm = {
       getNowPlaying: (userId) =>
         request<LastFmNowPlayingResponse>('GET', `/users/${encodeURIComponent(userId)}/lastfm`),
+    };
+
+    this.reports = {
+      create: (data) => request<InstanceReport>('POST', '/reports', data),
+    };
+
+    this.polls = {
+      create: (data) => request<PollSummary>('POST', '/polls', data),
+      get: (id) => request<PollSummary>('GET', `/polls/${encodeURIComponent(id)}`),
+      vote: (id, optionIds) => request<PollSummary>('POST', `/polls/${encodeURIComponent(id)}/vote`, { optionIds }),
+      close: (id) => request<PollSummary>('POST', `/polls/${encodeURIComponent(id)}/close`),
     };
   }
 }

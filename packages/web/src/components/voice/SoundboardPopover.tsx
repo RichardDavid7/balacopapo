@@ -27,6 +27,8 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const soundboardMuted = useVoiceStore((s) => s.soundboardMuted);
   const setSoundboardVolume = useVoiceStore((s) => s.setSoundboardVolume);
   const setSoundboardMuted = useVoiceStore((s) => s.setSoundboardMuted);
+  const soundboardMutedSoundIds = useVoiceStore((s) => s.soundboardMutedSoundIds);
+  const setSoundboardSoundMuted = useVoiceStore((s) => s.setSoundboardSoundMuted);
   const markUserPlayingSoundboard = useVoiceStore((s) => s.markUserPlayingSoundboard);
   const activeSoundboardClips = useVoiceStore((s) => s.activeSoundboardClips);
   const tryStartSoundboardClip = useVoiceStore((s) => s.tryStartSoundboardClip);
@@ -109,7 +111,8 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
 
     const clipScale = Math.max(0, Math.min(1, (sound.volumeOverride ?? 100) / 100));
 
-    if (!isDeafened && !soundboardMuted && soundboardVolume > 0) {
+    const isSoundLocallyMuted = soundboardMutedSoundIds.has(sound.id);
+    if (!isDeafened && !soundboardMuted && !isSoundLocallyMuted && soundboardVolume > 0) {
       AudioManager.getInstance().setSoundboardVolume(soundboardVolume, soundboardMuted);
       void AudioManager.getInstance()
         .playSoundUrl(resolvedUrl, { volume: clipScale })
@@ -185,32 +188,60 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
         const isPlaying = activeSoundboardClips.has(sound.id);
         const isPreviewing = previewingId === sound.id;
         const isBlocked = !isPlaying && atConcurrencyLimit;
+        const isMutedLocally = soundboardMutedSoundIds.has(sound.id);
         return (
-          <button
-            key={sound.id}
-            type="button"
-            disabled={isPlaying || isBlocked}
-            onClick={() => void handlePlay(sound)}
-            // On touch devices, ContextMenuRenderer's useGlobalLongPress synthesizes
-            // `contextmenu` after 500ms with a 10px movement tolerance, so delegating
-            // to onContextMenu avoids double-firing and 1px touch-move cancellations.
-            onContextMenu={(e) => handlePreviewOnly(e, sound)}
-            className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors ${
-              isPlaying
-                ? 'bg-accent-primary/20 border-accent-primary/60 text-txt-primary cursor-default'
-                : isPreviewing
-                  ? 'bg-surface-elevated border-white/25 text-txt-primary cursor-pointer'
-                  : isBlocked
-                    ? 'bg-surface-channel border-white/[0.04] text-txt-primary opacity-45 cursor-not-allowed'
-                    : 'bg-surface-channel border-white/[0.06] hover:bg-interactive-hover hover:border-white/10 text-txt-primary cursor-pointer'
-            }`}
-            title={sound.name}
-          >
-            <span className="text-base shrink-0 leading-none">{sound.emoji}</span>
-            <span className="text-xs font-medium text-txt-primary truncate flex-1">
-              {sound.name}
-            </span>
-          </button>
+          <div key={sound.id} className="relative group/sb flex items-stretch">
+            <button
+              type="button"
+              disabled={isPlaying || isBlocked}
+              onClick={() => void handlePlay(sound)}
+              // On touch devices, ContextMenuRenderer's useGlobalLongPress synthesizes
+              // `contextmenu` after 500ms with a 10px movement tolerance, so delegating
+              // to onContextMenu avoids double-firing and 1px touch-move cancellations.
+              onContextMenu={(e) => handlePreviewOnly(e, sound)}
+              className={`w-full flex items-center gap-2 pl-2.5 pr-7 py-2 rounded-lg border text-left transition-colors ${
+                isPlaying
+                  ? 'bg-accent-primary/20 border-accent-primary/60 text-txt-primary cursor-default'
+                  : isPreviewing
+                    ? 'bg-surface-elevated border-white/25 text-txt-primary cursor-pointer'
+                    : isBlocked
+                      ? 'bg-surface-channel border-white/[0.04] text-txt-primary opacity-45 cursor-not-allowed'
+                      : isMutedLocally
+                        ? 'bg-surface-channel/60 border-accent-rose/30 text-txt-tertiary hover:bg-interactive-hover cursor-pointer'
+                        : 'bg-surface-channel border-white/[0.06] hover:bg-interactive-hover hover:border-white/10 text-txt-primary cursor-pointer'
+              }`}
+              title={sound.name}
+            >
+              <span className={`text-base shrink-0 leading-none ${isMutedLocally ? 'opacity-50' : ''}`}>{sound.emoji}</span>
+              <span className={`text-xs font-medium truncate flex-1 ${isMutedLocally ? 'line-through text-txt-tertiary' : 'text-txt-primary'}`}>
+                {sound.name}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSoundboardSoundMuted(sound.id, !isMutedLocally);
+              }}
+              aria-label={isMutedLocally ? t('soundboard.unmuteSound') : t('soundboard.muteSound')}
+              title={isMutedLocally ? t('soundboard.unmuteSound') : t('soundboard.muteSound')}
+              className={`absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded transition-opacity cursor-pointer ${
+                isMutedLocally
+                  ? 'text-txt-danger opacity-100 hover:bg-accent-rose/15'
+                  : 'text-txt-tertiary opacity-0 group-hover/sb:opacity-100 focus:opacity-100 hover:text-txt-primary hover:bg-white/10'
+              }`}
+            >
+              {isMutedLocally ? (
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07" />
+                </svg>
+              )}
+            </button>
+          </div>
         );
       })}
     </div>

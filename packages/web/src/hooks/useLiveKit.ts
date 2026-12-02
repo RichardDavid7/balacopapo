@@ -905,7 +905,11 @@ export function useLiveKit() {
         // Server-signed token attribute: `sb=0` means the sender lacks USE_SOUNDBOARD.
         if (participant?.attributes?.sb === '0') return;
         const senderUserId = resolveParticipantUserId(participant.identity);
-        if (vs.soundboardMuted || vs.soundboardMutedUserIds.has(senderUserId)) {
+        if (
+          vs.soundboardMuted
+          || vs.soundboardMutedUserIds.has(senderUserId)
+          || vs.soundboardMutedSoundIds.has(sb.soundId)
+        ) {
           return;
         }
         if (vs.isDeafened || vs.soundboardVolume <= 0) {
