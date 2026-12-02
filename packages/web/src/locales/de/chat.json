@@ -263,6 +263,8 @@
     "hideVoters": "Abstimmende ausblenden",
     "showVoters": "Abstimmende anzeigen ({{n}})",
     "votersCount": "{{n}} Teilnehmende",
-    "closePoll": "Umfrage beenden"
+    "closePoll": "Umfrage beenden",
+    "unlimitedChoices": "Unbegrenzte Auswahl",
+    "maxSelectionsHint": "0 = unbegrenzt (max. {{max}})"
   }
 }

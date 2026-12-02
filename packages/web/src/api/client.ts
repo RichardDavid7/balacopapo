@@ -113,6 +113,8 @@ import type {
   ReportStatus,
   PollSummary,
   CreatePollRequest,
+  SpaceAuditLogsResponse,
+  AuditLogCategory,
 } from '@backspace/shared';
 import { MESSAGE_PAGING_AFTER, MESSAGE_PAGING_HEADER } from '@backspace/shared';
 
@@ -557,6 +559,20 @@ export class BackspaceApiClient {
     get: (id: string) => Promise<PollSummary>;
     vote: (id: string, optionIds: string[]) => Promise<PollSummary>;
     close: (id: string) => Promise<PollSummary>;
+  };
+
+  readonly auditLogs: {
+    list: (
+      spaceId: string,
+      params?: {
+        category?: AuditLogCategory | 'all';
+        action?: string;
+        actorId?: string;
+        search?: string;
+        limit?: number;
+        before?: number;
+      },
+    ) => Promise<SpaceAuditLogsResponse>;
   };
 
   constructor(baseUrl: string, getToken: () => string | null, onUnauthorized?: () => void) {
@@ -1262,6 +1278,20 @@ export class BackspaceApiClient {
       get: (id) => request<PollSummary>('GET', `/polls/${encodeURIComponent(id)}`),
       vote: (id, optionIds) => request<PollSummary>('POST', `/polls/${encodeURIComponent(id)}/vote`, { optionIds }),
       close: (id) => request<PollSummary>('POST', `/polls/${encodeURIComponent(id)}/close`),
+    };
+
+    this.auditLogs = {
+      list: (spaceId, params) => {
+        const qs = new URLSearchParams();
+        if (params?.category && params.category !== 'all') qs.set('category', params.category);
+        if (params?.action) qs.set('action', params.action);
+        if (params?.actorId) qs.set('actorId', params.actorId);
+        if (params?.search) qs.set('search', params.search);
+        if (params?.limit) qs.set('limit', String(params.limit));
+        if (params?.before) qs.set('before', String(params.before));
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        return request<SpaceAuditLogsResponse>('GET', `/spaces/${encodeURIComponent(spaceId)}/audit-logs${suffix}`);
+      },
     };
   }
 }

@@ -29,14 +29,18 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState<string[]>(['', '']);
   const [isAnonymous, setIsAnonymous] = useState(false);
-  const [maxSelections, setMaxSelections] = useState(1);
+  const [maxSelectionsInput, setMaxSelectionsInput] = useState('1');
   const [durationHours, setDurationHours] = useState<number>(24);
   const [submitting, setSubmitting] = useState(false);
 
   if (!open) return null;
 
   const nonEmptyOptions = options.map((o) => o.trim()).filter(Boolean);
-  const effectiveMax = Math.max(1, Math.min(Math.max(2, nonEmptyOptions.length), maxSelections));
+  const optionCeiling = Math.max(2, nonEmptyOptions.length || options.length);
+  const parsedMax = Number.parseInt(maxSelectionsInput, 10);
+  const effectiveMax = Number.isNaN(parsedMax) || parsedMax <= 0
+    ? 0
+    : Math.min(optionCeiling, parsedMax);
   const canSubmit = question.trim().length > 0 && nonEmptyOptions.length >= 2 && !submitting;
 
   const handleOptionChange = (idx: number, val: string) => {
@@ -57,7 +61,7 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
     setQuestion('');
     setOptions(['', '']);
     setIsAnonymous(false);
-    setMaxSelections(1);
+    setMaxSelectionsInput('1');
     setDurationHours(24);
     onClose();
   };
@@ -174,18 +178,31 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
             <label htmlFor="poll-max-selections" className="block text-[11px] font-medium text-txt-secondary">
               {t('chat:polls.maxSelectionsLabel')}
             </label>
-            <select
+            <input
               id="poll-max-selections"
-              value={effectiveMax}
-              onChange={(e) => setMaxSelections(Number(e.target.value))}
-              className="input-standard w-full appearance-none text-xs"
-            >
-              {Array.from({ length: Math.max(2, options.length) }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  {n === 1 ? t('chat:polls.singleChoice') : t('chat:polls.multiChoiceCount', { n })}
-                </option>
-              ))}
-            </select>
+              type="number"
+              min={0}
+              max={optionCeiling}
+              value={maxSelectionsInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === '') {
+                  setMaxSelectionsInput('');
+                  return;
+                }
+                const num = Number.parseInt(raw, 10);
+                if (Number.isNaN(num)) return;
+                const clamped = Math.max(0, Math.min(optionCeiling, num));
+                setMaxSelectionsInput(String(clamped));
+              }}
+              onBlur={() => {
+                if (maxSelectionsInput === '') setMaxSelectionsInput('0');
+              }}
+              className="input-standard w-full text-xs tabular-nums"
+            />
+            <div className="text-[10px] text-txt-tertiary">
+              {t('chat:polls.maxSelectionsHint', { max: optionCeiling })}
+            </div>
           </div>
 
           <div className="space-y-1">

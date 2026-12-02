@@ -304,7 +304,8 @@
         "audio": "Audio",
         "roles": "Roles",
         "bans": "Bans",
-        "apiKeys": "API & Apps"
+        "apiKeys": "API & Apps",
+        "auditLog": "Audit Log"
       }
     },
     "audio": {
@@ -437,6 +438,61 @@
       "revoke": "Revoke",
       "connectHeading": "How to connect an app",
       "connectDesc": "Paste the instance URL and your key in Balacopapo Utilidades or send it in the X-Api-Key header:"
+    },
+    "auditLog": {
+      "title": "Audit Log",
+      "description": "History of changes and moderation actions in this space. Entries are kept for {{n}} days.",
+      "refresh": "Refresh",
+      "loadFailed": "Could not load audit logs.",
+      "searchPlaceholder": "Search messages, channels, users...",
+      "actorFilterLabel": "Filter by user",
+      "allActors": "All users",
+      "empty": "No audit log entries match the current filters.",
+      "systemActor": "System",
+      "beforeLabel": "Before",
+      "afterLabel": "After",
+      "applied": "Enabled",
+      "removed": "Removed",
+      "fieldName": "Name",
+      "fieldBio": "Bio",
+      "fieldStatus": "Status",
+      "loadMore": "Load more",
+      "categories": {
+        "all": "All",
+        "message": "Messages",
+        "channel": "Channels & Categories",
+        "voice": "Voice",
+        "space": "Space",
+        "member": "Members & Roles",
+        "profile": "Profiles"
+      },
+      "actions": {
+        "message_delete": "Deleted message",
+        "message_edit": "Edited message",
+        "channel_create": "Created channel",
+        "channel_update": "Edited channel",
+        "channel_delete": "Deleted channel",
+        "category_create": "Created category",
+        "category_update": "Edited category",
+        "category_delete": "Deleted category",
+        "voice_status_update": "Updated call status",
+        "voice_join": "Joined voice",
+        "voice_leave": "Left voice",
+        "voice_disconnect": "Disconnected from voice",
+        "voice_move": "Moved in voice",
+        "voice_space_mute": "Space mute",
+        "voice_space_deafen": "Space deafen",
+        "space_update": "Updated space",
+        "role_create": "Created role",
+        "role_update": "Edited role",
+        "role_delete": "Deleted role",
+        "member_roles_update": "Updated member roles",
+        "member_kick": "Kicked member",
+        "member_ban": "Banned member",
+        "member_unban": "Unbanned member",
+        "member_nickname_update": "Changed nickname",
+        "user_profile_update": "Updated profile"
+      }
     }
   },
   "bans": {

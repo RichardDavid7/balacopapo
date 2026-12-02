@@ -14,6 +14,7 @@ import { spaceApiKeyRoutes } from './routes/spaceApiKeys.js';
 import { lastfmRoutes } from './routes/lastfm.js';
 import { reportRoutes } from './routes/reports.js';
 import { pollRoutes } from './routes/polls.js';
+import { auditLogRoutes } from './routes/auditLogs.js';
 import { userRoutes } from './routes/users.js';
 import { spaceRoutes } from './routes/spaces.js';
 import { channelRoutes } from './routes/channels.js';
@@ -220,6 +221,7 @@ async function main(): Promise<void> {
   await app.register(lastfmRoutes);
   await app.register(reportRoutes);
   await app.register(pollRoutes);
+  await app.register(auditLogRoutes);
   await app.register(userRoutes);
   await app.register(spaceRoutes);
   await app.register(channelRoutes);

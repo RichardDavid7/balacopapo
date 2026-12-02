@@ -263,6 +263,8 @@
     "hideVoters": "Hide voters",
     "showVoters": "View voters ({{n}})",
     "votersCount": "{{n}} participants",
-    "closePoll": "Close poll"
+    "closePoll": "Close poll",
+    "unlimitedChoices": "Unlimited choices",
+    "maxSelectionsHint": "0 = unlimited (max {{max}})"
   }
 }

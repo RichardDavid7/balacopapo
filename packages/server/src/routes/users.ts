@@ -16,6 +16,7 @@ import {
 } from '@backspace/shared';
 import { sanitizeUser } from '../utils/sanitize.js';
 import { clearLastFmCache, normalizeLastFmUsername } from '../services/lastfm.js';
+import { recordUserProfileAuditForSpaces, snapshotUploadForAudit } from '../utils/auditLog.js';
 import { applyChosenStatus } from '../ws/presence.js';
 import { presenceUpdateFor } from '../ws/presenceEvent.js';
 import { deleteUploadFile, deleteAttachmentByFilename } from '../utils/fileCleanup.js';
@@ -588,6 +589,39 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           } catch (e) { console.warn('[users] queuePresenceRelay(showActivity-clear) failed', e); }
         });
       }
+    }
+
+    // Record profile changes (old/new avatar snapshot, banner snapshot, displayName, bio, customStatus)
+    // in the 15-day audit log of every space this user belongs to BEFORE deleting replaced files.
+    const profileDiff: Record<string, unknown> = {};
+    if (avatar !== undefined && oldAvatar !== (updateData.avatar ?? null)) {
+      const snap = snapshotUploadForAudit(oldAvatar);
+      profileDiff.oldAvatar = snap ?? oldAvatar ?? null;
+      profileDiff.newAvatar = (updateData.avatar as string | null) ?? null;
+    }
+    if (banner !== undefined && oldBanner !== (updateData.banner ?? null)) {
+      const snap = snapshotUploadForAudit(oldBanner);
+      profileDiff.oldBanner = snap ?? oldBanner ?? null;
+      profileDiff.newBanner = (updateData.banner as string | null) ?? null;
+    }
+    if (displayName !== undefined && preUpdateUser.displayName !== (updateData.displayName ?? null)) {
+      profileDiff.oldDisplayName = preUpdateUser.displayName ?? null;
+      profileDiff.newDisplayName = (updateData.displayName as string | null) ?? null;
+    }
+    if (bio !== undefined && preUpdateUser.bio !== (updateData.bio ?? null)) {
+      profileDiff.oldBio = preUpdateUser.bio ?? null;
+      profileDiff.newBio = (updateData.bio as string | null) ?? null;
+    }
+    if (customStatus !== undefined && preUpdateUser.customStatus !== (updateData.customStatus ?? null)) {
+      profileDiff.oldCustomStatus = preUpdateUser.customStatus ?? null;
+      profileDiff.newCustomStatus = (updateData.customStatus as string | null) ?? null;
+    }
+    if (Object.keys(profileDiff).length > 0) {
+      recordUserProfileAuditForSpaces(
+        request.userId,
+        (updateData.displayName as string | null) ?? preUpdateUser.displayName ?? preUpdateUser.username,
+        profileDiff,
+      );
     }
 
     // Clean up old avatar/banner files that were replaced

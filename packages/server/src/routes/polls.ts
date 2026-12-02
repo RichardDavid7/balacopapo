@@ -196,7 +196,8 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
       const rawMax = typeof body.maxSelections === 'number' && Number.isFinite(body.maxSelections)
         ? Math.floor(body.maxSelections)
         : 1;
-      const maxSelections = Math.max(1, Math.min(cleanedOptions.length, rawMax));
+      // 0 = unlimited (up to all options); otherwise clamped to [1, options.length]
+      const maxSelections = rawMax <= 0 ? 0 : Math.min(cleanedOptions.length, rawMax);
 
       let closesAt: number | null = null;
       if (typeof body.durationHours === 'number' && Number.isFinite(body.durationHours) && body.durationHours > 0) {
@@ -292,7 +293,7 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
         ? Array.from(new Set(request.body.optionIds.filter((x): x is string => typeof x === 'string')))
         : null;
 
-      if (!requestedIds || requestedIds.length > poll.maxSelections) {
+      if (!requestedIds || (poll.maxSelections > 0 && requestedIds.length > poll.maxSelections)) {
         return sendError(reply, 400, 'validation_failed');
       }
 

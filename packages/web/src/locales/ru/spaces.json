@@ -310,7 +310,8 @@
         "audio": "Аудио",
         "roles": "Роли",
         "bans": "Блокировки",
-        "apiKeys": "API и приложения"
+        "apiKeys": "API и приложения",
+        "auditLog": "Журнал аудита"
       }
     },
     "audio": {
@@ -443,6 +444,61 @@
       "revoke": "Отозвать",
       "connectHeading": "Как подключить приложение",
       "connectDesc": "Вставьте URL инстанса и ключ в Balacopapo Utilidades или передайте его в заголовке X-Api-Key:"
+    },
+    "auditLog": {
+      "title": "Журнал аудита",
+      "description": "История изменений и действий модерации. Записи хранятся {{n}} дней.",
+      "refresh": "Обновить",
+      "loadFailed": "Не удалось загрузить журнал аудита.",
+      "searchPlaceholder": "Поиск сообщений, каналов, пользователей...",
+      "actorFilterLabel": "Фильтр по пользователю",
+      "allActors": "Все пользователи",
+      "empty": "Нет записей по текущим фильтрам.",
+      "systemActor": "Система",
+      "beforeLabel": "До",
+      "afterLabel": "После",
+      "applied": "Применено",
+      "removed": "Снято",
+      "fieldName": "Имя",
+      "fieldBio": "О себе",
+      "fieldStatus": "Статус",
+      "loadMore": "Загрузить ещё",
+      "categories": {
+        "all": "Все",
+        "message": "Сообщения",
+        "channel": "Каналы и категории",
+        "voice": "Голос",
+        "space": "Пространство",
+        "member": "Участники и роли",
+        "profile": "Профили"
+      },
+      "actions": {
+        "message_delete": "Удалил сообщение",
+        "message_edit": "Изменил сообщение",
+        "channel_create": "Создал канал",
+        "channel_update": "Изменил канал",
+        "channel_delete": "Удалил канал",
+        "category_create": "Создал категорию",
+        "category_update": "Изменил категорию",
+        "category_delete": "Удалил категорию",
+        "voice_status_update": "Изменил статус звонка",
+        "voice_join": "Вошёл в голос",
+        "voice_leave": "Вышел из голоса",
+        "voice_disconnect": "Отключил от голоса",
+        "voice_move": "Переместил в голосе",
+        "voice_space_mute": "Заглушил на сервере",
+        "voice_space_deafen": "Отключил звук на сервере",
+        "space_update": "Изменил пространство",
+        "role_create": "Создал роль",
+        "role_update": "Изменил роль",
+        "role_delete": "Удалил роль",
+        "member_roles_update": "Изменил роли",
+        "member_kick": "Исключил участника",
+        "member_ban": "Забанил участника",
+        "member_unban": "Разбанил участника",
+        "member_nickname_update": "Изменил никнейм",
+        "user_profile_update": "Обновил профиль"
+      }
     }
   },
   "bans": {

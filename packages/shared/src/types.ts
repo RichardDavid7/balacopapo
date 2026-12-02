@@ -2617,3 +2617,63 @@ export interface CreatePollRequest {
   /** Optional duration in hours (null = no automatic expiration). */
   durationHours?: number | null;
 }
+
+// ─── Space Audit Logs (15-day retention per space) ────────────────────────────
+
+export type AuditLogCategory = 'message' | 'channel' | 'voice' | 'space' | 'member' | 'profile';
+
+export type AuditLogAction =
+  | 'message_delete'
+  | 'message_edit'
+  | 'channel_create'
+  | 'channel_update'
+  | 'channel_delete'
+  | 'category_create'
+  | 'category_update'
+  | 'category_delete'
+  | 'voice_status_update'
+  | 'voice_join'
+  | 'voice_leave'
+  | 'voice_disconnect'
+  | 'voice_move'
+  | 'voice_space_mute'
+  | 'voice_space_deafen'
+  | 'space_update'
+  | 'role_create'
+  | 'role_update'
+  | 'role_delete'
+  | 'member_roles_update'
+  | 'member_kick'
+  | 'member_ban'
+  | 'member_unban'
+  | 'member_nickname_update'
+  | 'user_profile_update';
+
+export interface AuditLogActorSummary {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatar: string | null;
+  avatarColor: string | null;
+}
+
+export interface SpaceAuditLogEntry {
+  id: string;
+  spaceId: string;
+  actorId: string | null;
+  actor: AuditLogActorSummary | null;
+  category: AuditLogCategory;
+  action: AuditLogAction | string;
+  targetType: string | null;
+  targetId: string | null;
+  targetLabel: string | null;
+  summary: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: number;
+}
+
+export interface SpaceAuditLogsResponse {
+  logs: SpaceAuditLogEntry[];
+  retentionDays: number;
+  hasMore: boolean;
+}

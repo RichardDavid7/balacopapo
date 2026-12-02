@@ -14,6 +14,7 @@ import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { OverviewPanel, MembersPanel, RolesPanel, BansPanel, SettingsPanelSuspense } from './lazySettingsPanels';
 import { SoundboardManagerPanel } from '../voice/SoundboardManagerPanel';
 import { SpaceApiKeysPanel } from './spaceSettingsPanels/SpaceApiKeysPanel';
+import { AuditLogPanel } from './spaceSettingsPanels/AuditLogPanel';
 import { VoiceAudioSettingsCard, type VoiceAudioSettingsPatch } from './VoiceAudioSettingsCard';
 import { resolveInstanceAudioPolicy } from '../../utils/audioPolicy';
 import { useVisibilityOptions } from './spaceSettingsPanels/spaceOptions';
@@ -647,9 +648,9 @@ function SpaceAudioPanel({ spaceId }: { spaceId: string }) {
   );
 }
 
-type SpaceSettingsTab = 'overview' | 'discovery' | 'audio' | 'soundboard' | 'apiKeys' | 'members' | 'roles' | 'bans';
+type SpaceSettingsTab = 'overview' | 'discovery' | 'audio' | 'soundboard' | 'apiKeys' | 'auditLog' | 'members' | 'roles' | 'bans';
 
-const SPACE_SETTINGS_TABS: readonly SpaceSettingsTab[] = ['overview', 'discovery', 'audio', 'soundboard', 'apiKeys', 'members', 'roles', 'bans'];
+const SPACE_SETTINGS_TABS: readonly SpaceSettingsTab[] = ['overview', 'discovery', 'audio', 'soundboard', 'apiKeys', 'auditLog', 'members', 'roles', 'bans'];
 
 function isSpaceSettingsTab(value: unknown): value is SpaceSettingsTab {
   return typeof value === 'string' && (SPACE_SETTINGS_TABS as readonly string[]).includes(value);
@@ -707,6 +708,7 @@ export function SpaceSettingsModal() {
       audio: canManageSpace,
       soundboard: showSoundboardTab,
       apiKeys: canManageSpace,
+      auditLog: canManageSpace,
       members: true,
       roles: canManageRoles,
       bans: canBanMembers,
@@ -771,6 +773,9 @@ export function SpaceSettingsModal() {
             {canManageSpace && (
               <button onClick={() => handleTabClick('apiKeys')} className={tabClass('apiKeys')}>{t('spaces:settings.nav.tabs.apiKeys')}</button>
             )}
+            {canManageSpace && (
+              <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
+            )}
             {canManageRoles && (
               <button onClick={() => handleTabClick('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
             )}
@@ -817,6 +822,9 @@ export function SpaceSettingsModal() {
               {canManageSpace && (
                 <button onClick={() => handleTabClick('apiKeys')} className={tabClass('apiKeys')}>{t('spaces:settings.nav.tabs.apiKeys')}</button>
               )}
+              {canManageSpace && (
+                <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
+              )}
               {canManageRoles && (
                 <button onClick={() => handleTabClick('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
               )}
@@ -850,6 +858,7 @@ export function SpaceSettingsModal() {
                 {tab === 'audio' && canManageSpace && <SpaceAudioPanel spaceId={currentSpaceId} />}
                 {tab === 'soundboard' && showSoundboardTab && <SoundboardManagerPanel scopeType="space" scopeId={currentSpaceId} origin={spaceOrigin} />}
                 {tab === 'apiKeys' && canManageSpace && <SpaceApiKeysPanel spaceId={currentSpaceId} origin={spaceOrigin} />}
+                {tab === 'auditLog' && canManageSpace && <AuditLogPanel spaceId={currentSpaceId} origin={spaceOrigin} />}
                 {tab === 'members' && <MembersPanel spaceId={currentSpaceId} />}
                 {tab === 'roles' && canManageRoles && <RolesPanel spaceId={currentSpaceId} />}
                 {tab === 'bans' && canBanMembers && <BansPanel spaceId={currentSpaceId} />}

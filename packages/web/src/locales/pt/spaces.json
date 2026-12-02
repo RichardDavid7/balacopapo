@@ -307,7 +307,8 @@
         "audio": "Áudio",
         "roles": "Cargos",
         "bans": "Banimentos",
-        "apiKeys": "API e Apps"
+        "apiKeys": "API e Apps",
+        "auditLog": "Registro de Auditoria"
       }
     },
     "audio": {
@@ -440,6 +441,61 @@
       "revoke": "Revogar",
       "connectHeading": "Como conectar um app",
       "connectDesc": "Cole a URL da instância e sua chave no Balacopapo Utilidades ou envie no cabeçalho X-Api-Key:"
+    },
+    "auditLog": {
+      "title": "Registro de Auditoria",
+      "description": "Histórico de alterações, mensagens, voz e perfis neste Grupo. Os registros ficam salvos por {{n}} dias.",
+      "refresh": "Atualizar",
+      "loadFailed": "Não foi possível carregar o registro de auditoria.",
+      "searchPlaceholder": "Buscar mensagens, salas, usuários...",
+      "actorFilterLabel": "Filtrar por usuário",
+      "allActors": "Todos os usuários",
+      "empty": "Nenhum registro encontrado com os filtros atuais.",
+      "systemActor": "Sistema",
+      "beforeLabel": "Antes",
+      "afterLabel": "Depois",
+      "applied": "Aplicado",
+      "removed": "Removido",
+      "fieldName": "Nome",
+      "fieldBio": "Biografia",
+      "fieldStatus": "Status",
+      "loadMore": "Carregar mais",
+      "categories": {
+        "all": "Tudo",
+        "message": "Mensagens",
+        "channel": "Salas e Categorias",
+        "voice": "Voz",
+        "space": "Grupo",
+        "member": "Membros e Cargos",
+        "profile": "Perfis"
+      },
+      "actions": {
+        "message_delete": "Apagou mensagem",
+        "message_edit": "Editou mensagem",
+        "channel_create": "Criou sala",
+        "channel_update": "Editou sala",
+        "channel_delete": "Apagou sala",
+        "category_create": "Criou categoria",
+        "category_update": "Editou categoria",
+        "category_delete": "Apagou categoria",
+        "voice_status_update": "Alterou mensagem da call",
+        "voice_join": "Entrou na call",
+        "voice_leave": "Saiu da call",
+        "voice_disconnect": "Tirou da call",
+        "voice_move": "Moveu de call",
+        "voice_space_mute": "Silenciou no Grupo",
+        "voice_space_deafen": "Ensurdeceu no Grupo",
+        "space_update": "Editou o Grupo",
+        "role_create": "Criou cargo",
+        "role_update": "Editou cargo",
+        "role_delete": "Apagou cargo",
+        "member_roles_update": "Alterou cargos",
+        "member_kick": "Expulsou membro",
+        "member_ban": "Baniu membro",
+        "member_unban": "Desbaniu membro",
+        "member_nickname_update": "Alterou apelido",
+        "user_profile_update": "Alterou perfil"
+      }
     }
   },
   "bans": {

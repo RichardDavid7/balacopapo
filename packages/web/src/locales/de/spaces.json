@@ -304,7 +304,8 @@
         "audio": "Audio",
         "roles": "Rollen",
         "bans": "Sperren",
-        "apiKeys": "API und Apps"
+        "apiKeys": "API und Apps",
+        "auditLog": "Audit-Protokoll"
       }
     },
     "audio": {
@@ -437,6 +438,61 @@
       "revoke": "Widerrufen",
       "connectHeading": "App verbinden",
       "connectDesc": "Füge die Instanz-URL und deinen Schlüssel in Balacopapo Utilidades ein oder sende ihn im Header X-Api-Key:"
+    },
+    "auditLog": {
+      "title": "Audit-Protokoll",
+      "description": "Verlauf von Änderungen und Moderationsaktionen. Einträge werden {{n}} Tage gespeichert.",
+      "refresh": "Aktualisieren",
+      "loadFailed": "Audit-Protokoll konnte nicht geladen werden.",
+      "searchPlaceholder": "Nachrichten, Kanäle, Benutzer durchsuchen...",
+      "actorFilterLabel": "Nach Benutzer filtern",
+      "allActors": "Alle Benutzer",
+      "empty": "Keine Einträge für die aktuellen Filter.",
+      "systemActor": "Plattform",
+      "beforeLabel": "Vorher",
+      "afterLabel": "Nachher",
+      "applied": "Aktiviert",
+      "removed": "Entfernt",
+      "fieldName": "Anzeigename",
+      "fieldBio": "Über mich",
+      "fieldStatus": "Zustand",
+      "loadMore": "Mehr laden",
+      "categories": {
+        "all": "Alle",
+        "message": "Nachrichten",
+        "channel": "Kanäle & Kategorien",
+        "voice": "Sprache",
+        "space": "Bereich",
+        "member": "Mitglieder & Rollen",
+        "profile": "Profile"
+      },
+      "actions": {
+        "message_delete": "Nachricht gelöscht",
+        "message_edit": "Nachricht bearbeitet",
+        "channel_create": "Kanal erstellt",
+        "channel_update": "Kanal bearbeitet",
+        "channel_delete": "Kanal gelöscht",
+        "category_create": "Kategorie erstellt",
+        "category_update": "Kategorie bearbeitet",
+        "category_delete": "Kategorie gelöscht",
+        "voice_status_update": "Anrufstatus geändert",
+        "voice_join": "Sprachkanal beigetreten",
+        "voice_leave": "Sprachkanal verlassen",
+        "voice_disconnect": "Aus Sprachkanal getrennt",
+        "voice_move": "Im Sprachkanal verschoben",
+        "voice_space_mute": "Server-Stummschaltung",
+        "voice_space_deafen": "Server-Taubschaltung",
+        "space_update": "Bereich bearbeitet",
+        "role_create": "Rolle erstellt",
+        "role_update": "Rolle bearbeitet",
+        "role_delete": "Rolle gelöscht",
+        "member_roles_update": "Rollen geändert",
+        "member_kick": "Mitglied entfernt",
+        "member_ban": "Mitglied gesperrt",
+        "member_unban": "Sperre aufgehoben",
+        "member_nickname_update": "Spitzname geändert",
+        "user_profile_update": "Profil aktualisiert"
+      }
     }
   },
   "bans": {

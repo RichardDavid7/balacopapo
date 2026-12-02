@@ -18,6 +18,7 @@ import { collectProfileBroadcastTargetIds } from '../utils/userDeletion.js';
 import { applyChosenStatus } from './presence.js';
 import { presenceUpdateFor, validateActivities } from './presenceEvent.js';
 import { deleteAttachmentFiles } from '../utils/fileCleanup.js';
+import { recordSpaceAuditLog } from '../utils/auditLog.js';
 import { resolveEmbeds, reResolveEmbeds, embedRowToEmbed } from '../utils/embedResolver.js';
 import { appendMutationLog, dmMessageFederationRef, dmMessageMutationTarget, queueOutboxEvent, queueDmRelay, queueDmMessageDeleteRelay, getGroupDmTargetOrigins, sendCallRelay, sendTypingRelay, queueReadStateRelay } from '../utils/federationOutbox.js';
 import { canonicalizeHomeInstance, getOurOrigin, normalizeOriginForCompare } from '../utils/federationAuth.js';
@@ -379,6 +380,23 @@ function handleMessageEdit(event: Record<string, unknown>, userId: string): void
 
   const updatedMessage = getMessageWithUser(messageId);
   if (updatedMessage) {
+    const editedCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
+    recordSpaceAuditLog({
+      spaceId,
+      actorId: userId,
+      category: 'message',
+      action: 'message_edit',
+      targetType: 'message',
+      targetId: messageId,
+      targetLabel: editedCh ? `#${editedCh.name}` : message.channelId,
+      summary: content.trim(),
+      metadata: {
+        channelId: message.channelId,
+        channelName: editedCh?.name ?? null,
+        before: message.content ?? '',
+        after: content.trim(),
+      },
+    });
     connectionManager.sendToChannel(spaceId, message.channelId, {
       type: 'message_updated',
       message: updatedMessage,
@@ -430,6 +448,26 @@ function handleMessageDelete(event: Record<string, unknown>, userId: string): vo
 
   // Clean up files from disk (outside transaction — file I/O)
   deleteAttachmentFiles(attachmentRows);
+
+  const delCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
+  const delAuthor = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, message.userId)).get();
+  recordSpaceAuditLog({
+    spaceId,
+    actorId: userId,
+    category: 'message',
+    action: 'message_delete',
+    targetType: 'message',
+    targetId: messageId,
+    targetLabel: delCh ? `#${delCh.name}` : message.channelId,
+    summary: message.content ?? '',
+    metadata: {
+      channelId: message.channelId,
+      channelName: delCh?.name ?? null,
+      authorId: message.userId,
+      authorName: delAuthor ? (delAuthor.displayName ?? delAuthor.username) : message.userId,
+      attachmentCount: attachmentRows.length,
+    },
+  });
 
   connectionManager.sendToChannel(spaceId, message.channelId, {
     type: 'message_deleted',
@@ -749,6 +787,17 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
       });
     }
   }
+
+  const joinedCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, channelId)).get();
+  recordSpaceAuditLog({
+    spaceId,
+    actorId: userId,
+    category: 'voice',
+    action: 'voice_join',
+    targetType: 'channel',
+    targetId: channelId,
+    targetLabel: joinedCh?.name ?? channelId,
+  });
 }
 
 function handleVoiceLeave(userId: string): void {
@@ -759,6 +808,20 @@ function handleVoiceLeave(userId: string): void {
   connectionManager.clearVoiceWs(userId);
   const left = connectionManager.leaveCurrentRoom(userId);
   if (left) {
+    if (left.room.roomType === 'space') {
+      const meta = left.room.metadata as SpaceRoomMeta;
+      const db = getDb();
+      const leftCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, left.roomId)).get();
+      recordSpaceAuditLog({
+        spaceId: meta.spaceId,
+        actorId: userId,
+        category: 'voice',
+        action: 'voice_leave',
+        targetType: 'channel',
+        targetId: left.roomId,
+        targetLabel: leftCh?.name ?? left.roomId,
+      });
+    }
     broadcastRoomLeave(left.roomId, left.room, userId);
   }
   connectionManager.clearVoiceUserStatus(userId);
@@ -2296,6 +2359,17 @@ function handleVoiceSpaceMute(event: Record<string, unknown>, userId: string): v
   }
 
   // Broadcast to all space members
+  const muteTarget = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, targetUserId)).get();
+  recordSpaceAuditLog({
+    spaceId: meta.spaceId,
+    actorId: userId,
+    category: 'voice',
+    action: 'voice_space_mute',
+    targetType: 'user',
+    targetId: targetUserId,
+    targetLabel: muteTarget ? (muteTarget.displayName ?? muteTarget.username) : targetUserId,
+    metadata: { muted, channelId: targetRoom.roomId },
+  });
   connectionManager.sendToSpace(meta.spaceId, {
     type: 'voice_space_muted',
     userId: targetUserId,
@@ -2355,6 +2429,17 @@ function handleVoiceSpaceDeafen(event: Record<string, unknown>, userId: string):
     ).run();
   }
 
+  const deafenTarget = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, targetUserId)).get();
+  recordSpaceAuditLog({
+    spaceId: meta.spaceId,
+    actorId: userId,
+    category: 'voice',
+    action: 'voice_space_deafen',
+    targetType: 'user',
+    targetId: targetUserId,
+    targetLabel: deafenTarget ? (deafenTarget.displayName ?? deafenTarget.username) : targetUserId,
+    metadata: { deafened, channelId: targetRoom.roomId },
+  });
   connectionManager.sendToSpace(meta.spaceId, {
     type: 'voice_space_deafened',
     userId: targetUserId,
@@ -2441,6 +2526,23 @@ function handleVoiceMove(event: Record<string, unknown>, userId: string): void {
   });
 
   // Notify the moved user so they reconnect to LiveKit
+  const moveTarget = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, targetUserId)).get();
+  const oldCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, oldChannelId)).get();
+  recordSpaceAuditLog({
+    spaceId: meta.spaceId,
+    actorId: userId,
+    category: 'voice',
+    action: 'voice_move',
+    targetType: 'user',
+    targetId: targetUserId,
+    targetLabel: moveTarget ? (moveTarget.displayName ?? moveTarget.username) : targetUserId,
+    metadata: {
+      fromChannelId: oldChannelId,
+      fromChannelName: oldCh?.name ?? oldChannelId,
+      toChannelId: targetChannelId,
+      toChannelName: targetChannel.name,
+    },
+  });
   connectionManager.sendToUser(targetUserId, {
     type: 'voice_moved',
     userId: targetUserId,
@@ -2509,6 +2611,19 @@ function handleVoiceDisconnect(event: Record<string, unknown>, userId: string): 
   });
 
   // Notify the disconnected user so they clean up client-side
+  const dbDisc = getDb();
+  const discTarget = dbDisc.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, targetUserId)).get();
+  const discCh = dbDisc.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, channelId)).get();
+  recordSpaceAuditLog({
+    spaceId: meta.spaceId,
+    actorId: userId,
+    category: 'voice',
+    action: 'voice_disconnect',
+    targetType: 'user',
+    targetId: targetUserId,
+    targetLabel: discTarget ? (discTarget.displayName ?? discTarget.username) : targetUserId,
+    metadata: { channelId, channelName: discCh?.name ?? channelId },
+  });
   connectionManager.sendToUser(targetUserId, {
     type: 'voice_disconnected',
     userId: targetUserId,

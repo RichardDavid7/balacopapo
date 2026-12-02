@@ -255,6 +255,8 @@
     "hideVoters": "隐藏投票人",
     "showVoters": "查看投票人（{{n}}）",
     "votersCount": "{{n}} 人参与",
-    "closePoll": "结束投票"
+    "closePoll": "结束投票",
+    "unlimitedChoices": "不限选项数量",
+    "maxSelectionsHint": "0 = 不限（最多 {{max}} 项）"
   }
 }

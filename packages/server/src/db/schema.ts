@@ -969,3 +969,21 @@ export const pollVotes = sqliteTable('poll_votes', {
   pk: primaryKey({ columns: [table.pollId, table.optionId, table.userId] }),
   pollUserIdx: index('idx_poll_votes_poll_user').on(table.pollId, table.userId),
 }));
+
+export const spaceAuditLogs = sqliteTable('space_audit_logs', {
+  id: text('id').primaryKey(),
+  spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
+  actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+  category: text('category').notNull(), // 'message' | 'channel' | 'voice' | 'space' | 'member' | 'profile'
+  action: text('action').notNull(),
+  targetType: text('target_type'),
+  targetId: text('target_id'),
+  targetLabel: text('target_label'),
+  summary: text('summary'),
+  metadata: text('metadata'), // JSON blob with before/after details, oldAvatar, newAvatar, etc.
+  createdAt: integer('created_at').notNull(),
+}, (table) => ({
+  spaceCreatedIdx: index('idx_space_audit_logs_space_created').on(table.spaceId, table.createdAt),
+  spaceCatCreatedIdx: index('idx_space_audit_logs_space_cat_created').on(table.spaceId, table.category, table.createdAt),
+  createdIdx: index('idx_space_audit_logs_created').on(table.createdAt),
+}));

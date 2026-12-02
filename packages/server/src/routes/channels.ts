@@ -24,6 +24,7 @@ import {
   normalizeChannelName,
 } from '@backspace/shared/src/constants.js';
 import { connectionManager } from '../ws/handler.js';
+import { recordSpaceAuditLog } from '../utils/auditLog.js';
 import { checkVoicePermissions } from '../ws/events.js';
 import { deleteAttachmentFiles } from '../utils/fileCleanup.js';
 import { sendError } from '../utils/httpErrors.js';
@@ -392,6 +393,16 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const channelData = rowToChannel(channel);
+    recordSpaceAuditLog({
+      spaceId: id,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'channel_create',
+      targetType: 'channel',
+      targetId: channelId,
+      targetLabel: channelData.name,
+      metadata: { channelType: channelData.type, categoryId: channelData.categoryId ?? null },
+    });
 
     // Broadcast channel_created with per-user permissions
     // (same pattern as broadcastOverrideChange — permissions are per-user
@@ -576,6 +587,19 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const channelData = rowToChannel(updated);
+    recordSpaceAuditLog({
+      spaceId,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'channel_update',
+      targetType: 'channel',
+      targetId: id,
+      targetLabel: channelData.name,
+      metadata: {
+        before: { name: channel.name, topic: channel.topic ?? null, categoryId: channel.categoryId ?? null },
+        after: { name: channelData.name, topic: channelData.topic ?? null, categoryId: channelData.categoryId ?? null },
+      },
+    });
 
     // If categoryId changed, permissions may have changed due to different category overrides
     if (categoryId !== undefined) {
@@ -632,6 +656,17 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const channelData = rowToChannel(updated);
+      recordSpaceAuditLog({
+        spaceId,
+        actorId: userId,
+        category: 'channel',
+        action: 'voice_status_update',
+        targetType: 'channel',
+        targetId: id,
+        targetLabel: channelData.name,
+        summary: nextTopic ?? '',
+        metadata: { before: channel.topic ?? null, after: nextTopic },
+      });
       connectionManager.sendToChannel(spaceId, id, {
         type: 'channel_updated',
         channel: channelData,
@@ -704,6 +739,17 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
 
     // Delete attachment files from disk
     deleteAttachmentFiles(attachmentRows);
+
+    recordSpaceAuditLog({
+      spaceId,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'channel_delete',
+      targetType: 'channel',
+      targetId: id,
+      targetLabel: channel.name,
+      metadata: { channelType: channel.type },
+    });
 
     // Broadcast channel_deleted only to users who could see the channel
     const deleteEvent = { type: 'channel_deleted' as const, channelId: id, spaceId };
@@ -1133,6 +1179,15 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const categoryData = rowToCategory(category);
+    recordSpaceAuditLog({
+      spaceId: id,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'category_create',
+      targetType: 'category',
+      targetId: categoryId,
+      targetLabel: categoryData.name,
+    });
     connectionManager.sendToSpace(id, {
       type: 'category_created',
       category: categoryData,
@@ -1249,6 +1304,16 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const updatedData = { ...rowToCategory(updated), isPrivate: isCategoryPrivate(id, category.spaceId) };
+    recordSpaceAuditLog({
+      spaceId: category.spaceId,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'category_update',
+      targetType: 'category',
+      targetId: id,
+      targetLabel: updatedData.name,
+      metadata: { before: { name: category.name }, after: { name: updatedData.name } },
+    });
     connectionManager.sendToSpace(category.spaceId, {
       type: 'category_updated',
       category: updatedData,
@@ -1291,6 +1356,15 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Broadcast category deletion
+    recordSpaceAuditLog({
+      spaceId,
+      actorId: request.userId,
+      category: 'channel',
+      action: 'category_delete',
+      targetType: 'category',
+      targetId: id,
+      targetLabel: category.name,
+    });
     connectionManager.sendToSpace(spaceId, {
       type: 'category_deleted',
       categoryId: id,

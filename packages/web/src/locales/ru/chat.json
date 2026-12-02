@@ -279,6 +279,8 @@
     "hideVoters": "Скрыть участников",
     "showVoters": "Показать участников ({{n}})",
     "votersCount": "Участников: {{n}}",
-    "closePoll": "Закрыть опрос"
+    "closePoll": "Закрыть опрос",
+    "unlimitedChoices": "Без ограничения вариантов",
+    "maxSelectionsHint": "0 = без лимита (макс. {{max}})"
   }
 }

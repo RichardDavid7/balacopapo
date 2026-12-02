@@ -271,6 +271,8 @@
     "hideVoters": "Ocultar votantes",
     "showVoters": "Ver votantes ({{n}})",
     "votersCount": "{{n}} participantes",
-    "closePoll": "Encerrar enquete"
+    "closePoll": "Encerrar enquete",
+    "unlimitedChoices": "Múltipla escolha (sem limite)",
+    "maxSelectionsHint": "0 = sem limite (máx. {{max}})"
   }
 }

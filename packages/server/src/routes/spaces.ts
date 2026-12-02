@@ -12,6 +12,7 @@ import { DEFAULT_EVERYONE_PERMISSIONS, ALL_PERMISSIONS, permissionsToString, str
 import crypto from 'crypto';
 import { connectionManager } from '../ws/handler.js';
 import { deleteAttachmentFiles, deleteUploadFile, deleteAttachmentByFilename } from '../utils/fileCleanup.js';
+import { recordSpaceAuditLog, snapshotUploadForAudit } from '../utils/auditLog.js';
 import { resizeProfileImage } from '../utils/thumbnail.js';
 import { config } from '../config.js';
 import type {
@@ -721,6 +722,37 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       markDirectoryDirty(getRawDb());
     }
 
+    // Snapshot old icon/banner for 15-day audit log before deleting replaced files
+    const spaceDiff: Record<string, unknown> = {};
+    if (name !== undefined && server.name !== updates.name) {
+      spaceDiff.oldName = server.name;
+      spaceDiff.newName = updates.name;
+    }
+    if (description !== undefined && (server.description ?? null) !== (updates.description ?? null)) {
+      spaceDiff.oldDescription = server.description ?? null;
+      spaceDiff.newDescription = updates.description ?? null;
+    }
+    if (icon !== undefined && oldIcon !== (icon || null)) {
+      spaceDiff.oldAvatar = snapshotUploadForAudit(oldIcon) ?? oldIcon ?? null;
+      spaceDiff.newAvatar = (icon || null);
+    }
+    if (banner !== undefined && oldBanner !== (banner || null)) {
+      spaceDiff.oldBanner = snapshotUploadForAudit(oldBanner) ?? oldBanner ?? null;
+      spaceDiff.newBanner = (banner || null);
+    }
+    if (Object.keys(spaceDiff).length > 0) {
+      recordSpaceAuditLog({
+        spaceId: id,
+        actorId: request.userId,
+        category: 'space',
+        action: 'space_update',
+        targetType: 'space',
+        targetId: id,
+        targetLabel: (updates.name as string | undefined) ?? server.name,
+        metadata: spaceDiff,
+      });
+    }
+
     // Clean up old icon/banner files that were replaced
     if (icon !== undefined && oldIcon && oldIcon !== (icon || null) && !oldIcon.startsWith('http')) {
       deleteUploadFile(oldIcon);
@@ -1057,6 +1089,18 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Broadcast member_left event
+    if (!isSelf) {
+      const kickedUser = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, uid)).get();
+      recordSpaceAuditLog({
+        spaceId: id,
+        actorId: request.userId,
+        category: 'member',
+        action: 'member_kick',
+        targetType: 'user',
+        targetId: uid,
+        targetLabel: kickedUser ? (kickedUser.displayName ?? kickedUser.username) : uid,
+      });
+    }
     connectionManager.sendToSpace(id, {
       type: 'member_left',
       spaceId: id,
@@ -1563,6 +1607,17 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     });
 
     // Broadcast member_left event so other clients update their member list
+    const bannedUser = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, targetId)).get();
+    recordSpaceAuditLog({
+      spaceId: id,
+      actorId: request.userId,
+      category: 'member',
+      action: 'member_ban',
+      targetType: 'user',
+      targetId: targetId,
+      targetLabel: bannedUser ? (bannedUser.displayName ?? bannedUser.username) : targetId,
+      summary: reason?.trim() || null,
+    });
     connectionManager.sendToSpace(id, {
       type: 'member_left',
       spaceId: id,
@@ -1598,6 +1653,17 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     if (result.changes === 0) {
       return sendError(reply, 404, 'ban_not_found');
     }
+
+    const unbannedUser = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, uid)).get();
+    recordSpaceAuditLog({
+      spaceId: id,
+      actorId: request.userId,
+      category: 'member',
+      action: 'member_unban',
+      targetType: 'user',
+      targetId: uid,
+      targetLabel: unbannedUser ? (unbannedUser.displayName ?? unbannedUser.username) : uid,
+    });
 
     return reply.code(200).send({ success: true });
   });

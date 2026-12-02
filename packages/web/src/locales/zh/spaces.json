@@ -301,7 +301,8 @@
         "audio": "音频",
         "roles": "身份组",
         "bans": "封禁名单",
-        "apiKeys": "API 与应用"
+        "apiKeys": "API 与应用",
+        "auditLog": "审计日志"
       }
     },
     "audio": {
@@ -434,6 +435,61 @@
       "revoke": "吊销",
       "connectHeading": "如何连接应用",
       "connectDesc": "将实例地址和密钥粘贴到 Balacopapo Utilidades，或通过 X-Api-Key 请求头发送："
+    },
+    "auditLog": {
+      "title": "审计日志",
+      "description": "记录本群组的变更、消息、语音和资料历史。日志自动保留 {{n}} 天。",
+      "refresh": "刷新",
+      "loadFailed": "无法加载审计日志。",
+      "searchPlaceholder": "搜索消息、频道、用户...",
+      "actorFilterLabel": "按用户筛选",
+      "allActors": "所有用户",
+      "empty": "当前筛选条件下没有日志记录。",
+      "systemActor": "系统",
+      "beforeLabel": "修改前",
+      "afterLabel": "修改后",
+      "applied": "已启用",
+      "removed": "已移除",
+      "fieldName": "名称",
+      "fieldBio": "简介",
+      "fieldStatus": "状态",
+      "loadMore": "加载更多",
+      "categories": {
+        "all": "全部",
+        "message": "消息",
+        "channel": "频道与分类",
+        "voice": "语音",
+        "space": "群组",
+        "member": "成员与角色",
+        "profile": "个人资料"
+      },
+      "actions": {
+        "message_delete": "删除了消息",
+        "message_edit": "编辑了消息",
+        "channel_create": "创建了频道",
+        "channel_update": "编辑了频道",
+        "channel_delete": "删除了频道",
+        "category_create": "创建了分类",
+        "category_update": "编辑了分类",
+        "category_delete": "删除了分类",
+        "voice_status_update": "更新了通话状态",
+        "voice_join": "加入了语音",
+        "voice_leave": "离开了语音",
+        "voice_disconnect": "移出了语音",
+        "voice_move": "移动了语音成员",
+        "voice_space_mute": "群组静音",
+        "voice_space_deafen": "群组拒听",
+        "space_update": "更新了群组",
+        "role_create": "创建了角色",
+        "role_update": "编辑了角色",
+        "role_delete": "删除了角色",
+        "member_roles_update": "更改了成员角色",
+        "member_kick": "移出了成员",
+        "member_ban": "封禁了成员",
+        "member_unban": "解封了成员",
+        "member_nickname_update": "修改了昵称",
+        "user_profile_update": "更新了个人资料"
+      }
     }
   },
   "bans": {

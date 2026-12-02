@@ -60,7 +60,7 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
       next.clear();
       next.add(optionId);
     } else {
-      if (next.size >= poll.maxSelections) {
+      if (poll.maxSelections > 0 && next.size >= poll.maxSelections) {
         addToast(t('chat:polls.maxReached', { n: poll.maxSelections }), 'warning');
         return;
       }
@@ -103,9 +103,11 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-txt-tertiary">
           <span>
-            {poll.maxSelections === 1
-              ? t('chat:polls.singleChoice')
-              : t('chat:polls.upToChoices', { n: poll.maxSelections })}
+            {poll.maxSelections === 0
+              ? t('chat:polls.unlimitedChoices')
+              : poll.maxSelections === 1
+                ? t('chat:polls.singleChoice')
+                : t('chat:polls.upToChoices', { n: poll.maxSelections })}
           </span>
           {poll.isAnonymous && (
             <span className="px-1.5 py-0.5 rounded bg-accent-primary/15 text-accent-primary font-medium">

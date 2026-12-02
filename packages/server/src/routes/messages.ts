@@ -15,6 +15,7 @@ import {
   type Embed,
 } from '@backspace/shared';
 import { sanitizeUser } from '../utils/sanitize.js';
+import { recordSpaceAuditLog } from '../utils/auditLog.js';
 import { userWrittenMessages } from '../db/userWrittenMessages.js';
 import { addsMassMention, hasMassMention, massMentionFields } from '@backspace/shared/src/mentions.js';
 import { deleteAttachmentFiles } from '../utils/fileCleanup.js';
@@ -523,6 +524,23 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     // original message_created. Matches the WebSocket message_edit handler.
     const spaceId = getChannelSpaceId(message.channelId);
     if (spaceId) {
+      const ch = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
+      recordSpaceAuditLog({
+        spaceId,
+        actorId: request.userId,
+        category: 'message',
+        action: 'message_edit',
+        targetType: 'message',
+        targetId: id,
+        targetLabel: ch ? `#${ch.name}` : message.channelId,
+        summary: content.trim(),
+        metadata: {
+          channelId: message.channelId,
+          channelName: ch?.name ?? null,
+          before: message.content ?? '',
+          after: content.trim(),
+        },
+      });
       connectionManager.sendToChannel(spaceId, message.channelId, {
         type: 'message_updated',
         message: messageWithUser,
@@ -638,6 +656,26 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
 
     // Clean up files from disk after transaction commits
     deleteAttachmentFiles(attachmentRows);
+
+    const deletedCh = db.select({ name: schema.channels.name }).from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
+    const msgAuthor = db.select({ username: schema.users.username, displayName: schema.users.displayName }).from(schema.users).where(eq(schema.users.id, message.userId)).get();
+    recordSpaceAuditLog({
+      spaceId,
+      actorId: request.userId,
+      category: 'message',
+      action: 'message_delete',
+      targetType: 'message',
+      targetId: id,
+      targetLabel: deletedCh ? `#${deletedCh.name}` : message.channelId,
+      summary: message.content ?? '',
+      metadata: {
+        channelId: message.channelId,
+        channelName: deletedCh?.name ?? null,
+        authorId: message.userId,
+        authorName: msgAuthor ? (msgAuthor.displayName ?? msgAuthor.username) : message.userId,
+        attachmentCount: attachmentRows.length,
+      },
+    });
 
     // Broadcast deletion to the channel's audience. A member without
     // VIEW_CHANNEL never saw the message and must not learn that it existed.
