@@ -11,6 +11,7 @@ name = "balacopapo-pointer-overlay"
 path = "src/main.rs"
 
 [dependencies]
+ab_glyph = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny-skia = "0.11"

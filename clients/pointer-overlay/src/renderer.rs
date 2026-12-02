@@ -1,9 +1,43 @@
-//! Rasterizador vetorial ultra-leve (`tiny-skia`) para os marcadores de apontar.
+//! Rasterizador vetorial ultra-leve (`tiny-skia` + `ab_glyph`) para os marcadores de apontar.
 //! Gera um buffer BGRA com alpha pré-multiplicado pronto para `UpdateLayeredWindow` (0% GPU 3D).
 
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use std::sync::OnceLock;
+
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
+use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::protocol::{ActiveMarker, Rgb};
+
+static UI_FONT: OnceLock<Option<FontVec>> = OnceLock::new();
+
+fn load_system_font() -> Option<&'static FontVec> {
+    UI_FONT
+        .get_or_init(|| {
+            let candidates: &[&str] = if cfg!(windows) {
+                &[
+                    r"C:\Windows\Fonts\seguisb.ttf",
+                    r"C:\Windows\Fonts\segoeui.ttf",
+                    r"C:\Windows\Fonts\arialbd.ttf",
+                    r"C:\Windows\Fonts\arial.ttf",
+                ]
+            } else {
+                &[
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                ]
+            };
+            for path in candidates {
+                if let Ok(bytes) = std::fs::read(path) {
+                    if let Ok(font) = FontVec::try_from_vec(bytes) {
+                        return Some(font);
+                    }
+                }
+            }
+            None
+        })
+        .as_ref()
+}
 
 /// Rasteriza todos os marcadores ativos em um `Pixmap` RGBA (pré-multiplicado) do tamanho do monitor.
 pub fn render_markers_rgba(
@@ -28,18 +62,29 @@ pub fn render_markers_rgba(
         let cy = (marker.y * height as f32).clamp(24.0, (height as f32 - 24.0).max(24.0));
         let progress = marker.progress(now_ms);
 
-        draw_single_marker(&mut pixmap, cx, cy, scale, marker.color, progress, alpha);
+        draw_single_marker(
+            &mut pixmap,
+            cx,
+            cy,
+            scale,
+            marker.color,
+            &marker.from,
+            progress,
+            alpha,
+        );
     }
 
     Some(pixmap)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_single_marker(
     pixmap: &mut Pixmap,
     cx: f32,
     cy: f32,
     scale: f32,
     rgb: Rgb,
+    from: &str,
     progress: f32,
     alpha: f32,
 ) {
@@ -110,7 +155,7 @@ fn draw_single_marker(
         2.6 * scale,
     );
 
-    // 3. Mira em cruz discreta para leitura rápida tanto em cenas escuras quanto brancas (neve/flash)
+    // 3. Mira em cruz discreta para leitura rápida tanto em cenas escuras quanto claras
     let tick_inner = 17.0 * scale;
     let tick_outer = 24.0 * scale;
     let dirs = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
@@ -156,6 +201,142 @@ fn draw_single_marker(
         )
         .unwrap(),
     );
+
+    // 5. Pílula com o nome de quem está apontando (logo abaixo do retículo, ou acima se perto da borda inferior)
+    let label = from.trim();
+    if !label.is_empty() {
+        draw_sender_pill(pixmap, cx, cy, scale, rgb, label, alpha);
+    }
+}
+
+fn draw_sender_pill(
+    pixmap: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    scale: f32,
+    rgb: Rgb,
+    label: &str,
+    alpha: f32,
+) {
+    let Some(font) = load_system_font() else {
+        return;
+    };
+
+    let font_px = 14.0 * scale;
+    let px_scale = PxScale::from(font_px);
+    let scaled = font.as_scaled(px_scale);
+
+    // Medir largura do texto
+    let mut text_w = 0.0_f32;
+    let mut prev_glyph = None;
+    for ch in label.chars() {
+        let gid = font.glyph_id(ch);
+        if let Some(prev) = prev_glyph {
+            text_w += scaled.kern(prev, gid);
+        }
+        text_w += scaled.h_advance(gid);
+        prev_glyph = Some(gid);
+    }
+
+    let pad_x = 10.0 * scale;
+    let pad_y = 4.0 * scale;
+    let pill_w = (text_w + pad_x * 2.0).max(28.0 * scale);
+    let pill_h = (scaled.ascent() - scaled.descent() + pad_y * 2.0).max(20.0 * scale);
+    let radius = pill_h * 0.5;
+
+    let max_x = pixmap.width() as f32 - pill_w - 8.0 * scale;
+    let pill_x = (cx - pill_w * 0.5).clamp(8.0 * scale, max_x.max(8.0 * scale));
+    let below_y = cy + 30.0 * scale;
+    let pill_y = if below_y + pill_h + 8.0 * scale <= pixmap.height() as f32 {
+        below_y
+    } else {
+        (cy - 30.0 * scale - pill_h).max(8.0 * scale)
+    };
+
+    if let Some(pill_path) = rounded_rect_path(pill_x, pill_y, pill_w, pill_h, radius) {
+        // Sombra suave + fundo escuro de alto contraste
+        let mut bg = Paint::default();
+        bg.set_color(Color::from_rgba(0.06, 0.07, 0.09, 0.90 * alpha).unwrap());
+        bg.anti_alias = true;
+        pixmap.fill_path(&pill_path, &bg, FillRule::Winding, Transform::identity(), None);
+
+        // Borda colorida com a cor do remetente
+        let mut border = Paint::default();
+        border.set_color(
+            Color::from_rgba(
+                rgb.r as f32 / 255.0,
+                rgb.g as f32 / 255.0,
+                rgb.b as f32 / 255.0,
+                0.92 * alpha,
+            )
+            .unwrap(),
+        );
+        border.anti_alias = true;
+        let stroke = Stroke {
+            width: 1.5 * scale,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&pill_path, &border, &stroke, Transform::identity(), None);
+    }
+
+    // Rasterizar cada glifo com alpha pré-multiplicado em branco nítido sobre a pílula
+    let baseline_y = pill_y + pad_y + scaled.ascent();
+    let mut pen_x = pill_x + pad_x;
+    let mut prev_gid = None;
+    let pw = pixmap.width() as i32;
+    let ph = pixmap.height() as i32;
+    let pixels = pixmap.data_mut();
+
+    for ch in label.chars() {
+        let gid = font.glyph_id(ch);
+        if let Some(prev) = prev_gid {
+            pen_x += scaled.kern(prev, gid);
+        }
+        let glyph = gid.with_scale_and_position(px_scale, ab_glyph::point(pen_x, baseline_y));
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let bb = outlined.px_bounds();
+            let gx0 = bb.min.x.floor() as i32;
+            let gy0 = bb.min.y.floor() as i32;
+            outlined.draw(|x, y, cov| {
+                let px = gx0 + x as i32;
+                let py = gy0 + y as i32;
+                if px < 0 || py < 0 || px >= pw || py >= ph {
+                    return;
+                }
+                let src_a = (cov * alpha).clamp(0.0, 1.0);
+                if src_a <= 0.004 {
+                    return;
+                }
+                let idx = ((py * pw + px) * 4) as usize;
+                let inv_a = 1.0 - src_a;
+                // Source-over em RGBA pré-multiplicado (texto branco = (src_a, src_a, src_a, src_a))
+                let sr = src_a * 255.0;
+                pixels[idx] = (sr + pixels[idx] as f32 * inv_a).min(255.0) as u8;
+                pixels[idx + 1] = (sr + pixels[idx + 1] as f32 * inv_a).min(255.0) as u8;
+                pixels[idx + 2] = (sr + pixels[idx + 2] as f32 * inv_a).min(255.0) as u8;
+                pixels[idx + 3] = (sr + pixels[idx + 3] as f32 * inv_a).min(255.0) as u8;
+            });
+        }
+        pen_x += scaled.h_advance(gid);
+        prev_gid = Some(gid);
+    }
+}
+
+fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+    let r = r.min(w * 0.5).min(h * 0.5);
+    let k = 0.552_284_8 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    pb.line_to(x + w, y + h - r);
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+    pb.line_to(x + r, y + h);
+    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.close();
+    pb.finish()
 }
 
 fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, color: Color) {
