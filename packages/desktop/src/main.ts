@@ -16,21 +16,7 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { pathToFileURL } from 'url';
-import {
-  startActivityDetection,
-  stopActivityDetection,
-  getAllCurrentActivities,
-  applyIpcActivity,
-  type Activity,
-} from './activityDetector';
-import { startRichPresenceIpcServer, stopRichPresenceIpcServer } from './richPresenceIpc';
-import {
-  startMediaDetection,
-  stopMediaDetection,
-  getCurrentMediaActivity,
-  type MediaSetupHint,
-} from './mediaDetector';
-import { loadActivitySettings, parseActivitySettingsUpdate, saveActivitySettings } from './activitySettings';
+import { startActivityDetection, stopActivityDetection, getCurrentActivity } from './activityDetector';
 import { KeybindManager } from './keybindManager';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayEvent } from './overlay/types';
@@ -1567,80 +1553,11 @@ if (!gotTheLock) {
 
     initAutoUpdater();
 
-    // ─── Activity & Media Detection (Windows SMTC + Linux MPRIS + Steam/GOG/Flatpak + IPC) ──
-    let latestProcessActivities: Activity[] = getAllCurrentActivities();
-    let latestMediaActivity = getCurrentMediaActivity();
-    let currentMediaSetupHint: MediaSetupHint | null = null;
-
-    const buildEffectiveActivities = (): Activity[] => {
-      const activities: Activity[] = [];
-      for (const proc of latestProcessActivities) {
-        if (proc.type === 'listening' || proc.type === 'watching') continue;
-        activities.push(proc);
-      }
-      if (latestMediaActivity) {
-        const now = Date.now();
-        const start = latestMediaActivity.timestamps?.start;
-        const durationMs = latestMediaActivity.playback?.durationMs;
-        if (typeof start === 'number' && latestMediaActivity.playback) {
-          const positionMs = durationMs !== undefined
-            ? Math.min(durationMs, Math.max(0, now - start))
-            : Math.max(0, now - start);
-          activities.push({
-            ...latestMediaActivity,
-            playback: { ...latestMediaActivity.playback, positionMs },
-          });
-        } else {
-          activities.push(latestMediaActivity);
-        }
-      }
-      return activities;
-    };
-
-    const broadcastActivities = () => {
-      const activities = buildEffectiveActivities();
-      mainWindow?.webContents.send('activities-detected', activities);
-      mainWindow?.webContents.send('activity-detected', activities[0] || null);
-    };
-
-    startActivityDetection(
-      () => {},
-      (activities) => {
-        latestProcessActivities = activities;
-        broadcastActivities();
-      },
-    );
-
-    startMediaDetection(
-      (media) => {
-        latestMediaActivity = media;
-        broadcastActivities();
-      },
-      (hint) => {
-        currentMediaSetupHint = hint;
-        mainWindow?.webContents.send('media-setup-hint', hint);
-      },
-    );
-
-    startRichPresenceIpcServer({
-      onActivity: (push) => applyIpcActivity(push),
-    }).catch((err) => {
-      console.warn('[main] Rich presence IPC server failed to start:', err);
+    // Activity detection (game/app process scanning)
+    startActivityDetection((activity) => {
+      mainWindow?.webContents.send('activity-detected', activity);
     });
-
-    ipcMain.handle('get-current-activity', () => {
-      const activities = buildEffectiveActivities();
-      return activities[0] || null;
-    });
-    ipcMain.handle('get-current-activities', () => buildEffectiveActivities());
-    ipcMain.handle('get-media-setup-hint', () => currentMediaSetupHint);
-    ipcMain.handle('get-activity-settings', () => loadActivitySettings());
-    ipcMain.handle('set-activity-settings', (event, settings: unknown) => {
-      if (event.sender !== mainWindow?.webContents) return;
-      const update = parseActivitySettingsUpdate(settings);
-      if (!update) return;
-      saveActivitySettings({ ...loadActivitySettings(), ...update });
-    });
+    ipcMain.handle('get-current-activity', () => getCurrentActivity());
 
     // Linux/AppImage path-refresh ONLY. On Windows and macOS the OS is the source
     // of truth for openAtLogin (Task 4) and we must not override user changes made

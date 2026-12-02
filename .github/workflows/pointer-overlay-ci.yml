@@ -61,12 +61,14 @@ jobs:
 
       - name: Test & Package Electron Desktop with Bundled Pointer Overlay
         working-directory: packages/desktop
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           pnpm run test
           pnpm exec tsc
-          pnpm exec electron-builder ${{ matrix.eb_flags }} -c.extraMetadata.version="1.12.0-edge.${{ github.run_number }}" --publish never
+          node -e "const fs=require('fs'),j=JSON.parse(fs.readFileSync('package.json','utf8'));j.version='1.12.0-edge.${{ github.run_number }}';fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
+          pnpm exec electron-builder ${{ matrix.eb_flags }} --publish never
 
       - name: Upload Ready-to-Install Desktop Artifacts
         uses: actions/upload-artifact@v7
