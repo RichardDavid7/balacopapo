@@ -11,6 +11,8 @@ type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 interface PersistedOverlaySettings {
   enabled: boolean;
   showSpeakers: boolean;
+  showJoinLeave: boolean;
+  showMoved: boolean;
   corner: OverlayCorner;
   opacity: number;
 }
@@ -19,6 +21,8 @@ const OVERLAY_STORAGE_KEY = 'balacopapo_overlay_config';
 const DEFAULT_OVERLAY_SETTINGS: PersistedOverlaySettings = {
   enabled: true,
   showSpeakers: true,
+  showJoinLeave: true,
+  showMoved: true,
   corner: 'top-left',
   opacity: 0.95,
 };
@@ -31,6 +35,8 @@ function loadOverlaySettings(): PersistedOverlaySettings {
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       showSpeakers: typeof parsed.showSpeakers === 'boolean' ? parsed.showSpeakers : true,
+      showJoinLeave: typeof parsed.showJoinLeave === 'boolean' ? parsed.showJoinLeave : true,
+      showMoved: typeof parsed.showMoved === 'boolean' ? parsed.showMoved : true,
       corner:
         parsed.corner === 'top-left'
         || parsed.corner === 'top-right'
@@ -136,6 +142,34 @@ function OverlaySettings() {
         <Toggle
           enabled={cfg.showSpeakers}
           onChange={(showSpeakers) => updateCfg({ showSpeakers })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.joinLeave.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.joinLeave.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.showJoinLeave}
+          onChange={(showJoinLeave) => updateCfg({ showJoinLeave })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.moved.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.moved.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.showMoved}
+          onChange={(showMoved) => updateCfg({ showMoved })}
           disabled={!cfg.enabled}
         />
       </div>

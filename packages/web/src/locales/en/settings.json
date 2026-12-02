@@ -603,6 +603,14 @@
         "label": "Show speaking participants",
         "description": "Display compact badges in the corner while people talk in voice."
       },
+      "joinLeave": {
+        "label": "Show join & leave alerts",
+        "description": "Notify on the overlay whenever someone joins or leaves your voice call."
+      },
+      "moved": {
+        "label": "Show channel move alerts",
+        "description": "Show the destination channel and who is in it when you are moved to another voice channel."
+      },
       "cornerLabel": "Speaker badge corner",
       "opacityLabel": "Overlay opacity",
       "corners": {

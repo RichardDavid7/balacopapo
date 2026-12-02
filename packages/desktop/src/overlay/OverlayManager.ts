@@ -6,6 +6,8 @@ import type { OverlayConfig, OverlayEvent } from './types';
 const DEFAULT_CONFIG: OverlayConfig = {
   enabled: true,
   showSpeakers: true,
+  showJoinLeave: true,
+  showMoved: true,
   displayId: null,
   corner: 'top-left',
   opacity: 0.95,
@@ -26,6 +28,7 @@ export class OverlayManager {
   private pendingEvents: OverlayEvent[] = [];
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private hasPersistentSpeakers = false;
+  private hasActiveToast = false;
   private readonly nativePointer = new NativePointerOverlay();
 
   setConfig(partial: Partial<OverlayConfig>): void {
@@ -71,13 +74,22 @@ export class OverlayManager {
     if (sanitized.kind === 'speaking_update') {
       if (this.config.showSpeakers === false) {
         this.hasPersistentSpeakers = false;
-        if (this.win && !this.win.isDestroyed()) {
+        if (!this.hasActiveToast && this.win && !this.win.isDestroyed()) {
           this.win.hide();
         }
         return;
       }
       this.hasPersistentSpeakers = sanitized.speakers.length > 0;
-      if (!this.hasPersistentSpeakers && (!this.win || this.win.isDestroyed())) {
+      if (!this.hasPersistentSpeakers && !this.hasActiveToast && (!this.win || this.win.isDestroyed())) {
+        return;
+      }
+    }
+
+    if (sanitized.kind === 'toast') {
+      if (sanitized.category === 'join_leave' && this.config.showJoinLeave === false) {
+        return;
+      }
+      if (sanitized.category === 'moved' && this.config.showMoved === false) {
         return;
       }
     }
@@ -104,6 +116,7 @@ export class OverlayManager {
     this.ready = false;
     this.pendingEvents = [];
     this.hasPersistentSpeakers = false;
+    this.hasActiveToast = false;
   }
 
   private resolveTargetDisplay(): Electron.Display {
@@ -157,7 +170,6 @@ export class OverlayManager {
       skipTaskbar: true,
       hasShadow: false,
       alwaysOnTop: true,
-      type: process.platform === 'win32' ? 'toolbar' : undefined,
       show: false,
       webPreferences: {
         nodeIntegration: false,
@@ -194,10 +206,15 @@ export class OverlayManager {
   private sendEventToWindow(event: OverlayEvent): void {
     if (!this.win || this.win.isDestroyed()) return;
 
+    if (event.kind === 'toast' || event.kind === 'pointer_ping') {
+      this.hasActiveToast = true;
+    }
+
     const shouldBeVisible =
       event.kind === 'pointer_ping'
       || event.kind === 'toast'
-      || this.hasPersistentSpeakers;
+      || this.hasPersistentSpeakers
+      || this.hasActiveToast;
 
     if (shouldBeVisible) {
       this.win.showInactive();
@@ -207,22 +224,19 @@ export class OverlayManager {
     const js = `window.__overlayDispatch && window.__overlayDispatch(${JSON.stringify(event)});`;
     void this.win.webContents.executeJavaScript(js).catch(() => {});
 
-    if (this.hideTimer) {
-      clearTimeout(this.hideTimer);
-      this.hideTimer = null;
-    }
-
-    if (!this.hasPersistentSpeakers) {
-      if (event.kind === 'speaking_update') {
-        this.win.hide();
-      } else {
-        this.hideTimer = setTimeout(() => {
-          if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers) {
-            this.win.hide();
-          }
-          this.hideTimer = null;
-        }, 3600);
+    if (event.kind === 'toast' || event.kind === 'pointer_ping') {
+      if (this.hideTimer) {
+        clearTimeout(this.hideTimer);
       }
+      this.hideTimer = setTimeout(() => {
+        this.hasActiveToast = false;
+        this.hideTimer = null;
+        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers) {
+          this.win.hide();
+        }
+      }, 3600);
+    } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers && !this.hasActiveToast) {
+      this.win.hide();
     }
   }
 
@@ -257,8 +271,9 @@ export class OverlayManager {
       return {
         kind: 'toast',
         title: String(event.title || '').slice(0, 80),
-        subtitle: event.subtitle ? String(event.subtitle).slice(0, 80) : undefined,
+        subtitle: event.subtitle ? String(event.subtitle).slice(0, 120) : undefined,
         tone: event.tone ?? 'info',
+        category: event.category ?? 'general',
       };
     }
     return null;

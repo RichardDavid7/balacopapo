@@ -602,6 +602,14 @@
         "label": "显示正在说话的成员",
         "description": "语音通话中有人说话时在角落显示紧凑徽章。"
       },
+      "joinLeave": {
+        "label": "显示加入与离开提示",
+        "description": "有人加入或离开你的语音通话时在叠加层显示通知。"
+      },
+      "moved": {
+        "label": "显示频道移动提示",
+        "description": "当你被移动到其他语音频道时，显示目标频道及里面的成员。"
+      },
       "cornerLabel": "语音徽章位置",
       "opacityLabel": "叠加层不透明度",
       "corners": {

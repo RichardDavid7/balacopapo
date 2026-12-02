@@ -603,6 +603,14 @@
         "label": "Sprechende Teilnehmer anzeigen",
         "description": "Zeigt kompakte Badges in der Ecke, während Personen im Sprachkanal sprechen."
       },
+      "joinLeave": {
+        "label": "Beitritts- und Verlassenshinweise",
+        "description": "Benachrichtigt im Overlay, wenn jemand deinem Sprachanruf beitritt oder ihn verlässt."
+      },
+      "moved": {
+        "label": "Hinweis beim Verschieben in einen Kanal",
+        "description": "Zeigt den Zielkanal und die dort anwesenden Teilnehmer an, wenn du verschoben wirst."
+      },
       "cornerLabel": "Position der Sprach-Badges",
       "opacityLabel": "Overlay-Deckkraft",
       "corners": {

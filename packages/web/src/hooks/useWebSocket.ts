@@ -844,6 +844,7 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
           title: movedTitle,
           subtitle: peersSummary,
           tone: 'info',
+          category: 'moved',
         });
         useUIStore.getState().addToast(`${movedTitle} — ${peersSummary}`, 'info');
 

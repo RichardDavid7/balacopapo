@@ -1399,6 +1399,7 @@ export function useLiveKit() {
               kind: 'toast',
               title: i18n.t('voice:overlay.userJoined', { name: displayName }),
               tone: 'join',
+              category: 'join_leave',
             });
           }
         }
@@ -1445,6 +1446,7 @@ export function useLiveKit() {
               kind: 'toast',
               title: i18n.t('voice:overlay.userLeft', { name: displayName }),
               tone: 'leave',
+              category: 'join_leave',
             });
           }
         }

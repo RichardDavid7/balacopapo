@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { LoginPage } from './components/auth/LoginPage';
@@ -131,12 +131,44 @@ export function App() {
   }, []);
 
   const inVoiceCall = useVoiceStore((s) => s.currentVoiceChannelId !== null || s.activeDmCall !== null);
+  const voiceParticipants = useVoiceStore((s) => s.participants);
+  const speakingParticipantIds = useVoiceStore((s) => s.speakingParticipantIds);
+  const speakingUserIds = useVoiceStore((s) => s.speakingUserIds);
+  const lastOverlaySpeakersSigRef = useRef<string>('');
 
   // Inform Electron main process whether a voice call is active so background UI
   // unloading never interrupts live WebRTC audio or screen sharing.
   useEffect(() => {
     window.backspace?.setVoiceCallActive?.(inVoiceCall);
   }, [inVoiceCall]);
+
+  // Sync active speakers to the isolated OS overlay (deduped so IPC only fires on actual changes).
+  useEffect(() => {
+    const dispatch = window.backspace?.dispatchOverlayEvent;
+    if (typeof dispatch !== 'function') return;
+
+    const speakers = inVoiceCall
+      ? voiceParticipants
+          .filter(
+            (p) =>
+              !p.identity.startsWith('bot-music-')
+              && (speakingParticipantIds.has(p.identity) || speakingUserIds.has(p.userId)),
+          )
+          .map((p) => ({
+            id: p.userId,
+            name: p.cachedUser?.displayName || p.username,
+            avatarColor: '#34d399',
+            muted: p.isMuted,
+            deafened: p.isDeafened,
+          }))
+      : [];
+
+    const sig = speakers.map((s) => `${s.id}:${s.name}:${s.muted ? 1 : 0}`).join('|');
+    if (sig === lastOverlaySpeakersSigRef.current) return;
+    lastOverlaySpeakersSigRef.current = sig;
+
+    dispatch({ kind: 'speaking_update', speakers });
+  }, [inVoiceCall, voiceParticipants, speakingParticipantIds, speakingUserIds]);
 
   const showTitleBar = isElectron();
 

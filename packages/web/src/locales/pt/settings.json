@@ -604,6 +604,14 @@
         "label": "Mostrar quem está falando",
         "description": "Exibe badges compactos no canto da tela enquanto falam na chamada de voz."
       },
+      "joinLeave": {
+        "label": "Mostrar entrada e saída da call",
+        "description": "Exibe um aviso na sobreposição quando alguém entra ou sai da sua chamada de voz."
+      },
+      "moved": {
+        "label": "Mostrar quando for movido de canal",
+        "description": "Mostra para qual canal de voz você foi movido e quem está nele."
+      },
       "cornerLabel": "Canto dos indicadores de voz",
       "opacityLabel": "Opacidade da sobreposição",
       "corners": {

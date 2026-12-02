@@ -28,11 +28,14 @@ export type OverlayEvent =
       title: string;
       subtitle?: string;
       tone?: 'info' | 'join' | 'leave';
+      category?: 'join_leave' | 'moved' | 'general';
     };
 
 export interface OverlayConfig {
   enabled: boolean;
   showSpeakers?: boolean;
+  showJoinLeave?: boolean;
+  showMoved?: boolean;
   displayId: string | null;
   corner: OverlayCorner;
   opacity: number;
