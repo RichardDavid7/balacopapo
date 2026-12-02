@@ -125,7 +125,8 @@ const pillBase = 'px-2.5 py-1.5 rounded-full text-[13px] font-medium transition-
 const pillSelected = 'bg-accent-primary text-white';
 const pillUnselected = 'bg-surface-elevated text-txt-secondary hover:bg-interactive-hover';
 
-export function StreamQualityControls({ showAudioScope: _showAudioScope = false }: { showAudioScope?: boolean } = {}) {
+export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) {
+  void props.showAudioScope;
   const { t } = useTranslation(['voice', 'common']);
   const config = useVoiceStore((s) => s.screenShareConfig);
   const setConfig = useVoiceStore((s) => s.setScreenShareConfig);

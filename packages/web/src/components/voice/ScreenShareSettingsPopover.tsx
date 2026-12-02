@@ -54,7 +54,7 @@ export function ScreenShareSettingsPopover({ open, onClose, anchorRef, onStopSha
     <div
       ref={popoverRef}
       style={style}
-      className="w-[260px] max-h-[calc(100vh-24px)] flex flex-col glass rounded-lg overflow-hidden"
+      className="w-[260px] max-h-[calc(100*var(--app-vh)-24px)] flex flex-col glass rounded-lg overflow-hidden"
     >
       <div className="flex-shrink-0 px-3 py-2 border-b border-border-hard">
         <div className="text-[14px] font-bold text-txt-primary">{t('voice:streamSettings.title')}</div>
