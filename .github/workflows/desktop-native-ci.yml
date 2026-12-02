@@ -1,19 +1,6 @@
-name: Desktop Native CI & Edge Release (Rust + Iced — Win & Linux)
+name: Desktop Native CI & Edge Release (Legacy Iced — Manual Only)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'clients/desktop/**'
-      - 'packages/shared/src/permissions.ts'
-      - 'scripts/check-desktop-parity.mjs'
-      - '.github/workflows/desktop-native-ci.yml'
-  pull_request:
-    paths:
-      - 'clients/desktop/**'
-      - 'packages/shared/src/permissions.ts'
-      - 'scripts/check-desktop-parity.mjs'
-      - '.github/workflows/desktop-native-ci.yml'
   workflow_dispatch:
 
 concurrency:
