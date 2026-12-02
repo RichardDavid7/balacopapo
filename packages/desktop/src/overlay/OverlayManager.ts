@@ -5,6 +5,7 @@ import type { OverlayConfig, OverlayEvent } from './types';
 
 const DEFAULT_CONFIG: OverlayConfig = {
   enabled: true,
+  showSpeakers: true,
   displayId: null,
   corner: 'top-left',
   opacity: 0.95,
@@ -68,6 +69,13 @@ export class OverlayManager {
     }
 
     if (sanitized.kind === 'speaking_update') {
+      if (this.config.showSpeakers === false) {
+        this.hasPersistentSpeakers = false;
+        if (this.win && !this.win.isDestroyed()) {
+          this.win.hide();
+        }
+        return;
+      }
       this.hasPersistentSpeakers = sanitized.speakers.length > 0;
       if (!this.hasPersistentSpeakers && (!this.win || this.win.isDestroyed())) {
         return;
@@ -108,7 +116,15 @@ export class OverlayManager {
   }
 
   private resolveTargetBounds(): Electron.Rectangle {
-    return this.resolveTargetDisplay().bounds;
+    const b = this.resolveTargetDisplay().bounds;
+    // Keeping height 1px shy of the exact full monitor prevents Windows 11 Focus Assist
+    // ("Do Not Disturb when using a full-screen app") from activating whenever the overlay shows.
+    return {
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: Math.max(1, b.height - 1),
+    };
   }
 
   private syncNativePointerState(): void {
@@ -141,6 +157,7 @@ export class OverlayManager {
       skipTaskbar: true,
       hasShadow: false,
       alwaysOnTop: true,
+      type: process.platform === 'win32' ? 'toolbar' : undefined,
       show: false,
       webPreferences: {
         nodeIntegration: false,
@@ -148,7 +165,7 @@ export class OverlayManager {
         sandbox: true,
       },
     });
-    this.win.setAlwaysOnTop(true, 'screen-saver');
+    this.win.setAlwaysOnTop(true, 'pop-up-menu');
     this.win.setIgnoreMouseEvents(true, { forward: true });
     this.win.on('closed', () => {
       this.win = null;
@@ -184,7 +201,7 @@ export class OverlayManager {
 
     if (shouldBeVisible) {
       this.win.showInactive();
-      this.win.setAlwaysOnTop(true, 'screen-saver');
+      this.win.setAlwaysOnTop(true, 'pop-up-menu');
     }
 
     const js = `window.__overlayDispatch && window.__overlayDispatch(${JSON.stringify(event)});`;

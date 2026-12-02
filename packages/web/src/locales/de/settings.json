@@ -508,6 +508,32 @@
     "instance": {
       "current": "Aktuell verbundene Instanz",
       "change": "Instanz wechseln"
+    },
+    "overlay": {
+      "title": "In-Game-Overlay",
+      "description": "Transparentes Click-Through-Overlay für randlose Fenster (Anti-Cheat-sicher).",
+      "testButton": "Zeiger testen",
+      "testSender": "Overlay-Test",
+      "enabled": {
+        "label": "Overlay aktivieren",
+        "description": "Zeigt Click-Through-Hinweise über dem geteilten Monitor an."
+      },
+      "pointer": {
+        "label": "Stream-Zeiger im Overlay erlauben",
+        "description": "Zeigt Live-Pings auf deinem Bildschirm, wenn Zuschauer auf deinen Stream klicken."
+      },
+      "speakers": {
+        "label": "Sprechende Teilnehmer anzeigen",
+        "description": "Zeigt kompakte Badges in der Ecke, während Personen im Sprachkanal sprechen."
+      },
+      "cornerLabel": "Position der Sprach-Badges",
+      "opacityLabel": "Overlay-Deckkraft",
+      "corners": {
+        "topLeft": "Oben links",
+        "topRight": "Oben rechts",
+        "bottomLeft": "Unten links",
+        "bottomRight": "Unten rechts"
+      }
     }
   },
   "desktopDownload": {

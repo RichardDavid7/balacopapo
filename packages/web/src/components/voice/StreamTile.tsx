@@ -364,8 +364,31 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         });
         room.localParticipant.publishData(bytes, { reliable: mode !== 'drag' }).catch(() => { /* ignore transient send errors */ });
       }
+
+      // LiveKit DataChannel does not echo back to the local sender: when pointing on
+      // your own stream preview, dispatch directly to the OS overlay as well.
+      if (isLocal && useVoiceStore.getState().streamPointerOverlayEnabled) {
+        if (mode === 'clear') {
+          window.backspace?.dispatchOverlayEvent?.({ kind: 'pointer_clear' });
+        } else if (window.backspace?.dispatchOverlayEvent) {
+          window.backspace.dispatchOverlayEvent({
+            kind: 'pointer_ping',
+            x,
+            y,
+            senderName,
+            color,
+          });
+        } else if (window.backspace?.showStreamPointerOverlay) {
+          window.backspace.showStreamPointerOverlay({
+            x,
+            y,
+            senderName,
+            color,
+          });
+        }
+      }
     },
-    [participant.identity, localUser?.id, localUser?.displayName, localUser?.username],
+    [isLocal, participant.identity, localUser?.id, localUser?.displayName, localUser?.username],
   );
 
   const handleWheel = useCallback(
@@ -400,7 +423,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!large || !liveScreenTrack || !isWatching) return;
+      if (!liveScreenTrack || !isWatching) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       // Ignore clicks on overlay buttons
@@ -426,7 +449,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return;
       }
 
-      if (zoom <= 1) return;
+      if (!large || zoom <= 1) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
@@ -863,7 +886,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
           {t('voice:badges.live')}
         </div>
-        {large && hasVideo && isWatching && (
+        {hasVideo && isWatching && (
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setPointMode((prev) => !prev); }}

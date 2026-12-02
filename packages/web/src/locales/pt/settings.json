@@ -509,6 +509,32 @@
     "instance": {
       "current": "Instância conectada no momento",
       "change": "Trocar instância"
+    },
+    "overlay": {
+      "title": "Sobreposição (Overlay)",
+      "description": "Sobreposição transparente click-through para jogos em Janela sem Bordas (segura para anti-cheat).",
+      "testButton": "Testar Apontar",
+      "testSender": "Teste do Overlay",
+      "enabled": {
+        "label": "Ativar sobreposição",
+        "description": "Exibe indicadores click-through sobre o monitor compartilhado."
+      },
+      "pointer": {
+        "label": "Permitir apontar na minha transmissão",
+        "description": "Mostra pings ao vivo na sua tela quando amigos clicam ou arrastam na sua live."
+      },
+      "speakers": {
+        "label": "Mostrar quem está falando",
+        "description": "Exibe badges compactos no canto da tela enquanto falam na chamada de voz."
+      },
+      "cornerLabel": "Canto dos indicadores de voz",
+      "opacityLabel": "Opacidade da sobreposição",
+      "corners": {
+        "topLeft": "Superior esquerdo",
+        "topRight": "Superior direito",
+        "bottomLeft": "Inferior esquerdo",
+        "bottomRight": "Inferior direito"
+      }
     }
   },
   "desktopDownload": {

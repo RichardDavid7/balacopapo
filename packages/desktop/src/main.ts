@@ -771,7 +771,8 @@ function registerIpcHandlers(): void {
 
     try {
       const { autoUpdater } = require('electron-updater');
-      autoUpdater.quitAndInstall();
+      // Silent NSIS install + auto-relaunch so clicking the update button needs zero wizard clicks.
+      autoUpdater.quitAndInstall(true, true);
     } catch {
       store.setStatus({
         phase: 'failed',
@@ -1121,6 +1122,7 @@ function initAutoUpdater(): void {
     autoUpdater.allowDowngrade = false;
     autoUpdater.autoDownload = capability === 'auto';
     autoUpdater.autoInstallOnAppQuit = capability === 'auto';
+    autoUpdater.autoRunAppAfterInstall = capability === 'auto';
 
     if (capability === 'manual') {
       // Reclaim whatever earlier versions of this app already stranded.
@@ -1235,11 +1237,11 @@ function initAutoUpdater(): void {
       store.setStatus({ phase: 'failed', version: null, message });
     });
 
-    // Initial check with 10s delay (existing behavior)
+    // Initial check shortly after startup so updates download silently in background
     setTimeout(() => {
       updateConfirmed = false;
       autoUpdater.checkForUpdates().catch(() => {});
-    }, 10_000);
+    }, 3_000);
 
     // Periodic check every 4 hours (existing behavior)
     setInterval(() => {

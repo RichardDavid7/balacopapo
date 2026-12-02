@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
-    AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -260,22 +260,18 @@ unsafe fn repaint_overlay(hwnd: HWND) {
         return;
     }
 
-    if bounds_changed || should_show {
-        SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            bounds.x,
-            bounds.y,
-            bounds.width,
-            bounds.height,
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
-        );
-        ShowWindow(hwnd, SW_SHOWNA);
-    }
+    // 1px abaixo da altura total do monitor evita que o Assistente de Foco (Não Perturbe)
+    // do Windows 11 interprete o overlay transparente como um aplicativo em tela cheia.
+    let safe_bounds = MonitorRect {
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: (bounds.height - 1).max(1),
+    };
 
     let Some(pixmap) = render_markers_rgba(
-        bounds.width as u32,
-        bounds.height as u32,
+        safe_bounds.width as u32,
+        safe_bounds.height as u32,
         scale,
         &markers,
         t_now,
@@ -283,12 +279,30 @@ unsafe fn repaint_overlay(hwnd: HWND) {
         return;
     };
 
-    blit_pixmap_layered(hwnd, bounds, pixmap.data());
+    // Atualiza o buffer antes de exibir para o DWM compor já no primeiro frame
+    blit_pixmap_layered(hwnd, safe_bounds, pixmap.data());
+
+    if bounds_changed || should_show {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            safe_bounds.x,
+            safe_bounds.y,
+            safe_bounds.width,
+            safe_bounds.height,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+        );
+        ShowWindow(hwnd, SW_SHOWNA);
+    }
 }
 
 unsafe fn blit_pixmap_layered(hwnd: HWND, bounds: MonitorRect, rgba: &[u8]) {
-    let mem_dc = CreateCompatibleDC(ptr::null_mut());
+    let screen_dc = GetDC(ptr::null_mut());
+    let mem_dc = CreateCompatibleDC(screen_dc);
     if mem_dc.is_null() {
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
         return;
     }
 
@@ -313,6 +327,9 @@ unsafe fn blit_pixmap_layered(hwnd: HWND, bounds: MonitorRect, rgba: &[u8]) {
     let hbitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, ptr::null_mut(), 0);
     if hbitmap.is_null() || bits_ptr.is_null() {
         DeleteDC(mem_dc);
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
         return;
     }
 
@@ -339,7 +356,7 @@ unsafe fn blit_pixmap_layered(hwnd: HWND, bounds: MonitorRect, rgba: &[u8]) {
 
     UpdateLayeredWindow(
         hwnd,
-        ptr::null_mut(),
+        screen_dc,
         &dst_pt,
         &size,
         mem_dc,
@@ -352,4 +369,7 @@ unsafe fn blit_pixmap_layered(hwnd: HWND, bounds: MonitorRect, rgba: &[u8]) {
     SelectObject(mem_dc, old_obj);
     DeleteObject(hbitmap);
     DeleteDC(mem_dc);
+    if !screen_dc.is_null() {
+        ReleaseDC(ptr::null_mut(), screen_dc);
+    }
 }

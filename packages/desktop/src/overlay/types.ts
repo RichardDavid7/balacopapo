@@ -32,6 +32,7 @@ export type OverlayEvent =
 
 export interface OverlayConfig {
   enabled: boolean;
+  showSpeakers?: boolean;
   displayId: string | null;
   corner: OverlayCorner;
   opacity: number;

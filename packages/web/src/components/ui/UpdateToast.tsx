@@ -42,6 +42,10 @@ export function UpdateToast() {
   const canRestart = canRestartToInstall(snapshot);
   const failed = snapshot.status.phase === 'failed';
 
+  // Auto-updates ready in Electron are surfaced via the discreet top-right TitleBarUpdateButton
+  // (no popup card over the chat unless an error or manual download requires attention).
+  if (canRestart && !failed) return null;
+
   const handleLater = () => {
     dismiss();
     // The prompt is gone but the update is not lost, and the user has no way to

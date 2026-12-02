@@ -3,7 +3,192 @@ import { useTranslation, Trans } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Toggle } from '../../ui/Toggle';
 import { useUpdateStore } from '../../../stores/updateStore';
+import { useVoiceStore } from '../../../stores/voiceStore';
 import { useFormatters, type Formatters } from '../../../i18n/formatters';
+
+type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+interface PersistedOverlaySettings {
+  enabled: boolean;
+  showSpeakers: boolean;
+  corner: OverlayCorner;
+  opacity: number;
+}
+
+const OVERLAY_STORAGE_KEY = 'balacopapo_overlay_config';
+const DEFAULT_OVERLAY_SETTINGS: PersistedOverlaySettings = {
+  enabled: true,
+  showSpeakers: true,
+  corner: 'top-left',
+  opacity: 0.95,
+};
+
+function loadOverlaySettings(): PersistedOverlaySettings {
+  try {
+    const raw = localStorage.getItem(OVERLAY_STORAGE_KEY);
+    if (!raw) return DEFAULT_OVERLAY_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<PersistedOverlaySettings>;
+    return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      showSpeakers: typeof parsed.showSpeakers === 'boolean' ? parsed.showSpeakers : true,
+      corner:
+        parsed.corner === 'top-left'
+        || parsed.corner === 'top-right'
+        || parsed.corner === 'bottom-left'
+        || parsed.corner === 'bottom-right'
+          ? parsed.corner
+          : 'top-left',
+      opacity: typeof parsed.opacity === 'number' && Number.isFinite(parsed.opacity)
+        ? Math.max(0.3, Math.min(1, parsed.opacity))
+        : 0.95,
+    };
+  } catch {
+    return DEFAULT_OVERLAY_SETTINGS;
+  }
+}
+
+function OverlaySettings() {
+  const { t } = useTranslation('settings');
+  const formatters = useFormatters();
+  const [cfg, setCfg] = useState<PersistedOverlaySettings>(loadOverlaySettings);
+  const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
+  const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
+
+  useEffect(() => {
+    window.backspace?.setOverlayConfig?.(cfg);
+  }, [cfg]);
+
+  const updateCfg = (patch: Partial<PersistedOverlaySettings>) => {
+    setCfg((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(OVERLAY_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const corners = [
+    { id: 'top-left' as const, labelKey: 'desktop.overlay.corners.topLeft' as const },
+    { id: 'top-right' as const, labelKey: 'desktop.overlay.corners.topRight' as const },
+    { id: 'bottom-left' as const, labelKey: 'desktop.overlay.corners.bottomLeft' as const },
+    { id: 'bottom-right' as const, labelKey: 'desktop.overlay.corners.bottomRight' as const },
+  ];
+
+  return (
+    <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5 space-y-3">
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-sm font-medium text-txt-primary">{t('desktop.overlay.title')}</div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.description')}</div>
+        </div>
+        <button
+          type="button"
+          disabled={!cfg.enabled}
+          onClick={() => {
+            window.backspace?.dispatchOverlayEvent?.({
+              kind: 'pointer_ping',
+              x: 0.5,
+              y: 0.5,
+              senderName: t('desktop.overlay.testSender'),
+              color: '#86EFAC',
+            });
+          }}
+          className="px-3 py-1.5 text-xs font-medium text-txt-secondary hover:text-txt-primary bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-40"
+        >
+          {t('desktop.overlay.testButton')}
+        </button>
+      </div>
+
+      <div className="border-t border-white/[0.04]" />
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className="text-sm text-txt-primary">{t('desktop.overlay.enabled.label')}</div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.enabled.description')}</div>
+        </div>
+        <Toggle enabled={cfg.enabled} onChange={(enabled) => updateCfg({ enabled })} />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.pointer.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.pointer.description')}</div>
+        </div>
+        <Toggle
+          enabled={streamPointerOverlayEnabled}
+          onChange={setStreamPointerOverlayEnabled}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.speakers.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.speakers.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.showSpeakers}
+          onChange={(showSpeakers) => updateCfg({ showSpeakers })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="space-y-1.5 pt-1">
+        <div className={`text-xs font-medium ${cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}`}>
+          {t('desktop.overlay.cornerLabel')}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {corners.map((c) => {
+            const active = cfg.corner === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                disabled={!cfg.enabled}
+                onClick={() => updateCfg({ corner: c.id })}
+                className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-40 ${
+                  active
+                    ? 'bg-accent-primary/20 border-accent-primary text-txt-primary font-medium'
+                    : 'bg-white/[0.03] border-white/[0.06] text-txt-secondary hover:bg-white/[0.06]'
+                }`}
+              >
+                {t(c.labelKey)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-1 pt-1">
+        <div className="flex items-center justify-between text-xs">
+          <span className={cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}>
+            {t('desktop.overlay.opacityLabel')}
+          </span>
+          <span className="text-txt-secondary tabular-nums">
+            {formatters.formatPercent(Math.round(cfg.opacity * 100))}
+          </span>
+        </div>
+        <input
+          type="range"
+          min={30}
+          max={100}
+          step={5}
+          disabled={!cfg.enabled}
+          value={Math.round(cfg.opacity * 100)}
+          onChange={(e) => updateCfg({ opacity: Number(e.target.value) / 100 })}
+          className="w-full accent-accent-primary h-1 disabled:opacity-40"
+        />
+      </div>
+    </div>
+  );
+}
 
 function AutoLaunchSettings() {
   const { t } = useTranslation('settings');
@@ -262,6 +447,7 @@ export function DesktopPanel() {
           </button>
         </div>
       </div>
+      <OverlaySettings />
     </div>
   );
 }

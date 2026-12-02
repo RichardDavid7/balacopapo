@@ -119,6 +119,14 @@ export function App() {
     if (typeof window.backspace?.rendererReady === 'function') {
       window.backspace.rendererReady();
     }
+    try {
+      const raw = localStorage.getItem('balacopapo_overlay_config');
+      if (raw && typeof window.backspace?.setOverlayConfig === 'function') {
+        window.backspace.setOverlayConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore invalid stored overlay config
+    }
   }, []);
 
   const showTitleBar = isElectron();

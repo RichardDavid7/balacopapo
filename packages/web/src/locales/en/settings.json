@@ -508,6 +508,32 @@
     "instance": {
       "current": "Currently connected instance",
       "change": "Change Instance"
+    },
+    "overlay": {
+      "title": "In-Game Overlay",
+      "description": "Click-through transparent overlay for Borderless games (anti-cheat safe).",
+      "testButton": "Test Pointer",
+      "testSender": "Overlay Test",
+      "enabled": {
+        "label": "Enable overlay",
+        "description": "Display click-through indicators over your shared monitor."
+      },
+      "pointer": {
+        "label": "Allow stream pointer on overlay",
+        "description": "Show live pings on your screen when viewers click or drag on your stream."
+      },
+      "speakers": {
+        "label": "Show speaking participants",
+        "description": "Display compact badges in the corner while people talk in voice."
+      },
+      "cornerLabel": "Speaker badge corner",
+      "opacityLabel": "Overlay opacity",
+      "corners": {
+        "topLeft": "Top left",
+        "topRight": "Top right",
+        "bottomLeft": "Bottom left",
+        "bottomRight": "Bottom right"
+      }
     }
   },
   "desktopDownload": {
