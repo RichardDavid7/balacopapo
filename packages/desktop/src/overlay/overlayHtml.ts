@@ -39,40 +39,40 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 50px;
-    height: 50px;
+    width: 28px;
+    height: 28px;
     border-radius: 999px;
-    border: 3px solid var(--c);
-    transform: translate(-50%, -50%) scale(0.35);
-    animation: ripple 1.2s ease-out infinite;
-    box-shadow: 0 0 12px rgba(0, 0, 0, 0.55);
+    border: 1.5px solid var(--c);
+    transform: translate(-50%, -50%) scale(0.5);
+    animation: ripple 1.3s ease-out infinite;
+    box-shadow: 0 0 8px rgba(0, 0, 0, 0.45);
   }
   .dot {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: 14px;
-    height: 14px;
+    width: 8px;
+    height: 8px;
     border-radius: 999px;
     background: var(--c);
-    border: 2px solid #fff;
+    border: 1.5px solid rgba(0, 0, 0, 0.8);
     transform: translate(-50%, -50%);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.6);
   }
   .label {
     position: absolute;
     left: 50%;
-    top: 22px;
+    top: 14px;
     transform: translateX(-50%);
-    background: rgba(15, 17, 23, 0.92);
+    background: rgba(15, 17, 23, 0.86);
     color: #fff;
     border: 1px solid var(--c);
     border-radius: 999px;
-    padding: 3px 10px;
-    font-size: 12px;
+    padding: 2px 7px;
+    font-size: 11px;
     font-weight: 600;
     white-space: nowrap;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   }
 
   /* ── Layer 2: Speaking Participants (Phase D2) ── */

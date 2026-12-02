@@ -869,25 +869,25 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                       isClearing ? 'opacity-0' : 'opacity-100'
                     }`}
                   >
-                    {/* Animated ping ring */}
+                    {/* Subtle animated ping ring */}
                     <span
                       style={{ borderColor: ptr.color }}
-                      className="absolute inset-0 -m-3 rounded-full border-2 animate-ping opacity-75"
+                      className="absolute inset-0 -m-1.5 rounded-full border animate-ping opacity-50"
                     />
-                    {/* Target reticle */}
+                    {/* Discreet target reticle */}
                     <span
-                      style={{ borderColor: ptr.color, backgroundColor: `${ptr.color}33` }}
-                      className="relative flex items-center justify-center w-6 h-6 rounded-full border-2 shadow-lg"
+                      style={{ borderColor: ptr.color, backgroundColor: `${ptr.color}22` }}
+                      className="relative flex items-center justify-center w-4 h-4 rounded-full border-[1.5px] shadow"
                     >
                       <span
                         style={{ backgroundColor: ptr.color }}
-                        className="w-2 h-2 rounded-full"
+                        className="w-1.5 h-1.5 rounded-full"
                       />
                     </span>
-                    {/* Sender label */}
+                    {/* Compact sender label */}
                     <span
-                      style={{ borderColor: `${ptr.color}88` }}
-                      className="absolute left-1/2 top-full mt-1.5 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded bg-black/80 border text-[10px] font-semibold text-white shadow"
+                      style={{ borderColor: `${ptr.color}77` }}
+                      className="absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded-full bg-black/80 border text-[10px] font-medium text-white shadow"
                     >
                       {ptr.senderName}
                     </span>

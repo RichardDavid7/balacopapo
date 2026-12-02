@@ -126,6 +126,7 @@ export function UserSettingsModal() {
   // AGPL § 13: home-instance source offer. Fetched from the public info endpoint
   // so the source link reflects the version this instance is actually running.
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfoResponse | null>(null);
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
 
   const isOpen = activeModal === 'userSettings';
 
@@ -135,8 +136,32 @@ export function UserSettingsModal() {
     api.instance.info()
       .then((info) => { if (!cancelled) setInstanceInfo(info); })
       .catch(() => { /* Non-critical — link falls back to hidden if unreachable. */ });
+    if (typeof window.backspace?.getVersion === 'function') {
+      window.backspace.getVersion()
+        .then((v) => { if (!cancelled && typeof v === 'string' && v.trim()) setDesktopVersion(v.trim()); })
+        .catch(() => {});
+    }
     return () => { cancelled = true; };
   }, [isOpen]);
+
+  const versionBlock = (
+    <div className="px-3 pt-2.5 pb-0.5 text-[11px] leading-snug text-txt-tertiary space-y-0.5 select-text">
+      <div className="font-medium text-txt-secondary tabular-nums">
+        {desktopVersion
+          ? t('settings:desktop.updates.versionLabel', { version: `v${desktopVersion}` })
+          : (
+            /* i18n-check: allow-literal product name */
+            'Balacopapo Web'
+          )}
+      </div>
+      {instanceInfo?.version && (
+        <div className="tabular-nums opacity-80">
+          {/* i18n-check: allow-literal version tag */}
+          {`v${instanceInfo.version}${instanceInfo.commit ? ` (${instanceInfo.commit.slice(0, 7)})` : ''}`}
+        </div>
+      )}
+    </div>
+  );
 
   // Deep-linking: a caller may name the tab to open on. A tab that does not
   // exist, or that this user cannot see, opens Account; on mobile a named tab
@@ -246,8 +271,10 @@ export function UserSettingsModal() {
               {t('settings:nav.logOut')}
             </button>
 
+            {versionBlock}
+
             {instanceInfo && (
-              <div className="px-3 pt-2">
+              <div className="px-3 pt-1.5">
                 <SourceCodeLink sourceCodeUrl={instanceInfo.sourceCodeUrl} version={instanceInfo.version} commit={instanceInfo.commit} />
               </div>
             )}
@@ -283,8 +310,10 @@ export function UserSettingsModal() {
                 {t('settings:nav.logOut')}
               </button>
 
+              {versionBlock}
+
               {instanceInfo && (
-                <div className="px-3 pt-2">
+                <div className="px-3 pt-1.5">
                   <SourceCodeLink sourceCodeUrl={instanceInfo.sourceCodeUrl} version={instanceInfo.version} commit={instanceInfo.commit} />
                 </div>
               )}

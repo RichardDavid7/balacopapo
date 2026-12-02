@@ -88,18 +88,18 @@ fn draw_single_marker(
     progress: f32,
     alpha: f32,
 ) {
-    // 1. Onda expansiva pulsante (até 2 pulsos ao longo do TTL)
-    let wave_cycle = (progress * 2.2) % 1.0;
-    let wave_radius = (14.0 + wave_cycle * 34.0) * scale;
-    let wave_alpha = ((1.0 - wave_cycle) * 0.72 * alpha).clamp(0.0, 1.0);
+    // 1. Onda expansiva discreta (1 pulso suave)
+    let wave_cycle = (progress * 1.8) % 1.0;
+    let wave_radius = (8.5 + wave_cycle * 14.5) * scale;
+    let wave_alpha = ((1.0 - wave_cycle) * 0.45 * alpha).clamp(0.0, 1.0);
     if wave_alpha > 0.01 {
         stroke_circle(
             pixmap,
             cx,
             cy,
             wave_radius,
-            Color::from_rgba(0.0, 0.0, 0.0, wave_alpha * 0.65).unwrap(),
-            4.5 * scale,
+            Color::from_rgba(0.0, 0.0, 0.0, wave_alpha * 0.55).unwrap(),
+            2.4 * scale,
         );
         stroke_circle(
             pixmap,
@@ -113,12 +113,12 @@ fn draw_single_marker(
                 wave_alpha,
             )
             .unwrap(),
-            2.4 * scale,
+            1.4 * scale,
         );
     }
 
-    // 2. Retículo central de alto contraste (borda preta externa + anel colorido + ponto branco/cor)
-    let outer_r = 14.0 * scale;
+    // 2. Anel discreto de alta legibilidade (sem poluir o HUD do jogo)
+    let outer_r = 8.5 * scale;
     fill_circle(
         pixmap,
         cx,
@@ -128,7 +128,7 @@ fn draw_single_marker(
             rgb.r as f32 / 255.0,
             rgb.g as f32 / 255.0,
             rgb.b as f32 / 255.0,
-            0.22 * alpha,
+            0.14 * alpha,
         )
         .unwrap(),
     );
@@ -137,62 +137,37 @@ fn draw_single_marker(
         cx,
         cy,
         outer_r,
-        Color::from_rgba(0.0, 0.0, 0.0, 0.85 * alpha).unwrap(),
-        5.0 * scale,
-    );
-    stroke_circle(
-        pixmap,
-        cx,
-        cy,
-        outer_r,
-        Color::from_rgba(
-            rgb.r as f32 / 255.0,
-            rgb.g as f32 / 255.0,
-            rgb.b as f32 / 255.0,
-            alpha,
-        )
-        .unwrap(),
-        2.6 * scale,
-    );
-
-    // 3. Mira em cruz discreta para leitura rápida tanto em cenas escuras quanto claras
-    let tick_inner = 17.0 * scale;
-    let tick_outer = 24.0 * scale;
-    let dirs = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
-    for (dx, dy) in dirs {
-        stroke_line(
-            pixmap,
-            cx + dx * tick_inner,
-            cy + dy * tick_inner,
-            cx + dx * tick_outer,
-            cy + dy * tick_outer,
-            Color::from_rgba(0.0, 0.0, 0.0, 0.85 * alpha).unwrap(),
-            4.2 * scale,
-        );
-        stroke_line(
-            pixmap,
-            cx + dx * tick_inner,
-            cy + dy * tick_inner,
-            cx + dx * tick_outer,
-            cy + dy * tick_outer,
-            Color::from_rgba(1.0, 1.0, 1.0, 0.95 * alpha).unwrap(),
-            2.0 * scale,
-        );
-    }
-
-    // 4. Ponto central de precisão
-    fill_circle(
-        pixmap,
-        cx,
-        cy,
-        4.4 * scale,
-        Color::from_rgba(0.0, 0.0, 0.0, 0.9 * alpha).unwrap(),
-    );
-    fill_circle(
-        pixmap,
-        cx,
-        cy,
+        Color::from_rgba(0.0, 0.0, 0.0, 0.78 * alpha).unwrap(),
         3.0 * scale,
+    );
+    stroke_circle(
+        pixmap,
+        cx,
+        cy,
+        outer_r,
+        Color::from_rgba(
+            rgb.r as f32 / 255.0,
+            rgb.g as f32 / 255.0,
+            rgb.b as f32 / 255.0,
+            0.95 * alpha,
+        )
+        .unwrap(),
+        1.7 * scale,
+    );
+
+    // 3. Ponto central fino de precisão
+    fill_circle(
+        pixmap,
+        cx,
+        cy,
+        3.2 * scale,
+        Color::from_rgba(0.0, 0.0, 0.0, 0.82 * alpha).unwrap(),
+    );
+    fill_circle(
+        pixmap,
+        cx,
+        cy,
+        2.1 * scale,
         Color::from_rgba(
             rgb.r as f32 / 255.0,
             rgb.g as f32 / 255.0,
@@ -202,7 +177,7 @@ fn draw_single_marker(
         .unwrap(),
     );
 
-    // 5. Pílula com o nome de quem está apontando (logo abaixo do retículo, ou acima se perto da borda inferior)
+    // 4. Pílula compacta com o nome de quem está apontando
     let label = from.trim();
     if !label.is_empty() {
         draw_sender_pill(pixmap, cx, cy, scale, rgb, label, alpha);
@@ -222,7 +197,7 @@ fn draw_sender_pill(
         return;
     };
 
-    let font_px = 14.0 * scale;
+    let font_px = 11.5 * scale;
     let px_scale = PxScale::from(font_px);
     let scaled = font.as_scaled(px_scale);
 
@@ -238,42 +213,40 @@ fn draw_sender_pill(
         prev_glyph = Some(gid);
     }
 
-    let pad_x = 10.0 * scale;
-    let pad_y = 4.0 * scale;
-    let pill_w = (text_w + pad_x * 2.0).max(28.0 * scale);
-    let pill_h = (scaled.ascent() - scaled.descent() + pad_y * 2.0).max(20.0 * scale);
+    let pad_x = 7.5 * scale;
+    let pad_y = 2.5 * scale;
+    let pill_w = (text_w + pad_x * 2.0).max(24.0 * scale);
+    let pill_h = (scaled.ascent() - scaled.descent() + pad_y * 2.0).max(17.0 * scale);
     let radius = pill_h * 0.5;
 
     let max_x = pixmap.width() as f32 - pill_w - 8.0 * scale;
     let pill_x = (cx - pill_w * 0.5).clamp(8.0 * scale, max_x.max(8.0 * scale));
-    let below_y = cy + 30.0 * scale;
+    let below_y = cy + 16.0 * scale;
     let pill_y = if below_y + pill_h + 8.0 * scale <= pixmap.height() as f32 {
         below_y
     } else {
-        (cy - 30.0 * scale - pill_h).max(8.0 * scale)
+        (cy - 16.0 * scale - pill_h).max(8.0 * scale)
     };
 
     if let Some(pill_path) = rounded_rect_path(pill_x, pill_y, pill_w, pill_h, radius) {
-        // Sombra suave + fundo escuro de alto contraste
         let mut bg = Paint::default();
-        bg.set_color(Color::from_rgba(0.06, 0.07, 0.09, 0.90 * alpha).unwrap());
+        bg.set_color(Color::from_rgba(0.06, 0.07, 0.09, 0.84 * alpha).unwrap());
         bg.anti_alias = true;
         pixmap.fill_path(&pill_path, &bg, FillRule::Winding, Transform::identity(), None);
 
-        // Borda colorida com a cor do remetente
         let mut border = Paint::default();
         border.set_color(
             Color::from_rgba(
                 rgb.r as f32 / 255.0,
                 rgb.g as f32 / 255.0,
                 rgb.b as f32 / 255.0,
-                0.92 * alpha,
+                0.72 * alpha,
             )
             .unwrap(),
         );
         border.anti_alias = true;
         let stroke = Stroke {
-            width: 1.5 * scale,
+            width: 1.0 * scale,
             ..Stroke::default()
         };
         pixmap.stroke_path(&pill_path, &border, &stroke, Transform::identity(), None);
@@ -351,31 +324,6 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, color: Color)
 
 fn stroke_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, color: Color, width: f32) {
     let Some(path) = PathBuilder::from_circle(cx, cy, radius) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    let stroke = Stroke {
-        width,
-        ..Stroke::default()
-    };
-    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-}
-
-fn stroke_line(
-    pixmap: &mut Pixmap,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-    color: Color,
-    width: f32,
-) {
-    let mut pb = PathBuilder::new();
-    pb.move_to(x1, y1);
-    pb.line_to(x2, y2);
-    let Some(path) = pb.finish() else {
         return;
     };
     let mut paint = Paint::default();
