@@ -581,7 +581,14 @@
       "disconnectMembers": "断开成员连接",
       "mentionEveryone": "提及 @everyone、@here 和身份组",
       "useSoundboard": "使用音效板",
-      "manageSoundboard": "管理音效板"
+      "manageSoundboard": "管理音效板",
+      "viewAuditLog": "查看审计日志",
+      "createPolls": "创建投票",
+      "manageMusic": "管理音乐与播放队列",
+      "useStreamPointer": "在屏幕共享中指向标记",
+      "customStreamBitrate": "手动设置推流码率与原生画质",
+      "useP2p": "使用直连 P2P 网络",
+      "setVoiceStatus": "设置语音通话状态"
     },
     "tristate": {
       "deny": "拒绝",

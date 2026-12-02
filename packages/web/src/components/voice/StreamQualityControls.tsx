@@ -2,6 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
 import type { ScreenShareConfig, ScreenShareAudioState } from '../../stores/voiceStore';
+import { useSpaceStore } from '../../stores/spaceStore';
+import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { buildScreenShareOptions, effectiveScreenShareConfig } from '../../utils/screenShare';
 import { DEFAULT_STREAMING_LIMITS } from '../../stores/settingsStore';
 import { useStreamHostLimits } from '../../utils/streamHostLimits';
@@ -133,9 +135,23 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
   const ownAudio = useOwnAudioInSystemAudio();
   const audioNote = systemAudioNote(electronPlatform ?? null, ownAudio, audioSwitch.checked);
 
+  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const channelPerms = useSpaceStore((s) => (currentVoiceChannelId ? s.channelPermissions.get(currentVoiceChannelId) : undefined));
+  const canCustomBitrateAndNative =
+    !currentVoiceChannelId
+    || channelPerms === undefined
+    || hasPermissionBit(channelPerms, PermissionBits.CUSTOM_STREAM_BITRATE);
+
   // Unknown limits (not yet fetched, or a host that cannot be asked) show the
   // same defaults the stream itself falls back to.
-  const hostLimits = limits ?? DEFAULT_STREAMING_LIMITS;
+  const baseHostLimits = limits ?? DEFAULT_STREAMING_LIMITS;
+  const hostLimits = canCustomBitrateAndNative
+    ? baseHostLimits
+    : {
+        ...baseHostLimits,
+        allowCustomBitrate: false,
+        allowedResolutions: baseHostLimits.allowedResolutions.filter((r) => r !== 'native'),
+      };
   const effective = effectiveScreenShareConfig(config, hostLimits);
 
   const RESOLUTIONS = hostLimits.allowedResolutions.map((r) => ({

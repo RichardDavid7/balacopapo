@@ -584,7 +584,14 @@
       "disconnectMembers": "Disconnect Members",
       "mentionEveryone": "Mention @everyone, @here and Roles",
       "useSoundboard": "Use Soundboard",
-      "manageSoundboard": "Manage Soundboard"
+      "manageSoundboard": "Manage Soundboard",
+      "viewAuditLog": "View Audit Log",
+      "createPolls": "Create Polls",
+      "manageMusic": "Manage Music & Queue",
+      "useStreamPointer": "Point on Screen Shares",
+      "customStreamBitrate": "Custom Stream Bitrate & Native Mode",
+      "useP2p": "Use Direct P2P Mesh",
+      "setVoiceStatus": "Set Voice Call Status"
     },
     "tristate": {
       "deny": "Deny",

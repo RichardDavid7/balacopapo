@@ -460,7 +460,11 @@
     "moveDown": "Переместить вниз",
     "loop_off": "Повтор выключен",
     "loop_queue": "Повторять очередь",
-    "loop_track": "Повторять текущий трек"
+    "loop_track": "Повторять текущий трек",
+    "skipNow": "Пропустить сейчас",
+    "voteSkipShort": "Пропустить",
+    "votePauseTitle": "Голосовать за паузу/возобновление ({{votes}}/{{required}} — {{pct}}%)",
+    "voteStopTitle": "Голосовать за остановку ({{votes}}/{{required}} — {{pct}}%)"
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",

@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { Avatar } from '../ui/Avatar';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useSpaceStore } from '../../stores/spaceStore';
+import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { applyStreamBufferToRoom, getActiveRoom, setStreamSubscription } from '../../hooks/useLiveKit';
 import { stopScreenShare, changeScreenShare, effectiveScreenShareConfig } from '../../utils/screenShare';
@@ -378,6 +380,14 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const sendStreamPointer = useCallback(
     (x: number, y: number, mode: StreamPointerMode) => {
+      const vs = useVoiceStore.getState();
+      const chId = vs.currentVoiceChannelId;
+      if (chId) {
+        const chPerms = useSpaceStore.getState().channelPermissions.get(chId);
+        if (chPerms !== undefined && !hasPermissionBit(chPerms, PermissionBits.USE_STREAM_POINTER)) {
+          return;
+        }
+      }
       const room = getActiveRoom();
       const senderIdentity = room?.localParticipant?.identity ?? localUser?.id ?? 'local';
       const senderName = localUser?.displayName || localUser?.username || room?.localParticipant?.name || 'You';

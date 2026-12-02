@@ -584,7 +584,14 @@
       "disconnectMembers": "Mitglieder trennen",
       "mentionEveryone": "@everyone, @here und Rollen erwähnen",
       "useSoundboard": "Soundboard verwenden",
-      "manageSoundboard": "Soundboard verwalten"
+      "manageSoundboard": "Soundboard verwalten",
+      "viewAuditLog": "Audit-Log ansehen",
+      "createPolls": "Umfragen erstellen",
+      "manageMusic": "Musik & Warteschlange verwalten",
+      "useStreamPointer": "In Bildschirmfreigaben zeigen",
+      "customStreamBitrate": "Manuelle Stream-Bitrate & Nativer Modus",
+      "useP2p": "Direktes P2P-Netzwerk nutzen",
+      "setVoiceStatus": "Anrufstatus festlegen"
     },
     "tristate": {
       "deny": "Verbieten",

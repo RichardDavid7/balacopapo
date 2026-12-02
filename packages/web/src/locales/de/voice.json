@@ -456,7 +456,11 @@
     "moveDown": "Nach unten",
     "loop_off": "Wiederholen aus",
     "loop_queue": "Warteschlange wiederholen",
-    "loop_track": "Aktuellen Titel wiederholen"
+    "loop_track": "Aktuellen Titel wiederholen",
+    "skipNow": "Sofort überspringen",
+    "voteSkipShort": "Überspringen",
+    "votePauseTitle": "Für Pause/Fortsetzen stimmen ({{votes}}/{{required}} — {{pct}}%)",
+    "voteStopTitle": "Für Stopp stimmen ({{votes}}/{{required}} — {{pct}}%)"
   },
   "cameraPreview": {
     "title": "Kameravorschau",

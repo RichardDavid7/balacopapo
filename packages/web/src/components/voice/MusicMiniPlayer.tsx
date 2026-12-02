@@ -20,9 +20,12 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   const setChannelState = useMusicStore((s) => s.setChannelState);
   const myUserId = useAuthStore((s) => s.user?.id ?? null);
   const addToast = useUIStore((s) => s.addToast);
+  const channelPerms = useSpaceStore((s) => s.channelPermissions.get(channelId));
   const spaceId = useSpaceStore((s) => s.channelToSpaceMap.get(channelId));
   const spacePerms = useSpaceStore((s) => (spaceId ? s.spacePermissions.get(spaceId) : undefined));
-  const isSpaceAdmin = hasPermissionBit(spacePerms, PermissionBits.MANAGE_SPACE);
+  const canManageMusic =
+    hasPermissionBit(channelPerms, PermissionBits.MANAGE_MUSIC)
+    || hasPermissionBit(spacePerms, PermissionBits.MANAGE_SPACE);
 
   const [expanded, setExpanded] = useState(alwaysExpanded);
   const [urlInput, setUrlInput] = useState('');
@@ -46,9 +49,12 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   const thresholdPct = state?.voteSkipThresholdPct ?? 50;
   const requiredVotes = Math.max(1, Math.ceil((listenerCount * thresholdPct) / 100));
   const skipVotes = state?.skipVotes ?? [];
+  const pauseVotes = state?.pauseVotes ?? [];
+  const stopVotes = state?.stopVotes ?? [];
   const hasVotedSkip = Boolean(myUserId && skipVotes.includes(myUserId));
+  const hasVotedPause = Boolean(myUserId && pauseVotes.includes(myUserId));
+  const hasVotedStop = Boolean(myUserId && stopVotes.includes(myUserId));
   const loopMode = state?.loopMode ?? 'off';
-  const canForceControls = isSpaceAdmin || listenerCount <= 1;
 
   const handleEnqueue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,10 +72,10 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
     }
   };
 
-  const handleVoteSkip = async () => {
+  const handleVote = async (action: 'skip' | 'pause' | 'stop') => {
     setBusy(true);
     try {
-      const res = await client.music.voteSkip(channelId);
+      const res = await client.music.vote(channelId, action);
       setChannelState(res.state);
     } catch {
       addToast(t('voice:music.actionFailed'), 'warning');
@@ -82,6 +88,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
     action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'queue_remove' | 'queue_move' | 'queue_clear',
     value?: number | string,
   ) => {
+    if (!canManageMusic) return;
     setBusy(true);
     try {
       const updated = await client.music.control(channelId, { action, value });
@@ -94,7 +101,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   };
 
   const handleThresholdChange = async (pct: number) => {
-    if (!isSpaceAdmin) return;
+    if (!canManageMusic) return;
     setBusy(true);
     try {
       const updated = await client.music.updateSettings(channelId, { voteSkipThresholdPct: pct });
@@ -107,12 +114,13 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   };
 
   const cycleLoopMode = () => {
+    if (!canManageMusic) return;
     const next = loopMode === 'off' ? 'queue' : loopMode === 'queue' ? 'track' : 'off';
     void handleControl('loop', next);
   };
 
   const handleMoveTrack = (trackId: string, toIndex: number) => {
-    if (!state || toIndex < 0 || toIndex >= state.queue.length) return;
+    if (!canManageMusic || !state || toIndex < 0 || toIndex >= state.queue.length) return;
     void handleControl('queue_move', `${trackId}:${toIndex}`);
   };
 
@@ -160,7 +168,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
           </button>
         )}
 
-        {currentTrack && (
+        {currentTrack && canManageMusic && (
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
@@ -183,18 +191,14 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleVoteSkip()}
-              title={t('voice:music.voteSkipTitle', { votes: skipVotes.length, required: requiredVotes, pct: thresholdPct })}
-              className={`h-7 px-2 rounded-md text-[11px] font-semibold tabular-nums flex items-center gap-1 transition-colors disabled:opacity-40 ${
-                hasVotedSkip
-                  ? 'bg-accent-amber/20 text-accent-amber'
-                  : 'bg-white/[0.07] hover:bg-white/[0.14] text-txt-secondary hover:text-txt-primary'
-              }`}
+              onClick={() => void handleControl('skip')}
+              title={t('voice:music.skipNow')}
+              aria-label={t('voice:music.skipNow')}
+              className="w-7 h-7 rounded-md bg-white/[0.07] hover:bg-white/[0.14] text-txt-primary flex items-center justify-center transition-colors disabled:opacity-40"
             >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
               </svg>
-              <span>{skipVotes.length}/{requiredVotes}</span>
             </button>
             <button
               type="button"
@@ -216,7 +220,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
         )}
       </div>
 
-      {/* Controls, Queue & Space Admin settings */}
+      {/* Controls, Voting, Queue & Admin settings */}
       {isExpanded && (
         <div className={`${alwaysExpanded ? '' : 'mt-2 pt-2 border-t border-white/[0.06]'} space-y-2.5 text-xs`}>
           {!state?.botConnected && (
@@ -243,8 +247,56 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
             </button>
           </form>
 
-          {/* Volume + Stop */}
-          {currentTrack && (
+          {/* Vote bar for users without MANAGE_MUSIC (vote skip, vote pause/resume, vote stop) */}
+          {currentTrack && !canManageMusic && (
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleVote('pause')}
+                title={t('voice:music.votePauseTitle', { votes: pauseVotes.length, required: requiredVotes, pct: thresholdPct })}
+                className={`py-1.5 px-1.5 rounded-lg text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 transition-colors disabled:opacity-40 ${
+                  hasVotedPause
+                    ? 'bg-accent-primary/20 text-accent-primary'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-txt-secondary hover:text-txt-primary'
+                }`}
+              >
+                <span>{state?.status === 'playing' ? t('voice:music.pause') : t('voice:music.play')}</span>
+                <span className="opacity-75">{pauseVotes.length}/{requiredVotes}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleVote('skip')}
+                title={t('voice:music.voteSkipTitle', { votes: skipVotes.length, required: requiredVotes, pct: thresholdPct })}
+                className={`py-1.5 px-1.5 rounded-lg text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 transition-colors disabled:opacity-40 ${
+                  hasVotedSkip
+                    ? 'bg-accent-amber/20 text-accent-amber'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-txt-secondary hover:text-txt-primary'
+                }`}
+              >
+                <span>{t('voice:music.voteSkipShort')}</span>
+                <span className="opacity-75">{skipVotes.length}/{requiredVotes}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleVote('stop')}
+                title={t('voice:music.voteStopTitle', { votes: stopVotes.length, required: requiredVotes, pct: thresholdPct })}
+                className={`py-1.5 px-1.5 rounded-lg text-[10px] font-semibold tabular-nums flex items-center justify-center gap-1 transition-colors disabled:opacity-40 ${
+                  hasVotedStop
+                    ? 'bg-accent-rose/20 text-accent-rose'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] text-txt-secondary hover:text-txt-primary'
+                }`}
+              >
+                <span>{t('voice:music.stop')}</span>
+                <span className="opacity-75">{stopVotes.length}/{requiredVotes}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Volume + Stop (MANAGE_MUSIC only) */}
+          {currentTrack && canManageMusic && (
             <div className="flex items-center gap-2 bg-white/[0.03] rounded-lg px-2.5 py-1.5">
               <span className="text-[10px] text-txt-tertiary shrink-0">{t('voice:music.volume')}</span>
               <input
@@ -258,25 +310,23 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
               <span className="text-[10px] text-txt-secondary tabular-nums w-7 text-right shrink-0">
                 {state?.volume ?? 80}%
               </span>
-              {canForceControls && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleControl('stop')}
-                  className="text-[10px] px-2 py-0.5 rounded bg-accent-rose/15 text-accent-rose hover:bg-accent-rose/25 font-semibold shrink-0"
-                >
-                  {t('voice:music.stop')}
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleControl('stop')}
+                className="text-[10px] px-2 py-0.5 rounded bg-accent-rose/15 text-accent-rose hover:bg-accent-rose/25 font-semibold shrink-0"
+              >
+                {t('voice:music.stop')}
+              </button>
             </div>
           )}
 
-          {/* Upcoming Queue with reorder (drag & up/down) and remove */}
+          {/* Upcoming Queue — reorder/remove/clear only with MANAGE_MUSIC */}
           {state && state.queue.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[10px] text-txt-tertiary uppercase font-semibold">
                 <span>{t('voice:music.queueHeading', { total: state.queue.length })}</span>
-                {canForceControls && (
+                {canManageMusic && (
                   <button
                     type="button"
                     disabled={busy}
@@ -291,67 +341,69 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
                 {state.queue.map((track, idx) => (
                   <div
                     key={track.id}
-                    draggable={!busy}
-                    onDragStart={() => setDragTrackId(track.id)}
+                    draggable={canManageMusic && !busy}
+                    onDragStart={() => { if (canManageMusic) setDragTrackId(track.id); }}
                     onDragOver={(e) => {
-                      if (dragTrackId && dragTrackId !== track.id) e.preventDefault();
+                      if (canManageMusic && dragTrackId && dragTrackId !== track.id) e.preventDefault();
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (dragTrackId && dragTrackId !== track.id) {
+                      if (canManageMusic && dragTrackId && dragTrackId !== track.id) {
                         handleMoveTrack(dragTrackId, idx);
                       }
                       setDragTrackId(null);
                     }}
                     onDragEnd={() => setDragTrackId(null)}
-                    className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.07] text-[11px] transition-colors cursor-grab active:cursor-grabbing ${
-                      dragTrackId === track.id ? 'opacity-50' : ''
-                    }`}
+                    className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.07] text-[11px] transition-colors ${
+                      canManageMusic ? 'cursor-grab active:cursor-grabbing' : ''
+                    } ${dragTrackId === track.id ? 'opacity-50' : ''}`}
                   >
                     <span className="truncate text-txt-secondary flex-1 min-w-0">
                       <span className="text-txt-tertiary tabular-nums mr-1">{idx + 1}.</span>
                       {track.title}
                     </span>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy || idx === 0}
-                        onClick={() => handleMoveTrack(track.id, idx - 1)}
-                        title={t('voice:music.moveUp')}
-                        aria-label={t('voice:music.moveUp')}
-                        className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-txt-primary hover:bg-white/[0.08] disabled:opacity-25"
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || idx === state.queue.length - 1}
-                        onClick={() => handleMoveTrack(track.id, idx + 1)}
-                        title={t('voice:music.moveDown')}
-                        aria-label={t('voice:music.moveDown')}
-                        className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-txt-primary hover:bg-white/[0.08] disabled:opacity-25"
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleControl('queue_remove', track.id)}
-                        title={t('common:actions.delete')}
-                        aria-label={t('common:actions.delete')}
-                        className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-accent-rose hover:bg-accent-rose/10 disabled:opacity-25"
-                      >
-                        ×
-                      </button>
-                    </div>
+                    {canManageMusic && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy || idx === 0}
+                          onClick={() => handleMoveTrack(track.id, idx - 1)}
+                          title={t('voice:music.moveUp')}
+                          aria-label={t('voice:music.moveUp')}
+                          className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-txt-primary hover:bg-white/[0.08] disabled:opacity-25"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || idx === state.queue.length - 1}
+                          onClick={() => handleMoveTrack(track.id, idx + 1)}
+                          title={t('voice:music.moveDown')}
+                          aria-label={t('voice:music.moveDown')}
+                          className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-txt-primary hover:bg-white/[0.08] disabled:opacity-25"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleControl('queue_remove', track.id)}
+                          title={t('common:actions.delete')}
+                          aria-label={t('common:actions.delete')}
+                          className="w-5 h-5 rounded flex items-center justify-center text-txt-tertiary hover:text-accent-rose hover:bg-accent-rose/10 disabled:opacity-25"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Vote-skip % configuration — Space Admins only */}
-          {isSpaceAdmin ? (
+          {/* Vote threshold % configuration — MANAGE_MUSIC only */}
+          {canManageMusic ? (
             <div className="space-y-1 pt-1 border-t border-white/[0.06]">
               <div className="flex items-center justify-between text-[10px] text-txt-tertiary">
                 <span>{t('voice:music.voteSkipThreshold')}</span>

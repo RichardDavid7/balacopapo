@@ -1502,13 +1502,19 @@ export interface MusicPlayerState {
   volume: number;
   loopMode: MusicLoopMode;
   queue: MusicTrack[];
-  /** Percentage of voice channel listeners required to skip (10..100, default 50). */
+  /** Percentage of voice channel listeners required for votes (10..100, default 50). */
   voteSkipThresholdPct: number;
   /** User IDs that voted to skip the current track. */
   skipVotes: string[];
+  /** User IDs that voted to pause/resume playback. */
+  pauseVotes?: string[];
+  /** User IDs that voted to stop playback and clear the queue. */
+  stopVotes?: string[];
   /** Active human listeners in the voice channel. */
   listenerCount: number;
 }
+
+export type MusicVoteAction = 'skip' | 'pause' | 'stop';
 
 export type MusicBotCommandType =
   | 'play'

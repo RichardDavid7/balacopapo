@@ -456,7 +456,11 @@
     "moveDown": "Move down",
     "loop_off": "Repeat off",
     "loop_queue": "Repeat queue",
-    "loop_track": "Repeat current track"
+    "loop_track": "Repeat current track",
+    "skipNow": "Skip now",
+    "voteSkipShort": "Skip",
+    "votePauseTitle": "Vote to pause/resume ({{votes}}/{{required}} — {{pct}}%)",
+    "voteStopTitle": "Vote to stop ({{votes}}/{{required}} — {{pct}}%)"
   },
   "cameraPreview": {
     "title": "Camera Preview",

@@ -590,7 +590,14 @@
       "disconnectMembers": "Отключение участников",
       "mentionEveryone": "Упоминать @everyone, @here и роли",
       "useSoundboard": "Использовать звуковую панель",
-      "manageSoundboard": "Управление звуковой панелью"
+      "manageSoundboard": "Управление звуковой панелью",
+      "viewAuditLog": "Просмотр журнала аудита",
+      "createPolls": "Создавать опросы",
+      "manageMusic": "Управление музыкой и очередью",
+      "useStreamPointer": "Указывать на трансляциях",
+      "customStreamBitrate": "Ручной битрейт и нативный режим трансляции",
+      "useP2p": "Использовать прямое P2P-соединение",
+      "setVoiceStatus": "Менять статус звонка"
     },
     "tristate": {
       "deny": "Запретить",

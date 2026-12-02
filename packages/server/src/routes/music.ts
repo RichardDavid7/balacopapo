@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
-import type { MusicControlRequest, MusicQueueAddRequest, MusicSettingsRequest } from '@backspace/shared';
+import type { MusicControlRequest, MusicQueueAddRequest, MusicSettingsRequest, MusicVoteAction } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
@@ -19,6 +19,7 @@ import {
   drainBotCommands,
   enqueueMusicTrack,
   getMusicState,
+  toggleMusicVote,
   toggleVoteSkip,
   updateMusicSettings,
 } from '../utils/musicState.js';
@@ -153,6 +154,30 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.post<{ Params: { channelId: string }; Body: { action?: MusicVoteAction } }>(
+    '/api/channels/:channelId/music/vote',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { channelId } = request.params;
+      const action = request.body?.action;
+      if (action !== 'skip' && action !== 'pause' && action !== 'stop') {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      const db = getDb();
+      const channel = db.select().from(schema.channels).where(eq(schema.channels.id, channelId)).get();
+      if (!channel || channel.type !== 'voice') {
+        return sendError(reply, 404, 'channel_not_found');
+      }
+      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
+      }
+
+      const result = toggleMusicVote(channelId, request.userId, action, countVoiceListeners(channelId));
+      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+      return reply.code(200).send(result);
+    },
+  );
+
   app.post<{ Params: { channelId: string }; Body: MusicControlRequest }>(
     '/api/channels/:channelId/music/control',
     { preHandler: authenticate },
@@ -172,14 +197,16 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
-      // Force-skip / stop / clear require space admin (MANAGE_SPACE) when > 1 listener is present
-      const listeners = countVoiceListeners(channelId);
-      if ((action === 'skip' || action === 'stop' || action === 'queue_clear') && listeners > 1) {
-        if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE)) {
-          return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_SPACE' });
-        }
+      // Direct playback controls and queue management require MANAGE_MUSIC (or MANAGE_SPACE).
+      // Users without MANAGE_MUSIC use /music/vote (skip, pause, stop) and /music/queue (add).
+      const canManageMusic =
+        hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
+        || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE);
+      if (!canManageMusic) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MUSIC' });
       }
 
+      const listeners = countVoiceListeners(channelId);
       const state = applyMusicControl(channelId, request.userId, action, value, listeners);
       connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);
@@ -201,8 +228,11 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE)) {
-        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_SPACE' });
+      const canManageMusic =
+        hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
+        || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE);
+      if (!canManageMusic) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MUSIC' });
       }
 
       const result = updateMusicSettings(channelId, voteSkipThresholdPct, request.userId, countVoiceListeners(channelId));

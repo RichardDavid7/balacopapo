@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getApiForOrigin, getChannelOrigin } from '../../stores/spaceStore';
+import { getApiForOrigin, getChannelOrigin, useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
+import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 
 interface VoiceCallStatusEditorProps {
   channelId: string;
@@ -15,6 +16,10 @@ interface VoiceCallStatusEditorProps {
 export function VoiceCallStatusEditor({ channelId, topic }: VoiceCallStatusEditorProps) {
   const { t } = useTranslation(['voice', 'common']);
   const addToast = useUIStore((s) => s.addToast);
+  const channelPerms = useSpaceStore((s) => s.channelPermissions.get(channelId));
+  const canEdit =
+    hasPermissionBit(channelPerms, PermissionBits.SET_VOICE_STATUS)
+    || hasPermissionBit(channelPerms, PermissionBits.MANAGE_CHANNELS);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(topic ?? '');
   const [saving, setSaving] = useState(false);
@@ -38,7 +43,7 @@ export function VoiceCallStatusEditor({ channelId, topic }: VoiceCallStatusEdito
     }
   };
 
-  if (editing) {
+  if (editing && canEdit) {
     return (
       <form
         onSubmit={(e) => {
@@ -80,6 +85,15 @@ export function VoiceCallStatusEditor({ channelId, topic }: VoiceCallStatusEdito
           {t('common:actions.cancel')}
         </button>
       </form>
+    );
+  }
+
+  if (!canEdit) {
+    if (!topic?.trim()) return null;
+    return (
+      <span className="inline-flex items-center text-[11px] text-txt-tertiary truncate max-w-[320px]">
+        {topic}
+      </span>
     );
   }
 

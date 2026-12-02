@@ -1,5 +1,7 @@
 import type { P2PSignalKind } from '@backspace/shared';
 import { useP2PStore, type P2PAudioRoute, type P2PPeerState, type P2PRouteKind } from '../stores/p2pStore';
+import { useSpaceStore } from '../stores/spaceStore';
+import { hasPermissionBit, PermissionBits } from '../utils/permissions';
 import { computeSmoothedRttMs, evaluateP2PAudioRoute, P2P_RTT_WINDOW_SIZE } from './p2pAudioRouting';
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -265,6 +267,14 @@ export class P2PMeshManager {
     }
   }
 
+  private isP2PAllowedForRoom(roomKey: string | null): boolean {
+    if (!roomKey || !roomKey.startsWith('voice:')) return true;
+    const channelId = roomKey.slice('voice:'.length);
+    const chPerms = useSpaceStore.getState().channelPermissions.get(channelId);
+    if (chPerms === undefined) return true; // DM voice call or not yet loaded
+    return hasPermissionBit(chPerms, PermissionBits.USE_P2P);
+  }
+
   /**
    * Synchronizes the mesh with the peers currently in the active voice room.
    * Direct DM file sessions (`roomKey.startsWith('dm:')`) are preserved until finished.
@@ -273,7 +283,7 @@ export class P2PMeshManager {
     this.myUserId = myUserId;
     const store = useP2PStore.getState();
 
-    if (!store.enabled || !roomKey) {
+    if (!store.enabled || !roomKey || !this.isP2PAllowedForRoom(roomKey)) {
       if (this.currentRoomKey !== null || store.activeRoomKey !== null) {
         this.leaveRoom();
       }
@@ -335,6 +345,7 @@ export class P2PMeshManager {
 
   async handleIncomingSignal(signal: IncomingP2PSignal): Promise<void> {
     if (!useP2PStore.getState().enabled) return;
+    if (!this.isP2PAllowedForRoom(signal.roomKey)) return;
     if (!this.myUserId || signal.fromUserId === this.myUserId) return;
 
     if (signal.kind === 'bye') {

@@ -2664,6 +2664,19 @@ function handleP2PSignal(
   const allowedTargets = collectProfileBroadcastTargetIds(userId);
   if (!allowedTargets.has(targetUserId)) return;
 
+  // Enforce USE_P2P permission when signaling for a space voice channel (`voice:<channelId>`)
+  if (roomKey.startsWith('voice:')) {
+    const chId = roomKey.slice('voice:'.length);
+    const db = getDb();
+    const ch = db.select({ id: schema.channels.id, spaceId: schema.channels.spaceId })
+      .from(schema.channels)
+      .where(eq(schema.channels.id, chId))
+      .get();
+    if (ch && !hasPermission(userId, ch.spaceId, PermissionBits.USE_P2P, ch.id)) {
+      return;
+    }
+  }
+
   connectionManager.sendToUser(targetUserId, {
     type: 'p2p_signal',
     fromUserId: userId,

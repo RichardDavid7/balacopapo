@@ -48,6 +48,8 @@ function getOrCreateSession(channelId: string, listenerCount: number): ChannelMu
         queue: [],
         voteSkipThresholdPct: DEFAULT_VOTE_SKIP_PCT,
         skipVotes: [],
+        pauseVotes: [],
+        stopVotes: [],
         listenerCount: Math.max(0, listenerCount),
       },
       commands: [],
@@ -82,6 +84,8 @@ function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): voi
   const { state } = session;
   const previous = state.currentTrack;
   state.skipVotes = [];
+  state.pauseVotes = [];
+  state.stopVotes = [];
   state.positionSec = 0;
 
   if (state.loopMode === 'queue' && previous) {
@@ -168,33 +172,74 @@ export function enqueueMusicTrack(
   return getMusicState(channelId, listenerCount);
 }
 
-export function toggleVoteSkip(
+export function toggleMusicVote(
   channelId: string,
   userId: string,
+  action: 'skip' | 'pause' | 'stop',
   listenerCount: number,
-): { state: MusicPlayerState; skipped: boolean; requiredVotes: number } {
+): { state: MusicPlayerState; triggered: boolean; requiredVotes: number } {
   const session = getOrCreateSession(channelId, listenerCount);
   const { state } = session;
   const required = requiredSkipVotes(listenerCount, state.voteSkipThresholdPct);
 
   if (!state.currentTrack) {
-    return { state: getMusicState(channelId, listenerCount), skipped: false, requiredVotes: required };
+    return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
   }
 
-  const idx = state.skipVotes.indexOf(userId);
+  state.pauseVotes ??= [];
+  state.stopVotes ??= [];
+
+  const list = action === 'skip'
+    ? state.skipVotes
+    : action === 'pause'
+      ? state.pauseVotes
+      : state.stopVotes;
+
+  const idx = list.indexOf(userId);
   if (idx >= 0) {
-    state.skipVotes.splice(idx, 1);
+    list.splice(idx, 1);
   } else {
-    state.skipVotes.push(userId);
+    list.push(userId);
   }
   state.updatedAt = Date.now();
 
-  if (state.skipVotes.length >= required) {
-    advanceTrack(session, userId);
-    return { state: getMusicState(channelId, listenerCount), skipped: true, requiredVotes: required };
+  if (list.length >= required) {
+    if (action === 'skip') {
+      advanceTrack(session, userId);
+    } else if (action === 'pause') {
+      state.pauseVotes = [];
+      if (state.status === 'playing') {
+        state.status = 'paused';
+        pushCommand(session, 'pause', userId);
+      } else {
+        state.status = 'playing';
+        pushCommand(session, 'resume', userId);
+      }
+      state.updatedAt = Date.now();
+    } else {
+      state.currentTrack = null;
+      state.queue = [];
+      state.skipVotes = [];
+      state.pauseVotes = [];
+      state.stopVotes = [];
+      state.positionSec = 0;
+      state.status = 'idle';
+      state.updatedAt = Date.now();
+      pushCommand(session, 'stop', userId);
+    }
+    return { state: getMusicState(channelId, listenerCount), triggered: true, requiredVotes: required };
   }
 
-  return { state: getMusicState(channelId, listenerCount), skipped: false, requiredVotes: required };
+  return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
+}
+
+export function toggleVoteSkip(
+  channelId: string,
+  userId: string,
+  listenerCount: number,
+): { state: MusicPlayerState; skipped: boolean; requiredVotes: number } {
+  const res = toggleMusicVote(channelId, userId, 'skip', listenerCount);
+  return { state: res.state, skipped: res.triggered, requiredVotes: res.requiredVotes };
 }
 
 export function updateMusicSettings(
@@ -246,6 +291,8 @@ export function applyMusicControl(
       state.currentTrack = null;
       state.queue = [];
       state.skipVotes = [];
+      state.pauseVotes = [];
+      state.stopVotes = [];
       state.positionSec = 0;
       state.status = 'idle';
       pushCommand(session, 'stop', issuedByUserId);

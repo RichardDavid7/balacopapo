@@ -454,7 +454,11 @@
     "moveDown": "下移",
     "loop_off": "关闭循环",
     "loop_queue": "列表循环",
-    "loop_track": "单曲循环"
+    "loop_track": "单曲循环",
+    "skipNow": "立即跳过",
+    "voteSkipShort": "跳过",
+    "votePauseTitle": "投票暂停/继续（{{votes}}/{{required}} — {{pct}}%）",
+    "voteStopTitle": "投票停止（{{votes}}/{{required}} — {{pct}}%）"
   },
   "cameraPreview": {
     "title": "摄像头预览",

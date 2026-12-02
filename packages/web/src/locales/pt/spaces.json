@@ -586,8 +586,15 @@
       "stream": "Transmitir",
       "disconnectMembers": "Desconectar membros",
       "mentionEveryone": "Mencionar @everyone, @here e cargos",
-      "useSoundboard": "Usar Efeitos Sonoros",
-      "manageSoundboard": "Gerenciar Efeitos Sonoros"
+      "useSoundboard": "Usar efeitos sonoros (Soundboard)",
+      "manageSoundboard": "Gerenciar efeitos sonoros (Soundboard)",
+      "viewAuditLog": "Ver registro de auditoria",
+      "createPolls": "Criar enquetes",
+      "manageMusic": "Gerenciar música e fila",
+      "useStreamPointer": "Apontar em transmissões",
+      "customStreamBitrate": "Bitrate manual e modo nativo na transmissão",
+      "useP2p": "Usar conexão P2P direta",
+      "setVoiceStatus": "Alterar mensagem da call"
     },
     "tristate": {
       "deny": "Negar",

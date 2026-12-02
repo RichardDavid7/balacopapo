@@ -59,6 +59,7 @@ export async function auditLogRoutes(app: FastifyInstance): Promise<void> {
       const canView =
         isAdmin
         || space.ownerId === userId
+        || hasPermission(userId, spaceId, PermissionBits.VIEW_AUDIT_LOG)
         || hasPermission(userId, spaceId, PermissionBits.MANAGE_SPACE)
         || hasPermission(userId, spaceId, PermissionBits.ADMINISTRATOR);
 

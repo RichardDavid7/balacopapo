@@ -11,6 +11,8 @@ export const PermissionBits = {
   CREATE_INVITE:        1n << 5n,
   KICK_MEMBERS:         1n << 6n,
   BAN_MEMBERS:          1n << 7n,
+  // Lets a member view the 15-day Space Audit Log. Not in DEFAULT_EVERYONE_PERMISSIONS.
+  VIEW_AUDIT_LOG:       1n << 8n,
   SEND_MESSAGES:        1n << 10n,
   MANAGE_MESSAGES:      1n << 11n,
   ATTACH_FILES:         1n << 12n,
@@ -20,6 +22,7 @@ export const PermissionBits = {
   // rejects such a message (see shared/src/mentions.ts). Deliberately not in
   // DEFAULT_EVERYONE_PERMISSIONS: mass pings are granted per role.
   MENTION_EVERYONE:     1n << 15n,
+  CREATE_POLLS:         1n << 16n,
   CONNECT:              1n << 20n,
   SPEAK:                1n << 21n,
   MUTE_MEMBERS:         1n << 22n,
@@ -31,6 +34,17 @@ export const PermissionBits = {
   // Lets a member upload, edit, reorder and delete custom soundboard clips in a
   // space. Deliberately not in DEFAULT_EVERYONE_PERMISSIONS: granted per role.
   MANAGE_SOUNDBOARD:    1n << 28n,
+  // Lets a member configure music settings (vote %), reorder/remove/clear queue,
+  // and immediately skip/pause/stop playback without voting.
+  MANAGE_MUSIC:         1n << 29n,
+  // Lets a member point/click on another participant's screen share.
+  USE_STREAM_POINTER:   1n << 30n,
+  // Lets a member set a manual stream bitrate or use native resolution mode.
+  CUSTOM_STREAM_BITRATE: 1n << 31n,
+  // Lets a member use direct P2P voice/file mesh inside this space.
+  USE_P2P:              1n << 32n,
+  // Lets a member edit the voice call status message shown below the channel title.
+  SET_VOICE_STATUS:     1n << 33n,
 } as const;
 
 export type PermissionBit = (typeof PermissionBits)[keyof typeof PermissionBits];
@@ -46,8 +60,13 @@ export const DEFAULT_EVERYONE_PERMISSIONS =
   PermissionBits.ATTACH_FILES |
   PermissionBits.READ_MESSAGE_HISTORY |
   PermissionBits.ADD_REACTIONS |
+  PermissionBits.CREATE_POLLS |
   PermissionBits.STREAM |
-  PermissionBits.USE_SOUNDBOARD;
+  PermissionBits.USE_SOUNDBOARD |
+  PermissionBits.USE_STREAM_POINTER |
+  PermissionBits.CUSTOM_STREAM_BITRATE |
+  PermissionBits.USE_P2P |
+  PermissionBits.SET_VOICE_STATUS;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 

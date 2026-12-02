@@ -637,8 +637,9 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       const spaceId = channel.spaceId;
       const room = connectionManager.getRoom(id);
       const isInCall = room?.participants.has(userId) === true;
+      const canSetStatus = hasPermission(userId, spaceId, PermissionBits.SET_VOICE_STATUS, id);
       const canManage = hasPermission(userId, spaceId, PermissionBits.MANAGE_CHANNELS, id);
-      if (!isInCall && !canManage) {
+      if ((!isInCall || !canSetStatus) && !canManage) {
         return sendError(reply, 403, 'forbidden');
       }
 

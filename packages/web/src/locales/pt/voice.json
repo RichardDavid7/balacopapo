@@ -458,7 +458,11 @@
     "moveDown": "Mover para baixo",
     "loop_off": "Repetição desligada",
     "loop_queue": "Repetir fila",
-    "loop_track": "Repetir faixa atual"
+    "loop_track": "Repetir faixa atual",
+    "skipNow": "Pular agora",
+    "voteSkipShort": "Pular",
+    "votePauseTitle": "Votar para pausar/retomar ({{votes}}/{{required}} — {{pct}}%)",
+    "voteStopTitle": "Votar para parar ({{votes}}/{{required}} — {{pct}}%)"
   },
   "cameraPreview": {
     "title": "Prévia da Câmera",

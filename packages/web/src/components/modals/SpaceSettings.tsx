@@ -674,6 +674,7 @@ export function SpaceSettingsModal() {
   const spaceOrigin = space?._instanceOrigin ?? '';
   const mySpacePerms = currentSpaceId ? spacePermissions.get(currentSpaceId) : undefined;
   const canManageSpace = hasPermissionBit(mySpacePerms, PermissionBits.MANAGE_SPACE);
+  const canViewAuditLog = canManageSpace || hasPermissionBit(mySpacePerms, PermissionBits.VIEW_AUDIT_LOG);
   const canManageRoles = hasPermissionBit(mySpacePerms, PermissionBits.MANAGE_ROLES);
   const canBanMembers = hasPermissionBit(mySpacePerms, PermissionBits.BAN_MEMBERS);
   const canManageSoundboard = hasPermissionBit(mySpacePerms, PermissionBits.MANAGE_SOUNDBOARD);
@@ -708,7 +709,7 @@ export function SpaceSettingsModal() {
       audio: canManageSpace,
       soundboard: showSoundboardTab,
       apiKeys: canManageSpace,
-      auditLog: canManageSpace,
+      auditLog: canViewAuditLog,
       members: true,
       roles: canManageRoles,
       bans: canBanMembers,
@@ -773,7 +774,7 @@ export function SpaceSettingsModal() {
             {canManageSpace && (
               <button onClick={() => handleTabClick('apiKeys')} className={tabClass('apiKeys')}>{t('spaces:settings.nav.tabs.apiKeys')}</button>
             )}
-            {canManageSpace && (
+            {canViewAuditLog && (
               <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
             )}
             {canManageRoles && (
@@ -822,7 +823,7 @@ export function SpaceSettingsModal() {
               {canManageSpace && (
                 <button onClick={() => handleTabClick('apiKeys')} className={tabClass('apiKeys')}>{t('spaces:settings.nav.tabs.apiKeys')}</button>
               )}
-              {canManageSpace && (
+              {canViewAuditLog && (
                 <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
               )}
               {canManageRoles && (
@@ -858,7 +859,7 @@ export function SpaceSettingsModal() {
                 {tab === 'audio' && canManageSpace && <SpaceAudioPanel spaceId={currentSpaceId} />}
                 {tab === 'soundboard' && showSoundboardTab && <SoundboardManagerPanel scopeType="space" scopeId={currentSpaceId} origin={spaceOrigin} />}
                 {tab === 'apiKeys' && canManageSpace && <SpaceApiKeysPanel spaceId={currentSpaceId} origin={spaceOrigin} />}
-                {tab === 'auditLog' && canManageSpace && <AuditLogPanel spaceId={currentSpaceId} origin={spaceOrigin} />}
+                {tab === 'auditLog' && canViewAuditLog && <AuditLogPanel spaceId={currentSpaceId} origin={spaceOrigin} />}
                 {tab === 'members' && <MembersPanel spaceId={currentSpaceId} />}
                 {tab === 'roles' && canManageRoles && <RolesPanel spaceId={currentSpaceId} />}
                 {tab === 'bans' && canBanMembers && <BansPanel spaceId={currentSpaceId} />}

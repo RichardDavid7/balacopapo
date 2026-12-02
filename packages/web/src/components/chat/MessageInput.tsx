@@ -133,6 +133,7 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
   const isDm = useIsDmChannel(channelId);
   const canSendMessages = isDm === true || hasPermissionBit(channelPerms, PermissionBits.SEND_MESSAGES);
   const canAttachFiles = isDm === true || hasPermissionBit(channelPerms, PermissionBits.ATTACH_FILES);
+  const canCreatePolls = isDm === true || hasPermissionBit(channelPerms, PermissionBits.CREATE_POLLS);
 
   // Derive staged transfers from composerStore staged ids + transferStore map
   const stagedTransfers: Transfer[] = useMemo(() => {
@@ -888,20 +889,22 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
                     <span>{t('chat:composer.attachFile')}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAttachMenuOpen(false);
-                    setPollModalOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-txt-primary hover:bg-interactive-hover transition-colors text-left"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent-mint shrink-0" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h10M4 18h14" />
-                  </svg>
-                  <span>{t('chat:polls.createAction')}</span>
-                </button>
+                {canCreatePolls && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      setPollModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-txt-primary hover:bg-interactive-hover transition-colors text-left"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent-mint shrink-0" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h10M4 18h14" />
+                    </svg>
+                    <span>{t('chat:polls.createAction')}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -30,10 +30,12 @@ export function usePermissionNames(): Record<PermissionKey, string> {
     CREATE_INVITE: t('spaces:permissions.names.createInvite'),
     KICK_MEMBERS: t('spaces:permissions.names.kickMembers'),
     BAN_MEMBERS: t('spaces:permissions.names.banMembers'),
+    VIEW_AUDIT_LOG: t('spaces:permissions.names.viewAuditLog'),
     SEND_MESSAGES: t('spaces:permissions.names.sendMessages'),
     MANAGE_MESSAGES: t('spaces:permissions.names.manageMessages'),
     ATTACH_FILES: t('spaces:permissions.names.attachFiles'),
     MENTION_EVERYONE: t('spaces:permissions.names.mentionEveryone'),
+    CREATE_POLLS: t('spaces:permissions.names.createPolls'),
     READ_MESSAGE_HISTORY: t('spaces:permissions.names.readMessageHistory'),
     ADD_REACTIONS: t('spaces:permissions.names.addReactions'),
     CONNECT: t('spaces:permissions.names.connect'),
@@ -45,6 +47,11 @@ export function usePermissionNames(): Record<PermissionKey, string> {
     DISCONNECT_MEMBERS: t('spaces:permissions.names.disconnectMembers'),
     USE_SOUNDBOARD: t('spaces:permissions.names.useSoundboard'),
     MANAGE_SOUNDBOARD: t('spaces:permissions.names.manageSoundboard'),
+    MANAGE_MUSIC: t('spaces:permissions.names.manageMusic'),
+    USE_STREAM_POINTER: t('spaces:permissions.names.useStreamPointer'),
+    CUSTOM_STREAM_BITRATE: t('spaces:permissions.names.customStreamBitrate'),
+    USE_P2P: t('spaces:permissions.names.useP2p'),
+    SET_VOICE_STATUS: t('spaces:permissions.names.setVoiceStatus'),
   }), [t]);
 }
 

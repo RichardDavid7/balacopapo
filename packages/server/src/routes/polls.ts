@@ -28,7 +28,13 @@ function resolveChannelAccess(
       .where(and(eq(schema.spaceMembers.spaceId, ch.spaceId), eq(schema.spaceMembers.userId, userId)))
       .get();
     if (!member) return null;
-    if (requireSendPermission && !hasPermission(userId, ch.spaceId, PermissionBits.SEND_MESSAGES, ch.id)) {
+    if (
+      requireSendPermission
+      && (
+        !hasPermission(userId, ch.spaceId, PermissionBits.SEND_MESSAGES, ch.id)
+        || !hasPermission(userId, ch.spaceId, PermissionBits.CREATE_POLLS, ch.id)
+      )
+    ) {
       return null;
     }
     return { kind: 'space', spaceId: ch.spaceId };

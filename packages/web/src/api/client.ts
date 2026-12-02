@@ -536,6 +536,7 @@ export class BackspaceApiClient {
     getState: (channelId: string) => Promise<MusicPlayerState>;
     enqueue: (channelId: string, data: MusicQueueAddRequest) => Promise<MusicPlayerState>;
     voteSkip: (channelId: string) => Promise<{ state: MusicPlayerState; skipped: boolean; requiredVotes: number }>;
+    vote: (channelId: string, action: 'skip' | 'pause' | 'stop') => Promise<{ state: MusicPlayerState; triggered: boolean; requiredVotes: number }>;
     control: (channelId: string, data: MusicControlRequest) => Promise<MusicPlayerState>;
     updateSettings: (channelId: string, data: MusicSettingsRequest) => Promise<MusicPlayerState>;
   };
@@ -1248,6 +1249,12 @@ export class BackspaceApiClient {
         request<{ state: MusicPlayerState; skipped: boolean; requiredVotes: number }>(
           'POST',
           `/channels/${encodeURIComponent(channelId)}/music/vote-skip`,
+        ),
+      vote: (channelId, action) =>
+        request<{ state: MusicPlayerState; triggered: boolean; requiredVotes: number }>(
+          'POST',
+          `/channels/${encodeURIComponent(channelId)}/music/vote`,
+          { action },
         ),
       control: (channelId, data) =>
         request<MusicPlayerState>('POST', `/channels/${encodeURIComponent(channelId)}/music/control`, data),
