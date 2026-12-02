@@ -1078,9 +1078,51 @@ class ConnectionManager implements ReplicaSessionHost {
     // Auto-cleanup empty space rooms (they're lazy-created)
     if (room.participants.size === 0 && room.roomType === 'space') {
       this.voiceRooms.delete(roomId);
+      const meta = room.metadata as SpaceRoomMeta;
+      this.clearEmptyVoiceChannelStatus(roomId, meta.spaceId);
     }
 
     return room;
+  }
+
+  /**
+   * Clear the ephemeral call status message (`topic`) of a space voice channel
+   * once the last participant leaves, and broadcast the update to the space.
+   */
+  private clearEmptyVoiceChannelStatus(channelId: string, spaceId: string): void {
+    try {
+      const db = getDb();
+      const row = db
+        .select()
+        .from(schema.channels)
+        .where(eq(schema.channels.id, channelId))
+        .get();
+      if (!row || row.type !== 'voice' || !row.topic) return;
+
+      db.update(schema.channels)
+        .set({ topic: null })
+        .where(eq(schema.channels.id, channelId))
+        .run();
+
+      const channel: Channel = {
+        id: row.id,
+        spaceId: row.spaceId,
+        name: row.name,
+        type: row.type as Channel['type'],
+        topic: null,
+        position: row.position ?? 0,
+        categoryId: row.categoryId ?? null,
+        audioBitrateKbps: row.audioBitrateKbps ?? null,
+        maxAudioBitrateKbps: row.maxAudioBitrateKbps ?? null,
+        allowMusicMode: row.allowMusicMode === null || row.allowMusicMode === undefined ? null : row.allowMusicMode === 1,
+        allowStereoAudio: row.allowStereoAudio === null || row.allowStereoAudio === undefined ? null : row.allowStereoAudio === 1,
+        retainFiles: row.retainFiles === 1,
+        createdAt: row.createdAt,
+      };
+      this.sendToSpace(spaceId, { type: 'channel_updated', spaceId, channel });
+    } catch {
+      // Best-effort (e.g. unit tests running without an initialized SQLite DB)
+    }
   }
 
   /** Leave whatever room the user is in. Returns { roomId, room } or null. */
