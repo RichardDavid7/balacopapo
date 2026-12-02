@@ -16,7 +16,21 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { pathToFileURL } from 'url';
-import { startActivityDetection, stopActivityDetection, getCurrentActivity } from './activityDetector';
+import {
+  startActivityDetection,
+  stopActivityDetection,
+  getAllCurrentActivities,
+  applyIpcActivity,
+  type Activity,
+} from './activityDetector';
+import { startRichPresenceIpcServer, stopRichPresenceIpcServer } from './richPresenceIpc';
+import {
+  startMediaDetection,
+  stopMediaDetection,
+  getCurrentMediaActivity,
+  type MediaSetupHint,
+} from './mediaDetector';
+import { loadActivitySettings, parseActivitySettingsUpdate, saveActivitySettings } from './activitySettings';
 import { KeybindManager } from './keybindManager';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayEvent } from './overlay/types';
@@ -69,22 +83,37 @@ import { getDesktopLanguage, isDesktopLanguage, saveStoredLanguage, translateDes
 // Override Electron's package.json-derived app name so userData lives at
 // "<appData>/Backspace" instead of leaking the monorepo's "@backspace/desktop"
 // package name. Must run before any app.getPath('userData') consumer.
-app.setName('Backspace');
+app.setName('Balacopapo');
 
-// One-time migration from the historical scoped path. After the move the old
-// folder is gone, so subsequent launches hit the old-missing no-op branch.
+// One-time migration from historical Backspace userData paths so existing
+// sessions and saved instance URLs carry over seamlessly after the rebrand.
 {
   const appDataDir = app.getPath('appData');
-  const oldParent = path.join(appDataDir, '@backspace');
-  const result = migrateUserData({
-    oldDir: path.join(oldParent, 'desktop'),
-    newDir: path.join(appDataDir, 'Backspace'),
-    oldParent,
+  const targetDir = path.join(appDataDir, 'Balacopapo');
+  const legacyBackspaceDir = path.join(appDataDir, 'Backspace');
+  const legacyScopedParent = path.join(appDataDir, '@backspace');
+  const legacyScopedDir = path.join(legacyScopedParent, 'desktop');
+
+  const fromBackspace = migrateUserData({
+    oldDir: legacyBackspaceDir,
+    newDir: targetDir,
+    oldParent: legacyBackspaceDir,
   });
-  if (result.kind === 'migrated') {
-    console.log(`[userData] migrated ${result.from} → ${result.to}`);
-  } else if (result.kind === 'failed') {
-    console.error('[userData] migration failed:', result.error);
+  if (fromBackspace.kind === 'migrated') {
+    console.log(`[userData] migrated ${fromBackspace.from} → ${fromBackspace.to}`);
+  } else if (fromBackspace.kind === 'failed') {
+    console.error('[userData] migration failed:', fromBackspace.error);
+  }
+
+  const fromScoped = migrateUserData({
+    oldDir: legacyScopedDir,
+    newDir: targetDir,
+    oldParent: legacyScopedParent,
+  });
+  if (fromScoped.kind === 'migrated') {
+    console.log(`[userData] migrated ${fromScoped.from} → ${fromScoped.to}`);
+  } else if (fromScoped.kind === 'failed') {
+    console.error('[userData] migration failed:', fromScoped.error);
   }
 }
 
@@ -100,7 +129,7 @@ const knownInstanceOrigins = new Set<string>();
 // ─── AGPL-3.0 § 13 source offer ─────────────────────────────────────────────
 // Upstream fallback for the "Source code" menu items and the About panel.
 // Used when the connected instance can't be reached or advertises no source URL.
-const UPSTREAM_SOURCE_URL = 'https://github.com/TheZwiss/backspace';
+const UPSTREAM_SOURCE_URL = 'https://github.com/RichardDavid7/balacopapo';
 
 /**
  * Resolve the Corresponding Source URL for the instance the desktop app is
@@ -537,7 +566,7 @@ function createTray(): void {
   const icon = loadTrayIcon();
   tray = new Tray(icon);
 
-  tray.setToolTip('Backspace');
+  tray.setToolTip('Balacopapo');
   // Context menu is set by the recoveryStore subscriber in app.whenReady,
   // which keeps the menu in sync with update/recovery state.
 
@@ -1088,6 +1117,8 @@ function initAutoUpdater(): void {
     // on a real machine, since it is stored twice) and the whole cycle repeats
     // on the next check. Turning the download off removes the wasted transfer,
     // the wasted disk, and the spurious install error all at once.
+    autoUpdater.allowPrerelease = true;
+    autoUpdater.allowDowngrade = false;
     autoUpdater.autoDownload = capability === 'auto';
     autoUpdater.autoInstallOnAppQuit = capability === 'auto';
 
@@ -1534,12 +1565,80 @@ if (!gotTheLock) {
 
     initAutoUpdater();
 
-    // ─── Activity Detection ────────────────────────────────────────────────
-    startActivityDetection((activity) => {
-      mainWindow?.webContents.send('activity-detected', activity);
+    // ─── Activity & Media Detection (Windows SMTC + Linux MPRIS + Steam/GOG/Flatpak + IPC) ──
+    let latestProcessActivities: Activity[] = getAllCurrentActivities();
+    let latestMediaActivity = getCurrentMediaActivity();
+    let currentMediaSetupHint: MediaSetupHint | null = null;
+
+    const buildEffectiveActivities = (): Activity[] => {
+      const activities: Activity[] = [];
+      for (const proc of latestProcessActivities) {
+        if (proc.type === 'listening' || proc.type === 'watching') continue;
+        activities.push(proc);
+      }
+      if (latestMediaActivity) {
+        const now = Date.now();
+        const start = latestMediaActivity.timestamps?.start;
+        const durationMs = latestMediaActivity.playback?.durationMs;
+        if (typeof start === 'number' && latestMediaActivity.playback) {
+          const positionMs = durationMs !== undefined
+            ? Math.min(durationMs, Math.max(0, now - start))
+            : Math.max(0, now - start);
+          activities.push({
+            ...latestMediaActivity,
+            playback: { ...latestMediaActivity.playback, positionMs },
+          });
+        } else {
+          activities.push(latestMediaActivity);
+        }
+      }
+      return activities;
+    };
+
+    const broadcastActivities = () => {
+      const activities = buildEffectiveActivities();
+      mainWindow?.webContents.send('activities-detected', activities);
+      mainWindow?.webContents.send('activity-detected', activities[0] || null);
+    };
+
+    startActivityDetection(
+      () => {},
+      (activities) => {
+        latestProcessActivities = activities;
+        broadcastActivities();
+      },
+    );
+
+    startMediaDetection(
+      (media) => {
+        latestMediaActivity = media;
+        broadcastActivities();
+      },
+      (hint) => {
+        currentMediaSetupHint = hint;
+        mainWindow?.webContents.send('media-setup-hint', hint);
+      },
+    );
+
+    startRichPresenceIpcServer({
+      onActivity: (push) => applyIpcActivity(push),
+    }).catch((err) => {
+      console.warn('[main] Rich presence IPC server failed to start:', err);
     });
 
-    ipcMain.handle('get-current-activity', () => getCurrentActivity());
+    ipcMain.handle('get-current-activity', () => {
+      const activities = buildEffectiveActivities();
+      return activities[0] || null;
+    });
+    ipcMain.handle('get-current-activities', () => buildEffectiveActivities());
+    ipcMain.handle('get-media-setup-hint', () => currentMediaSetupHint);
+    ipcMain.handle('get-activity-settings', () => loadActivitySettings());
+    ipcMain.handle('set-activity-settings', (event, settings: unknown) => {
+      if (event.sender !== mainWindow?.webContents) return;
+      const update = parseActivitySettingsUpdate(settings);
+      if (!update) return;
+      saveActivitySettings({ ...loadActivitySettings(), ...update });
+    });
 
     // Linux/AppImage path-refresh ONLY. On Windows and macOS the OS is the source
     // of truth for openAtLogin (Task 4) and we must not override user changes made

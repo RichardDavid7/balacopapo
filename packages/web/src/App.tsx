@@ -6,6 +6,7 @@ import { RegisterPage } from './components/auth/RegisterPage';
 import { AppLayout } from './components/layout/AppLayout';
 import { JoinPage } from './components/JoinPage';
 import { SwAutoUpdate } from './components/ui/SwUpdatePrompt';
+import { TitleBarUpdateButton } from './components/ui/TitleBarUpdateButton';
 import { TelemetryAsk } from './components/telemetry/TelemetryAsk';
 import { ScreenShareSetup } from './components/voice/ScreenShareSetup';
 import { useAuthStore } from './stores/authStore';
@@ -125,8 +126,12 @@ export function App() {
   return (
     <div className={`flex flex-col ${showTitleBar ? 'h-screen' : 'contents'}`}>
       {showTitleBar && (
-        <div className="flex-shrink-0 bg-surface-base border-b border-border-hard titlebar-drag"
-          style={{ height: 'var(--titlebar-inset)', borderBottomWidth: 'calc(1px / var(--interface-scale))' }} />
+        <div
+          className="relative flex-shrink-0 bg-surface-base border-b border-border-hard titlebar-drag"
+          style={{ height: 'var(--titlebar-inset)', borderBottomWidth: 'calc(1px / var(--interface-scale))' }}
+        >
+          <TitleBarUpdateButton />
+        </div>
       )}
       <div className={showTitleBar ? 'flex-1 min-h-0' : 'contents'}>
         <SwAutoUpdate />

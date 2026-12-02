@@ -78,7 +78,7 @@ linux:
   # `@backspacedesktop`. Setting this key is therefore a rename, not a restoration.
   # Keep the fuse-verification paths in .github/workflows/release.yml in step with
   # it; nothing else couples them.
-  executableName: Backspace
+  executableName: Balacopapo
   icon: build/icons/
   target:
     - AppImage

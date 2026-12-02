@@ -3,14 +3,14 @@
   "version": "1.12.0",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "Backspace",
+  "description": "Balacopapo",
   "author": {
-    "name": "Jannis Braun",
-    "email": "backspace@backspace.chat"
+    "name": "RichardDavid7",
+    "email": "balacopapo@balacopapo.app"
   },
-  "homepage": "https://github.com/TheZwiss/backspace",
+  "homepage": "https://github.com/RichardDavid7/balacopapo",
   "main": "dist/main.js",
-  "desktopName": "io.github.TheZwiss.backspace.desktop",
+  "desktopName": "io.github.RichardDavid7.balacopapo.desktop",
   "scripts": {
     "build:ts": "tsc",
     "dev": "tsc && electron .",
