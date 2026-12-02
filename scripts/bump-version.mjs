@@ -72,17 +72,20 @@ async function main() {
     // object. JSON.stringify would drop the file's existing indentation and
     // trailing newline, producing a diff that touches every line of every
     // manifest for a one-word change.
-    const updated = raw.replace(
-      /^(\s*"version"\s*:\s*)"[^"]*"/m,
-      (_match, prefix) => `${prefix}"${next}"`,
-    );
-
-    if (updated === raw) {
+    const versionLinePattern = /^(\s*"version"\s*:\s*)"[^"]*"/m;
+    if (!versionLinePattern.test(raw)) {
       console.error(`No version field found in ${relative}. Nothing further was written.`);
       process.exit(1);
     }
 
-    await writeFile(file, updated);
+    const updated = raw.replace(
+      versionLinePattern,
+      (_match, prefix) => `${prefix}"${next}"`,
+    );
+
+    if (updated !== raw) {
+      await writeFile(file, updated);
+    }
     written.push(relative);
   }
 
