@@ -412,11 +412,13 @@ export function isNotificationMuteDuration(value: unknown): value is Notificatio
  * sessions drop theirs.
  */
 export interface NotificationSetting {
-  /** Space-wide suppression of mass mentions; omitted means false. Direct mentions are unaffected. */
+  /** Suppression of mass/direct mentions; omitted means false. */
   suppressEveryone?: boolean;
   suppressRoles?: boolean;
+  suppressDirect?: boolean;
   spaceId: string;
   channelId: string | null;
+  categoryId?: string | null;
   level: NotificationLevel | null;
   muted: boolean;
   mutedUntil: number | null;
@@ -424,15 +426,16 @@ export interface NotificationSetting {
 }
 
 /**
- * Body of `PATCH /api/spaces/:spaceId/notification-settings` and
+ * Body of `PATCH /api/spaces/:spaceId/notification-settings`,
+ * `PATCH /api/categories/:categoryId/notification-settings`, and
  * `PATCH /api/channels/:channelId/notification-settings`. An absent field is
  * left as it is. `level: null` clears the choice (inherit / default);
  * `mute: null` lifts the mute.
  */
 export interface UpdateNotificationSettingRequest {
-  /** Only accepted for space settings, not channel overrides. */
   suppressEveryone?: boolean;
   suppressRoles?: boolean;
+  suppressDirect?: boolean;
   level?: NotificationLevel | null;
   mute?: NotificationMuteDuration | null;
 }
@@ -448,59 +451,83 @@ export function isMuteActive(setting: Pick<NotificationSetting, 'muted' | 'muted
 }
 
 /** Where a channel's effective level came from. */
-export type NotificationLevelSource = 'channel' | 'space' | 'default';
+export type NotificationLevelSource = 'channel' | 'category' | 'space' | 'default';
 
 /**
- * What applies to one space channel: its level after inheritance, and
- * whether it is muted (its own mute or its space's). `mutedUntil` is the
- * end of the mute in force (null while indefinite or not muted); with both
- * the channel and the space muted it is the later of the two ends.
+ * What applies to one space channel: its level after inheritance
+ * (Channel -> Category -> Space -> Default), whether it is muted, and
+ * which mention types are suppressed.
  */
 export interface ChannelNotificationPolicy {
   suppressEveryone: boolean;
   suppressRoles: boolean;
+  suppressDirect?: boolean;
   level: NotificationLevel;
   levelSource: NotificationLevelSource;
   muted: boolean;
   mutedUntil: number | null;
-  /** The channel's own mute is in force (as opposed to only the space's). */
+  /** The channel's own mute is in force. */
   channelMuted: boolean;
+  /** The category's mute is in force. */
+  categoryMuted?: boolean;
   /** The space's mute is in force. */
   spaceMuted: boolean;
 }
 
 /**
- * The inheritance rule, in one place: a channel's own level wins, else its
- * space's, else `DEFAULT_NOTIFICATION_LEVEL`. A channel is muted while its
- * own mute or its space's is in force.
+ * The inverse-hierarchy inheritance rule: a channel's own setting wins over
+ * its category, which wins over its space, else `DEFAULT_NOTIFICATION_LEVEL`.
+ * A channel is muted while its own mute, its category's, or its space's is active.
  */
 export function resolveChannelNotificationPolicy(
   spaceSetting: NotificationSetting | null | undefined,
   channelSetting: NotificationSetting | null | undefined,
   now: number,
+  categorySetting?: NotificationSetting | null | undefined,
 ): ChannelNotificationPolicy {
   let level: NotificationLevel = DEFAULT_NOTIFICATION_LEVEL;
   let levelSource: NotificationLevelSource = 'default';
   if (channelSetting?.level) {
     level = channelSetting.level;
     levelSource = 'channel';
+  } else if (categorySetting?.level) {
+    level = categorySetting.level;
+    levelSource = 'category';
   } else if (spaceSetting?.level) {
     level = spaceSetting.level;
     levelSource = 'space';
   }
   const channelMuted = isMuteActive(channelSetting, now);
+  const categoryMuted = isMuteActive(categorySetting, now);
   const spaceMuted = isMuteActive(spaceSetting, now);
   const ends: Array<number | null> = [];
   if (channelMuted && channelSetting) ends.push(channelSetting.mutedUntil);
+  if (categoryMuted && categorySetting) ends.push(categorySetting.mutedUntil);
   if (spaceMuted && spaceSetting) ends.push(spaceSetting.mutedUntil);
   let mutedUntil: number | null = null;
   if (ends.length > 0 && !ends.includes(null)) {
     mutedUntil = Math.max(...ends.filter((end): end is number => end !== null));
   }
   return {
-    level, levelSource, muted: channelMuted || spaceMuted, mutedUntil, channelMuted, spaceMuted,
-    suppressEveryone: spaceSetting?.suppressEveryone === true,
-    suppressRoles: spaceSetting?.suppressRoles === true,
+    level,
+    levelSource,
+    muted: channelMuted || categoryMuted || spaceMuted,
+    mutedUntil,
+    channelMuted,
+    categoryMuted,
+    spaceMuted,
+    suppressEveryone:
+      channelSetting?.suppressEveryone === true
+      || categorySetting?.suppressEveryone === true
+      || spaceSetting?.suppressEveryone === true,
+    suppressRoles:
+      channelSetting?.suppressRoles === true
+      || categorySetting?.suppressRoles === true
+      || spaceSetting?.suppressRoles === true,
+    suppressDirect:
+      channelSetting?.suppressDirect === true
+      || categorySetting?.suppressDirect === true
+      || spaceSetting?.suppressDirect === true,
   };
 }
 

@@ -28,15 +28,21 @@ import { getApiForOrigin } from '../utils/crossStoreResolvers';
 
 export interface NotificationTarget {
   spaceId: string;
-  /** null for the space-wide setting. */
+  /** null for a space-wide or category setting. */
   channelId: string | null;
+  /** Non-null for a category setting (when channelId is null). */
+  categoryId?: string | null;
 }
 
-/** Map key of one setting: the instance, then the space or the channel id. */
+/** Map key of one setting: the instance, then the space, category, or channel id. */
 export function notificationSettingKey(origin: string, target: NotificationTarget): string {
-  return target.channelId === null
-    ? `${origin}\u0000space\u0000${target.spaceId}`
-    : `${origin}\u0000channel\u0000${target.channelId}`;
+  if (target.channelId !== null) {
+    return `${origin}\u0000channel\u0000${target.channelId}`;
+  }
+  if (target.categoryId) {
+    return `${origin}\u0000category\u0000${target.categoryId}`;
+  }
+  return `${origin}\u0000space\u0000${target.spaceId}`;
 }
 
 function originOfKey(key: string): string {
@@ -155,9 +161,11 @@ export const useNotificationSettingsStore = create<NotificationSettingsState>((s
     update: async (origin, target, change) => {
       const client = getApiForOrigin(origin).notificationSettings;
       const generation = sessionGeneration;
-      const setting = target.channelId === null
-        ? await client.updateSpace(target.spaceId, change)
-        : await client.updateChannel(target.channelId, change);
+      const setting = target.channelId !== null
+        ? await client.updateChannel(target.channelId, change)
+        : target.categoryId
+          ? await client.updateCategory(target.categoryId, change)
+          : await client.updateSpace(target.spaceId, change);
       if (generation === sessionGeneration) applyOne(origin, setting);
       return setting;
     },
@@ -205,8 +213,12 @@ export function selectChannelNotificationPolicy(
   spaceId: string | undefined,
   channelId: string,
   now: number,
+  categoryId?: string | null,
 ): ChannelNotificationPolicy {
   const spaceSetting = spaceId ? selectNotificationSetting(state, origin, { spaceId, channelId: null }) : undefined;
+  const categorySetting = categoryId
+    ? selectNotificationSetting(state, origin, { spaceId: spaceId ?? '', channelId: null, categoryId })
+    : undefined;
   const channelSetting = selectNotificationSetting(state, origin, { spaceId: spaceId ?? '', channelId });
-  return resolveChannelNotificationPolicy(spaceSetting, channelSetting, now);
+  return resolveChannelNotificationPolicy(spaceSetting, channelSetting, now, categorySetting);
 }

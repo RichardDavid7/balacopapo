@@ -18,31 +18,26 @@ import { sendError } from '../utils/httpErrors.js';
 import { connectionManager } from '../ws/handler.js';
 
 /**
- * Per-space and per-channel notification settings of the signed-in user.
+ * Per-space, per-category, and per-channel notification settings of the signed-in user.
  *
- * Stored on the instance that hosts the space, keyed by the caller's row on
- * this instance. A federated member reaches these routes with their account
- * here (the client routes by the space's origin), so `request.userId` is
- * already the right identity; no global user id is assumed.
- *
+ * Hierarchy (inverse override): Channel -> Category -> Space -> Default.
  * Every change is pushed to the user's other sessions on this instance as
- * `notification_settings_updated`. See docs/systems/api.md and
- * docs/systems/sounds.md ("Notification settings").
+ * `notification_settings_updated`.
  */
 
 type SettingRow = typeof schema.notificationSettings.$inferSelect;
 
-/** What a PATCH leaves the row as, before it is stored or deleted. */
 interface SettingState {
   suppressEveryone: boolean;
   suppressRoles: boolean;
+  suppressDirect: boolean;
   level: NotificationLevel | null;
   muted: boolean;
   mutedUntil: number | null;
 }
 
 export function rowToNotificationSetting(row: SettingRow): NotificationSetting {
-  return {
+  const result: NotificationSetting = {
     suppressEveryone: row.suppressEveryone === 1,
     suppressRoles: row.suppressRoles === 1,
     spaceId: row.spaceId,
@@ -52,6 +47,9 @@ export function rowToNotificationSetting(row: SettingRow): NotificationSetting {
     mutedUntil: row.muted === 1 ? row.mutedUntil ?? null : null,
     updatedAt: row.updatedAt,
   };
+  if (row.suppressDirect === 1) result.suppressDirect = true;
+  if (row.categoryId) result.categoryId = row.categoryId;
+  return result;
 }
 
 type SettingChange = {
@@ -59,6 +57,7 @@ type SettingChange = {
   mute: NotificationMuteDuration | null | undefined;
   suppressEveryone?: boolean;
   suppressRoles?: boolean;
+  suppressDirect?: boolean;
 };
 
 type ParsedBody =
@@ -66,7 +65,7 @@ type ParsedBody =
   | { ok: false };
 
 /** Validates a PATCH body. At least one known field, each of the right shape. */
-export function parseUpdateBody(body: unknown, isChannel = false): ParsedBody {
+export function parseUpdateBody(body: unknown): ParsedBody {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false };
   const input = body as Record<string, unknown>;
   const validators = {
@@ -74,13 +73,12 @@ export function parseUpdateBody(body: unknown, isChannel = false): ParsedBody {
     mute: (value: unknown) => value === null || isNotificationMuteDuration(value),
     suppressEveryone: (value: unknown) => typeof value === 'boolean',
     suppressRoles: (value: unknown) => typeof value === 'boolean',
+    suppressDirect: (value: unknown) => typeof value === 'boolean',
   };
   const fields = (Object.keys(validators) as (keyof typeof validators)[])
     .filter(field => Object.prototype.hasOwnProperty.call(input, field));
   if (fields.length === 0) return { ok: false };
   for (const field of fields) {
-    // Suppression belongs to the space and cannot be bypassed by a channel override.
-    if (isChannel && field.startsWith('suppress')) return { ok: false };
     if (!validators[field](input[field])) return { ok: false };
   }
   return {
@@ -89,6 +87,7 @@ export function parseUpdateBody(body: unknown, isChannel = false): ParsedBody {
     mute: input.mute as NotificationMuteDuration | null | undefined,
     suppressEveryone: input.suppressEveryone as boolean | undefined,
     suppressRoles: input.suppressRoles as boolean | undefined,
+    suppressDirect: input.suppressDirect as boolean | undefined,
   };
 }
 
@@ -115,58 +114,87 @@ export function applyUpdate(
   }
 
   return {
-    level, muted, mutedUntil,
+    level,
+    muted,
+    mutedUntil,
     suppressEveryone: change.suppressEveryone ?? stored?.suppressEveryone ?? false,
     suppressRoles: change.suppressRoles ?? stored?.suppressRoles ?? false,
+    suppressDirect: change.suppressDirect ?? stored?.suppressDirect ?? false,
   };
 }
 
-function findRow(userId: string, spaceId: string, channelId: string | null): SettingRow | undefined {
-  const db = getDb();
+function rowWhere(userId: string, spaceId: string, channelId: string | null, categoryId: string | null) {
   const t = schema.notificationSettings;
-  return db.select().from(t)
-    .where(channelId === null
-      ? and(eq(t.userId, userId), eq(t.spaceId, spaceId), isNull(t.channelId))
-      : and(eq(t.userId, userId), eq(t.channelId, channelId)))
+  if (channelId !== null) {
+    return and(eq(t.userId, userId), eq(t.channelId, channelId));
+  }
+  if (categoryId !== null) {
+    return and(eq(t.userId, userId), eq(t.categoryId, categoryId));
+  }
+  return and(eq(t.userId, userId), eq(t.spaceId, spaceId), isNull(t.channelId), isNull(t.categoryId));
+}
+
+function findRow(
+  userId: string,
+  spaceId: string,
+  channelId: string | null,
+  categoryId: string | null,
+): SettingRow | undefined {
+  const db = getDb();
+  return db.select().from(schema.notificationSettings)
+    .where(rowWhere(userId, spaceId, channelId, categoryId))
     .get();
 }
 
-/**
- * Writes the new state for one target and returns what the client is sent.
- * A state with nothing chosen deletes the row; the returned setting then
- * carries level null, not muted and no suppression, so other sessions learn to
- * drop theirs.
- */
 function storeSetting(
   userId: string,
   spaceId: string,
   channelId: string | null,
+  categoryId: string | null,
   change: SettingChange,
 ): NotificationSetting {
   const db = getDb();
   const t = schema.notificationSettings;
   return db.transaction(() => {
-    const existing = findRow(userId, spaceId, channelId);
+    const existing = findRow(userId, spaceId, channelId, categoryId);
     const now = Date.now();
     const next = applyUpdate(existing, change, now);
-    // Strictly after the stored write, so a client's last-write-wins merge
-    // never ties two different states on one timestamp.
     const updatedAt = Math.max(now, (existing?.updatedAt ?? 0) + 1);
 
-    if (next.level === null && !next.muted && !next.suppressEveryone && !next.suppressRoles) {
+    const isEmpty =
+      next.level === null
+      && !next.muted
+      && !next.suppressEveryone
+      && !next.suppressRoles
+      && !next.suppressDirect;
+
+    const toResponse = (): NotificationSetting => {
+      const out: NotificationSetting = {
+        suppressEveryone: next.suppressEveryone,
+        suppressRoles: next.suppressRoles,
+        spaceId,
+        channelId,
+        level: next.level,
+        muted: next.muted,
+        mutedUntil: next.mutedUntil,
+        updatedAt,
+      };
+      if (next.suppressDirect) out.suppressDirect = true;
+      if (categoryId) out.categoryId = categoryId;
+      return out;
+    };
+
+    if (isEmpty) {
       if (existing) {
-        db.delete(t)
-          .where(channelId === null
-            ? and(eq(t.userId, userId), eq(t.spaceId, spaceId), isNull(t.channelId))
-            : and(eq(t.userId, userId), eq(t.channelId, channelId)))
-          .run();
+        db.delete(t).where(rowWhere(userId, spaceId, channelId, categoryId)).run();
       }
-      return { spaceId, channelId, ...next, updatedAt };
+      return toResponse();
     }
 
     const values = {
       suppressEveryone: next.suppressEveryone ? 1 : 0,
       suppressRoles: next.suppressRoles ? 1 : 0,
+      suppressDirect: next.suppressDirect ? 1 : 0,
       level: next.level,
       muted: next.muted ? 1 : 0,
       mutedUntil: next.mutedUntil,
@@ -175,14 +203,12 @@ function storeSetting(
     if (existing) {
       db.update(t)
         .set(values)
-        .where(channelId === null
-          ? and(eq(t.userId, userId), eq(t.spaceId, spaceId), isNull(t.channelId))
-          : and(eq(t.userId, userId), eq(t.channelId, channelId)))
+        .where(rowWhere(userId, spaceId, channelId, categoryId))
         .run();
     } else {
-      db.insert(t).values({ userId, spaceId, channelId, ...values }).run();
+      db.insert(t).values({ userId, spaceId, channelId, categoryId, ...values }).run();
     }
-    return { spaceId, channelId, ...next, updatedAt };
+    return toResponse();
   });
 }
 
@@ -197,9 +223,7 @@ function respondWithSetting(reply: FastifyReply, userId: string, setting: Notifi
 }
 
 export async function notificationSettingsRoutes(app: FastifyInstance): Promise<void> {
-  // GET /api/users/@me/notification-settings: every stored setting of the
-  // caller on this instance, limited to spaces they are a member of and to
-  // channels they can still see.
+  // GET /api/users/@me/notification-settings
   app.get('/api/users/@me/notification-settings', { preHandler: authenticate }, async (request, reply) => {
     const db = getDb();
     const rows = db.select().from(schema.notificationSettings)
@@ -223,7 +247,7 @@ export async function notificationSettingsRoutes(app: FastifyInstance): Promise<
     return reply.code(200).send(body);
   });
 
-  // PATCH /api/spaces/:spaceId/notification-settings: the space-wide setting.
+  // PATCH /api/spaces/:spaceId/notification-settings
   app.patch<{ Params: { spaceId: string }; Body: UpdateNotificationSettingRequest }>(
     '/api/spaces/:spaceId/notification-settings',
     { preHandler: authenticate },
@@ -238,18 +262,40 @@ export async function notificationSettingsRoutes(app: FastifyInstance): Promise<
       if (!space) return sendError(reply, 404, 'space_not_found');
       if (!isMember(spaceId, request.userId)) return sendError(reply, 403, 'not_space_member');
 
-      const setting = storeSetting(request.userId, spaceId, null, parsed);
+      const setting = storeSetting(request.userId, spaceId, null, null, parsed);
       return respondWithSetting(reply, request.userId, setting);
     },
   );
 
-  // PATCH /api/channels/:channelId/notification-settings: one channel's setting.
+  // PATCH /api/categories/:categoryId/notification-settings
+  app.patch<{ Params: { categoryId: string }; Body: UpdateNotificationSettingRequest }>(
+    '/api/categories/:categoryId/notification-settings',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { categoryId } = request.params;
+      const parsed = parseUpdateBody(request.body);
+      if (!parsed.ok) return sendError(reply, 400, 'validation_failed');
+
+      const db = getDb();
+      const category = db.select({ id: schema.channelCategories.id, spaceId: schema.channelCategories.spaceId })
+        .from(schema.channelCategories)
+        .where(eq(schema.channelCategories.id, categoryId))
+        .get();
+      if (!category) return sendError(reply, 404, 'category_not_found');
+      if (!isMember(category.spaceId, request.userId)) return sendError(reply, 403, 'not_space_member');
+
+      const setting = storeSetting(request.userId, category.spaceId, null, categoryId, parsed);
+      return respondWithSetting(reply, request.userId, setting);
+    },
+  );
+
+  // PATCH /api/channels/:channelId/notification-settings
   app.patch<{ Params: { channelId: string }; Body: UpdateNotificationSettingRequest }>(
     '/api/channels/:channelId/notification-settings',
     { preHandler: authenticate },
     async (request, reply) => {
       const { channelId } = request.params;
-      const parsed = parseUpdateBody(request.body, true);
+      const parsed = parseUpdateBody(request.body);
       if (!parsed.ok) return sendError(reply, 400, 'validation_failed');
 
       const db = getDb();
@@ -259,12 +305,11 @@ export async function notificationSettingsRoutes(app: FastifyInstance): Promise<
         .get();
       if (!channel) return sendError(reply, 404, 'channel_not_found');
       if (!isMember(channel.spaceId, request.userId)) return sendError(reply, 403, 'not_space_member');
-      // Refused as the message routes refuse a channel the caller cannot see.
       if (!canViewChannel(request.userId, channel.spaceId, channelId)) {
         return sendError(reply, 403, 'missing_permission', { permission: 'VIEW_CHANNEL' });
       }
 
-      const setting = storeSetting(request.userId, channel.spaceId, channelId, parsed);
+      const setting = storeSetting(request.userId, channel.spaceId, channelId, null, parsed);
       return respondWithSetting(reply, request.userId, setting);
     },
   );

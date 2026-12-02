@@ -79,7 +79,7 @@ export interface MessageAlertInput extends MessageMentionInput {
   isDmChannel: boolean;
   allChannels: boolean;
   /** The channel's resolved settings (`resolveChannelNotificationPolicy`); not read for a DM. */
-  notification: Pick<ChannelNotificationPolicy, 'level' | 'muted'> & Partial<Pick<ChannelNotificationPolicy, 'suppressEveryone' | 'suppressRoles'>>;
+  notification: Pick<ChannelNotificationPolicy, 'level' | 'muted'> & Partial<Pick<ChannelNotificationPolicy, 'suppressEveryone' | 'suppressRoles' | 'suppressDirect'>>;
 }
 
 export function isMessageAlert(input: MessageAlertInput): boolean {
@@ -94,7 +94,7 @@ export function isMessageAlert(input: MessageAlertInput): boolean {
     case 'mentions': {
       if (input.allChannels) return true;
       const m = messageMentions(input);
-      return m.direct
+      return (m.direct && input.notification.suppressDirect !== true)
         || (m.everyone && input.notification.suppressEveryone !== true)
         || (m.role && input.notification.suppressRoles !== true);
     }

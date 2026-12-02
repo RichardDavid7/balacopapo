@@ -734,7 +734,9 @@
     "categoryNotifMentions": "Apenas @menções",
     "categoryNotifNothing": "Nada",
     "categoryMute": "Silenciar categoria",
-    "categoryUnmute": "Reativar notificações da categoria"
+    "categoryUnmute": "Reativar notificações da categoria",
+    "categoryNotifInherit": "Herdar do grupo",
+    "categoryNotifMore": "Mais opções de notificação…"
   },
   "members": {
     "titleWithCount_one": "Membros — {{count}}",
@@ -828,7 +830,8 @@
       "all": "Todas as mensagens",
       "mentions": "Apenas @menções",
       "nothing": "Nada",
-      "inherit": "Padrão do grupo ({{level}})"
+      "inherit": "Padrão do grupo ({{level}})",
+      "inheritCategory": "Padrão da categoria ({{level}})"
     },
     "dmNote": "Mensagens diretas sempre notificam você.",
     "muteHeading": "Silenciar",
@@ -847,6 +850,9 @@
     "suppressEveryone": "Suprimir @everyone e @here",
     "suppressRoles": "Suprimir menções a cargos",
     "massHeading": "Menções em grupo",
-    "massNote": "@here alcança os mesmos membros que @everyone. Menções diretas a você sempre notificam."
+    "massNote": "@here alcança os mesmos membros que @everyone. Menções diretas a você sempre notificam.",
+    "categoryTitle": "Notificações · {{category}}",
+    "categoryMuted": "A categoria inteira está silenciada.",
+    "suppressDirect": "Suprimir menções individuais (@você)"
   }
 }

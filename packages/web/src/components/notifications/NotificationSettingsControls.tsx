@@ -12,28 +12,27 @@ import { describeCodedError } from '../../i18n/errors';
 import { Toggle } from '../ui/Toggle';
 import { useFormatters } from '../../i18n/formatters';
 import { useUIStore } from '../../stores/uiStore';
+import { useSpaceStore } from '../../stores/spaceStore';
 import {
   selectNotificationSetting,
   useNotificationSettingsStore,
 } from '../../stores/notificationSettingsStore';
 
 /**
- * The level choice and the mute options for one space (`channelId` null) or
- * one channel of it. Shared by the channel header's bell popover and the
- * notification settings dialog; the surface around it (glass popover or
- * glass modal) is the caller's.
+ * The level choice, mute options, and mention suppression toggles for one
+ * space (`channelId` null, `categoryId` null), one category (`categoryId` set),
+ * or one channel (`channelId` set).
  *
- * `origin` is the instance that hosts the space: the settings are read from
- * and written to that instance (docs/systems/sounds.md, "Notification
- * settings").
+ * Follows inverse hierarchy: Channel -> Category -> Space -> Default.
  */
 export interface NotificationSettingsControlsProps {
   origin: string;
   spaceId: string;
   channelId: string | null;
+  categoryId?: string | null;
 }
 
-/** A level row's value: a level, or `inherit` for a channel that follows its space. */
+/** A level row's value: a level, or `inherit` for a channel/category that follows its parent. */
 type LevelChoice = NotificationLevel | 'inherit';
 
 const LEVELS: readonly NotificationLevel[] = ['all', 'mentions', 'nothing'];
@@ -52,27 +51,52 @@ function RadioDot({ checked }: { checked: boolean }) {
   );
 }
 
-export function NotificationSettingsControls({ origin, spaceId, channelId }: NotificationSettingsControlsProps) {
+export function NotificationSettingsControls({
+  origin,
+  spaceId,
+  channelId,
+  categoryId = null,
+}: NotificationSettingsControlsProps) {
   const { t } = useTranslation(['spaces']);
   const formatters = useFormatters();
   const addToast = useUIStore((s) => s.addToast);
   const update = useNotificationSettingsStore((s) => s.update);
-  const own = useNotificationSettingsStore((s) => selectNotificationSetting(s, origin, { spaceId, channelId }));
+
+  const isChannel = channelId !== null;
+  const isCategory = !isChannel && categoryId !== null;
+  const canInherit = isChannel || isCategory;
+
+  // If editing a channel, look up its parent category so we show accurate inheritance.
+  const parentCategoryId = useSpaceStore((s) =>
+    isChannel ? s.channels.find((c) => c.id === channelId)?.categoryId ?? null : null,
+  );
+
+  const target = { spaceId, channelId, categoryId: isCategory ? categoryId : null };
+  const own = useNotificationSettingsStore((s) => selectNotificationSetting(s, origin, target));
   const spaceSetting = useNotificationSettingsStore((s) => selectNotificationSetting(s, origin, { spaceId, channelId: null }));
+  const parentCategorySetting = useNotificationSettingsStore((s) =>
+    parentCategoryId
+      ? selectNotificationSetting(s, origin, { spaceId, channelId: null, categoryId: parentCategoryId })
+      : undefined,
+  );
   // Re-render when a timed mute ends while the controls are open.
   useNotificationSettingsStore((s) => s.clock);
   const [saving, setSaving] = useState(false);
   const levelHeadingId = useId();
 
-  const isChannel = channelId !== null;
   const now = Date.now();
   const ownMuted = isMuteActive(own, now);
-  const spaceMuted = isChannel && isMuteActive(spaceSetting, now);
-  // What a channel inherits, shown on its "Space default" row.
-  const inheritedLevel = resolveChannelNotificationPolicy(spaceSetting, undefined, now).level;
+  const parentCategoryMuted = isChannel && isMuteActive(parentCategorySetting, now);
+  const spaceMuted = canInherit && isMuteActive(spaceSetting, now);
 
-  const selected: LevelChoice = own?.level ?? (isChannel ? 'inherit' : DEFAULT_NOTIFICATION_LEVEL);
-  const choices: readonly LevelChoice[] = isChannel ? ['inherit', ...LEVELS] : LEVELS;
+  // What a channel or category inherits from above.
+  const inheritedPolicy = isChannel
+    ? resolveChannelNotificationPolicy(spaceSetting, undefined, now, parentCategorySetting)
+    : resolveChannelNotificationPolicy(spaceSetting, undefined, now);
+  const inheritedLevel = inheritedPolicy.level;
+
+  const selected: LevelChoice = own?.level ?? (canInherit ? 'inherit' : DEFAULT_NOTIFICATION_LEVEL);
+  const choices: readonly LevelChoice[] = canInherit ? ['inherit', ...LEVELS] : LEVELS;
 
   const levelLabel = (level: NotificationLevel): string => {
     switch (level) {
@@ -82,10 +106,13 @@ export function NotificationSettingsControls({ origin, spaceId, channelId }: Not
     }
   };
 
-  const choiceLabel = (choice: LevelChoice): string =>
-    choice === 'inherit'
-      ? t('spaces:notifications.level.inherit', { level: levelLabel(inheritedLevel) })
-      : levelLabel(choice);
+  const choiceLabel = (choice: LevelChoice): string => {
+    if (choice !== 'inherit') return levelLabel(choice);
+    if (isChannel && inheritedPolicy.levelSource === 'category') {
+      return t('spaces:notifications.level.inheritCategory', { level: levelLabel(inheritedLevel) });
+    }
+    return t('spaces:notifications.level.inherit', { level: levelLabel(inheritedLevel) });
+  };
 
   const durationLabel = (duration: NotificationMuteDuration): string => {
     switch (duration) {
@@ -104,7 +131,7 @@ export function NotificationSettingsControls({ origin, spaceId, channelId }: Not
   const save = async (change: UpdateNotificationSettingRequest): Promise<void> => {
     setSaving(true);
     try {
-      await update(origin, { spaceId, channelId }, change);
+      await update(origin, target, change);
     } catch (err) {
       addToast(
         describeCodedError(err, t('spaces:notifications.saveFailed')),
@@ -118,7 +145,6 @@ export function NotificationSettingsControls({ origin, spaceId, channelId }: Not
 
   const onChoose = (choice: LevelChoice): void => {
     if (choice === selected || saving) return;
-    // A space has no "inherit": clearing it is choosing the default.
     void save({ level: choice === 'inherit' ? null : choice });
   };
 
@@ -130,9 +156,11 @@ export function NotificationSettingsControls({ origin, spaceId, channelId }: Not
     if (next === undefined) return;
     onChoose(next);
     const group = e.currentTarget.parentElement;
-    const target = group?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[(index + delta + choices.length) % choices.length];
-    target?.focus();
+    const targetBtn = group?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[(index + delta + choices.length) % choices.length];
+    targetBtn?.focus();
   };
+
+  const suppressFields = ['suppressEveryone', 'suppressRoles', 'suppressDirect'] as const;
 
   return (
     <div className="flex flex-col gap-3" aria-busy={saving}>
@@ -202,33 +230,32 @@ export function NotificationSettingsControls({ origin, spaceId, channelId }: Not
             ))}
           </div>
         )}
+        {parentCategoryMuted && (
+          <p className="px-2.5 pt-1.5 text-[12px] text-accent-amber">{t('spaces:notifications.categoryMuted')}</p>
+        )}
         {spaceMuted && (
           <p className="px-2.5 pt-1.5 text-[12px] text-accent-amber">{t('spaces:notifications.spaceMuted')}</p>
         )}
       </div>
 
-      {!isChannel && (
-        <>
-          <div className="h-px bg-glass-border" />
-          <div>
-            <div className="px-1 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-txt-tertiary">
-              {t('spaces:notifications.massHeading')}
-            </div>
-            {(['suppressEveryone', 'suppressRoles'] as const).map((field) => (
-              <div key={field} className="flex items-center justify-between gap-3 px-2.5 h-9">
-                <span className="text-[14px] text-txt-secondary min-w-0 truncate">{t(`spaces:notifications.${field}`)}</span>
-                <Toggle
-                  enabled={own?.[field] === true}
-                  disabled={saving}
-                  onChange={(enabled) => void save({ [field]: enabled })}
-                  ariaLabel={t(`spaces:notifications.${field}`)}
-                />
-              </div>
-            ))}
-            <p className="px-2.5 pt-1 text-[12px] text-txt-tertiary">{t('spaces:notifications.massNote')}</p>
+      <div className="h-px bg-glass-border" />
+      <div>
+        <div className="px-1 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-txt-tertiary">
+          {t('spaces:notifications.massHeading')}
+        </div>
+        {suppressFields.map((field) => (
+          <div key={field} className="flex items-center justify-between gap-3 px-2.5 h-9">
+            <span className="text-[14px] text-txt-secondary min-w-0 truncate">{t(`spaces:notifications.${field}`)}</span>
+            <Toggle
+              enabled={own?.[field] === true}
+              disabled={saving}
+              onChange={(enabled) => void save({ [field]: enabled })}
+              ariaLabel={t(`spaces:notifications.${field}`)}
+            />
           </div>
-        </>
-      )}
+        ))}
+        <p className="px-2.5 pt-1 text-[12px] text-txt-tertiary">{t('spaces:notifications.massNote')}</p>
+      </div>
 
       <p className="px-1 text-[12px] text-txt-tertiary">{t('spaces:notifications.dmNote')}</p>
     </div>

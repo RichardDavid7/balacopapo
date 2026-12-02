@@ -37,6 +37,7 @@ import { HubUpdateDot } from '../projectHub/HubUpdateDot';
 import { DropdownItem } from '../modals/settingsPanels/_shared/SettingsPickerPrimitives';
 import type { UserSettingsTab } from '../modals/UserSettings';
 import { ChannelMutedIndicator } from '../notifications/ChannelMutedIndicator';
+import { NotificationSettingsModal, type NotificationSettingsModalTarget } from '../notifications/NotificationSettingsModal';
 
 export function ChannelSidebar() {
   useRichPresenceSync();
@@ -127,6 +128,7 @@ export function ChannelSidebar() {
 
   // Delete category confirmation state
   const [deleteCategoryId, setDeleteCategoryId] = useState<string | null>(null);
+  const [notifModalTarget, setNotifModalTarget] = useState<NotificationSettingsModalTarget | null>(null);
   const [deleteCategoryLoading, setDeleteCategoryLoading] = useState(false);
   const [leaveGroupDmId, setLeaveGroupDmId] = useState<string | null>(null);
   const [leaveGroupDmLoading, setLeaveGroupDmLoading] = useState(false);
@@ -739,21 +741,20 @@ export function ChannelSidebar() {
               <div onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                const spaceOrigin = catChannels[0] ? getChannelOrigin(catChannels[0].id) : '';
+                const spaceOrigin = (space as { _instanceOrigin?: string } | undefined)?._instanceOrigin ?? (catChannels[0] ? getChannelOrigin(catChannels[0].id) : '');
                 const applyCategoryNotification = async (
-                  change: { level?: 'all' | 'mentions' | 'nothing' | null; muted?: boolean; mutedUntil?: number | null },
+                  change: { level?: 'all' | 'mentions' | 'nothing' | null; mute?: 'indefinite' | null },
                 ) => {
                   const store = useNotificationSettingsStore.getState();
-                  await Promise.allSettled(
-                    catChannels.map((ch) =>
-                      store.update(spaceOrigin, { spaceId: category.spaceId, channelId: ch.id }, change),
-                    ),
+                  await store.update(
+                    spaceOrigin,
+                    { spaceId: category.spaceId, channelId: null, categoryId: category.id },
+                    change,
                   );
                 };
 
-                const items: ContextMenuItem[] = [];
-                if (catChannels.length > 0) {
-                  items.push({
+                const items: ContextMenuItem[] = [
+                  {
                     key: 'category-notifications',
                     type: 'submenu',
                     label: t('spaces:channels.categoryNotifications'),
@@ -764,39 +765,58 @@ export function ChannelSidebar() {
                     ),
                     children: [
                       {
+                        key: 'cat-notif-inherit',
+                        type: 'action',
+                        label: t('spaces:channels.categoryNotifInherit'),
+                        onClick: () => { void applyCategoryNotification({ level: null, mute: null }); },
+                      },
+                      {
                         key: 'cat-notif-all',
                         type: 'action',
                         label: t('spaces:channels.categoryNotifAll'),
-                        onClick: () => { void applyCategoryNotification({ level: 'all', muted: false, mutedUntil: null }); },
+                        onClick: () => { void applyCategoryNotification({ level: 'all', mute: null }); },
                       },
                       {
                         key: 'cat-notif-mentions',
                         type: 'action',
                         label: t('spaces:channels.categoryNotifMentions'),
-                        onClick: () => { void applyCategoryNotification({ level: 'mentions', muted: false, mutedUntil: null }); },
+                        onClick: () => { void applyCategoryNotification({ level: 'mentions', mute: null }); },
                       },
                       {
                         key: 'cat-notif-nothing',
                         type: 'action',
                         label: t('spaces:channels.categoryNotifNothing'),
-                        onClick: () => { void applyCategoryNotification({ level: 'nothing', muted: false, mutedUntil: null }); },
+                        onClick: () => { void applyCategoryNotification({ level: 'nothing', mute: null }); },
                       },
                       { key: 'cat-notif-sep', type: 'separator' },
                       {
                         key: 'cat-notif-mute',
                         type: 'action',
                         label: t('spaces:channels.categoryMute'),
-                        onClick: () => { void applyCategoryNotification({ muted: true, mutedUntil: null }); },
+                        onClick: () => { void applyCategoryNotification({ mute: 'indefinite' }); },
                       },
                       {
                         key: 'cat-notif-unmute',
                         type: 'action',
                         label: t('spaces:channels.categoryUnmute'),
-                        onClick: () => { void applyCategoryNotification({ muted: false, mutedUntil: null }); },
+                        onClick: () => { void applyCategoryNotification({ mute: null }); },
+                      },
+                      { key: 'cat-notif-sep2', type: 'separator' },
+                      {
+                        key: 'cat-notif-more',
+                        type: 'action',
+                        label: t('spaces:channels.categoryNotifMore'),
+                        onClick: () => setNotifModalTarget({
+                          kind: 'category',
+                          origin: spaceOrigin,
+                          spaceId: category.spaceId,
+                          categoryId: category.id,
+                          categoryName: category.name,
+                        }),
                       },
                     ],
-                  });
-                }
+                  },
+                ];
 
                 if (canManageChannels) {
                   if (items.length > 0) {
@@ -900,6 +920,12 @@ export function ChannelSidebar() {
 
     </div>
     {floatingPanel}
+    {notifModalTarget && (
+      <NotificationSettingsModal
+        target={notifModalTarget}
+        onClose={() => setNotifModalTarget(null)}
+      />
+    )}
     <ConfirmDialog
       isOpen={deleteCategoryId !== null}
       onClose={() => setDeleteCategoryId(null)}

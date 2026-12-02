@@ -318,10 +318,10 @@ describe('space-wide mass mention preferences', () => {
     expect(sendToUser).not.toHaveBeenCalled();
   });
 
-  it.each(['suppressEveryone', 'suppressRoles'])('rejects channel overrides of %s', async (field) => {
-    const res = await app.inject({ method: 'PATCH', url: '/api/channels/' + CHANNEL_ID + '/notification-settings', payload: { level: 'all', [field]: false } });
-    expect(res.statusCode).toBe(400);
-    expect(rows()).toHaveLength(0);
+  it.each(['suppressEveryone', 'suppressRoles', 'suppressDirect'])('allows channel overrides of %s', async (field) => {
+    const res = await app.inject({ method: 'PATCH', url: '/api/channels/' + CHANNEL_ID + '/notification-settings', payload: { level: 'all', [field]: true } });
+    expect(res.statusCode).toBe(200);
+    expect(rows()).toHaveLength(1);
   });
 
   it('does not allow non-members to set suppression', async () => {

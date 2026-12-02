@@ -235,9 +235,11 @@ describe('mass mention settings controls', () => {
     expect(clientOrigins).toContain(REMOTE);
     expect(updateChannel).not.toHaveBeenCalled();
   });
-  it('keeps suppression controls out of channel overrides', () => {
+  it('exposes suppression controls on channel overrides', () => {
     openPopover();
-    expect(screen.queryByRole('switch', { name: 'Suppress role mentions' })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Suppress @everyone and @here' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Suppress role mentions' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Suppress direct mentions (@you)' })).toBeInTheDocument();
   });
   it('reports a failed save without silently changing the preference', async () => {
     updateSpace.mockRejectedValue(new Error('offline'));

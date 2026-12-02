@@ -373,18 +373,22 @@ export const notificationSettings = sqliteTable('notification_settings', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
   channelId: text('channel_id').references(() => channels.id, { onDelete: 'cascade' }),
+  categoryId: text('category_id').references(() => channelCategories.id, { onDelete: 'cascade' }),
   level: text('level'),
   muted: integer('muted').notNull().default(0),
   mutedUntil: integer('muted_until'),
   suppressEveryone: integer('suppress_everyone').notNull().default(0),
   suppressRoles: integer('suppress_roles').notNull().default(0),
+  suppressDirect: integer('suppress_direct').notNull().default(0),
   updatedAt: integer('updated_at').notNull(),
 }, (table) => ({
-  // One space-wide row and one row per channel, per user. Two partial
-  // indexes because a NULL channel_id never collides in a plain unique index.
+  // One space-wide row, one row per category, and one row per channel, per user.
   spaceRowIdx: uniqueIndex('idx_notification_settings_space_row')
     .on(table.userId, table.spaceId)
-    .where(sql`${table.channelId} IS NULL`),
+    .where(sql`${table.channelId} IS NULL AND ${table.categoryId} IS NULL`),
+  categoryRowIdx: uniqueIndex('idx_notification_settings_category_row')
+    .on(table.userId, table.categoryId)
+    .where(sql`${table.categoryId} IS NOT NULL`),
   channelRowIdx: uniqueIndex('idx_notification_settings_channel_row')
     .on(table.userId, table.channelId)
     .where(sql`${table.channelId} IS NOT NULL`),

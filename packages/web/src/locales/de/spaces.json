@@ -725,7 +725,9 @@
     "categoryNotifMentions": "Nur @Erwähnungen",
     "categoryNotifNothing": "Nichts",
     "categoryMute": "Kategorie stummschalten",
-    "categoryUnmute": "Kategorie lautstellen"
+    "categoryUnmute": "Kategorie lautstellen",
+    "categoryNotifInherit": "Vom Space übernehmen",
+    "categoryNotifMore": "Weitere Benachrichtigungsoptionen…"
   },
   "members": {
     "titleWithCount_one": "Mitglieder – {{count}}",
@@ -815,7 +817,8 @@
       "all": "Alle Nachrichten",
       "mentions": "Nur @Erwähnungen",
       "nothing": "Keine",
-      "inherit": "Standard des Space ({{level}})"
+      "inherit": "Standard des Space ({{level}})",
+      "inheritCategory": "Kategorie-Standard ({{level}})"
     },
     "dmNote": "Bei Direktnachrichten wirst du immer benachrichtigt.",
     "muteHeading": "Stummschalten",
@@ -834,6 +837,9 @@
     "suppressEveryone": "@everyone und @here unterdrücken",
     "suppressRoles": "Rollenerwähnungen unterdrücken",
     "massHeading": "Gruppenerwähnungen",
-    "massNote": "@here erreicht dieselben Mitglieder wie @everyone. Erwähnungen von dir mit Namen benachrichtigen dich immer."
+    "massNote": "@here erreicht dieselben Mitglieder wie @everyone. Erwähnungen von dir mit Namen benachrichtigen dich immer.",
+    "categoryTitle": "Benachrichtigungen · {{category}}",
+    "categoryMuted": "Die gesamte Kategorie ist stummgeschaltet.",
+    "suppressDirect": "Direkte Erwähnungen unterdrücken (@du)"
   }
 }

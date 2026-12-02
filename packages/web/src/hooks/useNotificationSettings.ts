@@ -30,12 +30,14 @@ export function getSpaceChannelLocation(channelId: string): SpaceChannelLocation
  */
 export function getChannelNotificationPolicy(channelId: string, now: number = Date.now()): ChannelNotificationPolicy {
   const location = getSpaceChannelLocation(channelId);
+  const categoryId = useSpaceStore.getState().channels.find((c) => c.id === channelId)?.categoryId ?? null;
   return selectChannelNotificationPolicy(
     useNotificationSettingsStore.getState(),
     location?.origin ?? '',
     location?.spaceId,
     channelId,
     now,
+    categoryId,
   );
 }
 
@@ -52,22 +54,24 @@ export function useSpaceChannelLocation(channelId: string | null | undefined): S
  */
 export function useChannelNotificationPolicy(channelId: string | null | undefined): ChannelNotificationPolicy | undefined {
   const location = useSpaceChannelLocation(channelId);
+  const categoryId = useSpaceStore((s) => (channelId ? s.channels.find((c) => c.id === channelId)?.categoryId ?? null : null));
   const settings = useNotificationSettingsStore((s) => s.settings);
   // Subscribed so that the end of a timed mute re-renders the caller.
   useNotificationSettingsStore((s) => s.clock);
   if (!channelId || !location) return undefined;
-  return selectChannelNotificationPolicy({ settings }, location.origin, location.spaceId, channelId, Date.now());
+  return selectChannelNotificationPolicy({ settings }, location.origin, location.spaceId, channelId, Date.now(), categoryId);
 }
 
-/** Reactive stored setting of a space (`channelId` null) or channel, if any. */
+/** Reactive stored setting of a space (`channelId` null), category, or channel, if any. */
 export function useStoredNotificationSetting(
   origin: string | undefined,
   spaceId: string | undefined,
   channelId: string | null,
+  categoryId?: string | null,
 ): NotificationSetting | undefined {
   return useNotificationSettingsStore((s) =>
     origin !== undefined && spaceId !== undefined
-      ? selectNotificationSetting(s, origin, { spaceId, channelId })
+      ? selectNotificationSetting(s, origin, { spaceId, channelId, categoryId })
       : undefined,
   );
 }

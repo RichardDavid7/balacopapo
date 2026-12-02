@@ -289,6 +289,7 @@ export class BackspaceApiClient {
   readonly notificationSettings: {
     list: () => Promise<NotificationSettingsResponse>;
     updateSpace: (spaceId: string, data: UpdateNotificationSettingRequest) => Promise<NotificationSetting>;
+    updateCategory: (categoryId: string, data: UpdateNotificationSettingRequest) => Promise<NotificationSetting>;
     updateChannel: (channelId: string, data: UpdateNotificationSettingRequest) => Promise<NotificationSetting>;
   };
 
@@ -805,6 +806,8 @@ export class BackspaceApiClient {
       list: () => request<NotificationSettingsResponse>('GET', '/users/@me/notification-settings'),
       updateSpace: (spaceId, data) =>
         request<NotificationSetting>('PATCH', `/spaces/${encodeURIComponent(spaceId)}/notification-settings`, data),
+      updateCategory: (categoryId, data) =>
+        request<NotificationSetting>('PATCH', `/categories/${encodeURIComponent(categoryId)}/notification-settings`, data),
       updateChannel: (channelId, data) =>
         request<NotificationSetting>('PATCH', `/channels/${encodeURIComponent(channelId)}/notification-settings`, data),
     };

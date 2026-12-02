@@ -725,7 +725,9 @@
     "categoryNotifMentions": "Only @mentions",
     "categoryNotifNothing": "Nothing",
     "categoryMute": "Mute Category",
-    "categoryUnmute": "Unmute Category"
+    "categoryUnmute": "Unmute Category",
+    "categoryNotifInherit": "Inherit from space",
+    "categoryNotifMore": "More notification options…"
   },
   "members": {
     "titleWithCount_one": "Members — {{count}}",
@@ -815,7 +817,8 @@
       "all": "All messages",
       "mentions": "Only @mentions",
       "nothing": "Nothing",
-      "inherit": "Space default ({{level}})"
+      "inherit": "Space default ({{level}})",
+      "inheritCategory": "Category default ({{level}})"
     },
     "dmNote": "Direct messages always notify you.",
     "muteHeading": "Mute",
@@ -834,6 +837,9 @@
     "suppressEveryone": "Suppress @everyone and @here",
     "suppressRoles": "Suppress role mentions",
     "massHeading": "Group mentions",
-    "massNote": "@here reaches the same members as @everyone. Mentions of you by name always notify you."
+    "massNote": "@here reaches the same members as @everyone. Mentions of you by name always notify you.",
+    "categoryTitle": "Notifications · {{category}}",
+    "categoryMuted": "The entire category is muted.",
+    "suppressDirect": "Suppress direct mentions (@you)"
   }
 }

@@ -743,7 +743,9 @@
     "categoryNotifMentions": "Только @упоминания",
     "categoryNotifNothing": "Ничего",
     "categoryMute": "Отключить звук категории",
-    "categoryUnmute": "Включить звук категории"
+    "categoryUnmute": "Включить звук категории",
+    "categoryNotifInherit": "Наследовать от пространства",
+    "categoryNotifMore": "Дополнительные настройки уведомлений…"
   },
   "members": {
     "titleWithCount_one": "Участники — {{count}}",
@@ -841,7 +843,8 @@
       "all": "Обо всех сообщениях",
       "mentions": "Только об @упоминаниях",
       "nothing": "Ни о чём",
-      "inherit": "Как в пространстве ({{level}})"
+      "inherit": "Как в пространстве ({{level}})",
+      "inheritCategory": "По умолчанию для категории ({{level}})"
     },
     "dmNote": "О личных сообщениях вы получаете уведомления всегда.",
     "muteHeading": "Заглушить",
@@ -860,6 +863,9 @@
     "suppressEveryone": "Подавлять @everyone и @here",
     "suppressRoles": "Подавлять упоминания ролей",
     "massHeading": "Групповые упоминания",
-    "massNote": "@here доходит до тех же участников, что и @everyone. Упоминания вас по имени всегда приходят."
+    "massNote": "@here доходит до тех же участников, что и @everyone. Упоминания вас по имени всегда приходят.",
+    "categoryTitle": "Уведомления · {{category}}",
+    "categoryMuted": "Вся категория заглушена.",
+    "suppressDirect": "Отключить личные упоминания (@вы)"
   }
 }

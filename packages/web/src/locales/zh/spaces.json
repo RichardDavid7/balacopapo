@@ -716,7 +716,9 @@
     "categoryNotifMentions": "仅 @提及",
     "categoryNotifNothing": "无通知",
     "categoryMute": "静音此分类",
-    "categoryUnmute": "取消静音此分类"
+    "categoryUnmute": "取消静音此分类",
+    "categoryNotifInherit": "继承空间设置",
+    "categoryNotifMore": "更多通知选项…"
   },
   "members": {
     "titleWithCount_other": "成员 — {{count}}",
@@ -802,7 +804,8 @@
       "all": "所有消息",
       "mentions": "仅 @提及",
       "nothing": "不通知",
-      "inherit": "空间默认（{{level}}）"
+      "inherit": "空间默认（{{level}}）",
+      "inheritCategory": "分组默认（{{level}}）"
     },
     "dmNote": "私信始终会通知你。",
     "muteHeading": "静音",
@@ -821,6 +824,9 @@
     "suppressEveryone": "屏蔽 @everyone 和 @here 提醒",
     "suppressRoles": "屏蔽 @身份组 提醒",
     "massHeading": "群组提及",
-    "massNote": "@here 与 @everyone 通知的成员相同。直接提及你的消息始终会通知你。"
+    "massNote": "@here 与 @everyone 通知的成员相同。直接提及你的消息始终会通知你。",
+    "categoryTitle": "通知 · {{category}}",
+    "categoryMuted": "整个分组已静音。",
+    "suppressDirect": "屏蔽个人提及（@你）"
   }
 }

@@ -211,7 +211,19 @@ describe('resolveChannelNotificationPolicy', () => {
 
   it('defaults to mentions, not muted', () => {
     expect(resolveChannelNotificationPolicy(undefined, undefined, NOW)).toEqual({
-      level: 'mentions', levelSource: 'default', muted: false, mutedUntil: null, channelMuted: false, spaceMuted: false, suppressEveryone: false, suppressRoles: false,
+      level: 'mentions', levelSource: 'default', muted: false, mutedUntil: null, channelMuted: false, categoryMuted: false, spaceMuted: false, suppressEveryone: false, suppressRoles: false, suppressDirect: false,
+    });
+  });
+
+  it('follows inverse hierarchy: channel wins over category, category wins over space', () => {
+    const space = setting({ spaceId: 's', level: 'nothing' });
+    const category = setting({ spaceId: 's', channelId: null, categoryId: 'cat-1', level: 'all' });
+    const channel = setting({ spaceId: 's', channelId: 'c', level: 'mentions', suppressDirect: true });
+    expect(resolveChannelNotificationPolicy(space, undefined, NOW, category)).toMatchObject({
+      level: 'all', levelSource: 'category',
+    });
+    expect(resolveChannelNotificationPolicy(space, channel, NOW, category)).toMatchObject({
+      level: 'mentions', levelSource: 'channel', suppressDirect: true,
     });
   });
 
