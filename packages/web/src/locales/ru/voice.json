@@ -112,6 +112,12 @@
     "kind": {
       "monitor": "Экран",
       "window": "Окно"
+    },
+    "audio": {
+      "label": "Звук",
+      "appOnly": "Только это приложение",
+      "system": "Весь системный звук",
+      "off": "Без звука"
     }
   },
   "streamSettings": {
@@ -177,6 +183,9 @@
     "streamAudioChannels": {
       "label": "Аудиоканалы",
       "stereo": "Стерео",
+      "stereoShort": "2.0",
+      "surround51": "5.1",
+      "surround71": "7.1",
       "multichannel": "Многоканальный (5.1)"
     },
     "pointerOverlay": {

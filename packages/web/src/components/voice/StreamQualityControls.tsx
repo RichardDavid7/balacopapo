@@ -401,7 +401,7 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
                 {t('voice:streamSettings.streamAudioBitrate.label')}
               </div>
               <div className="flex flex-wrap gap-1">
-                {([null, 96, 128, 192, 256, 320] as const).map((kbps) => {
+                {([null, 96, 128, 192, 256, 320, 384, 512] as const).map((kbps) => {
                   const active = (config.streamAudioBitrateKbps ?? null) === kbps;
                   return (
                     <button
@@ -428,9 +428,13 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
               <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
                 {t('voice:streamSettings.streamAudioChannels.label')}
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(['stereo', 'multichannel'] as const).map((ch) => {
-                  const active = (config.streamAudioChannels ?? 'stereo') === ch;
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['stereo', '5.1', '7.1'] as const).map((ch) => {
+                  const normalizedCurrent =
+                    config.streamAudioChannels === 'multichannel'
+                      ? '5.1'
+                      : (config.streamAudioChannels ?? 'stereo');
+                  const active = normalizedCurrent === ch;
                   return (
                     <button
                       key={ch}
@@ -445,7 +449,9 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
                     >
                       {ch === 'stereo'
                         ? t('voice:streamSettings.streamAudioChannels.stereo')
-                        : t('voice:streamSettings.streamAudioChannels.multichannel')}
+                        : ch === '5.1'
+                          ? t('voice:streamSettings.streamAudioChannels.surround51')
+                          : t('voice:streamSettings.streamAudioChannels.surround71')}
                     </button>
                   );
                 })}

@@ -17,8 +17,8 @@ export interface ScreenShareConfig {
   audioScope?: 'window' | 'system';
   /** Screen-share audio bitrate in kbps (`null` / undefined = server recommended auto). */
   streamAudioBitrateKbps?: number | null;
-  /** Screen-share audio channel layout: always stereo by default, or multichannel (5.1) if supported. */
-  streamAudioChannels?: 'stereo' | 'multichannel';
+  /** Screen-share audio channel layout: stereo (2.0), 5.1, or 7.1 ('multichannel' kept as legacy alias for 5.1). */
+  streamAudioChannels?: 'stereo' | '5.1' | '7.1' | 'multichannel';
   codec: ScreenShareCodecPreference;
 }
 

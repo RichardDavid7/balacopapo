@@ -1,4 +1,6 @@
 import path from 'path';
+import fs from 'fs';
+import { spawn, type ChildProcess } from 'child_process';
 
 /**
  * Windows per-window / process-excluded audio capture controller.
@@ -33,15 +35,18 @@ export interface WinProcessAudioStartOptions {
   sourceId?: string | null;
   /** Exclude this Electron process tree from system loopback when no target window is isolated. */
   excludeSelf?: boolean;
+  /** Desired channel count: 2 (Stereo), 6 (5.1), or 8 (7.1). Defaults to 2. */
+  channels?: 2 | 6 | 8;
 }
 
 export type WinProcessAudioStartResult =
-  | { ok: true; url: string }
+  | { ok: true; url: string; channels?: number; sampleRate?: number }
   | { ok: false; reason: string };
 
 export interface WinProcessAudioController {
   isAvailable(): boolean;
   start(opts?: WinProcessAudioStartOptions): WinProcessAudioStartResult;
+  startAsync(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult>;
   stop(): void;
 }
 
@@ -90,6 +95,29 @@ export function createWinProcessAudioController(
   const log = deps.log ?? (() => undefined);
   let cachedModule: WasapiLoopbackModule | null | undefined;
   let active = false;
+  let helperChild: ChildProcess | null = null;
+
+  function findHelperBinary(): string | null {
+    if (deps.platform !== 'win32') return null;
+    const candidates: string[] = [];
+    if (deps.resourcesPath) {
+      candidates.push(path.join(deps.resourcesPath, 'bin', 'balacopapo-wasapi-audio.exe'));
+    }
+    if (deps.devResourcesDir) {
+      candidates.push(path.join(deps.devResourcesDir, 'bin', 'balacopapo-wasapi-audio.exe'));
+      candidates.push(
+        path.resolve(deps.devResourcesDir, '..', '..', '..', 'clients', 'wasapi-audio-helper', 'target', 'release', 'balacopapo-wasapi-audio.exe'),
+      );
+    }
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // ignore fs errors
+      }
+    }
+    return null;
+  }
 
   function loadModule(): WasapiLoopbackModule | null {
     if (cachedModule !== undefined) return cachedModule;
@@ -143,6 +171,16 @@ export function createWinProcessAudioController(
   }
 
   function stopInternal(): void {
+    if (helperChild) {
+      const child = helperChild;
+      helperChild = null;
+      try {
+        child.stdin?.end();
+      } catch { /* ignore */ }
+      try {
+        child.kill();
+      } catch { /* ignore */ }
+    }
     if (!active) return;
     active = false;
     const mod = cachedModule;
@@ -158,9 +196,102 @@ export function createWinProcessAudioController(
     }
   }
 
+  function startHelperProcess(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult> {
+    const binPath = findHelperBinary();
+    if (!binPath) return Promise.resolve({ ok: false, reason: 'module-missing' });
+
+    stopInternal();
+
+    const hwnd = opts?.sourceId ? parseHwndFromSourceId(opts.sourceId) : null;
+    const channels = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
+    const cliArgs: string[] = ['--channels', String(channels)];
+    if (hwnd !== null) {
+      cliArgs.push('--hwnd', String(hwnd));
+    } else {
+      cliArgs.push('--exclude-pid', String(process.pid));
+    }
+
+    return new Promise<WinProcessAudioStartResult>((resolve) => {
+      let settled = false;
+      const finish = (res: WinProcessAudioStartResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(res);
+      };
+
+      let child: ChildProcess;
+      try {
+        child = spawn(binPath, cliArgs, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
+      } catch (err) {
+        log('failed to spawn balacopapo-wasapi-audio.exe:', err);
+        finish({ ok: false, reason: 'spawn-failed' });
+        return;
+      }
+
+      helperChild = child;
+      let stdoutBuf = '';
+
+      const timer = setTimeout(() => {
+        log('balacopapo-wasapi-audio.exe timed out before ready');
+        stopInternal();
+        finish({ ok: false, reason: 'timeout' });
+      }, 6000);
+
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (settled) return;
+        stdoutBuf += chunk.toString('utf8');
+        const newlineIdx = stdoutBuf.indexOf('\n');
+        if (newlineIdx === -1) return;
+        const line = stdoutBuf.slice(0, newlineIdx).trim();
+        try {
+          const parsed = JSON.parse(line) as {
+            ok?: boolean;
+            url?: string;
+            channels?: number;
+            sampleRate?: number;
+            reason?: string;
+          };
+          if (parsed.ok && typeof parsed.url === 'string' && parsed.url.length > 0) {
+            active = true;
+            finish({
+              ok: true,
+              url: parsed.url,
+              channels: parsed.channels ?? channels,
+              sampleRate: parsed.sampleRate ?? 48000,
+            });
+          } else {
+            stopInternal();
+            finish({ ok: false, reason: parsed.reason ?? 'helper-error' });
+          }
+        } catch {
+          stopInternal();
+          finish({ ok: false, reason: 'invalid-helper-output' });
+        }
+      });
+
+      child.on('error', (err) => {
+        log('helper process error:', err);
+        if (helperChild === child) helperChild = null;
+        finish({ ok: false, reason: 'spawn-error' });
+      });
+
+      child.on('exit', (code) => {
+        if (helperChild === child) {
+          helperChild = null;
+          active = false;
+        }
+        finish({ ok: false, reason: `helper-exit-${code ?? 'null'}` });
+      });
+    });
+  }
+
   return {
     isAvailable(): boolean {
-      return unavailableReason() === null;
+      return unavailableReason() === null || findHelperBinary() !== null;
     },
 
     start(opts?: WinProcessAudioStartOptions): WinProcessAudioStartResult {
@@ -206,6 +337,15 @@ export function createWinProcessAudioController(
         active = false;
         return { ok: false, reason: 'start-failed' };
       }
+    },
+
+    async startAsync(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult> {
+      if (deps.platform !== 'win32') return { ok: false, reason: 'unsupported-platform' };
+      // Prefer the native Rust WASAPI Process Loopback helper (supports 2.0 / 5.1 / 7.1 + per-app HWND)
+      if (findHelperBinary() !== null) {
+        return startHelperProcess(opts);
+      }
+      return this.start(opts);
     },
 
     stop(): void {

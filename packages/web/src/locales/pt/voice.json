@@ -112,6 +112,12 @@
     "kind": {
       "monitor": "Tela",
       "window": "Janela"
+    },
+    "audio": {
+      "label": "Áudio",
+      "appOnly": "Apenas este app",
+      "system": "Sistema inteiro",
+      "off": "Sem áudio"
     }
   },
   "streamSettings": {
@@ -177,6 +183,9 @@
     "streamAudioChannels": {
       "label": "Canais de Áudio",
       "stereo": "Estéreo",
+      "stereoShort": "2.0",
+      "surround51": "5.1",
+      "surround71": "7.1",
       "multichannel": "Multicanal (5.1)"
     },
     "pointerOverlay": {

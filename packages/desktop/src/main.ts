@@ -885,11 +885,12 @@ function registerIpcHandlers(): void {
     if (event.sender !== mainWindow?.webContents) return false;
     return winProcessAudio.isAvailable();
   });
-  ipcMain.handle('win-process-audio-start', (event, opts?: { sourceId?: string | null; excludeSelf?: boolean }) => {
+  ipcMain.handle('win-process-audio-start', async (event, opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) => {
     if (event.sender !== mainWindow?.webContents) return { ok: false, reason: 'unauthorized' };
     const sourceId = typeof opts?.sourceId === 'string' ? opts.sourceId.slice(0, 128) : null;
     const excludeSelf = opts?.excludeSelf !== false;
-    return winProcessAudio.start({ sourceId, excludeSelf });
+    const channels = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
+    return winProcessAudio.startAsync({ sourceId, excludeSelf, channels });
   });
   ipcMain.handle('win-process-audio-stop', (event) => {
     if (event.sender !== mainWindow?.webContents) return;

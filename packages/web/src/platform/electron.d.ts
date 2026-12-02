@@ -160,8 +160,8 @@ interface BackspaceElectronAPI {
    * Windows 10 20348+ / 11: WASAPI Process Loopback native addon for per-window
    * or app-excluded audio capture exposed as a localhost PCM stream.
    */
-  startWindowsProcessAudio?: (opts?: { sourceId?: string | null; excludeSelf?: boolean }) => Promise<
-    | { ok: true; url: string }
+  startWindowsProcessAudio?: (opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) => Promise<
+    | { ok: true; url: string; channels?: number; sampleRate?: number }
     | { ok: false; reason: string }
   >;
   stopWindowsProcessAudio?: () => Promise<void>;

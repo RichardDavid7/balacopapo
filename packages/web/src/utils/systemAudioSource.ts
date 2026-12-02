@@ -58,20 +58,20 @@ let holders = 0;
 let starting: Promise<StartResult> | null = null;
 
 const WIN_PCM_SAMPLE_RATE = 48000;
-const WIN_PCM_CHANNELS = 2;
 const WIN_PCM_BYTES_PER_SAMPLE = 4; // float32 little-endian
-const WIN_PCM_BYTES_PER_FRAME = WIN_PCM_CHANNELS * WIN_PCM_BYTES_PER_SAMPLE; // 8 bytes
 
 /**
  * Windows 10 20348+ / 11: acquires per-window or app-excluded audio via the
- * optional native WASAPI Process Loopback addon (`wasapi_loopback.node`),
- * reading its raw 48 kHz stereo f32le PCM HTTP stream into a Web Audio
- * `MediaStreamAudioDestinationNode`. Returns `null` on any failure so the
- * caller falls back gracefully to Chromium's loopback capture.
+ * native WASAPI Process Loopback helper (`balacopapo-wasapi-audio.exe` or
+ * `wasapi_loopback.node`), reading its raw 48 kHz f32le PCM HTTP stream
+ * (2.0 Stereo, 5.1, or 7.1) into a Web Audio `MediaStreamAudioDestinationNode`.
+ * Returns `null` on any failure so the caller falls back gracefully to
+ * Chromium's loopback capture.
  */
 async function acquireWindowsProcessAudio(opts?: {
   sourceId?: string | null;
   excludeSelf?: boolean;
+  channels?: 2 | 6 | 8;
 }): Promise<MediaStreamTrack | null> {
   const api = getElectronAPI();
   if (api?.platform !== 'win32') return null;
@@ -104,12 +104,18 @@ async function acquireWindowsProcessAudio(opts?: {
   };
 
   try {
+    const requestedChannels: 2 | 6 | 8 = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
     const res = await api.startWindowsProcessAudio({
       sourceId: opts?.sourceId ?? null,
       excludeSelf: opts?.excludeSelf ?? true,
+      channels: requestedChannels,
     });
     if (!res.ok) return null;
     started = true;
+
+    const pcmChannels = res.channels === 8 ? 8 : res.channels === 6 ? 6 : 2;
+    const pcmSampleRate = typeof res.sampleRate === 'number' && res.sampleRate > 0 ? res.sampleRate : WIN_PCM_SAMPLE_RATE;
+    const bytesPerFrame = pcmChannels * WIN_PCM_BYTES_PER_SAMPLE;
 
     abort = new AbortController();
     const response = await fetch(res.url, { signal: abort.signal });
@@ -118,11 +124,14 @@ async function acquireWindowsProcessAudio(opts?: {
       return null;
     }
 
-    ctx = new AudioContext({ sampleRate: WIN_PCM_SAMPLE_RATE });
+    ctx = new AudioContext({ sampleRate: pcmSampleRate });
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
     const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = pcmChannels;
+    dest.channelCountMode = 'explicit';
+    dest.channelInterpretation = 'discrete';
     const track = dest.stream.getAudioTracks()[0];
     if (!track) {
       cleanup();
@@ -133,7 +142,7 @@ async function acquireWindowsProcessAudio(opts?: {
     const activeCtx = ctx;
     const activeReader = reader;
 
-    // Pump raw interleaved f32le stereo PCM frames into scheduled AudioBuffers.
+    // Pump raw interleaved f32le PCM frames (2ch / 6ch / 8ch) into scheduled AudioBuffers.
     void (async () => {
       let leftover = new Uint8Array(0);
       let nextPlayTime = 0;
@@ -152,20 +161,23 @@ async function acquireWindowsProcessAudio(opts?: {
             chunk = value;
           }
 
-          const frameCount = Math.floor(chunk.byteLength / WIN_PCM_BYTES_PER_FRAME);
-          const usableBytes = frameCount * WIN_PCM_BYTES_PER_FRAME;
+          const frameCount = Math.floor(chunk.byteLength / bytesPerFrame);
+          const usableBytes = frameCount * bytesPerFrame;
           leftover = usableBytes < chunk.byteLength ? chunk.slice(usableBytes) : new Uint8Array(0);
 
           if (frameCount === 0 || activeCtx.state === 'closed') continue;
 
-          const audioBuffer = activeCtx.createBuffer(WIN_PCM_CHANNELS, frameCount, WIN_PCM_SAMPLE_RATE);
-          const left = audioBuffer.getChannelData(0);
-          const right = audioBuffer.getChannelData(1);
+          const audioBuffer = activeCtx.createBuffer(pcmChannels, frameCount, pcmSampleRate);
+          const channelArrays: Float32Array[] = [];
+          for (let ch = 0; ch < pcmChannels; ch++) {
+            channelArrays.push(audioBuffer.getChannelData(ch));
+          }
           const view = new DataView(chunk.buffer, chunk.byteOffset, usableBytes);
           for (let i = 0; i < frameCount; i++) {
-            const offset = i * WIN_PCM_BYTES_PER_FRAME;
-            left[i] = view.getFloat32(offset, true);
-            right[i] = view.getFloat32(offset + 4, true);
+            const frameOffset = i * bytesPerFrame;
+            for (let ch = 0; ch < pcmChannels; ch++) {
+              channelArrays[ch]![i] = view.getFloat32(frameOffset + ch * WIN_PCM_BYTES_PER_SAMPLE, true);
+            }
           }
 
           const now = activeCtx.currentTime;
@@ -205,12 +217,14 @@ export async function acquireAppExcludedSystemAudio(opts?: {
   targetAppName?: string;
   sourceId?: string | null;
   excludeSelf?: boolean;
+  channels?: 2 | 6 | 8;
 }): Promise<MediaStreamTrack | null> {
   const api = getElectronAPI();
   if (api?.platform === 'win32' && typeof api.startWindowsProcessAudio === 'function') {
     const winTrack = await acquireWindowsProcessAudio({
       sourceId: opts?.sourceId ?? null,
       excludeSelf: opts?.excludeSelf ?? true,
+      channels: opts?.channels,
     });
     if (winTrack) return winTrack;
   }

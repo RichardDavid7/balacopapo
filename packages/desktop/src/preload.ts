@@ -109,7 +109,7 @@ contextBridge.exposeInMainWorld('backspace', {
     ipcRenderer.invoke('get-system-audio-capability', usesAppSource === true),
   startSystemAudio: (opts?: { targetAppName?: string }) => ipcRenderer.invoke('system-audio-start', opts),
   stopSystemAudio: () => ipcRenderer.invoke('system-audio-stop'),
-  startWindowsProcessAudio: (opts?: { sourceId?: string | null; excludeSelf?: boolean }) =>
+  startWindowsProcessAudio: (opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) =>
     ipcRenderer.invoke('win-process-audio-start', opts),
   stopWindowsProcessAudio: () => ipcRenderer.invoke('win-process-audio-stop'),
   isWindowsProcessAudioAvailable: () => ipcRenderer.invoke('win-process-audio-available'),

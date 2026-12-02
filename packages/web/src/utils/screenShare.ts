@@ -275,7 +275,13 @@ export function buildScreenShareOptions(savedConfig: ScreenShareConfig): ScreenS
       backupCodecPolicy: BackupCodecPolicy.SIMULCAST,
       audioPreset: {
         maxBitrate: (() => {
-          const defaultKbps = config.streamAudioChannels === 'multichannel' ? 256 : Math.round(AudioPresets.musicHighQualityStereo.maxBitrate / 1000);
+          const ch = config.streamAudioChannels;
+          const defaultKbps =
+            ch === '7.1'
+              ? 384
+              : ch === '5.1' || ch === 'multichannel'
+                ? 256
+                : Math.round(AudioPresets.musicHighQualityStereo.maxBitrate / 1000);
           const chosenKbps = config.streamAudioBitrateKbps != null
             ? Math.max(64, Math.min(512, Math.round(config.streamAudioBitrateKbps)))
             : defaultKbps;
@@ -447,7 +453,12 @@ function buildCaptureConstraints(config: ScreenShareConfig, opts: ScreenShareBui
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
-      channelCount: config.streamAudioChannels === 'multichannel' ? { ideal: 6 } : 2,
+      channelCount:
+        config.streamAudioChannels === '7.1'
+          ? { ideal: 8 }
+          : config.streamAudioChannels === '5.1' || config.streamAudioChannels === 'multichannel'
+            ? { ideal: 6 }
+            : 2,
     } : false,
     ...(config.shareAudio ? {
       // Chromium 130+ / Windows 11 WASAPI Process Loopback: capture only the shared window's audio
@@ -482,22 +493,32 @@ export function isCaptureCancellation(err: unknown): boolean {
   return err.name === 'NotAllowedError' || err.name === 'AbortError';
 }
 
+function resolveAudioChannelCount(channels: ScreenShareConfig['streamAudioChannels']): 2 | 6 | 8 {
+  if (channels === '7.1') return 8;
+  if (channels === '5.1' || channels === 'multichannel') return 6;
+  return 2;
+}
+
 /** Must run inside a user gesture in browsers (getDisplayMedia requires transient activation). */
-export async function stageScreenCapture(captureOpts?: { targetAppName?: string }): Promise<MediaStream> {
+export async function stageScreenCapture(captureOpts?: { targetAppName?: string; sourceId?: string | null }): Promise<MediaStream> {
   const config = useVoiceStore.getState().screenShareConfig;
   const opts = buildScreenShareOptions(config);
   if (!isScreenCaptureSupported()) {
     throw new DOMException('getDisplayMedia is not available', 'NotSupportedError');
   }
   try {
-    // Where the desktop app can build the system audio without Backspace's own
-    // playback, that track stands in for the loopback one. When window-only
-    // audio is selected, pass the window title so PipeWire isolates that app.
+    // Where the desktop app can isolate a specific app's audio (Windows WASAPI
+    // Process Loopback or Linux PipeWire) or exclude Balacopapo's own playback,
+    // that track stands in for Chromium's loopback track.
     const wantWindowOnly = (config.audioScope ?? 'window') === 'window';
+    const channels = resolveAudioChannelCount(config.streamAudioChannels);
     const ownFree = config.shareAudio
-      ? await acquireAppExcludedSystemAudio(
-          wantWindowOnly && captureOpts?.targetAppName ? { targetAppName: captureOpts.targetAppName } : undefined,
-        )
+      ? await acquireAppExcludedSystemAudio({
+          targetAppName: wantWindowOnly ? captureOpts?.targetAppName : undefined,
+          sourceId: wantWindowOnly ? (captureOpts?.sourceId ?? null) : null,
+          excludeSelf: true,
+          channels,
+        })
       : null;
     let stream: MediaStream;
     try {
@@ -894,10 +915,15 @@ function settleWithin<T>(promise: Promise<T>, ms: number, discard: (late: T) => 
 async function acquireScreenShareAudio(sourceId: string): Promise<MediaStreamTrack> {
   const api = getElectronAPI();
   if (!api?.preselectScreenSource) throw new DOMException('Source preselection is not available', 'NotSupportedError');
-  const ownFree = await acquireAppExcludedSystemAudio();
+  const config = useVoiceStore.getState().screenShareConfig;
+  const wantWindowOnly = (config.audioScope ?? 'window') === 'window';
+  const ownFree = await acquireAppExcludedSystemAudio({
+    sourceId: wantWindowOnly ? sourceId : null,
+    excludeSelf: true,
+    channels: resolveAudioChannelCount(config.streamAudioChannels),
+  });
   if (ownFree) return ownFree;
   await api.preselectScreenSource(sourceId, true);
-  const config = useVoiceStore.getState().screenShareConfig;
   const stream = await navigator.mediaDevices.getDisplayMedia(
     buildCaptureConstraints({ ...config, shareAudio: true }, buildScreenShareOptions(config)),
   );

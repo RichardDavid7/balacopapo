@@ -112,6 +112,12 @@
     "kind": {
       "monitor": "Screen",
       "window": "Window"
+    },
+    "audio": {
+      "label": "Audio",
+      "appOnly": "This app only",
+      "system": "System audio",
+      "off": "No audio"
     }
   },
   "streamSettings": {
@@ -177,6 +183,9 @@
     "streamAudioChannels": {
       "label": "Audio Channels",
       "stereo": "Stereo",
+      "stereoShort": "2.0",
+      "surround51": "5.1",
+      "surround71": "7.1",
       "multichannel": "Multichannel (5.1)"
     },
     "pointerOverlay": {

@@ -112,6 +112,12 @@
     "kind": {
       "monitor": "屏幕",
       "window": "窗口"
+    },
+    "audio": {
+      "label": "音频",
+      "appOnly": "仅此应用",
+      "system": "系统音频",
+      "off": "无音频"
     }
   },
   "streamSettings": {
@@ -177,6 +183,9 @@
     "streamAudioChannels": {
       "label": "音频声道",
       "stereo": "立体声",
+      "stereoShort": "2.0",
+      "surround51": "5.1",
+      "surround71": "7.1",
       "multichannel": "多声道 (5.1)"
     },
     "pointerOverlay": {

@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'clients/pointer-overlay/**'
+      - 'clients/wasapi-audio-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   pull_request:
     paths:
       - 'clients/pointer-overlay/**'
+      - 'clients/wasapi-audio-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   workflow_dispatch:
@@ -47,6 +49,13 @@ jobs:
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
+          cargo build --release
+
+      - name: Lint & Build Windows WASAPI Per-App Audio Helper (Rust)
+        if: matrix.target == 'windows-x64'
+        working-directory: clients/wasapi-audio-helper
+        run: |
+          cargo clippy --all-targets -- -D warnings
           cargo build --release
 
       - uses: pnpm/action-setup@v4

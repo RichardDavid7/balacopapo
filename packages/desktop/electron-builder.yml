@@ -32,6 +32,10 @@ extraResources:
     filter:
       - balacopapo-pointer-overlay.exe
       - balacopapo-pointer-overlay
+  - from: ../../clients/wasapi-audio-helper/target/release
+    to: bin
+    filter:
+      - balacopapo-wasapi-audio.exe
 npmRebuild: false
 # afterPack also flips Electron security fuses (RunAsNode, EnableNodeCliInspectArguments,
 # OnlyLoadAppFromAsar) via @electron/fuses, not via a top-level `electronFuses:` key here.
