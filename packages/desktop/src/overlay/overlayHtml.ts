@@ -93,13 +93,36 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     align-items: center;
     gap: 8px;
     background: rgba(15, 17, 23, 0.84);
-    border: 1px solid rgba(52, 211, 153, 0.55);
+    border: 1px solid rgba(52, 211, 153, 0.6);
     color: #f3f4f6;
     border-radius: 999px;
     padding: 5px 12px 5px 7px;
     font-size: 12px;
     font-weight: 600;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transform: translateY(-3px);
+    transition: opacity 130ms ease-out, transform 130ms ease-out, border-color 260ms ease-out;
+    will-change: opacity, transform;
+  }
+  .speaker-pill.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .speaker-pill.lingering {
+    opacity: 0.88;
+    transform: translateY(0);
+    border-color: rgba(255, 255, 255, 0.16);
+    transition: opacity 320ms ease-out, border-color 320ms ease-out;
+  }
+  .speaker-pill.lingering .speaker-dot {
+    opacity: 0.45;
+    box-shadow: none;
+  }
+  .speaker-pill.fading-out {
+    opacity: 0;
+    transform: translateY(0);
+    transition: opacity 750ms ease-out;
   }
   .speaker-dot {
     width: 10px;
@@ -108,6 +131,7 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     background: var(--c, #34d399);
     box-shadow: 0 0 8px var(--c, #34d399);
     flex-shrink: 0;
+    transition: opacity 280ms ease-out, box-shadow 280ms ease-out;
   }
 
   /* ── Layer 3: Transient Toasts (Phase D2) ── */
@@ -161,6 +185,8 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     }
   };
 
+  var speakerEntries = {};
+
   window.__overlayDispatch = function(ev) {
     if (!ev || typeof ev !== 'object') return;
     if (ev.kind === 'pointer_ping') {
@@ -191,20 +217,64 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     if (ev.kind === 'speaking_update') {
       var layer = document.getElementById('layer-speakers');
       if (!layer) return;
-      layer.textContent = '';
       var list = Array.isArray(ev.speakers) ? ev.speakers : [];
+      var activeIds = {};
+
       for (var i = 0; i < list.length; i++) {
         var s = list[i];
-        var pill = document.createElement('div');
-        pill.className = 'speaker-pill';
-        var sdot = document.createElement('span');
-        sdot.className = 'speaker-dot';
-        sdot.style.setProperty('--c', s.avatarColor || '#34d399');
-        var name = document.createElement('span');
-        name.textContent = String(s.name || '');
-        pill.appendChild(sdot);
-        pill.appendChild(name);
-        layer.appendChild(pill);
+        var sid = String(s.id || ('s-' + i));
+        activeIds[sid] = true;
+        var existing = speakerEntries[sid];
+
+        if (existing) {
+          if (existing.holdTimer) { clearTimeout(existing.holdTimer); existing.holdTimer = null; }
+          if (existing.removeTimer) { clearTimeout(existing.removeTimer); existing.removeTimer = null; }
+          existing.nameEl.textContent = String(s.name || '');
+          existing.dotEl.style.setProperty('--c', s.avatarColor || '#34d399');
+          existing.el.classList.remove('lingering', 'fading-out');
+          existing.el.classList.add('visible');
+        } else {
+          var pill = document.createElement('div');
+          pill.className = 'speaker-pill';
+          var sdot = document.createElement('span');
+          sdot.className = 'speaker-dot';
+          sdot.style.setProperty('--c', s.avatarColor || '#34d399');
+          var name = document.createElement('span');
+          name.textContent = String(s.name || '');
+          pill.appendChild(sdot);
+          pill.appendChild(name);
+          layer.appendChild(pill);
+          speakerEntries[sid] = { el: pill, nameEl: name, dotEl: sdot, holdTimer: null, removeTimer: null };
+          (function(targetEl) {
+            requestAnimationFrame(function() {
+              targetEl.classList.add('visible');
+            });
+          })(pill);
+        }
+      }
+
+      var keys = Object.keys(speakerEntries);
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (!activeIds[key]) {
+          var entry = speakerEntries[key];
+          if (entry && !entry.holdTimer && !entry.removeTimer) {
+            entry.el.classList.remove('visible');
+            entry.el.classList.add('lingering');
+            (function(targetKey, targetEntry) {
+              targetEntry.holdTimer = setTimeout(function() {
+                targetEntry.holdTimer = null;
+                targetEntry.el.classList.remove('lingering');
+                targetEntry.el.classList.add('fading-out');
+                targetEntry.removeTimer = setTimeout(function() {
+                  targetEntry.removeTimer = null;
+                  targetEntry.el.remove();
+                  delete speakerEntries[targetKey];
+                }, 780);
+              }, 1100);
+            })(key, entry);
+          }
+        }
       }
       return;
     }

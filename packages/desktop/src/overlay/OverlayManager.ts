@@ -27,6 +27,7 @@ export class OverlayManager {
   private config: OverlayConfig = { ...DEFAULT_CONFIG };
   private pendingEvents: OverlayEvent[] = [];
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private speakerHideTimer: ReturnType<typeof setTimeout> | null = null;
   private hasPersistentSpeakers = false;
   private hasActiveToast = false;
   private readonly nativePointer = new NativePointerOverlay();
@@ -108,6 +109,10 @@ export class OverlayManager {
     if (this.hideTimer) {
       clearTimeout(this.hideTimer);
       this.hideTimer = null;
+    }
+    if (this.speakerHideTimer) {
+      clearTimeout(this.speakerHideTimer);
+      this.speakerHideTimer = null;
     }
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy();
@@ -224,6 +229,11 @@ export class OverlayManager {
     const js = `window.__overlayDispatch && window.__overlayDispatch(${JSON.stringify(event)});`;
     void this.win.webContents.executeJavaScript(js).catch(() => {});
 
+    if (event.kind === 'speaking_update' && this.hasPersistentSpeakers && this.speakerHideTimer) {
+      clearTimeout(this.speakerHideTimer);
+      this.speakerHideTimer = null;
+    }
+
     if (event.kind === 'toast' || event.kind === 'pointer_ping') {
       if (this.hideTimer) {
         clearTimeout(this.hideTimer);
@@ -231,12 +241,22 @@ export class OverlayManager {
       this.hideTimer = setTimeout(() => {
         this.hasActiveToast = false;
         this.hideTimer = null;
-        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers) {
+        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.speakerHideTimer) {
           this.win.hide();
         }
       }, 3600);
-    } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers && !this.hasActiveToast) {
-      this.win.hide();
+    } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers) {
+      // Keep the overlay window visible long enough for the hold + slow fade-out
+      // animation (1100ms hold + 750ms fade-out) to finish cleanly.
+      if (this.speakerHideTimer) {
+        clearTimeout(this.speakerHideTimer);
+      }
+      this.speakerHideTimer = setTimeout(() => {
+        this.speakerHideTimer = null;
+        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasActiveToast) {
+          this.win.hide();
+        }
+      }, 2100);
     }
   }
 
