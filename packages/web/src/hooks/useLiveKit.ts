@@ -77,6 +77,38 @@ const _roomPeerCodecCaps = new WeakMap<Room, Map<string, ParticipantCodecCapabil
 /** Debounce timers for recomputing the room's Auto video codec. */
 const _roomCodecRecomputeTimers = new WeakMap<Room, ReturnType<typeof setTimeout>>();
 
+function resolveParticipantDisplayName(participant: Participant): string {
+  const { userId } = parseIdentity(participant.identity);
+  const voiceMatch = useVoiceStore.getState().participants.find(
+    (p) => p.identity === participant.identity || p.userId === userId,
+  );
+  const spaceState = useSpaceStore.getState();
+  const memberMatch = spaceState.members.find((m) => m.userId === userId);
+  let dmUserMatch: { displayName?: string | null; username: string } | undefined;
+  if (!memberMatch) {
+    for (const dm of spaceState.dmChannels) {
+      const u = dm.members?.find((m) => m.id === userId);
+      if (u) { dmUserMatch = u; break; }
+    }
+  }
+  const livekitName = participant.name && participant.name !== participant.identity ? participant.name.trim() : '';
+  const voiceUsername = voiceMatch?.username && voiceMatch.username !== userId && voiceMatch.username !== participant.identity
+    ? voiceMatch.username
+    : '';
+  return (
+    memberMatch?.nickname
+    || memberMatch?.user.displayName
+    || memberMatch?.user.username
+    || voiceMatch?.cachedUser?.displayName
+    || voiceMatch?.cachedUser?.username
+    || dmUserMatch?.displayName
+    || dmUserMatch?.username
+    || livekitName
+    || voiceUsername
+    || userId
+  ).trim();
+}
+
 const AUTO_CODEC_RECOMPUTE_DEBOUNCE_MS = 1500;
 
 function getRoomPeerCodecMap(room: Room): Map<string, ParticipantCodecCapabilities> {
@@ -1393,7 +1425,7 @@ export function useLiveKit() {
       newRoom.on(RoomEvent.ParticipantConnected, (participant) => {
         guardedUpdate();
         if (isCurrent() && newRoom.state === ConnectionState.Connected) {
-          const displayName = (participant.name || participant.identity || '').trim();
+          const displayName = resolveParticipantDisplayName(participant);
           if (displayName && !participant.identity.startsWith('bot-music-')) {
             window.backspace?.dispatchOverlayEvent?.({
               kind: 'toast',
@@ -1440,7 +1472,7 @@ export function useLiveKit() {
           if (!participant.identity.startsWith('bot-music-')) {
             scheduleAutoCodecRecompute(newRoom);
           }
-          const displayName = (participant.name || participant.identity || '').trim();
+          const displayName = resolveParticipantDisplayName(participant);
           if (displayName && !participant.identity.startsWith('bot-music-')) {
             window.backspace?.dispatchOverlayEvent?.({
               kind: 'toast',

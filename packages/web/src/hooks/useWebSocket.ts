@@ -824,12 +824,24 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       if (event.userId === myMovedId) {
         const spaceState = useSpaceStore.getState();
         const targetChannel = spaceState.channels.find((c) => c.id === event.newChannelId);
-        const targetName = targetChannel?.name ?? event.newChannelId;
-        const peerIds = [...(useVoiceStore.getState().voiceUsers.get(event.newChannelId) ?? [])]
+        const indexedEntry = !targetChannel ? spaceState.spaceChannelIndex.get(event.newChannelId) : undefined;
+        const indexedSpace = indexedEntry ? spaceState.spaces.find((s) => s.id === indexedEntry.spaceId) : undefined;
+        const targetName = targetChannel?.name ?? indexedSpace?.name ?? i18n.t('voice:status.voiceChannel');
+        const voiceState = useVoiceStore.getState();
+        const peerIds = [...(voiceState.voiceUsers.get(event.newChannelId) ?? [])]
           .filter((uid) => uid !== myMovedId);
         const peerNames = peerIds.map((uid) => {
           const member = spaceState.members.find((m) => m.userId === uid);
-          return member?.nickname || member?.user.displayName || member?.user.username || uid;
+          if (member) return member.nickname || member.user.displayName || member.user.username;
+          const voiceParticipant = voiceState.participants.find((p) => p.userId === uid);
+          if (voiceParticipant) {
+            return voiceParticipant.cachedUser?.displayName || voiceParticipant.cachedUser?.username || voiceParticipant.username;
+          }
+          for (const dm of spaceState.dmChannels) {
+            const u = dm.members?.find((m) => m.id === uid);
+            if (u) return u.displayName || u.username;
+          }
+          return uid;
         });
         const peersSummary = peerNames.length > 0
           ? i18n.t('voice:overlay.movedWithPeers', {

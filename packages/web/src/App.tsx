@@ -10,6 +10,7 @@ import { TitleBarUpdateButton } from './components/ui/TitleBarUpdateButton';
 import { TelemetryAsk } from './components/telemetry/TelemetryAsk';
 import { ScreenShareSetup } from './components/voice/ScreenShareSetup';
 import { useAuthStore } from './stores/authStore';
+import { useSpaceStore } from './stores/spaceStore';
 import { useVoiceStore } from './stores/voiceStore';
 import { api } from './api/client';
 import { isElectron } from './platform/platform';
@@ -147,6 +148,7 @@ export function App() {
     const dispatch = window.backspace?.dispatchOverlayEvent;
     if (typeof dispatch !== 'function') return;
 
+    const spaceMembers = useSpaceStore.getState().members;
     const speakers = inVoiceCall
       ? voiceParticipants
           .filter(
@@ -154,13 +156,22 @@ export function App() {
               !p.identity.startsWith('bot-music-')
               && (speakingParticipantIds.has(p.identity) || speakingUserIds.has(p.userId)),
           )
-          .map((p) => ({
-            id: p.userId,
-            name: p.cachedUser?.displayName || p.username,
-            avatarColor: '#34d399',
-            muted: p.isMuted,
-            deafened: p.isDeafened,
-          }))
+          .map((p) => {
+            const member = spaceMembers.find((m) => m.userId === p.userId);
+            return {
+              id: p.userId,
+              name:
+                member?.nickname
+                || member?.user.displayName
+                || member?.user.username
+                || p.cachedUser?.displayName
+                || p.cachedUser?.username
+                || p.username,
+              avatarColor: '#34d399',
+              muted: p.isMuted,
+              deafened: p.isDeafened,
+            };
+          })
       : [];
 
     const sig = speakers.map((s) => `${s.id}:${s.name}:${s.muted ? 1 : 0}`).join('|');
