@@ -436,10 +436,10 @@
     "enableQuick": "Enable P2P"
   },
   "music": {
-    "title": "Music Bot",
-    "idleReady": "Bot connected — queue a track",
-    "botOfflineShort": "Waiting for Music Bot",
-    "botOfflineHint": "Create an API key in Space Settings → API & Apps and connect Balacopapo Utilidades to stream audio here.",
+    "title": "Music",
+    "idleReady": "Ready — add a track",
+    "botOfflineShort": "Player disconnected",
+    "botOfflineHint": "Connect Balacopapo Utilities in Space Settings → API & Apps to play audio here.",
     "pause": "Pause",
     "play": "Play",
     "stop": "Stop",
@@ -451,7 +451,12 @@
     "volume": "Volume",
     "queueHeading": "Queue ({{total}})",
     "clearQueue": "Clear",
-    "actionFailed": "Could not update music player"
+    "actionFailed": "Could not update music player",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "loop_off": "Repeat off",
+    "loop_queue": "Repeat queue",
+    "loop_track": "Repeat current track"
   },
   "cameraPreview": {
     "title": "Camera Preview",
@@ -478,5 +483,12 @@
     "addPrompt": "Set call status",
     "editHint": "Edit call status message",
     "saveFailed": "Could not update call status."
+  },
+  "overlay": {
+    "userJoined": "{{name}} joined the call",
+    "userLeft": "{{name}} left the call",
+    "movedToChannel": "Moved to {{channel}}",
+    "movedWithPeers": "With: {{names}}",
+    "movedAlone": "Empty room right now"
   }
 }

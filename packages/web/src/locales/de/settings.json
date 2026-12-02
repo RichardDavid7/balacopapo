@@ -178,7 +178,23 @@
     "backToMenu": "Zurück zum Einstellungsmenü"
   },
   "appearance": {
-    "title": "Darstellung"
+    "title": "Darstellung",
+    "theme": {
+      "title": "Oberflächendesign",
+      "description": "Wähle das Farbschema für dieses Gerät.",
+      "options": {
+        "aether": "Aether Drift (Standard)",
+        "midnight": "Mitternacht (OLED)",
+        "nord": "Nord Arktis",
+        "emerald": "Smaragd",
+        "amethyst": "Amethyst-Violett",
+        "amber": "Bernstein"
+      }
+    },
+    "lowPower": {
+      "title": "CPU & RAM sparen",
+      "description": "Deaktiviert Weichzeichner-Effekte und laufende Animationen und aktiviert Hintergrund-Drosselung."
+    }
   },
   "account": {
     "title": "Mein Konto",

@@ -436,10 +436,10 @@
     "enableQuick": "P2P aktivieren"
   },
   "music": {
-    "title": "Musik-Bot",
-    "idleReady": "Bot verbunden — Titel einreihen",
-    "botOfflineShort": "Warte auf Musik-Bot",
-    "botOfflineHint": "Erstelle einen Schlüssel unter Bereichseinstellungen → API & Apps und verbinde Balacopapo Utilidades.",
+    "title": "Musik",
+    "idleReady": "Bereit — Titel hinzufügen",
+    "botOfflineShort": "Player getrennt",
+    "botOfflineHint": "Verbinde Balacopapo Utilities unter Space-Einstellungen → API & Apps, um hier Audio abzuspielen.",
     "pause": "Pausieren",
     "play": "Abspielen",
     "stop": "Stoppen",
@@ -451,7 +451,12 @@
     "volume": "Lautstärke",
     "queueHeading": "Warteschlange ({{total}})",
     "clearQueue": "Leeren",
-    "actionFailed": "Musikplayer konnte nicht aktualisiert werden"
+    "actionFailed": "Musikplayer konnte nicht aktualisiert werden",
+    "moveUp": "Nach oben",
+    "moveDown": "Nach unten",
+    "loop_off": "Wiederholen aus",
+    "loop_queue": "Warteschlange wiederholen",
+    "loop_track": "Aktuellen Titel wiederholen"
   },
   "cameraPreview": {
     "title": "Kameravorschau",
@@ -478,5 +483,12 @@
     "addPrompt": "Anrufstatus setzen",
     "editHint": "Anrufstatus bearbeiten",
     "saveFailed": "Anrufstatus konnte nicht gespeichert werden."
+  },
+  "overlay": {
+    "userJoined": "{{name}} ist dem Anruf beigetreten",
+    "userLeft": "{{name}} hat den Anruf verlassen",
+    "movedToChannel": "Verschoben nach {{channel}}",
+    "movedWithPeers": "Mit: {{names}}",
+    "movedAlone": "Raum ist derzeit leer"
   }
 }

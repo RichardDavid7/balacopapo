@@ -1320,6 +1320,16 @@ export function useLiveKit() {
       const guardedUpdate = () => { if (isCurrent()) updateParticipants(); };
       newRoom.on(RoomEvent.ParticipantConnected, (participant) => {
         guardedUpdate();
+        if (isCurrent() && newRoom.state === ConnectionState.Connected) {
+          const displayName = (participant.name || participant.identity || '').trim();
+          if (displayName && !participant.identity.startsWith('bot-music-')) {
+            window.backspace?.dispatchOverlayEvent?.({
+              kind: 'toast',
+              title: i18n.t('voice:overlay.userJoined', { name: displayName }),
+              tone: 'join',
+            });
+          }
+        }
         // Notify new participant of our effective deafen state
         const vsConn = useVoiceStore.getState();
         const cvIdConn = vsConn.currentVoiceChannelId;
@@ -1347,6 +1357,14 @@ export function useLiveKit() {
         // also catches a viewer that really left in that window.
         if (newRoom.state === ConnectionState.Connected) {
           useVoiceStore.getState().evictWatcher(participant.identity);
+          const displayName = (participant.name || participant.identity || '').trim();
+          if (displayName && !participant.identity.startsWith('bot-music-')) {
+            window.backspace?.dispatchOverlayEvent?.({
+              kind: 'toast',
+              title: i18n.t('voice:overlay.userLeft', { name: displayName }),
+              tone: 'leave',
+            });
+          }
         }
         if (bridgedShareEnded) {
           rememberWatchedShare(resume, participant.identity);

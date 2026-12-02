@@ -178,7 +178,23 @@
     "backToMenu": "Back to settings menu"
   },
   "appearance": {
-    "title": "Appearance"
+    "title": "Appearance",
+    "theme": {
+      "title": "Interface theme",
+      "description": "Choose the color palette applied on this device.",
+      "options": {
+        "aether": "Aether Drift (Default)",
+        "midnight": "Midnight (OLED)",
+        "nord": "Nord Arctic",
+        "emerald": "Emerald",
+        "amethyst": "Amethyst",
+        "amber": "Amber"
+      }
+    },
+    "lowPower": {
+      "title": "Save CPU & RAM",
+      "description": "Disables blur/glass effects and continuous animations, and enables background throttling to reduce resource usage."
+    }
   },
   "account": {
     "title": "My Account",

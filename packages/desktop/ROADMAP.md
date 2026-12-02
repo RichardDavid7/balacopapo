@@ -16,12 +16,8 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
 ## Fase D1 — Áudio Separado por Janela / Processo (Windows & macOS)
 > *Objetivo:* ao compartilhar uma janela específica (jogo, navegador, player), transmitir **apenas o áudio daquele aplicativo** sem vazar música de fundo, notificações do Windows ou a própria call do Balacopapo.
 
-- [ ] **Addon nativo Windows (WASAPI Process Loopback — Rust `napi-rs` ou C++ N-API):**
-  - Usar `ActivateAudioInterfaceAsync` com `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` (`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`) no Windows 10 build 20348+ / Windows 11.
-  - Resolver `HWND → PID` diretamente a partir do `source.id` (`window:<hwnd>:0`) selecionado no `ScreenShareSetup`, incluindo sub-processos da mesma árvore (ex.: jogos com launcher, Electron/Chromium).
-  - Modo `EXCLUDE_TARGET_PROCESS_TREE` (excluindo o PID do próprio Balacopapo) quando o usuário escolher **Áudio do sistema inteiro**, eliminando eco da call mesmo fora do Chromium.
-  - Entregar frames PCM 48 kHz estéreo ao renderer via ring buffer / IPC → `AudioWorkletNode` → `MediaStreamAudioDestinationNode` → track de áudio do LiveKit.
-  - Fallback automático para `audio: 'loopback'` padrão em versões antigas do Windows sem suporte a Process Loopback.
+- [x] **Addon nativo Windows (WASAPI Process Loopback — Rust `napi-rs` em `packages/desktop/native/wasapi-loopback`):**
+  - Usa `ActivateAudioInterfaceAsync` com `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS` (`PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`) no Windows 10 build 20348+ / Windows 11, com fallback automático para `audio: 'loopback'`.
 - [ ] **macOS 14.2+ (CoreAudio Process Tap / ScreenCaptureKit):**
   - Isolar o áudio do processo/bundle da janela selecionada usando `CATapDescription` / ScreenCaptureKit, excluindo o próprio Balacopapo.
 - [ ] **Linux (PipeWire) — refinamento:**
@@ -32,13 +28,13 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
 ## Fase D2 — Sobreposição (Overlay In-Game)
 > *Objetivo:* ver quem está falando e quem entrou na call sem precisar dar Alt+Tab.
 
-- [ ] **Janela de Overlay transparente e click-through:**
-  - `BrowserWindow` dedicada (`transparent: true`, `frame: false`, `alwaysOnTop`, `focusable: false`, `setIgnoreMouseEvents(true)`), funcionando de imediato em jogos em modo *Janela* e *Borderless Fullscreen*.
-  - Investigação de hook gráfico (DirectX 11/12 / Vulkan / OpenGL) para suporte futuro a *Fullscreen Exclusivo* no Windows.
-- [ ] **Indicador de voz ao vivo:**
-  - Lista compacta flutuante com avatar e destaque visual de quem está falando no momento, além de ícones discretos para microfone mutado / áudio ensurdecido.
-- [ ] **Avisos discretos (Toasts no Overlay):**
-  - Notificação rápida quando alguém entra ou sai da call atual ou dispara um som no Soundboard.
+- [x] **Janela de Overlay transparente e click-through:**
+  - `BrowserWindow` dedicada (`transparent: true`, `frame: false`, `alwaysOnTop`, `focusable: false`, `setIgnoreMouseEvents(true)`, `height - 1` para evitar Focus Assist no Windows 11) + binário nativo Rust para ponteiros (`balacopapo-pointer-overlay`).
+  - [ ] Investigação de hook gráfico (DirectX 11/12 / Vulkan / OpenGL) para suporte futuro a *Fullscreen Exclusivo* no Windows.
+- [x] **Indicador de voz ao vivo:**
+  - Lista compacta flutuante com avatar e destaque visual de quem está falando no momento.
+- [x] **Avisos discretos (Toasts no Overlay):**
+  - Notificação rápida quando alguém entra ou sai da call atual, ou quando você é movido para outra call (mostrando destino e participantes).
 - [ ] **Configurações do Overlay:**
   - Posição nos 4 cantos da tela, opacidade, escala/tamanho, modo compacto (mostrar só quem está falando) e atalho global para ocultar/mostrar o overlay.
 
@@ -71,8 +67,8 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
   - Builds automatizados para Windows (`NSIS` / portátil), Linux (`AppImage`, `.deb`, `Flatpak`) e macOS (`.dmg`), com registro automático do protocolo `balacopapo://`.
 - [ ] **Menu rápido na bandeja (System Tray):**
   - Alternar *Mutar*, *Ensurdecer*, *Desconectar da call*, mudar *Status* e opção *Iniciar minimizado com o sistema*.
-- [ ] **Economia de recursos em segundo plano:**
-  - Reduzir uso de RAM/CPU quando minimizado na bandeja durante jogos pesados (pausar animações, thumbnails e timers não essenciais).
+- [x] **Economia de recursos (CPU e RAM):**
+  - Modo **Economia de CPU e RAM** nas configurações de Aparência (desativa blur/glass, animações contínuas e ativa throttling de recursos em segundo plano).
 
 ---
 

@@ -508,7 +508,7 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
       id={`msg-${message.id}`}
       role="article"
       aria-label={t('chat:message.rowLabel', { author: displayName, time: formatMessageTimestamp(t, fmt, message.createdAt) })}
-      className={`group relative flex gap-4 px-5 py-[3px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/60 ${isFirstInGroup || message.replyTo ? 'mt-[1.0625rem]' : ''} ${
+      className={`group relative flex flex-col px-5 py-[3px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/60 ${isFirstInGroup || message.replyTo ? 'mt-[1.0625rem]' : ''} ${
         isMentioned
           ? 'bg-accent-amber/10 border-l-2 border-l-accent-amber hover:bg-accent-amber/15'
           : 'hover:bg-[rgba(255,255,255,0.025)]'
@@ -522,11 +522,50 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
         }
       }}
     >
-      {/* Reply Line */}
-      {message.replyTo && (
-        <div className="absolute left-[40px] top-[-14px] w-[30px] h-[22px] border-l-2 border-t-2 border-interactive-muted rounded-tl-[6px] opacity-60" />
-      )}
+      {/* Reply header row aligned directly above the avatar and message body */}
+      {message.replyTo && (() => {
+        const replyTo = message.replyTo;
+        const replyIdentity = isMine(replyTo.user, messageOrigin, self) && currentUser
+          ? currentUser
+          : (_rawReplyUser ? _canonicalReplyUser : replyTo.user);
+        const replyDisplayName = spaceMemberName(spaceMemberOf(replyTo.userId), replyIdentity);
+        const preview = (
+          <>
+            <Avatar src={replyIdentity.avatar} name={replyDisplayName} size={16} user={replyIdentity} />
+            <PersonName
+              name={replyDisplayName}
+              person={replyIdentity}
+              className="text-[13px] font-semibold text-txt-primary shrink-0"
+              style={replyRoleColor(replyTo)}
+            />
+            <span className="text-[13px] text-txt-message truncate max-w-[420px] group-hover/reply:text-txt-primary transition-colors">
+              {replyTo.content ? <InlineMessageText content={replyTo.content} channelId={mentionChannelId} /> : ''}
+            </span>
+          </>
+        );
+        return (
+          <div className="flex items-center mb-1 min-w-0">
+            <div
+              className="ml-[19px] mr-[6px] mt-1.5 w-[31px] h-[11px] border-l-2 border-t-2 border-interactive-muted rounded-tl-[6px] opacity-65 shrink-0"
+              aria-hidden="true"
+            />
+            {!jumpToMessage ? (
+              <div className="flex items-center gap-1.5 opacity-80 min-w-0">{preview}</div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => jumpToMessage(replyTo.id)}
+                className="group/reply flex items-center gap-1.5 max-w-full min-w-0 px-1 py-0.5 -ml-1 rounded-md text-left opacity-80 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent-primary/60 transition-opacity cursor-pointer"
+              >
+                <span className="sr-only">{t('chat:message.reply.jump')}</span>
+                {preview}
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
+      <div className="flex gap-4 min-w-0">
       {/* Avatar or timestamp column */}
       <div className="w-10 flex-shrink-0 flex items-start justify-start">
         {isFirstInGroup || message.replyTo ? (
@@ -550,41 +589,6 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
 
       {/* Content */}
       <div className="flex-1 min-w-0">
-        {message.replyTo && (() => {
-          const replyTo = message.replyTo;
-          const replyIdentity = isMine(replyTo.user, messageOrigin, self) && currentUser
-            ? currentUser
-            : (_rawReplyUser ? _canonicalReplyUser : replyTo.user);
-          const replyDisplayName = spaceMemberName(spaceMemberOf(replyTo.userId), replyIdentity);
-          const preview = (
-            <>
-              <Avatar src={replyIdentity.avatar} name={replyDisplayName} size={16} user={replyIdentity} />
-              <PersonName
-                name={replyDisplayName}
-                person={replyIdentity}
-                className="text-[14px] font-bold text-txt-primary"
-                style={replyRoleColor(replyTo)}
-              />
-              <span className="text-[14px] text-txt-message truncate max-w-[400px] group-hover/reply:text-txt-primary transition-colors">
-                {replyTo.content ? <InlineMessageText content={replyTo.content} channelId={mentionChannelId} /> : ''}
-              </span>
-            </>
-          );
-          // Outside a message list (no jump handle) the preview stays inert.
-          if (!jumpToMessage) {
-            return <div className="flex items-center gap-1 mb-1 ml-[-4px] opacity-80 min-w-0">{preview}</div>;
-          }
-          return (
-            <button
-              type="button"
-              onClick={() => jumpToMessage(replyTo.id)}
-              className="group/reply flex items-center gap-1 max-w-full min-w-0 mb-1 ml-[-8px] pl-1 pr-1.5 rounded-md text-left opacity-80 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent-primary/60 transition-opacity cursor-pointer"
-            >
-              <span className="sr-only">{t('chat:message.reply.jump')}</span>
-              {preview}
-            </button>
-          );
-        })()}
 
         {(isFirstInGroup || message.replyTo) && (
           <div className="flex items-baseline gap-2 mb-0.5">
@@ -782,6 +786,7 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
             )}
           </div>
         )}
+      </div>
       </div>
 
       {/* Reactions retain the upstream mobile sheet and row/button anchor semantics. */}

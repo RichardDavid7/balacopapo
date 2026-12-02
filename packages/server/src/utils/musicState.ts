@@ -223,7 +223,7 @@ export function updateMusicSettings(
 export function applyMusicControl(
   channelId: string,
   issuedByUserId: string,
-  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_clear',
+  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_move' | 'queue_clear',
   value: number | string | undefined,
   listenerCount: number,
 ): MusicPlayerState {
@@ -274,6 +274,25 @@ export function applyMusicControl(
       if (typeof value === 'string') {
         state.queue = state.queue.filter((t) => t.id !== value);
         pushCommand(session, 'queue_remove', issuedByUserId, { trackId: value });
+      }
+      break;
+    }
+    case 'queue_move': {
+      if (typeof value === 'string') {
+        const sep = value.lastIndexOf(':');
+        if (sep > 0) {
+          const trackId = value.slice(0, sep);
+          const rawIndex = Number(value.slice(sep + 1));
+          const fromIdx = state.queue.findIndex((t) => t.id === trackId);
+          if (fromIdx >= 0 && Number.isInteger(rawIndex)) {
+            const toIdx = Math.max(0, Math.min(state.queue.length - 1, rawIndex));
+            if (fromIdx !== toIdx) {
+              const [item] = state.queue.splice(fromIdx, 1);
+              if (item) state.queue.splice(toIdx, 0, item);
+              pushCommand(session, 'queue_move', issuedByUserId, { trackId, toIndex: toIdx });
+            }
+          }
+        }
       }
       break;
     }

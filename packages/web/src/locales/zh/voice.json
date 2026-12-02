@@ -434,10 +434,10 @@
     "enableQuick": "启用 P2P"
   },
   "music": {
-    "title": "音乐机器人",
-    "idleReady": "机器人已连接 — 添加曲目",
-    "botOfflineShort": "等待音乐机器人",
-    "botOfflineHint": "在空间设置 → API 与应用中创建密钥，并连接 Balacopapo Utilidades 即可在此播放音频。",
+    "title": "音乐",
+    "idleReady": "已就绪 — 添加曲目",
+    "botOfflineShort": "播放器未连接",
+    "botOfflineHint": "请在空间设置 → API 与应用中连接 Balacopapo Utilities 以在此播放音频。",
     "pause": "暂停",
     "play": "播放",
     "stop": "停止",
@@ -449,7 +449,12 @@
     "volume": "音量",
     "queueHeading": "播放队列 ({{total}})",
     "clearQueue": "清空",
-    "actionFailed": "无法更新音乐播放器"
+    "actionFailed": "无法更新音乐播放器",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "loop_off": "关闭循环",
+    "loop_queue": "列表循环",
+    "loop_track": "单曲循环"
   },
   "cameraPreview": {
     "title": "摄像头预览",
@@ -476,5 +481,12 @@
     "addPrompt": "设置通话状态",
     "editHint": "编辑通话状态消息",
     "saveFailed": "无法更新通话状态。"
+  },
+  "overlay": {
+    "userJoined": "{{name}} 加入了通话",
+    "userLeft": "{{name}} 离开了通话",
+    "movedToChannel": "已移动到 {{channel}}",
+    "movedWithPeers": "成员：{{names}}",
+    "movedAlone": "当前房间为空"
   }
 }

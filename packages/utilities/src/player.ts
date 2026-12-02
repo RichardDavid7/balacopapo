@@ -102,6 +102,11 @@ export class ChannelPlayer {
       case 'queue_remove':
         if (typeof p.trackId === 'string') this.queue.remove(p.trackId);
         break;
+      case 'queue_move':
+        if (typeof p.trackId === 'string' && typeof p.toIndex === 'number') {
+          this.queue.move(p.trackId, p.toIndex);
+        }
+        break;
       case 'queue_clear':
         this.queue.clear();
         break;

@@ -178,7 +178,23 @@
     "backToMenu": "Voltar ao menu de configurações"
   },
   "appearance": {
-    "title": "Aparência"
+    "title": "Aparência",
+    "theme": {
+      "title": "Tema da interface",
+      "description": "Escolha a paleta de cores aplicada neste dispositivo.",
+      "options": {
+        "aether": "Aether Drift (Padrão)",
+        "midnight": "Meia-Noite (OLED)",
+        "nord": "Nord Ártico",
+        "emerald": "Esmeralda",
+        "amethyst": "Ametista",
+        "amber": "Âmbar"
+      }
+    },
+    "lowPower": {
+      "title": "Economizar CPU e RAM",
+      "description": "Desativa efeitos de transparência/blur, animações contínuas e ativa throttling em segundo plano para reduzir o uso de recursos."
+    }
   },
   "account": {
     "title": "Minha conta",

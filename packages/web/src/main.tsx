@@ -6,8 +6,10 @@ import { startPendingMessageOrchestrator } from './stores/pendingMessageRehydrat
 import i18n, { initI18n } from './i18n';
 import './styles/globals.css';
 import { initializeInterfaceScale } from './platform/interfaceScale';
+import { initAppearancePreferences } from './stores/themeStore';
 import { waitForEmojiShortcodeNames } from './utils/emojiShortcodes';
 
+initAppearancePreferences();
 const stopInterfaceScale = initializeInterfaceScale();
 if (import.meta.hot) import.meta.hot.dispose(stopInterfaceScale);
 

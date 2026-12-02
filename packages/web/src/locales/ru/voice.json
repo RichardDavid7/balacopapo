@@ -440,10 +440,10 @@
     "enableQuick": "Включить P2P"
   },
   "music": {
-    "title": "Музыкальный бот",
-    "idleReady": "Бот подключён — добавьте трек",
-    "botOfflineShort": "Ожидание музыкального бота",
-    "botOfflineHint": "Создайте ключ в Настройках пространства → API и приложения и подключите Balacopapo Utilidades.",
+    "title": "Музыка",
+    "idleReady": "Готов — добавьте трек",
+    "botOfflineShort": "Плеер отключён",
+    "botOfflineHint": "Подключите Balacopapo Utilities в настройках пространства → API и приложения, чтобы воспроизводить аудио.",
     "pause": "Пауза",
     "play": "Воспроизвести",
     "stop": "Стоп",
@@ -455,7 +455,12 @@
     "volume": "Громкость",
     "queueHeading": "Очередь ({{total}})",
     "clearQueue": "Очистить",
-    "actionFailed": "Не удалось обновить музыкальный плеер"
+    "actionFailed": "Не удалось обновить музыкальный плеер",
+    "moveUp": "Переместить вверх",
+    "moveDown": "Переместить вниз",
+    "loop_off": "Повтор выключен",
+    "loop_queue": "Повторять очередь",
+    "loop_track": "Повторять текущий трек"
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",
@@ -482,5 +487,12 @@
     "addPrompt": "Задать статус звонка",
     "editHint": "Изменить статус звонка",
     "saveFailed": "Не удалось обновить статус звонка."
+  },
+  "overlay": {
+    "userJoined": "{{name}} присоединился к звонку",
+    "userLeft": "{{name}} вышел из звонка",
+    "movedToChannel": "Перемещён в {{channel}}",
+    "movedWithPeers": "В комнате: {{names}}",
+    "movedAlone": "Комната сейчас пуста"
   }
 }

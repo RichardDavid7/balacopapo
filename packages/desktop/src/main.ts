@@ -1624,6 +1624,15 @@ if (!gotTheLock) {
     overlayManager.setConfig(partial);
   });
 
+  ipcMain.on('app:set-low-power', (event, enabled: boolean) => {
+    const lowPower = Boolean(enabled);
+    try {
+      event.sender.setBackgroundThrottling(lowPower);
+    } catch {
+      // ignore if window is being destroyed
+    }
+  });
+
   try {
     globalShortcut.register('CommandOrControl+Shift+Alt+X', () => {
       overlayManager.dispatch({ kind: 'pointer_clear' });

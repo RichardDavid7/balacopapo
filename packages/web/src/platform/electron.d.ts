@@ -210,6 +210,7 @@ interface BackspaceElectronAPI {
     | { kind: 'toast'; title: string; subtitle?: string; tone?: 'info' | 'join' | 'leave' }
   ) => void;
   setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
+  setLowPowerMode?: (enabled: boolean) => void;
   showStreamPointerOverlay?: (payload: { x: number; y: number; senderName: string; color: string }) => void;
 }
 

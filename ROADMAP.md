@@ -1,7 +1,7 @@
 # Roadmap — Balacopapo
 
 > **Origem:** Fork/evolução própria em cima do Backspace (`TheZwiss/backspace` v1.11.0 / `2885a7d3`), mantendo compatibilidade para puxar correções de segurança do upstream quando houver.
-> **Atualizado em:** 24/11/2026
+> **Atualizado em:** 02/12/2026
 
 ---
 
@@ -67,22 +67,22 @@ Itens já identificados durante os testes e uso real:
 ### Fase 4 — Interação em Call, Presença e Acessibilidade
 - [x] **Clicar e apontar na stream** — marcação visual temporária (coordenadas normalizadas X/Y via LiveKit DataChannel em `streamPointerProtocol.ts` + `streamPointerStore.ts` + `StreamTile.tsx`) com `Shift+clique` (ou modo Apontar) no desktop e **botão de mira arrastável deslocada 64px acima do dedo no mobile** (dispara ao soltar), acompanhando zoom/pan e `object-contain`.
 - [x] **Integração com Last.fm (Ouvindo Agora no perfil)** — migração `0044_lastfm_integration.sql`, API key configurável nas Configurações da Instância (`LastFmPanel` ou `LASTFM_API_KEY` no `.env`), vínculo de usuário + toggle de privacidade em Configurações → Conexões (`LastFmUserSection`), serviço backend isolado com cache de 25s e tratamento gracioso do erro 17 (`services/lastfm.ts` + `routes/lastfm.ts`), e card `LastFmStatus.tsx` no Popout e Modal de perfil.
-- [ ] **Prévia de câmera, espelho local e ajuste de qualidade da webcam:**
-  - **Prévia ao clicar no botão da câmera:** abrir prévia local (com seletor de dispositivo e confirmação) antes de transmitir o vídeo para os demais participantes.
-  - **Espelho local (self-view):** opção de se enxergar espelhado (`scaleX(-1)`) apenas localmente para facilitar o enquadramento, enquanto os demais participantes veem a imagem normal (sem inversão).
-  - **Refinamento de qualidade da câmera:** revisar resolução, framerate (30/60 fps), bitrate (`CAMERA_OVERDRIVE` em `screenShare.ts`, hoje fixo em `2 Mbps` / `30 fps` com `maintain-framerate`) e `degradationPreference` para evitar borramento/compressão excessiva.
-- [ ] **Indicar qual jogo está jogando** — permitir escolher/indicar manualmente (ou detectar no desktop) qual jogo aparece no seu perfil/presença *(acompanhar/integrar PR upstream `TheZwiss/backspace#482`)*.
+- [x] **Prévia de câmera, espelho local e ajuste de qualidade da webcam:**
+  - **Prévia ao clicar no botão da câmera:** `CameraPreviewModal.tsx` com seletor de dispositivo, anticintilação 50/60 Hz e confirmação antes de transmitir.
+  - **Espelho local (self-view):** opção de se enxergar espelhado (`scaleX(-1)`) localmente enquanto os demais veem a imagem normal.
+  - **Refinamento de qualidade da câmera:** resolução, framerate, anticintilação 50/60 Hz e controle de bitrate em `screenShare.ts`.
+- [x] **Indicar qual jogo está jogando** — status manual (*Jogando / Querendo jogar / Assistindo / Ouvindo*) + filtro de jogos ocultos (`hiddenGameNames` em `manualPresenceStore.ts` e `RichPresenceCard.tsx`).
 - [ ] **Modo leigo / acessível no Android (mobile)** — layout simplificado com botões grandes, alto contraste e fluxo direto pensado para idosos e usuários iniciantes.
 
 ### Fase 5 — Desktop Nativo: Sobreposição (Overlay) e Áudio da Janela
-- [ ] **Sobreposição (Overlay in-game):**
-  - **Ícone quando alguém fala** (indicador flutuante sobre o jogo mostrando quem está falando no momento).
-  - **Aviso quando alguém entra** (notificação discreta no overlay quando alguém entra/sai da call).
-- [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback / Chromium 130+) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
+- [x] **Sobreposição (Overlay in-game):**
+  - **Ícone quando alguém fala** (indicador flutuante sobre o jogo mostrando quem está falando no momento em `OverlayManager.ts`).
+  - **Aviso quando alguém entra/sai ou quando você é movido de call** (notificação discreta no overlay com nome da nova call e participantes).
+- [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback nativo em `packages/desktop/native/wasapi-loopback`) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
 - [x] **Atalhos globais de teclado no Desktop** — *Mute*, *Deafen*, *Push-to-Talk*, silenciar Soundboard e atalhos rápidos individuais para qualquer som do Soundboard (`keybindStore.ts` + `useKeybinds.ts` + `soundboardPlay.ts` + `KeybindsPanel.tsx`) funcionando dentro de jogos sem precisar dar Alt+Tab.
 
 ### Fase 6 — Balacopapo Utilidades: Ponte de Voz com Discord (Ponto A ↔ Ponto B)
-- [ ] **App / serviço companheiro "Balacopapo Utilidades"** (base compartilhada que conecta como participante de áudio nas salas LiveKit, podendo rodar no Windows ou como container Docker).
+- [x] **App / serviço companheiro "Balacopapo Utilidades"** (`packages/utilities` + wrapper Tauri v2, rodando no Windows/Linux/Docker com chaves `bp_...` por grupo).
 - [ ] **Ponte de áudio Balacopapo ↔ Discord** — conecta um canal de voz do Balacopapo (Ponto A) a um canal de voz do Discord (Ponto B) em tempo real, escolhendo os dois canais direto no Balacopapo Utilidades.
 
 ### Fase 7 — Balacopapo Utilidades: Bot de Música / Rádio
@@ -99,14 +99,14 @@ Itens já identificados durante os testes e uso real:
     - `GET /api/music/bot/:channelId/commands` — consome a fila de comandos emitidos pelos usuários (adicionar faixa, pausar, retomar, pular por vote-skip/forçado, parar, volume, loop, remover/limpar fila).
     - `POST /api/music/bot/:channelId/state` — reporta o estado real de reprodução (`status`, `currentTrack`, `positionSec`, `queue`, `volume`, `botConnected`) e sincroniza todos os clientes via WebSocket.
     - Endpoints de usuário (JWT normal): `GET /api/channels/:channelId/music`, `POST .../queue`, `POST .../vote-skip`, `POST .../control`, `PATCH .../settings`.
-- [ ] **App companheiro "Balacopapo Utilidades" (Worker de Áudio):**
-  - **Links do YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar).
-  - **Integração com Navidrome** (API Subsonic/OpenSubsonic para puxar sua biblioteca e playlists direto do servidor).
-  - **Suporte a DLNA / UPnP** (descobrir e tocar faixas de servidores de mídia na rede local).
+- [x] **App companheiro "Balacopapo Utilidades" (Worker de Áudio — YouTube + Cache):**
+  - [x] **Links do YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar).
+  - [ ] **Integração com Navidrome** (API Subsonic/OpenSubsonic para puxar sua biblioteca e playlists direto do servidor).
+  - [ ] **Suporte a DLNA / UPnP** (descobrir e tocar faixas de servidores de mídia na rede local).
 
 ### Fase 8 — Controle Remoto, Personalização e Idiomas *(último)*
 - [ ] **Controlar outro PC** — acesso remoto seguro (mouse e teclado) via app desktop nativo, com permissão explícita do dono da tela e revogação instantânea a qualquer momento.
-- [ ] **Temas de interface** — sistema de temas sobre os tokens CSS do Aether Drift + seletor nas configurações.
+- [x] **Temas de interface** — sistema de temas sobre os tokens CSS do Aether Drift + seletor em Configurações → Aparência (`themeStore.ts` + `ThemeSection.tsx`), junto com o modo **Economia de CPU e RAM**.
 - [x] **Preferências regionais independentes do idioma** — controles em Configurações → Aparência (`LanguageSection.tsx` + `regionalStore.ts` + `formatters.ts`) para formato de hora (**Automático / 24h / 12h**), formato de data (**Automático / DD/MM/AAAA / MM/DD/AAAA / AAAA-MM-DD**) e separador numérico (**Automático / 1.234,56 / 1,234.56**) com pré-visualização ao vivo, sem ficar preso ao idioma escolhido.
 - [ ] **Idiomas adicionais & revisão final de traduções** — adicionar **Espanhol (`es`)** e fazer a revisão completa de **Alemão (`de`)**, **Russo (`ru`)** e **Chinês (`zh`)** ao final das entregas (durante o desenvolvimento ativo o foco fica em **Português (`pt`)** e **Inglês (`en`)**).
 

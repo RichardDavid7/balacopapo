@@ -178,7 +178,23 @@
     "backToMenu": "返回设置菜单"
   },
   "appearance": {
-    "title": "外观"
+    "title": "外观",
+    "theme": {
+      "title": "界面主题",
+      "description": "选择此设备上应用的配色方案。",
+      "options": {
+        "aether": "Aether Drift（默认）",
+        "midnight": "午夜（OLED）",
+        "nord": "Nord 极光",
+        "emerald": "翡翠绿",
+        "amethyst": "紫水晶",
+        "amber": "琥珀金"
+      }
+    },
+    "lowPower": {
+      "title": "节省 CPU 和内存",
+      "description": "禁用毛玻璃模糊与持续动画，并启用后台节流以降低资源占用。"
+    }
   },
   "account": {
     "title": "我的账号",

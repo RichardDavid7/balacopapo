@@ -1520,6 +1520,7 @@ export type MusicBotCommandType =
   | 'loop'
   | 'seek'
   | 'queue_remove'
+  | 'queue_move'
   | 'queue_clear';
 
 export interface MusicBotCommand {
@@ -1541,7 +1542,7 @@ export interface MusicQueueAddRequest {
 }
 
 export interface MusicControlRequest {
-  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_clear';
+  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_move' | 'queue_clear';
   value?: number | string;
 }
 

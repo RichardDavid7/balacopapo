@@ -438,10 +438,10 @@
     "enableQuick": "Ativar P2P"
   },
   "music": {
-    "title": "Bot de Música",
-    "idleReady": "Bot conectado — adicione uma faixa",
-    "botOfflineShort": "Aguardando Bot de Música",
-    "botOfflineHint": "Crie uma chave em Configurações do Grupo → API & Apps e conecte o Balacopapo Utilidades para tocar áudio aqui.",
+    "title": "Música",
+    "idleReady": "Pronto — adicione uma faixa",
+    "botOfflineShort": "Player desconectado",
+    "botOfflineHint": "Conecte o Balacopapo Utilidades em Configurações do Grupo → API & Apps para tocar áudio aqui.",
     "pause": "Pausar",
     "play": "Tocar",
     "stop": "Parar",
@@ -453,7 +453,12 @@
     "volume": "Volume",
     "queueHeading": "Fila ({{total}})",
     "clearQueue": "Limpar",
-    "actionFailed": "Não foi possível atualizar o player de música"
+    "actionFailed": "Não foi possível atualizar o player de música",
+    "moveUp": "Mover para cima",
+    "moveDown": "Mover para baixo",
+    "loop_off": "Repetição desligada",
+    "loop_queue": "Repetir fila",
+    "loop_track": "Repetir faixa atual"
   },
   "cameraPreview": {
     "title": "Prévia da Câmera",
@@ -480,5 +485,12 @@
     "addPrompt": "Definir mensagem da call",
     "editHint": "Editar mensagem da call",
     "saveFailed": "Não foi possível atualizar a mensagem da call."
+  },
+  "overlay": {
+    "userJoined": "{{name}} entrou na call",
+    "userLeft": "{{name}} saiu da call",
+    "movedToChannel": "Movido para {{channel}}",
+    "movedWithPeers": "Com: {{names}}",
+    "movedAlone": "Sala vazia no momento"
   }
 }

@@ -192,6 +192,9 @@ contextBridge.exposeInMainWorld('backspace', {
   setOverlayConfig: (config: unknown): void => {
     ipcRenderer.send('overlay:set-config', config);
   },
+  setLowPowerMode: (enabled: boolean): void => {
+    ipcRenderer.send('app:set-low-power', Boolean(enabled));
+  },
   showStreamPointerOverlay: (payload: { x: number; y: number; senderName: string; color: string }): void => {
     ipcRenderer.send('overlay:dispatch', { kind: 'pointer_ping', ...payload });
   },

@@ -46,6 +46,15 @@ export class TrackQueue {
     this.queue = this.queue.filter((t) => t.id !== trackId);
   }
 
+  move(trackId: string, toIndex: number): void {
+    const fromIdx = this.queue.findIndex((t) => t.id === trackId);
+    if (fromIdx < 0 || !Number.isInteger(toIndex)) return;
+    const clamped = Math.max(0, Math.min(this.queue.length - 1, toIndex));
+    if (fromIdx === clamped) return;
+    const [item] = this.queue.splice(fromIdx, 1);
+    if (item) this.queue.splice(clamped, 0, item);
+  }
+
   clear(): void {
     this.queue = [];
   }

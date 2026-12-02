@@ -73,9 +73,9 @@ export function VoiceHeaderMusicButton({ channelId }: { channelId: string }) {
         <div
           ref={popoverRef}
           style={style}
-          className="fixed z-[9990] w-[310px] glass-modal rounded-xl border border-white/[0.08] shadow-2xl overflow-hidden"
+          className="fixed z-[9990] w-[336px] glass-modal rounded-xl border border-white/[0.08] shadow-2xl overflow-hidden"
         >
-          <MusicMiniPlayer channelId={channelId} />
+          <MusicMiniPlayer channelId={channelId} alwaysExpanded />
         </div>,
         portalContainer ?? document.body,
       )}

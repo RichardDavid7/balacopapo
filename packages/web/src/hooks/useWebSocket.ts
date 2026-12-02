@@ -22,6 +22,7 @@ import { ownStatusReport, statusToAssertOnRemote } from '../utils/selfStatus';
 import { getActiveRoom } from './useLiveKit';
 import { useUIStore } from '../stores/uiStore';
 import { describeErrorCode } from '../i18n/errors';
+import i18n from '../i18n';
 import { useActivityStore } from '../stores/activityStore';
 import { presenceSubjectOf, readyActivityEntries, readyRowIndex } from '../utils/presenceSubject';
 import { useDiscoverStore } from '../stores/discoverStore';
@@ -821,6 +822,31 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       // The local user was moved to a different channel by a moderator
       const myMovedId = isHome ? useAuthStore.getState().user?.id : getMyUserIdForOrigin(origin);
       if (event.userId === myMovedId) {
+        const spaceState = useSpaceStore.getState();
+        const targetChannel = spaceState.channels.find((c) => c.id === event.newChannelId);
+        const targetName = targetChannel?.name ?? event.newChannelId;
+        const peerIds = [...(useVoiceStore.getState().voiceUsers.get(event.newChannelId) ?? [])]
+          .filter((uid) => uid !== myMovedId);
+        const peerNames = peerIds.map((uid) => {
+          const member = spaceState.members.find((m) => m.userId === uid);
+          return member?.nickname || member?.user.displayName || member?.user.username || uid;
+        });
+        const peersSummary = peerNames.length > 0
+          ? i18n.t('voice:overlay.movedWithPeers', {
+              names: peerNames.length > 4
+                ? `${peerNames.slice(0, 4).join(', ')} +${peerNames.length - 4}`
+                : peerNames.join(', '),
+            })
+          : i18n.t('voice:overlay.movedAlone');
+        const movedTitle = i18n.t('voice:overlay.movedToChannel', { channel: targetName });
+        window.backspace?.dispatchOverlayEvent?.({
+          kind: 'toast',
+          title: movedTitle,
+          subtitle: peersSummary,
+          tone: 'info',
+        });
+        useUIStore.getState().addToast(`${movedTitle} — ${peersSummary}`, 'info');
+
         // Import dynamically to avoid circular deps — joinVoiceChannel handles
         // leaving old channel, setting new channel, and triggering LiveKit reconnect
         import('../utils/voice').then(({ joinVoiceChannel }) => {

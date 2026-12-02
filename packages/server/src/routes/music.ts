@@ -172,11 +172,11 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
-      // Force-skip / stop / clear require MANAGE_CHANNELS when > 1 listener is present
+      // Force-skip / stop / clear require space admin (MANAGE_SPACE) when > 1 listener is present
       const listeners = countVoiceListeners(channelId);
       if ((action === 'skip' || action === 'stop' || action === 'queue_clear') && listeners > 1) {
-        if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_CHANNELS, channel.id)) {
-          return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_CHANNELS' });
+        if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE)) {
+          return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_SPACE' });
         }
       }
 
@@ -201,8 +201,8 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_CHANNELS, channel.id)) {
-        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_CHANNELS' });
+      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE)) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_SPACE' });
       }
 
       const result = updateMusicSettings(channelId, voteSkipThresholdPct, request.userId, countVoiceListeners(channelId));
