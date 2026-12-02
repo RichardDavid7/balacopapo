@@ -143,64 +143,63 @@ jobs:
         include:
           - platform: windows-latest
             target_label: windows-x64
+            eb_flags: '--win --x64'
           - platform: ubuntu-22.04
             target_label: linux-x64
+            eb_flags: '--linux --x64'
     runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
-    defaults:
-      run:
-        working-directory: clients/desktop
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Linux graphics/window dependencies (Zero WebView)
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev pkg-config
-
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: clients/desktop
+          workspaces: clients/pointer-overlay
 
-      - name: Run Rust Unit Tests
-        run: cargo test
-
-      - name: Build Native Release Binary
-        run: cargo build --release
-
-      - name: Package Windows Binary
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
+      - name: Lint, Test & Build Native Pointer Overlay (Rust)
+        working-directory: clients/pointer-overlay
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $tag = "${{ needs.prepare-release.outputs.tag_name }}"
-          Copy-Item target\release\balacopapo-desktop.exe "dist\Balacopapo-$tag-windows-x64.exe"
-          Compress-Archive -Path "dist\Balacopapo-$tag-windows-x64.exe" -DestinationPath "dist\Balacopapo-$tag-windows-x64.zip" -Force
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo build --release
 
-      - name: Package Linux Binary
-        if: matrix.platform == 'ubuntu-22.04'
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install Workspace Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test & Package Electron Desktop with Bundled Pointer Overlay
+        working-directory: packages/desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          mkdir -p dist
-          TAG="${{ needs.prepare-release.outputs.tag_name }}"
-          cp target/release/balacopapo-desktop "dist/Balacopapo-${TAG}-linux-x64"
-          cp target/release/balacopapo-desktop "dist/balacopapo-desktop"
-          tar -czf "dist/Balacopapo-${TAG}-linux-x64.tar.gz" -C dist balacopapo-desktop
-          rm -f dist/balacopapo-desktop
+          pnpm run test
+          pnpm exec tsc
+          node -e "const fs=require('fs'),j=JSON.parse(fs.readFileSync('package.json','utf8'));j.version='${{ needs.prepare-release.outputs.version }}';fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
+          pnpm exec electron-builder ${{ matrix.eb_flags }} --publish never
 
-      - name: Attach Native Desktop Artifacts to GitHub Release
+      - name: Attach Desktop Artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag_name }}
           files: |
-            clients/desktop/dist/*.exe
-            clients/desktop/dist/*.zip
-            clients/desktop/dist/*.tar.gz
-            clients/desktop/dist/*-linux-x64
+            packages/desktop/dist-electron/*.exe
+            packages/desktop/dist-electron/*.blockmap
+            packages/desktop/dist-electron/latest*.yml
+            packages/desktop/dist-electron/*.AppImage
+            packages/desktop/dist-electron/*.deb
           prerelease: ${{ needs.prepare-release.outputs.is_prerelease == 'true' }}
 
   android-client:
