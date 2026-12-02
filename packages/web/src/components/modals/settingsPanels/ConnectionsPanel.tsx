@@ -106,7 +106,7 @@ export function ConnectionsPanel() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 desktop:grid-cols-3 gap-2">
             <select
               value={platform}
               onChange={(e) => { setPlatform(e.target.value as SocialConnectionPlatform); setError(''); }}
@@ -125,7 +125,7 @@ export function ConnectionsPanel() {
               value={urlInput}
               onChange={(e) => { setUrlInput(e.target.value); setError(''); }}
               placeholder={t(`settings:connections.social.placeholders.${platform}`)}
-              className="input-standard sm:col-span-2"
+              className="input-standard desktop:col-span-2"
             />
           </div>
 

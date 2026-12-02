@@ -42,7 +42,7 @@ export function RichPresenceEditor() {
       <form onSubmit={handleSave} className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-4 space-y-3">
         <p className="text-xs text-txt-tertiary">{t('settings:connections.presence.description')}</p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-2 desktop:grid-cols-4 gap-1.5">
           {KINDS.map((k) => (
             <button
               key={k}
@@ -59,7 +59,7 @@ export function RichPresenceEditor() {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2">
           <input
             type="text"
             maxLength={128}

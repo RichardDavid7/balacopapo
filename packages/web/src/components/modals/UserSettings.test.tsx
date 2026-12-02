@@ -95,9 +95,26 @@ vi.mock('../../stores/updateStore', () => ({
   useUpdateStore: (selector: (s: typeof mocks.update) => unknown) => selector(mocks.update),
 }));
 
-vi.mock('../../api/client', () => ({
-  api: { instance: { info: () => Promise.resolve(mocks.instanceInfo) } },
-}));
+vi.mock('../../stores/voiceStore', () => {
+  const voiceState = {
+    streamPointerOverlayEnabled: false,
+    setStreamPointerOverlayEnabled: vi.fn(),
+  };
+  return {
+    useVoiceStore: Object.assign(
+      (selector: (s: typeof voiceState) => unknown) => selector(voiceState),
+      { getState: () => voiceState, setState: vi.fn(), subscribe: vi.fn() },
+    ),
+  };
+});
+
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return {
+    ...actual,
+    api: { ...actual.api, instance: { ...actual.api.instance, info: () => Promise.resolve(mocks.instanceInfo) } },
+  };
+});
 
 // Every sibling panel is stubbed, so this test renders only the modal chrome and
 // whichever of the two Desktop panels the wiring picks.

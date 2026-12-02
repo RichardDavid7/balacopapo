@@ -95,38 +95,46 @@ describe('UpdateToast, installable build', () => {
     });
   });
 
-  it('offers Restart now', async () => {
-    render(<UpdateToast />);
-    expect(await screen.findByText('Update ready')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Restart now' }));
-    expect(stubs.installUpdate).toHaveBeenCalledOnce();
+  it('defers ready auto-updates to TitleBarUpdateButton instead of showing a popup', async () => {
+    const { container } = render(<UpdateToast />);
+    await waitFor(() => expect(useUpdateStore.getState().snapshot?.status.phase).toBe('ready'));
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('does not truncate the body copy', async () => {
+  it('does not truncate the body copy when showing a manual update card', async () => {
+    installHost({
+      capability: 'manual',
+      dismissedVersion: null,
+      status: { phase: 'available', version: '1.0.4' },
+    });
     render(<UpdateToast />);
-    const body = await screen.findByText(/is downloaded and ready to install/);
+    const body = await screen.findByText(/cannot update itself/i);
     expect(body.className).not.toContain('truncate');
   });
 
   it('uses the glass-bubble surface tier, not glass-pill', async () => {
+    installHost({
+      capability: 'manual',
+      dismissedVersion: null,
+      status: { phase: 'available', version: '1.0.4' },
+    });
     const { container } = render(<UpdateToast />);
-    await screen.findByText('Update ready');
+    await screen.findByText('Balacopapo 1.0.4 is available');
     expect(container.querySelector('.glass-bubble')).not.toBeNull();
     expect(container.querySelector('.glass-pill')).toBeNull();
   });
 });
 
 describe('UpdateToast, latest event wins', () => {
-  it('replaces a ready state with a later failure instead of hiding it behind one', async () => {
-    // The reported defect: "Update ready" masked "Update failed" until the user
-    // dismissed the card in front of it.
+  it('surfaces a later failure after a ready state', async () => {
     installHost({
       capability: 'auto',
       dismissedVersion: null,
       status: { phase: 'ready', version: '1.0.4' },
     });
-    render(<UpdateToast />);
-    await screen.findByText('Update ready');
+    const { container } = render(<UpdateToast />);
+    await waitFor(() => expect(useUpdateStore.getState().snapshot?.status.phase).toBe('ready'));
+    expect(container).toBeEmptyDOMElement();
 
     push!({
       capability: 'auto',
@@ -135,7 +143,6 @@ describe('UpdateToast, latest event wins', () => {
     });
 
     expect(await screen.findByText('Update could not be installed')).toBeInTheDocument();
-    expect(screen.queryByText('Update ready')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
   });
 });
@@ -218,11 +225,12 @@ describe('UpdateToast, older desktop app', () => {
     (window.backspace as unknown as Record<string, unknown>).onUpdateDownloaded =
       (cb: (info: { version: string }) => void) => { legacyDownloaded = cb; };
 
-    render(<UpdateToast />);
+    const { container } = render(<UpdateToast />);
     await waitFor(() => expect(legacyDownloaded).not.toBeNull());
 
     legacyDownloaded!({ version: '1.0.4' });
-    expect(await screen.findByText('Update ready')).toBeInTheDocument();
+    await waitFor(() => expect(useUpdateStore.getState().snapshot?.status.phase).toBe('ready'));
     expect(useUpdateStore.getState().legacyBridge).toBe(true);
+    expect(container).toBeEmptyDOMElement();
   });
 });

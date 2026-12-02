@@ -132,6 +132,30 @@ if (!('ResizeObserver' in globalThis)) {
   });
 }
 
+// jsdom does not implement AudioWorkletNode. `@sapphi-red/web-noise-suppressor`
+// (imported via AudioManager -> voiceStore) extends AudioWorkletNode at module
+// evaluation time, so any test importing voiceStore or DesktopPanel would throw
+// ReferenceError without a minimal stub.
+if (typeof AudioWorkletNode === 'undefined') {
+  class NoopAudioWorkletNode {
+    port = {
+      postMessage(): void {},
+      addEventListener(): void {},
+      removeEventListener(): void {},
+      onmessage: null as ((event: MessageEvent) => void) | null,
+    };
+    connect(): this {
+      return this;
+    }
+    disconnect(): void {}
+  }
+  Object.defineProperty(globalThis, 'AudioWorkletNode', {
+    value: NoopAudioWorkletNode,
+    configurable: true,
+    writable: true,
+  });
+}
+
 // Components read their strings through i18next. Start it in English before
 // any test renders, so `t()` returns real text rather than keys. Tests that
 // exercise another language call `setLanguage` themselves.

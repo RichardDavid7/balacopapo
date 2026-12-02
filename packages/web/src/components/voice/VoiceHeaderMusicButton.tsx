@@ -62,9 +62,9 @@ export function VoiceHeaderMusicButton({ channelId }: { channelId: string }) {
           <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
         </svg>
         {state?.currentTrack ? (
-          <span className="max-w-[130px] truncate hidden sm:inline">{state.currentTrack.title}</span>
+          <span className="max-w-[130px] truncate hidden desktop:inline">{state.currentTrack.title}</span>
         ) : (
-          <span className="hidden sm:inline">{t('voice:music.title')}</span>
+          <span className="hidden desktop:inline">{t('voice:music.title')}</span>
         )}
         {isPlaying && <span className="w-1.5 h-1.5 rounded-full bg-accent-mint animate-pulse shrink-0" />}
       </button>

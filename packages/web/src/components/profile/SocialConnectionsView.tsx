@@ -111,7 +111,7 @@ export function SocialConnectionsView({
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2">
       {connections.map((conn) => {
         const card = (
           <div className="flex items-center gap-2.5 p-2.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] transition-colors min-w-0">
