@@ -1451,7 +1451,7 @@ if (!gotTheLock) {
     //   2. Prompted (older web clients, or nothing preselected): push the
     //      sources to the renderer and wait for screen-share-selected.
     // Audio loopback controlled by user's shareAudio toggle.
-    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
       console.log('[Main:ScreenShare] Handler invoked');
       try {
         const pending = takePendingScreenSelection();
@@ -1464,9 +1464,10 @@ if (!gotTheLock) {
             callback();
             return;
           }
-          console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', pending.shareAudio);
+          const includeLoopbackAudio = pending.shareAudio && request.audioRequested !== false;
+          console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', includeLoopbackAudio);
           overlayManager.setTargetDisplayId(selected.display_id || null);
-          callback({ video: selected, ...(pending.shareAudio ? { audio: 'loopback' } : {}) });
+          callback({ video: selected, ...(includeLoopbackAudio ? { audio: 'loopback' } : {}) });
           return;
         }
 

@@ -529,7 +529,15 @@ export async function stageScreenCapture(captureOpts?: { targetAppName?: string;
       ownFree?.stop();
       throw err;
     }
-    if (ownFree) stream.addTrack(ownFree);
+    if (ownFree) {
+      // Strip any loopback audio track Electron may have attached despite audio:false
+      // so publishScreenShare always publishes the isolated per-app WASAPI/PipeWire track.
+      for (const existingAudio of stream.getAudioTracks()) {
+        stream.removeTrack(existingAudio);
+        existingAudio.stop();
+      }
+      stream.addTrack(ownFree);
+    }
     const video = stream.getVideoTracks()[0];
     if (video) video.contentHint = opts.contentHint;
     return stream;
