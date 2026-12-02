@@ -1395,6 +1395,14 @@ export function useLiveKit() {
         adaptiveStream: { pixelDensity: 'screen' },
         dynacast: true,
         publishDefaults: { videoCodec: 'h264', simulcast: true },
+        // Resilient reconnect policy: survive brief Wi-Fi/ISP/Cloudflare blips (~45s window)
+        // instead of dropping out of the voice call after a few quick retries.
+        reconnectPolicy: {
+          nextRetryDelayInMs: (context) => {
+            if (context.retryCount >= 12) return null;
+            return Math.min(300 * Math.pow(1.6, context.retryCount), 5000);
+          },
+        },
       });
       createdRoom = newRoom;
       // Transfer lease ownership from the pending join to this Room instance.

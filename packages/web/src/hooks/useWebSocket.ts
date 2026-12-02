@@ -77,6 +77,7 @@ export function onFederationPeerResetDetected(cb: (origin: string) => void): () 
 interface ConnectionState {
   ws: WebSocket | null;
   heartbeatWorker: Worker | null;
+  lastActivityAt: number;
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   token: string;
@@ -105,11 +106,20 @@ function createHeartbeatWorker(): Worker {
   return new Worker(URL.createObjectURL(blob));
 }
 
+/** Close half-open/zombie sockets if no server frame or pong arrives within 40s. */
+const WS_STALE_TIMEOUT_MS = 40_000;
+
 function startHeartbeat(conn: ConnectionState): void {
   stopHeartbeat(conn);
+  conn.lastActivityAt = Date.now();
   conn.heartbeatWorker = createHeartbeatWorker();
   conn.heartbeatWorker.onmessage = () => {
     if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
+      if (Date.now() - conn.lastActivityAt > WS_STALE_TIMEOUT_MS) {
+        console.warn('[WS] Connection stale (no pong/activity for 40s), forcing reconnect');
+        conn.ws.close();
+        return;
+      }
       conn.ws.send(JSON.stringify({ type: 'ping' }));
     }
   };
@@ -1529,6 +1539,7 @@ function getOrCreateConnection(origin: string, token: string): ConnectionState {
     conn = {
       ws: null,
       heartbeatWorker: null,
+      lastActivityAt: Date.now(),
       reconnectAttempts: 0,
       reconnectTimer: undefined,
       token,
@@ -1560,6 +1571,7 @@ function connectToOrigin(origin: string, token: string): void {
   // Whether this socket has delivered its session's `ready` yet.
   let readyDelivered = false;
   ws.onmessage = (e) => {
+    conn.lastActivityAt = Date.now();
     let event: ServerEvent;
     try {
       event = JSON.parse(e.data as string) as ServerEvent;

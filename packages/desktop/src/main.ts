@@ -11,6 +11,7 @@ import {
   screen,
   session,
   desktopCapturer,
+  powerSaveBlocker,
 } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -128,6 +129,20 @@ const overlayManager = new OverlayManager();
 let tray: Tray | null = null;
 let isQuitting = false;
 let pendingDeepLink: string | null = null;
+let voicePowerSaveBlockerId: number | null = null;
+
+function setVoicePowerSaveBlocker(active: boolean): void {
+  if (active) {
+    if (voicePowerSaveBlockerId === null || !powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) {
+      voicePowerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+    }
+  } else if (voicePowerSaveBlockerId !== null) {
+    if (powerSaveBlocker.isStarted(voicePowerSaveBlockerId)) {
+      powerSaveBlocker.stop(voicePowerSaveBlockerId);
+    }
+    voicePowerSaveBlockerId = null;
+  }
+}
 
 const backgroundUnload = createBackgroundUnloadController({
   initialEnabled: loadBackgroundUnloadEnabled(app.getPath('userData')),
@@ -442,6 +457,9 @@ function createWindow(forceShow = false): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Never throttle renderer timers in background: WebSocket heartbeats and
+      // LiveKit WebRTC signal keepalives must stay responsive behind fullscreen games.
+      backgroundThrottling: false,
     },
   });
 
@@ -554,16 +572,10 @@ function createWindow(forceShow = false): void {
     mainWindow?.webContents.send('window-focus-changed', false);
   });
   mainWindow.on('hide', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.setBackgroundThrottling(true);
-    }
     backgroundUnload.markHidden();
   });
   mainWindow.on('show', () => {
     backgroundUnload.markShown();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.setBackgroundThrottling(false);
-    }
   });
 
   // Intercept own-instance /join/* URLs so they open in-app instead of the
@@ -878,7 +890,9 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on('voice-call-active-changed', (event, active: boolean) => {
     if (event.sender !== mainWindow?.webContents) return;
-    backgroundUnload.setInVoiceCall(Boolean(active));
+    const isActive = Boolean(active);
+    backgroundUnload.setInVoiceCall(isActive);
+    setVoicePowerSaveBlocker(isActive);
   });
 
   // Screen share picker coordination (used by setDisplayMediaRequestHandler)
@@ -1357,6 +1371,10 @@ if (process.platform === 'linux') {
 }
 
 app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
+// Prevent Chromium from throttling timers or suspending the renderer behind fullscreen games
+// (avoids random WebSocket & LiveKit voice call disconnects while gaming or minimized).
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 // Windows: AppUserModelId must match electron-builder's appId (com.balacopapo.desktop)
 // so taskbar/Start Menu icons & toast notifications never collide with Backspace
@@ -1770,6 +1788,7 @@ if (!gotTheLock) {
     winProcessAudio.stop();
     overlayManager.destroy();
     isQuitting = true;
+    setVoicePowerSaveBlocker(false);
     backgroundUnload.dispose();
     stopRichPresenceIpcServer();
     stopActivityDetection();
