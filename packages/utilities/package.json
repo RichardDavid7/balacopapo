@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "livekit-client": "^2.22.3"
+    "livekit-client": "^2.25.0"
   },
   "devDependencies": {
     "@backspace/shared": "workspace:*",
