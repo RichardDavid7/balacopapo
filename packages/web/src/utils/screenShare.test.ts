@@ -335,7 +335,7 @@ describe('screen-share media options', () => {
     );
   });
 
-  it('migrates older saved settings to VP9 once and persists subsequent choices', async () => {
+  it('migrates older saved settings to Auto once and persists subsequent choices', async () => {
     localStorage.setItem('backspace-voice-settings', JSON.stringify({
       version: 13,
       state: {
@@ -350,7 +350,7 @@ describe('screen-share media options', () => {
     }));
 
     await useVoiceStore.persist.rehydrate();
-    expect(useVoiceStore.getState().screenShareConfig.codec).toBe('vp9');
+    expect(useVoiceStore.getState().screenShareConfig.codec).toBe('auto');
 
     useVoiceStore.getState().setScreenShareConfig({ codec: 'h264' });
     await useVoiceStore.persist.rehydrate();

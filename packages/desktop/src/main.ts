@@ -1278,6 +1278,15 @@ function handleDeepLink(url: string): void {
 }
 
 
+// Enable hardware H.265 / HEVC WebRTC send & receive (NVENC/NVDEC, AMF, QuickSync, VideoToolbox)
+// so Auto codec negotiation can stream HEVC natively when every call participant supports it.
+const chromiumEnabledFeatures: string[] = [
+  'WebRtcAllowH265Send',
+  'WebRtcAllowH265Receive',
+  'PlatformHEVCEncoderSupport',
+  'PlatformHEVCDecoderSupport',
+];
+
 // Electron 36+ defaults to GTK 4 on GNOME, which crashes if GTK 2/3
 // libraries are loaded in the same process. Force GTK 3 for compatibility.
 if (process.platform === 'linux') {
@@ -1286,8 +1295,10 @@ if (process.platform === 'linux') {
   // Without it, returning `audio: 'loopback'` from setDisplayMediaRequestHandler
   // fails the whole getDisplayMedia request — screen share never starts when the
   // user has "Share system audio" enabled.
-  app.commandLine.appendSwitch('enable-features', 'PulseaudioLoopbackForScreenShare');
+  chromiumEnabledFeatures.push('PulseaudioLoopbackForScreenShare');
 }
+
+app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
 
 // Windows: AppUserModelId so toast notifications attribute correctly to Backspace
 // (without this, recovery / update notifications appear under "electron.exe").

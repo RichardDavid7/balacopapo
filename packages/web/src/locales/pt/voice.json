@@ -126,9 +126,14 @@
     },
     "codec": "Codec",
     "codecOption": {
+      "auto": "Auto",
+      "h265": "H.265",
+      "h264": "H264",
       "vp9": "VP9",
-      "h264": "H264"
+      "av1": "AV1"
     },
+    "codecAutoActiveHw": "Ativo: {{codec}} (GPU) · adapta-se aos participantes da call",
+    "codecAutoActiveSw": "Ativo: {{codec}} (CPU) · adapta-se aos participantes da call",
     "bitrate": "Taxa de bits",
     "custom": "Personalizada",
     "auto": "Automática",

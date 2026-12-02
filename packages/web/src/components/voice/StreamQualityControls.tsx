@@ -14,6 +14,7 @@ import { RESOLUTION_LABELS } from '@backspace/shared/src/constants';
 import i18n from '../../i18n';
 import { formatters } from '../../i18n/formatters';
 import { SYSTEM_AUDIO_NOTE_I18N_KEYS, systemAudioNote, useOwnAudioInSystemAudio } from '../../utils/systemAudioNote';
+import { formatCodecLabel } from '../../utils/streamCodecNegotiation';
 
 /**
  * The stream quality controls (resolution, frame rate, content mode, codec,
@@ -33,8 +34,11 @@ const MODES: { value: ScreenShareConfig['mode']; labelKey: 'voice:streamSettings
 ];
 
 const CODEC_OPTIONS = [
-  { value: 'vp9' as const, labelKey: 'voice:streamSettings.codecOption.vp9' as const },
+  { value: 'auto' as const, labelKey: 'voice:streamSettings.codecOption.auto' as const },
+  { value: 'h265' as const, labelKey: 'voice:streamSettings.codecOption.h265' as const },
   { value: 'h264' as const, labelKey: 'voice:streamSettings.codecOption.h264' as const },
+  { value: 'vp9' as const, labelKey: 'voice:streamSettings.codecOption.vp9' as const },
+  { value: 'av1' as const, labelKey: 'voice:streamSettings.codecOption.av1' as const },
 ];
 
 /** Whole Mbps when the value is round, otherwise one decimal; the number goes through the locale. */
@@ -125,6 +129,8 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
   const { t } = useTranslation(['voice', 'common']);
   const config = useVoiceStore((s) => s.screenShareConfig);
   const setConfig = useVoiceStore((s) => s.setScreenShareConfig);
+  const autoResolvedCodec = useVoiceStore((s) => s.autoResolvedCodec);
+  const autoCodecHwAccelerated = useVoiceStore((s) => s.autoCodecHwAccelerated);
   const { origin: hostOrigin, limits } = useStreamHostLimits();
   const electronPlatform = isElectron() ? window.backspace?.platform : null;
   const isScreenSharing = useVoiceStore((s) => s.isScreenSharing);
@@ -231,7 +237,7 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
         <div className="text-[11px] text-txt-tertiary font-semibold uppercase tracking-wider mb-1.5">
           {t('voice:streamSettings.codec')}
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {CODEC_OPTIONS.map((c) => {
             const isSelected = config.codec === c.value;
             return (
@@ -246,6 +252,16 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
             );
           })}
         </div>
+        {config.codec === 'auto' && (
+          <div className="text-[10px] text-txt-tertiary mt-1.5 leading-snug">
+            {t(
+              autoCodecHwAccelerated
+                ? 'voice:streamSettings.codecAutoActiveHw'
+                : 'voice:streamSettings.codecAutoActiveSw',
+              { codec: formatCodecLabel(autoResolvedCodec) },
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bitrate — Auto | Custom pills like every other row; the slider only exists in Custom */}

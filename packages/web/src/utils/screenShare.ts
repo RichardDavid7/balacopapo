@@ -1,6 +1,7 @@
 import { Room, Track, BackupCodecPolicy, AudioPresets, ConnectionState } from 'livekit-client';
 import { useVoiceStore } from '../stores/voiceStore';
 import type { ScreenShareConfig, ScreenShareAudioState } from '../stores/voiceStore';
+import type { PublishedVideoCodec } from './streamCodecNegotiation';
 import { getStreamHostLimits } from './streamHostLimits';
 import { getPublisherPC, getMediaStreamTrack } from './livekitInternals';
 import { broadcastVoiceStatus } from './voice';
@@ -31,7 +32,7 @@ export interface OverdriveOptions {
 export interface ScreenShareBuildResult {
   capture: { width: number; height: number; frameRate: number };
   publish: {
-    videoCodec: 'vp9' | 'h264';
+    videoCodec: PublishedVideoCodec;
     videoEncoding: { maxBitrate: number; maxFramerate: number };
     simulcast: false;
     backupCodec?: { codec: 'vp8' | 'h264'; encoding: { maxBitrate: number; maxFramerate: number } };
@@ -246,18 +247,29 @@ export function buildScreenShareOptions(savedConfig: ScreenShareConfig): ScreenS
   // remains simulcast: room dynacast pauses it when nobody needs it, while an
   // incompatible subscriber can receive VP8 without regressing every viewer.
 
-  // Backup encoding: cap at 30fps and proportional bitrate to keep CPU overhead low
+  // Resolve effective video codec: in 'auto' mode, use the smart room-negotiated
+  // codec (prioritizing hardware NVENC/NVDEC supported by everyone in the call).
+  const resolvedVideoCodec: PublishedVideoCodec =
+    config.codec === 'auto'
+      ? useVoiceStore.getState().autoResolvedCodec
+      : config.codec;
+
+  // Backup encoding: cap at 30fps and proportional bitrate to keep CPU overhead low.
+  // Use H.264 as the backup simulcast for H.265/AV1 (hardware-friendly fallback),
+  // and VP8 when H.264/VP9 is already the primary.
   const backupFps = Math.min(fps, 30);
   const backupBps = Math.round(bps * (backupFps / fps));
+  const backupCodecName: 'vp8' | 'h264' =
+    resolvedVideoCodec === 'h265' || resolvedVideoCodec === 'av1' ? 'h264' : 'vp8';
 
   return {
     capture: { width: captureWidth, height: captureHeight, frameRate: fps },
     publish: {
-      videoCodec: config.codec,
+      videoCodec: resolvedVideoCodec,
       videoEncoding: { maxBitrate: bps, maxFramerate: fps },
       simulcast: false,
       backupCodec: {
-        codec: 'vp8' as const,
+        codec: backupCodecName,
         encoding: { maxBitrate: backupBps, maxFramerate: backupFps },
       },
       backupCodecPolicy: BackupCodecPolicy.SIMULCAST,
@@ -543,15 +555,15 @@ export function stopStagedCapture(stream: MediaStream | null | undefined): void 
 // ---------------------------------------------------------------------------
 
 /** Codec confirmed by outbound WebRTC stats; null until stats expose it. */
-let _publishedScreenShareCodec: 'vp9' | 'h264' | 'vp8' | null = null;
+let _publishedScreenShareCodec: PublishedVideoCodec | null = null;
 /** Requested codec of the current publication, used only to decide whether republish is needed. */
-let _requestedPublishedScreenShareCodec: 'vp9' | 'h264' | null = null;
+let _requestedPublishedScreenShareCodec: PublishedVideoCodec | null = null;
 
-export function getPublishedScreenShareCodec(): 'vp9' | 'h264' | 'vp8' | null {
+export function getPublishedScreenShareCodec(): PublishedVideoCodec | null {
   return _publishedScreenShareCodec;
 }
 
-export function getRequestedPublishedScreenShareCodec(): 'vp9' | 'h264' | null {
+export function getRequestedPublishedScreenShareCodec(): PublishedVideoCodec | null {
   return _requestedPublishedScreenShareCodec;
 }
 
@@ -642,7 +654,7 @@ export async function publishScreenShare(
       screenShareAudio: audioToPublish ? 'published' : idleScreenShareAudioState(),
     });
     scheduleScreenShareOverdrive(room);
-    scheduleEncoderDetection(room, config.codec, videoTrack.id);
+    scheduleEncoderDetection(room, opts.publish.videoCodec, videoTrack.id);
     return true;
   } catch (err) {
     console.error('[ScreenShare] Failed to publish screen share:', err);
@@ -1117,8 +1129,10 @@ interface EncoderStatsEntry extends RTCStats {
   encoderImplementation?: string;
 }
 
-function normalizeVideoCodec(value: string | undefined): 'vp9' | 'h264' | 'vp8' | null {
+function normalizeVideoCodec(value: string | undefined): PublishedVideoCodec | null {
   const normalized = value?.toLowerCase();
+  if (normalized?.includes('av1')) return 'av1';
+  if (normalized?.includes('h265') || normalized?.includes('hevc')) return 'h265';
   if (normalized?.includes('vp9')) return 'vp9';
   if (normalized?.includes('h264')) return 'h264';
   if (normalized?.includes('vp8')) return 'vp8';
@@ -1127,7 +1141,7 @@ function normalizeVideoCodec(value: string | undefined): 'vp9' | 'h264' | 'vp8' 
 
 async function inspectPublishedEncoder(
   room: Room,
-  requestedCodec: 'vp9' | 'h264',
+  requestedCodec: PublishedVideoCodec,
   expectedTrackId: string,
 ): Promise<boolean> {
   if (!useVoiceStore.getState().isScreenSharing) return true;
@@ -1144,7 +1158,7 @@ async function inspectPublishedEncoder(
 
   const stats = await sender.getStats();
   const codecById = new Map<string, string>();
-  const outbound: Array<{ codec: 'vp9' | 'h264' | 'vp8'; bytesSent: number; encoderImpl: string | null }> = [];
+  const outbound: Array<{ codec: PublishedVideoCodec; bytesSent: number; encoderImpl: string | null }> = [];
   stats.forEach((report) => {
     const entry = report as EncoderStatsEntry;
     if (entry.type === 'codec' && entry.mimeType) codecById.set(entry.id, entry.mimeType);
@@ -1197,7 +1211,7 @@ const ENCODER_DETECTION_OFFSETS_MS = [0, 1000, 4000, 8000] as const;
 
 function scheduleEncoderDetection(
   room: Room,
-  requestedCodec: 'vp9' | 'h264',
+  requestedCodec: PublishedVideoCodec,
   expectedTrackId: string,
 ): void {
   const startedAt = Date.now();

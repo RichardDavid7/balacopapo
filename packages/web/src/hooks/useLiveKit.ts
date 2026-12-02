@@ -55,6 +55,13 @@ import { StreamRepublishTracker } from '../utils/streamRepublish';
 import { StreamResumeMemory, type RememberedStream } from '../utils/streamResume';
 import { getMediaStreamTrack } from '../utils/livekitInternals';
 import { deactivate as deactivateHwOverdrive } from '../utils/hwOverdrive';
+import {
+  encodeCodecCaps,
+  parseCodecCaps,
+  probeLocalCodecCapabilities,
+  selectBestRoomCodec,
+  type ParticipantCodecCapabilities,
+} from '../utils/streamCodecNegotiation';
 
 let _activeRoom: Room | null = null;
 /**
@@ -65,6 +72,63 @@ let _activeRoom: Room | null = null;
 const _republishTrackers = new WeakMap<Room, StreamRepublishTracker>();
 /** The shares each room's viewer may watch again after a full reconnect (`StreamResumeMemory`). */
 const _resumeMemories = new WeakMap<Room, StreamResumeMemory>();
+/** Video codec capabilities reported by remote participants in each room. */
+const _roomPeerCodecCaps = new WeakMap<Room, Map<string, ParticipantCodecCapabilities>>();
+/** Debounce timers for recomputing the room's Auto video codec. */
+const _roomCodecRecomputeTimers = new WeakMap<Room, ReturnType<typeof setTimeout>>();
+
+const AUTO_CODEC_RECOMPUTE_DEBOUNCE_MS = 1500;
+
+function getRoomPeerCodecMap(room: Room): Map<string, ParticipantCodecCapabilities> {
+  let map = _roomPeerCodecCaps.get(room);
+  if (!map) {
+    map = new Map();
+    _roomPeerCodecCaps.set(room, map);
+  }
+  return map;
+}
+
+function broadcastLocalCodecCaps(room: Room): void {
+  void probeLocalCodecCapabilities()
+    .then((caps) => {
+      if (room.state !== ConnectionState.Connected) return;
+      return room.localParticipant.publishData(encodeCodecCaps(caps), { reliable: true });
+    })
+    .catch(() => { /* best effort */ });
+}
+
+function scheduleAutoCodecRecompute(room: Room, immediate = false): void {
+  const existing = _roomCodecRecomputeTimers.get(room);
+  if (existing) clearTimeout(existing);
+
+  const run = () => {
+    _roomCodecRecomputeTimers.delete(room);
+    if (_activeRoom !== room || room.state !== ConnectionState.Connected) return;
+    void probeLocalCodecCapabilities().then((localCaps) => {
+      if (_activeRoom !== room || room.state !== ConnectionState.Connected) return;
+      const peerMap = getRoomPeerCodecMap(room);
+      const reportedCaps: ParticipantCodecCapabilities[] = [];
+      let unknownRemoteCount = 0;
+      room.remoteParticipants.forEach((rp) => {
+        if (rp.identity.startsWith('bot-music-')) return;
+        const caps = peerMap.get(rp.identity);
+        if (caps) {
+          reportedCaps.push(caps);
+        } else {
+          unknownRemoteCount += 1;
+        }
+      });
+      const result = selectBestRoomCodec(localCaps, reportedCaps, unknownRemoteCount);
+      useVoiceStore.getState().setAutoResolvedCodec(result.codec, result.hardwareAccelerated);
+    }).catch(() => { /* ignore */ });
+  };
+
+  if (immediate) {
+    run();
+  } else {
+    _roomCodecRecomputeTimers.set(room, setTimeout(run, AUTO_CODEC_RECOMPUTE_DEBOUNCE_MS));
+  }
+}
 /**
  * Audio session lease owned by each live `Room`. Keyed by room so a late
  * `Disconnected` event or teardown on an old room can only release its own
@@ -550,6 +614,8 @@ export function useLiveKit() {
   const isCameraOn = useVoiceStore((s) => s.isCameraOn);
   const isScreenSharing = useVoiceStore((s) => s.isScreenSharing);
   const screenShareConfig = useVoiceStore((s) => s.screenShareConfig);
+  const autoResolvedCodec = useVoiceStore((s) => s.autoResolvedCodec);
+  const effectiveAutoCodec = screenShareConfig.codec === 'auto' ? autoResolvedCodec : null;
   // The host's limits shape the effective config, so a document that arrives
   // after the share started must reach the running encoder too.
   const { limits: streamHostLimits } = useStreamHostLimits();
@@ -837,6 +903,12 @@ export function useLiveKit() {
       }
       if (signal === 'stream_stop') {
         resume.stopAnnounced(participant.identity);
+        return;
+      }
+      const peerCodecCaps = parseCodecCaps(payload);
+      if (peerCodecCaps) {
+        getRoomPeerCodecMap(room).set(participant.identity, peerCodecCaps);
+        scheduleAutoCodecRecompute(room);
         return;
       }
       const ptr = parseStreamPointer(payload);
@@ -1345,6 +1417,12 @@ export function useLiveKit() {
             { reliable: true }
           ).catch(() => { });
         }
+        // Share our video codec capabilities with the newly joined participant
+        // and schedule a debounced Auto codec re-evaluation once they reply.
+        if (isCurrent() && !participant.identity.startsWith('bot-music-')) {
+          broadcastLocalCodecCaps(newRoom);
+          scheduleAutoCodecRecompute(newRoom);
+        }
       });
       newRoom.on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
         // Left between a republish's two publications: its share ends with it.
@@ -1357,6 +1435,10 @@ export function useLiveKit() {
         // also catches a viewer that really left in that window.
         if (newRoom.state === ConnectionState.Connected) {
           useVoiceStore.getState().evictWatcher(participant.identity);
+          getRoomPeerCodecMap(newRoom).delete(participant.identity);
+          if (!participant.identity.startsWith('bot-music-')) {
+            scheduleAutoCodecRecompute(newRoom);
+          }
           const displayName = (participant.name || participant.identity || '').trim();
           if (displayName && !participant.identity.startsWith('bot-music-')) {
             window.backspace?.dispatchOverlayEvent?.({
@@ -1595,6 +1677,8 @@ export function useLiveKit() {
               });
             });
             updateParticipants();
+            broadcastLocalCodecCaps(newRoom);
+            scheduleAutoCodecRecompute(newRoom, newRoom.remoteParticipants.size === 0);
             if (useVoiceStore.getState().isScreenSharing) {
               scheduleScreenShareOverdrive(newRoom);
             }
@@ -1798,7 +1882,20 @@ export function useLiveKit() {
     };
     _activeTrackUpdate = _activeTrackUpdate.then(updateActiveTracks).catch(() => {});
     return () => { superseded = true; };
-  }, [room, screenShareConfig, streamHostLimits, isScreenSharing, isCameraOn]);
+  }, [room, screenShareConfig, effectiveAutoCodec, streamHostLimits, isScreenSharing, isCameraOn]);
+
+  // Eagerly probe local hardware codec capabilities on mount so the Auto badge
+  // and first screen-share publish already reflect NVENC/NVDEC (e.g. H.265).
+  useEffect(() => {
+    void probeLocalCodecCapabilities()
+      .then((localCaps) => {
+        if (!_activeRoom) {
+          const result = selectBestRoomCodec(localCaps, [], 0);
+          useVoiceStore.getState().setAutoResolvedCodec(result.codec, result.hardwareAccelerated);
+        }
+      })
+      .catch(() => { /* ignore */ });
+  }, []);
 
   useEffect(() => {
     return () => {

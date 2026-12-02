@@ -126,9 +126,14 @@
     },
     "codec": "编解码器",
     "codecOption": {
+      "auto": "自动",
+      "h265": "H.265",
+      "h264": "H264",
       "vp9": "VP9",
-      "h264": "H264"
+      "av1": "AV1"
     },
+    "codecAutoActiveHw": "当前：{{codec}} (GPU) · 自动适配通话中的所有成员",
+    "codecAutoActiveSw": "当前：{{codec}} (CPU) · 自动适配通话中的所有成员",
     "bitrate": "码率",
     "custom": "自定义",
     "auto": "自动",

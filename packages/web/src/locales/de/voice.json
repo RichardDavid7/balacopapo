@@ -126,9 +126,14 @@
     },
     "codec": "Codec",
     "codecOption": {
+      "auto": "Auto",
+      "h265": "H.265",
+      "h264": "H264",
       "vp9": "VP9",
-      "h264": "H264"
+      "av1": "AV1"
     },
+    "codecAutoActiveHw": "Aktiv: {{codec}} (GPU) · passt sich allen Teilnehmern an",
+    "codecAutoActiveSw": "Aktiv: {{codec}} (CPU) · passt sich allen Teilnehmern an",
     "bitrate": "Bitrate",
     "custom": "Manuell",
     "auto": "Auto",

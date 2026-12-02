@@ -5,6 +5,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { useSpaceStore, getChannelOrigin, getMyUserIdForOrigin } from './spaceStore';
 import { useAuthStore } from './authStore';
 import { isElectron } from '../platform/platform';
+import type { PublishedVideoCodec, ScreenShareCodecPreference } from '../utils/streamCodecNegotiation';
 
 export interface ScreenShareConfig {
   height: number | 'native';
@@ -18,7 +19,7 @@ export interface ScreenShareConfig {
   streamAudioBitrateKbps?: number | null;
   /** Screen-share audio channel layout: always stereo by default, or multichannel (5.1) if supported. */
   streamAudioChannels?: 'stereo' | 'multichannel';
-  codec: 'vp9' | 'h264';
+  codec: ScreenShareCodecPreference;
 }
 
 /**
@@ -137,6 +138,10 @@ export interface VoiceState {
   cameraPreviewOpen: boolean;
   focusedParticipantId: string | null;
   screenShareConfig: ScreenShareConfig;
+  /** Live codec selected by the smart Auto negotiation engine (not persisted). */
+  autoResolvedCodec: PublishedVideoCodec;
+  /** Whether the resolved Auto codec is hardware-accelerated on this machine. */
+  autoCodecHwAccelerated: boolean;
   /**
    * The source shared last time, so the setup screen can stage it again
    * without being asked. Desktop only: browsers do not let the page name a
@@ -248,6 +253,7 @@ export interface VoiceState {
   toggleDeafen: () => void;
   setFocusedParticipant: (id: string | null) => void;
   setScreenShareConfig: (config: Partial<ScreenShareConfig>) => void;
+  setAutoResolvedCodec: (codec: PublishedVideoCodec, hardwareAccelerated: boolean) => void;
   setLastScreenShareSourceId: (sourceId: string | null) => void;
   noiseSuppression: boolean;
   echoCancellation: boolean;
@@ -361,7 +367,9 @@ export const useVoiceStore = create<VoiceState>()(
       cameraFlickerFrequency: 'auto',
       cameraPreviewOpen: false,
       focusedParticipantId: null,
-      screenShareConfig: { height: 720, fps: 60, mode: 'gaming', customBitrateKbps: null, shareAudio: !isElectron(), codec: 'vp9' },
+      screenShareConfig: { height: 720, fps: 60, mode: 'gaming', customBitrateKbps: null, shareAudio: !isElectron(), codec: 'auto' },
+      autoResolvedCodec: 'h264',
+      autoCodecHwAccelerated: true,
       lastScreenShareSourceId: null,
       participantVolumes: new Map(),
       setParticipantVolume: (userId, volume) => {
@@ -764,6 +772,11 @@ export const useVoiceStore = create<VoiceState>()(
       setScreenShareConfig: (config) => set((state) => ({
         screenShareConfig: { ...state.screenShareConfig, ...config },
       })),
+      setAutoResolvedCodec: (codec, hardwareAccelerated) => set((state) => (
+        state.autoResolvedCodec === codec && state.autoCodecHwAccelerated === hardwareAccelerated
+          ? state
+          : { autoResolvedCodec: codec, autoCodecHwAccelerated: hardwareAccelerated }
+      )),
       noiseSuppression: true,
       echoCancellation: true,
       autoGainControl: true,
@@ -1025,7 +1038,7 @@ export const useVoiceStore = create<VoiceState>()(
     }),
     {
       name: 'backspace-voice-settings',
-      version: 14,
+      version: 15,
       migrate: (persistedState: any, version: number) => {
         if (version === 0) {
           persistedState.streamAttenuationEnabled = false;
@@ -1092,6 +1105,11 @@ export const useVoiceStore = create<VoiceState>()(
           // spread replaces the defaults wholesale rather than filling them in.
           if (persistedState.screenShareConfig) {
             persistedState.screenShareConfig.codec = 'vp9';
+          }
+        }
+        if (version < 15) {
+          if (persistedState.screenShareConfig) {
+            persistedState.screenShareConfig.codec = 'auto';
           }
         }
         return persistedState;
