@@ -4,8 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { StreamQualityControls, StreamSummary, StreamHostSubtitle } from './StreamQualityControls';
-import { Track } from 'livekit-client';
-import { getActiveRoom } from '../../hooks/useLiveKit';
 
 interface ScreenShareSettingsPopoverProps {
   open: boolean;
@@ -52,38 +50,29 @@ export function ScreenShareSettingsPopover({ open, onClose, anchorRef, onStopSha
 
   if (!open) return null;
 
-  const liveSurface = (
-    getActiveRoom()
-      ?.localParticipant
-      .getTrackPublication(Track.Source.ScreenShare)
-      ?.track
-      ?.mediaStreamTrack
-      ?.getSettings?.() as { displaySurface?: string } | undefined
-  )?.displaySurface;
-
   return createPortal(
     <div
       ref={popoverRef}
       style={style}
-      className="w-[260px] glass rounded-lg overflow-hidden"
+      className="w-[260px] max-h-[calc(100vh-24px)] flex flex-col glass rounded-lg overflow-hidden"
     >
-      <div className="px-3 py-2 border-b border-border-hard">
+      <div className="flex-shrink-0 px-3 py-2 border-b border-border-hard">
         <div className="text-[14px] font-bold text-txt-primary">{t('voice:streamSettings.title')}</div>
         <StreamHostSubtitle className="mt-0.5" />
       </div>
 
-      <div className="px-3 py-3">
-        <StreamQualityControls showAudioScope={liveSurface !== 'monitor'} />
+      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin px-3 py-2.5">
+        <StreamQualityControls showAudioScope={false} />
       </div>
 
       {/* Footer — computed stats */}
-      <div className="px-3 py-2 border-t border-border-hard">
+      <div className="flex-shrink-0 px-3 py-2 border-t border-border-hard">
         <StreamSummary />
       </div>
 
       {/* Stop sharing — only when the host surface has no other stop control */}
       {onStopSharing && (
-        <div className="px-3 pb-3 pt-1">
+        <div className="flex-shrink-0 px-3 pb-3 pt-1">
           <button
             onClick={onStopSharing}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-accent-rose hover:bg-accent-rose/80 text-white text-[13px] font-semibold transition-colors"

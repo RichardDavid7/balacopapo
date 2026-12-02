@@ -83,11 +83,14 @@ async function acquireWindowsProcessAudio(opts?: {
   let ctx: AudioContext | null = null;
   let abort: AbortController | null = null;
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let unsubscribePcm: (() => void) | null = null;
   let cleaned = false;
 
   const cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
+    try { unsubscribePcm?.(); } catch { /* ignore */ }
+    unsubscribePcm = null;
     try { abort?.abort(); } catch { /* ignore */ }
     if (reader) {
       void reader.cancel().catch(() => undefined);
@@ -117,13 +120,6 @@ async function acquireWindowsProcessAudio(opts?: {
     const pcmSampleRate = typeof res.sampleRate === 'number' && res.sampleRate > 0 ? res.sampleRate : WIN_PCM_SAMPLE_RATE;
     const bytesPerFrame = pcmChannels * WIN_PCM_BYTES_PER_SAMPLE;
 
-    abort = new AbortController();
-    const response = await fetch(res.url, { signal: abort.signal });
-    if (!response.ok || !response.body) {
-      cleanup();
-      return null;
-    }
-
     ctx = new AudioContext({ sampleRate: pcmSampleRate });
     if (ctx.state === 'suspended') {
       await ctx.resume();
@@ -138,65 +134,79 @@ async function acquireWindowsProcessAudio(opts?: {
       return null;
     }
 
-    reader = response.body.getReader();
     const activeCtx = ctx;
-    const activeReader = reader;
+    let leftover = new Uint8Array(0);
+    let nextPlayTime = 0;
 
-    // Pump raw interleaved f32le PCM frames (2ch / 6ch / 8ch) into scheduled AudioBuffers.
-    void (async () => {
-      let leftover = new Uint8Array(0);
-      let nextPlayTime = 0;
-      try {
-        for (;;) {
-          const { done, value } = await activeReader.read();
-          if (done || cleaned) break;
-          if (!value || value.byteLength === 0) continue;
+    const pumpPcmChunk = (raw: Uint8Array): void => {
+      if (cleaned || !raw || raw.byteLength === 0 || activeCtx.state === 'closed') return;
+      const value = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
 
-          let chunk: Uint8Array;
-          if (leftover.byteLength > 0) {
-            chunk = new Uint8Array(leftover.byteLength + value.byteLength);
-            chunk.set(leftover, 0);
-            chunk.set(value, leftover.byteLength);
-          } else {
-            chunk = value;
-          }
+      let chunk: Uint8Array;
+      if (leftover.byteLength > 0) {
+        chunk = new Uint8Array(leftover.byteLength + value.byteLength);
+        chunk.set(leftover, 0);
+        chunk.set(value, leftover.byteLength);
+      } else {
+        chunk = value;
+      }
 
-          const frameCount = Math.floor(chunk.byteLength / bytesPerFrame);
-          const usableBytes = frameCount * bytesPerFrame;
-          leftover = usableBytes < chunk.byteLength ? chunk.slice(usableBytes) : new Uint8Array(0);
+      const frameCount = Math.floor(chunk.byteLength / bytesPerFrame);
+      const usableBytes = frameCount * bytesPerFrame;
+      leftover = usableBytes < chunk.byteLength ? chunk.slice(usableBytes) : new Uint8Array(0);
 
-          if (frameCount === 0 || activeCtx.state === 'closed') continue;
+      if (frameCount === 0) return;
 
-          const audioBuffer = activeCtx.createBuffer(pcmChannels, frameCount, pcmSampleRate);
-          const channelArrays: Float32Array[] = [];
-          for (let ch = 0; ch < pcmChannels; ch++) {
-            channelArrays.push(audioBuffer.getChannelData(ch));
-          }
-          const view = new DataView(chunk.buffer, chunk.byteOffset, usableBytes);
-          for (let i = 0; i < frameCount; i++) {
-            const frameOffset = i * bytesPerFrame;
-            for (let ch = 0; ch < pcmChannels; ch++) {
-              channelArrays[ch]![i] = view.getFloat32(frameOffset + ch * WIN_PCM_BYTES_PER_SAMPLE, true);
-            }
-          }
-
-          const now = activeCtx.currentTime;
-          if (nextPlayTime < now + 0.01 || nextPlayTime > now + 0.35) {
-            nextPlayTime = now + 0.04;
-          }
-
-          const sourceNode = activeCtx.createBufferSource();
-          sourceNode.buffer = audioBuffer;
-          sourceNode.connect(dest);
-          sourceNode.start(nextPlayTime);
-          nextPlayTime += audioBuffer.duration;
-        }
-      } catch (err) {
-        if (!cleaned) {
-          console.warn('[ScreenShare] Windows process audio PCM stream ended:', err);
+      const audioBuffer = activeCtx.createBuffer(pcmChannels, frameCount, pcmSampleRate);
+      const channelArrays: Float32Array[] = [];
+      for (let ch = 0; ch < pcmChannels; ch++) {
+        channelArrays.push(audioBuffer.getChannelData(ch));
+      }
+      const view = new DataView(chunk.buffer, chunk.byteOffset, usableBytes);
+      for (let i = 0; i < frameCount; i++) {
+        const frameOffset = i * bytesPerFrame;
+        for (let ch = 0; ch < pcmChannels; ch++) {
+          channelArrays[ch]![i] = view.getFloat32(frameOffset + ch * WIN_PCM_BYTES_PER_SAMPLE, true);
         }
       }
-    })();
+
+      const now = activeCtx.currentTime;
+      if (nextPlayTime < now + 0.01 || nextPlayTime > now + 0.35) {
+        nextPlayTime = now + 0.04;
+      }
+
+      const sourceNode = activeCtx.createBufferSource();
+      sourceNode.buffer = audioBuffer;
+      sourceNode.connect(dest);
+      sourceNode.start(nextPlayTime);
+      nextPlayTime += audioBuffer.duration;
+    };
+
+    if (res.transport === 'ipc' && typeof api.onWindowsProcessAudioPcm === 'function') {
+      unsubscribePcm = api.onWindowsProcessAudioPcm(pumpPcmChunk);
+    } else {
+      abort = new AbortController();
+      const response = await fetch(res.url, { signal: abort.signal });
+      if (!response.ok || !response.body) {
+        cleanup();
+        return null;
+      }
+      reader = response.body.getReader();
+      const activeReader = reader;
+      void (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await activeReader.read();
+            if (done || cleaned) break;
+            if (value) pumpPcmChunk(value);
+          }
+        } catch (err) {
+          if (!cleaned) {
+            console.warn('[ScreenShare] Windows process audio PCM stream ended:', err);
+          }
+        }
+      })();
+    }
 
     const stopTrack = track.stop.bind(track);
     track.stop = (): void => {

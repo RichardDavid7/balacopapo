@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import http from 'http';
 import { spawn, type ChildProcess } from 'child_process';
 
 /**
@@ -40,13 +41,16 @@ export interface WinProcessAudioStartOptions {
 }
 
 export type WinProcessAudioStartResult =
-  | { ok: true; url: string; channels?: number; sampleRate?: number }
+  | { ok: true; url: string; channels?: number; sampleRate?: number; transport?: 'ipc' | 'http' }
   | { ok: false; reason: string };
 
 export interface WinProcessAudioController {
   isAvailable(): boolean;
   start(opts?: WinProcessAudioStartOptions): WinProcessAudioStartResult;
-  startAsync(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult>;
+  startAsync(
+    opts?: WinProcessAudioStartOptions,
+    onPcmChunk?: (chunk: Uint8Array) => void,
+  ): Promise<WinProcessAudioStartResult>;
   stop(): void;
 }
 
@@ -96,6 +100,7 @@ export function createWinProcessAudioController(
   let cachedModule: WasapiLoopbackModule | null | undefined;
   let active = false;
   let helperChild: ChildProcess | null = null;
+  let pcmReq: http.ClientRequest | null = null;
 
   function findHelperBinary(): string | null {
     if (deps.platform !== 'win32') return null;
@@ -171,6 +176,13 @@ export function createWinProcessAudioController(
   }
 
   function stopInternal(): void {
+    if (pcmReq) {
+      const req = pcmReq;
+      pcmReq = null;
+      try {
+        req.destroy();
+      } catch { /* ignore */ }
+    }
     if (helperChild) {
       const child = helperChild;
       helperChild = null;
@@ -196,7 +208,10 @@ export function createWinProcessAudioController(
     }
   }
 
-  function startHelperProcess(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult> {
+  function startHelperProcess(
+    opts?: WinProcessAudioStartOptions,
+    onPcmChunk?: (chunk: Uint8Array) => void,
+  ): Promise<WinProcessAudioStartResult> {
     const binPath = findHelperBinary();
     if (!binPath) return Promise.resolve({ ok: false, reason: 'module-missing' });
 
@@ -257,12 +272,41 @@ export function createWinProcessAudioController(
           };
           if (parsed.ok && typeof parsed.url === 'string' && parsed.url.length > 0) {
             active = true;
-            finish({
-              ok: true,
-              url: parsed.url,
-              channels: parsed.channels ?? channels,
-              sampleRate: parsed.sampleRate ?? 48000,
-            });
+            const resolvedChannels = parsed.channels ?? channels;
+            const resolvedSampleRate = parsed.sampleRate ?? 48000;
+            if (onPcmChunk) {
+              // Pipe the localhost PCM stream inside Electron's main process and forward
+              // chunks over IPC so the HTTPS renderer is never blocked by CSP or Mixed Content.
+              const req = http.get(parsed.url, (res) => {
+                res.on('data', (buf: Buffer) => {
+                  if (helperChild === child && active) {
+                    onPcmChunk(buf);
+                  }
+                });
+                res.on('error', (err) => {
+                  if (active) log('PCM HTTP response error:', err);
+                });
+              });
+              req.on('error', (err) => {
+                if (active) log('PCM HTTP request error:', err);
+              });
+              pcmReq = req;
+              finish({
+                ok: true,
+                url: parsed.url,
+                channels: resolvedChannels,
+                sampleRate: resolvedSampleRate,
+                transport: 'ipc',
+              });
+            } else {
+              finish({
+                ok: true,
+                url: parsed.url,
+                channels: resolvedChannels,
+                sampleRate: resolvedSampleRate,
+                transport: 'http',
+              });
+            }
           } else {
             stopInternal();
             finish({ ok: false, reason: parsed.reason ?? 'helper-error' });
@@ -343,11 +387,14 @@ export function createWinProcessAudioController(
       }
     },
 
-    async startAsync(opts?: WinProcessAudioStartOptions): Promise<WinProcessAudioStartResult> {
+    async startAsync(
+      opts?: WinProcessAudioStartOptions,
+      onPcmChunk?: (chunk: Uint8Array) => void,
+    ): Promise<WinProcessAudioStartResult> {
       if (deps.platform !== 'win32') return { ok: false, reason: 'unsupported-platform' };
       // Prefer the native Rust WASAPI Process Loopback helper (supports 2.0 / 5.1 / 7.1 + per-app HWND)
       if (findHelperBinary() !== null) {
-        return startHelperProcess(opts);
+        return startHelperProcess(opts, onPcmChunk);
       }
       return this.start(opts);
     },

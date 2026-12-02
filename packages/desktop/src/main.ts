@@ -941,7 +941,11 @@ function registerIpcHandlers(): void {
     const sourceId = typeof opts?.sourceId === 'string' ? opts.sourceId.slice(0, 128) : null;
     const excludeSelf = opts?.excludeSelf !== false;
     const channels = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
-    return winProcessAudio.startAsync({ sourceId, excludeSelf, channels });
+    return winProcessAudio.startAsync({ sourceId, excludeSelf, channels }, (chunk) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('win-process-audio-pcm', chunk);
+      }
+    });
   });
   ipcMain.handle('win-process-audio-stop', (event) => {
     if (event.sender !== mainWindow?.webContents) return;

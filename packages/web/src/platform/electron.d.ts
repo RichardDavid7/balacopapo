@@ -166,11 +166,12 @@ interface BackspaceElectronAPI {
    * or app-excluded audio capture exposed as a localhost PCM stream.
    */
   startWindowsProcessAudio?: (opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) => Promise<
-    | { ok: true; url: string; channels?: number; sampleRate?: number }
+    | { ok: true; url: string; channels?: number; sampleRate?: number; transport?: 'ipc' | 'http' }
     | { ok: false; reason: string }
   >;
   stopWindowsProcessAudio?: () => Promise<void>;
   isWindowsProcessAudioAvailable?: () => Promise<boolean>;
+  onWindowsProcessAudioPcm?: (callback: (chunk: Uint8Array) => void) => () => void;
 
   // Instance URL management
   getInstanceUrl: () => Promise<string | null>;

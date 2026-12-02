@@ -28,9 +28,8 @@ mod win_capture {
         ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
         IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
         IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT,
-        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-        AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
-        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+        AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+        AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
         AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
         PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
@@ -308,25 +307,27 @@ mod win_capture {
                 .map_err(|e| format!("CreateEventW failed: {e:?}"))?
         };
 
-        // 40 ms buffer duration in 100-ns units
+        // 40 ms buffer duration in 100-ns units.
+        // Note: VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK performs internal format
+        // conversion automatically and rejects AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM.
         let buffer_duration_hns: i64 = 400_000;
-        let stream_flags = AUDCLNT_STREAMFLAGS_LOOPBACK
-            | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
-            | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let stream_flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+
+        let init_res = unsafe {
+            audio_client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                stream_flags,
+                buffer_duration_hns,
+                0,
+                (&wfx.Format) as *const WAVEFORMATEX,
+                None,
+            )
+        };
+        if let Err(err) = init_res {
+            return Err(format!("IAudioClient::Initialize failed: {err:?}"));
+        }
 
         unsafe {
-            audio_client
-                .Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    stream_flags,
-                    buffer_duration_hns,
-                    0,
-                    (&wfx.Format) as *const WAVEFORMATEX,
-                    None,
-                )
-                .map_err(|e| format!("IAudioClient::Initialize failed: {e:?}"))?;
-
             audio_client
                 .SetEventHandle(event_handle)
                 .map_err(|e| format!("IAudioClient::SetEventHandle failed: {e:?}"))?;

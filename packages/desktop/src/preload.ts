@@ -118,6 +118,11 @@ contextBridge.exposeInMainWorld('backspace', {
     ipcRenderer.invoke('win-process-audio-start', opts),
   stopWindowsProcessAudio: () => ipcRenderer.invoke('win-process-audio-stop'),
   isWindowsProcessAudioAvailable: () => ipcRenderer.invoke('win-process-audio-available'),
+  onWindowsProcessAudioPcm: (callback: (chunk: Uint8Array) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, chunk: Uint8Array) => callback(chunk);
+    ipcRenderer.on('win-process-audio-pcm', handler);
+    return () => { ipcRenderer.removeListener('win-process-audio-pcm', handler); };
+  },
   setScreenShareAudioPreference: (shareAudio: boolean) => {
     ipcRenderer.send('screen-share-audio-preference', shareAudio);
   },

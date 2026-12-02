@@ -125,7 +125,7 @@ const pillBase = 'px-2.5 py-1.5 rounded-full text-[13px] font-medium transition-
 const pillSelected = 'bg-accent-primary text-white';
 const pillUnselected = 'bg-surface-elevated text-txt-secondary hover:bg-interactive-hover';
 
-export function StreamQualityControls({ showAudioScope = true }: { showAudioScope?: boolean } = {}) {
+export function StreamQualityControls({ showAudioScope: _showAudioScope = false }: { showAudioScope?: boolean } = {}) {
   const { t } = useTranslation(['voice', 'common']);
   const config = useVoiceStore((s) => s.screenShareConfig);
   const setConfig = useVoiceStore((s) => s.setScreenShareConfig);
@@ -359,41 +359,7 @@ export function StreamQualityControls({ showAudioScope = true }: { showAudioScop
           />
         </div>
 
-        {/* Audio scope: Window-only (WASAPI / PipeWire / Chromium windowAudio) vs Full System */}
-        {audioSwitch.checked && showAudioScope && (
-          <div className="mt-2.5 pt-2.5 border-t border-white/[0.04]">
-            <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
-              {t('voice:streamSettings.audioScope.label')}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['window', 'system'] as const).map((scope) => {
-                const active = (config.audioScope ?? 'window') === scope;
-                return (
-                  <button
-                    key={scope}
-                    type="button"
-                    onClick={() => setConfig({ audioScope: scope })}
-                    className={`px-2 py-1.5 rounded text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-accent-primary text-white'
-                        : 'bg-surface-base text-txt-secondary hover:text-txt-primary'
-                    }`}
-                  >
-                    {scope === 'window'
-                      ? t('voice:streamSettings.audioScope.window')
-                      : t('voice:streamSettings.audioScope.system')}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="text-[10px] text-txt-tertiary mt-1">
-              {(config.audioScope ?? 'window') === 'window'
-                ? t('voice:streamSettings.audioScope.windowHint')
-                : t('voice:streamSettings.audioScope.systemHint')}
-            </div>
-          </div>
-        )}
-        {/* Stream audio bitrate & channels (stereo default, optional 5.1 multichannel) */}
+        {/* Stream audio bitrate & channels (stereo default, 5.1 / 7.1 surround) */}
         {audioSwitch.checked && (
           <div className="mt-2.5 pt-2.5 border-t border-white/[0.04] space-y-2.5">
             <div>
