@@ -674,7 +674,13 @@
     "deleted": "Канал удалён",
     "deleteFailed": "Не удалось удалить канал",
     "categoryDeleted": "Категория удалена",
-    "categoryDeleteFailed": "Не удалось удалить категорию"
+    "categoryDeleteFailed": "Не удалось удалить категорию",
+    "categoryNotifications": "Уведомления категории",
+    "categoryNotifAll": "Все сообщения",
+    "categoryNotifMentions": "Только @упоминания",
+    "categoryNotifNothing": "Ничего",
+    "categoryMute": "Отключить звук категории",
+    "categoryUnmute": "Включить звук категории"
   },
   "members": {
     "titleWithCount_one": "Участники — {{count}}",

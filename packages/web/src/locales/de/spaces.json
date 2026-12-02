@@ -656,7 +656,13 @@
     "deleted": "Kanal gelöscht",
     "deleteFailed": "Kanal konnte nicht gelöscht werden",
     "categoryDeleted": "Kategorie gelöscht",
-    "categoryDeleteFailed": "Kategorie konnte nicht gelöscht werden"
+    "categoryDeleteFailed": "Kategorie konnte nicht gelöscht werden",
+    "categoryNotifications": "Kategorie-Benachrichtigungen",
+    "categoryNotifAll": "Alle Nachrichten",
+    "categoryNotifMentions": "Nur @Erwähnungen",
+    "categoryNotifNothing": "Nichts",
+    "categoryMute": "Kategorie stummschalten",
+    "categoryUnmute": "Kategorie lautstellen"
   },
   "members": {
     "titleWithCount_one": "Mitglieder – {{count}}",

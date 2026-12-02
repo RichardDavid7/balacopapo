@@ -366,6 +366,15 @@
         "facebook": "https://www.facebook.com/username",
         "website": "https://seusite.com.br"
       }
+    },
+    "richPresence": {
+      "heading": "Filtro de Jogos do Rich Presence",
+      "description": "Oculte jogos ou aplicativos detectados automaticamente para que não apareçam no seu perfil.",
+      "detectedLabel": "Detectado agora",
+      "hideButton": "Ocultar",
+      "inputPlaceholder": "Nome do jogo ou app para ocultar...",
+      "addHidden": "Ocultar jogo",
+      "unhideAria": "Mostrar {{game}} novamente"
     }
   },
   "instance": {

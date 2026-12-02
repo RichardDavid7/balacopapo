@@ -365,6 +365,15 @@
         "facebook": "https://www.facebook.com/username",
         "website": "https://deineseite.de"
       }
+    },
+    "richPresence": {
+      "heading": "Rich-Presence-Spielfilter",
+      "description": "Blende bestimmte erkannte Spiele oder Apps in deinem Profil aus.",
+      "detectedLabel": "Derzeit erkannt",
+      "hideButton": "Ausblenden",
+      "inputPlaceholder": "Name des Spiels oder der App...",
+      "addHidden": "Spiel ausblenden",
+      "unhideAria": "{{game}} wieder anzeigen"
     }
   },
   "instance": {

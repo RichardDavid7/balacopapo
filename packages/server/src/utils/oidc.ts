@@ -485,69 +485,96 @@ export async function syncOidcAvatar(opts: {
     return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
   }
 
-  let parsedUrl: URL;
-  try {
-    parsedUrl = issuerUrl ? new URL(pictureUrl.trim(), `${normalizeIssuer(issuerUrl)}/`) : new URL(pictureUrl.trim());
-  } catch {
-    console.warn('[OIDC] Invalid picture URL:', pictureUrl);
-    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
-  }
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
-  }
+  const trimmedUrl = pictureUrl.trim();
 
-  // Note: Providers like Pocket ID use a stable URL (/api/users/<id>/profile-picture.png)
-  // even after the user changes their profile picture. Therefore we always fetch the image
-  // on OIDC login and deduplicate by SHA-256 hash of the processed WebP bytes.
-  try {
-    const baseHeaders: Record<string, string> = {
-      Accept: 'image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8',
-    };
-    let res = await fetch(parsedUrl.toString(), {
-      headers: baseHeaders,
-      signal: AbortSignal.timeout(8000),
-      redirect: 'follow',
-    });
+  // Support inline data:image/*;base64,... avatars returned by some IdPs
+  let rawBytes: Buffer;
+  let storedSourceUrl = trimmedUrl;
 
-    // If the provider protects the picture endpoint on the same origin, retry with the OIDC access_token.
-    if ((res.status === 401 || res.status === 403) && accessToken && issuerUrl) {
-      try {
-        const issuerOrigin = new URL(issuerUrl).origin;
-        if (parsedUrl.origin === issuerOrigin) {
-          res = await fetch(parsedUrl.toString(), {
-            headers: { ...baseHeaders, Authorization: `Bearer ${accessToken}` },
-            signal: AbortSignal.timeout(8000),
-            redirect: 'follow',
-          });
+  if (trimmedUrl.startsWith('data:image/')) {
+    const match = /^data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/.exec(trimmedUrl);
+    if (!match?.[1]) {
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+    }
+    rawBytes = Buffer.from(match[1], 'base64');
+    if (rawBytes.byteLength === 0 || rawBytes.byteLength > MAX_AVATAR_BYTES) {
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+    }
+    storedSourceUrl = 'data:image/inline';
+  } else {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = issuerUrl ? new URL(trimmedUrl, `${normalizeIssuer(issuerUrl)}/`) : new URL(trimmedUrl);
+    } catch {
+      console.warn('[OIDC] Invalid picture URL:', pictureUrl);
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+    }
+    storedSourceUrl = parsedUrl.toString();
+
+    // Note: Providers like Pocket ID / Authentik use a stable URL even after the user
+    // changes their profile picture. Always bypass HTTP caches and deduplicate by SHA-256
+    // hash of the processed WebP bytes.
+    try {
+      const baseHeaders: Record<string, string> = {
+        Accept: 'image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8',
+        'Cache-Control': 'no-cache, no-store',
+        Pragma: 'no-cache',
+      };
+      let res = await fetch(parsedUrl.toString(), {
+        headers: baseHeaders,
+        signal: AbortSignal.timeout(8000),
+        redirect: 'follow',
+      });
+
+      // If the provider protects the picture endpoint on the same origin, retry with the OIDC access_token.
+      if ((res.status === 401 || res.status === 403) && accessToken && issuerUrl) {
+        try {
+          const issuerOrigin = new URL(issuerUrl).origin;
+          if (parsedUrl.origin === issuerOrigin) {
+            res = await fetch(parsedUrl.toString(), {
+              headers: { ...baseHeaders, Authorization: `Bearer ${accessToken}` },
+              signal: AbortSignal.timeout(8000),
+              redirect: 'follow',
+            });
+          }
+        } catch {
+          // Ignore malformed issuerUrl
         }
-      } catch {
-        // Ignore malformed issuerUrl
       }
-    }
 
-    if (!res.ok) {
-      console.warn(`[OIDC] Avatar download returned HTTP ${res.status} from ${parsedUrl.origin}${parsedUrl.pathname}`);
+      if (!res.ok) {
+        console.warn(`[OIDC] Avatar download returned HTTP ${res.status} from ${parsedUrl.origin}${parsedUrl.pathname}`);
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      }
+
+      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+      // Reject obvious HTML/JSON error pages, but allow image/* and application/octet-stream (sharp validates actual image bytes).
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        console.warn(`[OIDC] Avatar endpoint returned non-image content-type "${contentType}"`);
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      }
+
+      const contentLength = Number(res.headers.get('content-length') ?? '0');
+      if (contentLength > MAX_AVATAR_BYTES) {
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      }
+
+      const arrayBuf = await res.arrayBuffer();
+      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_AVATAR_BYTES) {
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      }
+      rawBytes = Buffer.from(arrayBuf);
+    } catch (err) {
+      console.warn('[OIDC] Avatar download failed (continuing login):', err);
       return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
     }
+  }
 
-    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
-    // Reject obvious HTML/JSON error pages, but allow image/* and application/octet-stream (sharp validates actual image bytes).
-    if (contentType.includes('text/html') || contentType.includes('application/json')) {
-      console.warn(`[OIDC] Avatar endpoint returned non-image content-type "${contentType}"`);
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
-    }
-
-    const contentLength = Number(res.headers.get('content-length') ?? '0');
-    if (contentLength > MAX_AVATAR_BYTES) {
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
-    }
-
-    const arrayBuf = await res.arrayBuffer();
-    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_AVATAR_BYTES) {
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
-    }
-
-    const webpBuffer = await sharp(Buffer.from(arrayBuf))
+  try {
+    const webpBuffer = await sharp(rawBytes)
       .resize(256, 256, { fit: 'cover', withoutEnlargement: true })
       .webp({ quality: 86 })
       .toBuffer();
@@ -575,8 +602,8 @@ export async function syncOidcAvatar(opts: {
 
     return {
       avatar: filename,
-      lastAvatarSourceUrl: parsedUrl.toString(),
-      updated: currentAvatar !== filename,
+      lastAvatarSourceUrl: storedSourceUrl,
+      updated: normalizedCurrent !== filename,
     };
   } catch (err) {
     console.warn('[OIDC] Avatar sync failed (continuing login):', err);

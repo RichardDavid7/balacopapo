@@ -647,7 +647,13 @@
     "deleted": "频道已删除",
     "deleteFailed": "删除频道失败",
     "categoryDeleted": "分类已删除",
-    "categoryDeleteFailed": "删除分类失败"
+    "categoryDeleteFailed": "删除分类失败",
+    "categoryNotifications": "分类通知设置",
+    "categoryNotifAll": "所有消息",
+    "categoryNotifMentions": "仅 @提及",
+    "categoryNotifNothing": "无通知",
+    "categoryMute": "静音此分类",
+    "categoryUnmute": "取消静音此分类"
   },
   "members": {
     "titleWithCount_other": "成员 — {{count}}",

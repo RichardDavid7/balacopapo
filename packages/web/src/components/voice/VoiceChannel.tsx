@@ -4,6 +4,7 @@ import { useSpaceStore } from '../../stores/spaceStore';
 import { useSelfIdInChannel } from '../../utils/channelUser';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
+import { openReportModal } from '../modals/ReportModal';
 import { VoiceUserRow } from './VoiceUserRow';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
@@ -41,6 +42,7 @@ function VoiceChannelTimer({ observation }: { observation: VoiceChannelElapsed }
 interface VoiceChannelProps {
   channelId: string;
   channelName: string;
+  topic?: string | null;
   onClick: () => void;
   locked?: boolean;
   canManage?: boolean;
@@ -62,7 +64,7 @@ interface VoiceChannelProps {
 }
 
 /** Wrapper component for the volume slider so it can use hooks (useState). */
-export function VoiceChannel({ channelId, channelName, onClick, locked, canManage, onSettingsClick, voiceUserHandlers, dropZone }: VoiceChannelProps) {
+export function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, voiceUserHandlers, dropZone }: VoiceChannelProps) {
   const { t } = useTranslation(['voice', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
   const currentVoiceChannel = useVoiceStore((s) => s.currentVoiceChannelId);
@@ -149,6 +151,29 @@ export function VoiceChannel({ channelId, channelName, onClick, locked, canManag
         render: () => React.createElement(VolumeSliderItem, { userId }),
       });
 
+      items.push({ key: 'report-sep', type: 'separator' });
+      items.push({
+        key: 'report-user',
+        type: 'action',
+        label: t('common:reports.reportUser'),
+        danger: true,
+        icon: React.createElement(
+          'svg',
+          { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
+          React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
+        ),
+        onClick: () => {
+          const member = useSpaceStore.getState().members.find((m) => m.userId === userId);
+          const label = member?.nickname || member?.user.displayName || member?.user.username || userId;
+          openReportModal({
+            targetType: 'user',
+            targetUserId: userId,
+            targetUserLabel: label,
+            channelId,
+          });
+        },
+      });
+
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
     [myIdHere, channelId, openContextMenu, t],
@@ -212,6 +237,16 @@ export function VoiceChannel({ channelId, channelName, onClick, locked, canManag
           )}
         </span>
       </button>
+
+      {/* Optional voice call status message below the channel title */}
+      {topic && (
+        <div
+          className="pl-[34px] pr-2 pb-1 text-[11px] leading-tight text-txt-tertiary truncate"
+          title={topic}
+        >
+          {topic}
+        </div>
+      )}
 
       {/* Connected users */}
       {voiceUsers.length > 0 && (

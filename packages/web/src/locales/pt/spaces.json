@@ -665,7 +665,13 @@
     "deleted": "Canal excluído",
     "deleteFailed": "Falha ao excluir o canal",
     "categoryDeleted": "Categoria excluída",
-    "categoryDeleteFailed": "Falha ao excluir a categoria"
+    "categoryDeleteFailed": "Falha ao excluir a categoria",
+    "categoryNotifications": "Notificações da categoria",
+    "categoryNotifAll": "Todas as mensagens",
+    "categoryNotifMentions": "Apenas @menções",
+    "categoryNotifNothing": "Nada",
+    "categoryMute": "Silenciar categoria",
+    "categoryUnmute": "Reativar notificações da categoria"
   },
   "members": {
     "titleWithCount_one": "Membros — {{count}}",

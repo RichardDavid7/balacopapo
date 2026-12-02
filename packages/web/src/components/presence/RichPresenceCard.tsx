@@ -17,6 +17,7 @@ const LASTFM_POLL_MS = 30_000;
 export function useRichPresenceSync(): void {
   const user = useAuthStore((s) => s.user);
   const detectedActivity = useManualPresenceStore((s) => s.detectedActivity);
+  const hiddenGameNames = useManualPresenceStore((s) => s.hiddenGameNames);
   const manual = useManualPresenceStore((s) => s.manual);
   const lastfmActivity = useManualPresenceStore((s) => s.lastfmActivity);
   const setLastfmActivity = useManualPresenceStore((s) => s.setLastfmActivity);
@@ -71,7 +72,10 @@ export function useRichPresenceSync(): void {
     }
     const list: Activity[] = [];
     if (detectedActivity) {
-      list.push(detectedActivity);
+      const hidden = hiddenGameNames.some((g) => g.toLowerCase() === detectedActivity.name.trim().toLowerCase());
+      if (!hidden) {
+        list.push(detectedActivity);
+      }
     }
     if (manual && manual.name.trim()) {
       list.push({
@@ -84,7 +88,7 @@ export function useRichPresenceSync(): void {
       list.push(lastfmActivity);
     }
     pushActivities(list);
-  }, [user?.id, showActivity, detectedActivity, manual, lastfmActivity, pushActivities]);
+  }, [user?.id, showActivity, detectedActivity, hiddenGameNames, manual, lastfmActivity, pushActivities]);
 }
 
 function ActivityTypeIcon({ type }: { type: ActivityType }) {

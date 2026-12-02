@@ -470,5 +470,11 @@
     "flicker": {
       "auto": "自动"
     }
+  },
+  "callStatus": {
+    "placeholder": "设置通话状态...",
+    "addPrompt": "设置通话状态",
+    "editHint": "编辑通话状态消息",
+    "saveFailed": "无法更新通话状态。"
   }
 }

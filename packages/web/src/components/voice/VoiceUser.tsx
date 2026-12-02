@@ -4,6 +4,7 @@ import { ProfileAvatar } from '../ui/ProfileAvatar';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
+import { openReportModal } from '../modals/ReportModal';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useVoiceParticipantMeta } from '../../hooks/useVoiceParticipantMeta';
 import { getActiveRoom, setCameraSubscription } from '../../hooks/useLiveKit';
@@ -150,9 +151,30 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
         render: () => React.createElement(VolumeSliderItem, { userId: targetUserId }),
       });
 
+      items.push({ key: 'report-sep', type: 'separator' });
+      items.push({
+        key: 'report-user',
+        type: 'action',
+        label: t('common:reports.reportUser'),
+        danger: true,
+        icon: React.createElement(
+          'svg',
+          { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
+          React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
+        ),
+        onClick: () => {
+          openReportModal({
+            targetType: 'user',
+            targetUserId,
+            targetUserLabel: displayName,
+            channelId: currentVoiceChannelId ?? undefined,
+          });
+        },
+      });
+
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
-    [isLocal, currentVoiceChannelId, participant.userId, openContextMenu, t],
+    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t],
   );
 
   return (

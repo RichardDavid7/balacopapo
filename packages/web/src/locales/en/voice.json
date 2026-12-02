@@ -472,5 +472,11 @@
     "flicker": {
       "auto": "Auto"
     }
+  },
+  "callStatus": {
+    "placeholder": "Set a call status...",
+    "addPrompt": "Set call status",
+    "editHint": "Edit call status message",
+    "saveFailed": "Could not update call status."
   }
 }

@@ -367,6 +367,15 @@
         "facebook": "https://www.facebook.com/username",
         "website": "https://vash-sait.ru"
       }
+    },
+    "richPresence": {
+      "heading": "Фильтр игр Rich Presence",
+      "description": "Скройте отдельные обнаруженные игры или приложения в профиле.",
+      "detectedLabel": "Обнаружено сейчас",
+      "hideButton": "Скрыть",
+      "inputPlaceholder": "Название игры или приложения...",
+      "addHidden": "Скрыть игру",
+      "unhideAria": "Снова показывать {{game}}"
     }
   },
   "instance": {

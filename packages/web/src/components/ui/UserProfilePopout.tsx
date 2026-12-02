@@ -25,6 +25,7 @@ import { useShownStatus } from '../../hooks/useShownStatus';
 import { viewerCanEditMemberRoles } from '../../utils/roleHierarchy';
 import { ProfileRoles } from './ProfileRoles';
 import { ProfileSpaceNickname } from './ProfileSpaceNickname';
+import { openReportModal } from '../modals/ReportModal';
 
 /** Gap between the card and the element it was opened from. */
 const ANCHOR_OFFSET = 8;
@@ -264,12 +265,32 @@ export function UserProfilePopout({ user: propUser, origin, onClose, anchor, pla
 
         {/* Actions. Nobody sends themselves a message. */}
         {!isYou && (
-          <button
-            onClick={handleSendMessage}
-            className="w-full mt-3 py-2 rounded-lg text-[13px] font-medium text-txt-primary bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.08] transition-colors"
-          >
-            {t('social:profile.sendMessage')}
-          </button>
+          <div className="mt-3 flex items-center gap-1.5">
+            <button
+              onClick={handleSendMessage}
+              className="flex-1 py-2 rounded-lg text-[13px] font-medium text-txt-primary bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.08] transition-colors"
+            >
+              {t('social:profile.sendMessage')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openReportModal({
+                  targetType: 'user',
+                  targetUserId: user.id,
+                  targetUserLabel: displayName,
+                });
+              }}
+              title={t('common:reports.reportUser')}
+              aria-label={t('common:reports.reportUser')}
+              className="py-2 px-2.5 rounded-lg text-txt-tertiary hover:text-txt-danger border border-white/[0.08] hover:border-accent-rose/30 hover:bg-accent-rose/10 transition-colors shrink-0"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7" />
+              </svg>
+            </button>
+          </div>
         )}
         {canEditRoles && (
           <button

@@ -656,7 +656,13 @@
     "deleted": "Channel deleted",
     "deleteFailed": "Failed to delete channel",
     "categoryDeleted": "Category deleted",
-    "categoryDeleteFailed": "Failed to delete category"
+    "categoryDeleteFailed": "Failed to delete category",
+    "categoryNotifications": "Category Notifications",
+    "categoryNotifAll": "All Messages",
+    "categoryNotifMentions": "Only @mentions",
+    "categoryNotifNothing": "Nothing",
+    "categoryMute": "Mute Category",
+    "categoryUnmute": "Unmute Category"
   },
   "members": {
     "titleWithCount_one": "Members — {{count}}",

@@ -474,5 +474,11 @@
     "flicker": {
       "auto": "Automático"
     }
+  },
+  "callStatus": {
+    "placeholder": "Definir mensagem da call...",
+    "addPrompt": "Definir mensagem da call",
+    "editHint": "Editar mensagem da call",
+    "saveFailed": "Não foi possível atualizar a mensagem da call."
   }
 }

@@ -13,6 +13,7 @@ import { useUIStore } from '../../../stores/uiStore';
 import { describeError } from '../../../i18n/errors';
 import { PlatformIcon } from '../../profile/SocialConnectionsView';
 import { LastFmUserSection } from './LastFmUserSection';
+import { useManualPresenceStore } from '../../../stores/manualPresenceStore';
 
 export function ConnectionsPanel() {
   const { t } = useTranslation(['settings', 'social', 'common']);
@@ -24,6 +25,11 @@ export function ConnectionsPanel() {
   const [urlInput, setUrlInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [hideGameInput, setHideGameInput] = useState('');
+  const detectedActivity = useManualPresenceStore((s) => s.detectedActivity);
+  const hiddenGameNames = useManualPresenceStore((s) => s.hiddenGameNames);
+  const hideGame = useManualPresenceStore((s) => s.hideGame);
+  const unhideGame = useManualPresenceStore((s) => s.unhideGame);
 
   const connections: UserSocialConnection[] = user?.socialConnections ?? [];
 
@@ -169,6 +175,84 @@ export function ConnectionsPanel() {
                   {t('common:actions.delete')}
                 </button>
               </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Rich Presence game visibility controls */}
+      <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+        <div>
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-txt-tertiary">
+            {t('settings:connections.richPresence.heading')}
+          </h4>
+          <p className="text-xs text-txt-tertiary mt-0.5">
+            {t('settings:connections.richPresence.description')}
+          </p>
+        </div>
+
+        {detectedActivity && !hiddenGameNames.some((g) => g.toLowerCase() === detectedActivity.name.toLowerCase()) && (
+          <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-txt-tertiary">
+                {t('settings:connections.richPresence.detectedLabel')}
+              </div>
+              <div className="text-xs font-semibold text-txt-primary truncate">{detectedActivity.name}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => hideGame(detectedActivity.name)}
+              className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-txt-secondary text-[11px] font-medium shrink-0 transition-colors"
+            >
+              {t('settings:connections.richPresence.hideButton')}
+            </button>
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!hideGameInput.trim()) return;
+            hideGame(hideGameInput);
+            setHideGameInput('');
+          }}
+          className="flex items-center gap-2"
+        >
+          <input
+            type="text"
+            value={hideGameInput}
+            onChange={(e) => setHideGameInput(e.target.value)}
+            placeholder={t('settings:connections.richPresence.inputPlaceholder')}
+            className="input-standard flex-1 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={!hideGameInput.trim()}
+            className="px-3 py-1.5 rounded-md bg-white/[0.06] hover:bg-white/[0.10] text-txt-primary text-xs font-medium transition-colors disabled:opacity-40"
+          >
+            {t('settings:connections.richPresence.addHidden')}
+          </button>
+        </form>
+
+        {hiddenGameNames.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {hiddenGameNames.map((game) => (
+              <span
+                key={game}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08] text-xs text-txt-secondary"
+              >
+                <span className="truncate max-w-[180px]">{game}</span>
+                <button
+                  type="button"
+                  onClick={() => unhideGame(game)}
+                  aria-label={t('settings:connections.richPresence.unhideAria', { game })}
+                  className="text-txt-tertiary hover:text-txt-primary transition-colors"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </span>
             ))}
           </div>
         )}

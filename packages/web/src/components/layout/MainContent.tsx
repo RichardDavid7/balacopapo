@@ -10,6 +10,7 @@ import { VoiceGrid } from '../voice/VoiceGrid';
 import { DmP2PSendButton } from '../voice/P2PMeshModal';
 import { VoiceControlBar } from '../voice/VoiceControlBar';
 import { VoiceHeaderMusicButton } from '../voice/VoiceHeaderMusicButton';
+import { VoiceCallStatusEditor } from '../voice/VoiceCallStatusEditor';
 import { VoiceChatPanel } from '../voice/VoiceChatPanel';
 import { FriendsPage } from '../chat/FriendsPage';
 import { ExplorePage } from '../chat/ExplorePage';
@@ -507,21 +508,28 @@ export function MainContent() {
           className={voiceHeaderClassName(voiceFullscreen, chromeRevealed)}
           {...(voiceFullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
         >
-          <div className="flex items-center gap-[10px]">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary shrink-0">
               <path d="M11 5L6 9H2V15H6L11 19V5ZM15.54 8.46C16.48 9.4 17 10.67 17 12S16.48 14.6 15.54 15.54L14.12 14.12C14.69 13.55 15 12.79 15 12S14.69 10.45 14.12 9.88L15.54 8.46Z" />
             </svg>
-            <span className="font-bold text-[15px] tracking-[-0.02em] text-txt-primary">{channel.name}</span>
-            {connectionError ? (
-              <span className="text-xs text-txt-danger font-medium ml-2">{t('spaces:main.voice.connectionFailed')}</span>
-            ) : isLiveKitConnected ? (
-              <>
-                <span className="text-xs text-status-online font-medium ml-2">{t('spaces:main.voice.connected')}</span>
-                <span className="text-xs text-txt-tertiary ml-1">{t('spaces:main.voice.participants', { count: participants.length })}</span>
-              </>
-            ) : (
-              <span className="text-xs text-status-idle font-medium ml-2">{t('spaces:main.voice.connecting')}</span>
-            )}
+            <div className="min-w-0 flex flex-col">
+              <div className="flex items-center min-w-0">
+                <span className="font-bold text-[15px] tracking-[-0.02em] text-txt-primary truncate">{channel.name}</span>
+                {connectionError ? (
+                  <span className="text-xs text-txt-danger font-medium ml-2 shrink-0">{t('spaces:main.voice.connectionFailed')}</span>
+                ) : isLiveKitConnected ? (
+                  <>
+                    <span className="text-xs text-status-online font-medium ml-2 shrink-0">{t('spaces:main.voice.connected')}</span>
+                    <span className="text-xs text-txt-tertiary ml-1 shrink-0">{t('spaces:main.voice.participants', { count: participants.length })}</span>
+                  </>
+                ) : (
+                  <span className="text-xs text-status-idle font-medium ml-2 shrink-0">{t('spaces:main.voice.connecting')}</span>
+                )}
+              </div>
+              {!voiceFullscreen && (
+                <VoiceCallStatusEditor channelId={channel.id} topic={channel.topic} />
+              )}
+            </div>
           </div>
           <div className={`flex items-center gap-1 flex-shrink-0 ${voiceFullscreen ? 'pointer-events-auto mr-24' : ''}`}>
             {currentChannelId && <VoiceHeaderMusicButton channelId={currentChannelId} />}

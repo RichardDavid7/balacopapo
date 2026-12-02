@@ -364,6 +364,15 @@
         "facebook": "https://www.facebook.com/username",
         "website": "https://yoursite.cn"
       }
+    },
+    "richPresence": {
+      "heading": "Rich Presence 游戏过滤",
+      "description": "隐藏特定自动检测到的游戏或应用，不在个人资料中显示。",
+      "detectedLabel": "当前检测到",
+      "hideButton": "隐藏",
+      "inputPlaceholder": "要隐藏的游戏或应用名称...",
+      "addHidden": "隐藏游戏",
+      "unhideAria": "重新显示 {{game}}"
     }
   },
   "instance": {

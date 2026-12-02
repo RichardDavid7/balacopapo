@@ -22,6 +22,7 @@ import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { viewerCanActOn } from '../../utils/roleHierarchy';
 import { joinVoiceChannel, broadcastVoiceStatus, broadcastDeafenViaLiveKit } from '../../utils/voice';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
+import { useNotificationSettingsStore } from '../../stores/notificationSettingsStore';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DmSearchBar } from './DmSearchBar';
 import { DmListItem } from './DmListItem';
@@ -735,11 +736,73 @@ export function ChannelSidebar() {
           return (
             <div key={category.id} className="mb-[19px]">
               {/* Category header */}
-              {canManageChannels ? (
-                <div onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openContextMenu({ x: e.clientX, y: e.clientY }, [
+              <div onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const spaceOrigin = catChannels[0] ? getChannelOrigin(catChannels[0].id) : '';
+                const applyCategoryNotification = async (
+                  change: { level?: 'all' | 'mentions' | 'nothing' | null; muted?: boolean; mutedUntil?: number | null },
+                ) => {
+                  const store = useNotificationSettingsStore.getState();
+                  await Promise.allSettled(
+                    catChannels.map((ch) =>
+                      store.update(spaceOrigin, { spaceId: category.spaceId, channelId: ch.id }, change),
+                    ),
+                  );
+                };
+
+                const items: ContextMenuItem[] = [];
+                if (catChannels.length > 0) {
+                  items.push({
+                    key: 'category-notifications',
+                    type: 'submenu',
+                    label: t('spaces:channels.categoryNotifications'),
+                    icon: (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
+                      </svg>
+                    ),
+                    children: [
+                      {
+                        key: 'cat-notif-all',
+                        type: 'action',
+                        label: t('spaces:channels.categoryNotifAll'),
+                        onClick: () => { void applyCategoryNotification({ level: 'all', muted: false, mutedUntil: null }); },
+                      },
+                      {
+                        key: 'cat-notif-mentions',
+                        type: 'action',
+                        label: t('spaces:channels.categoryNotifMentions'),
+                        onClick: () => { void applyCategoryNotification({ level: 'mentions', muted: false, mutedUntil: null }); },
+                      },
+                      {
+                        key: 'cat-notif-nothing',
+                        type: 'action',
+                        label: t('spaces:channels.categoryNotifNothing'),
+                        onClick: () => { void applyCategoryNotification({ level: 'nothing', muted: false, mutedUntil: null }); },
+                      },
+                      { key: 'cat-notif-sep', type: 'separator' },
+                      {
+                        key: 'cat-notif-mute',
+                        type: 'action',
+                        label: t('spaces:channels.categoryMute'),
+                        onClick: () => { void applyCategoryNotification({ muted: true, mutedUntil: null }); },
+                      },
+                      {
+                        key: 'cat-notif-unmute',
+                        type: 'action',
+                        label: t('spaces:channels.categoryUnmute'),
+                        onClick: () => { void applyCategoryNotification({ muted: false, mutedUntil: null }); },
+                      },
+                    ],
+                  });
+                }
+
+                if (canManageChannels) {
+                  if (items.length > 0) {
+                    items.push({ key: 'cat-admin-sep', type: 'separator' });
+                  }
+                  items.push(
                     {
                       key: 'category-settings',
                       type: 'action',
@@ -763,11 +826,15 @@ export function ChannelSidebar() {
                       ),
                       onClick: () => setDeleteCategoryId(category.id),
                     },
-                  ]);
-                }}>
-                  {categoryHeader}
-                </div>
-              ) : categoryHeader}
+                  );
+                }
+
+                if (items.length > 0) {
+                  openContextMenu({ x: e.clientX, y: e.clientY }, items);
+                }
+              }}>
+                {categoryHeader}
+              </div>
 
               {/* Category channels (hidden when collapsed, unless active) */}
               {!isCollapsed && (
@@ -1351,6 +1418,7 @@ function ChannelItem({
         <VoiceChannel
           channelId={channel.id}
           channelName={channel.name}
+          topic={channel.topic}
           onClick={() => canConnect && handleVoiceJoin(channel.id)}
           locked={!canConnect}
           canManage={canManage}

@@ -311,6 +311,7 @@ export class BackspaceApiClient {
     list: (spaceId: string) => Promise<Channel[]>;
     create: (spaceId: string, data: CreateChannelRequest) => Promise<Channel>;
     update: (id: string, data: UpdateChannelRequest) => Promise<Channel>;
+    updateVoiceStatus: (id: string, topic: string | null) => Promise<Channel>;
     delete: (id: string) => Promise<{ success: boolean }>;
     messages: (id: string, before?: string, limit?: number) => Promise<MessageWithUser[]>;
     messagesAround: (id: string, messageId: string, limit?: number) => Promise<MessageWithUser[]>;
@@ -818,6 +819,8 @@ export class BackspaceApiClient {
       create: (spaceId: string, data: CreateChannelRequest) =>
         request<Channel>('POST', `/spaces/${spaceId}/channels`, data),
       update: (id: string, data: UpdateChannelRequest) => request<Channel>('PATCH', `/channels/${id}`, data),
+      updateVoiceStatus: (id: string, topic: string | null) =>
+        request<Channel>('PATCH', `/channels/${id}/voice-status`, { topic }),
       delete: (id: string) => request<{ success: boolean }>('DELETE', `/channels/${id}`),
       messages: (id: string, before?: string, limit = 50) => {
         const params = new URLSearchParams();

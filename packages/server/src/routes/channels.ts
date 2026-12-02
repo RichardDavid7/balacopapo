@@ -595,6 +595,53 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).send(channelData);
   });
 
+  // PATCH /api/channels/:id/voice-status - Update a voice channel's call status message (topic)
+  // Any participant currently in the voice channel (or a member with MANAGE_CHANNELS) may set it.
+  app.patch<{ Params: { id: string }; Body: { topic: string | null } }>(
+    '/api/channels/:id/voice-status',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { id } = request.params;
+      const userId = request.userId!;
+      const db = getDb();
+
+      const channel = db.select().from(schema.channels).where(eq(schema.channels.id, id)).get();
+      if (!channel || channel.type !== 'voice') {
+        return sendError(reply, 404, 'channel_not_found');
+      }
+
+      const spaceId = channel.spaceId;
+      const room = connectionManager.getRoom(id);
+      const isInCall = room?.participants.has(userId) === true;
+      const canManage = hasPermission(userId, spaceId, PermissionBits.MANAGE_CHANNELS, id);
+      if (!isInCall && !canManage) {
+        return sendError(reply, 403, 'forbidden');
+      }
+
+      const raw = request.body?.topic;
+      const nextTopic = typeof raw === 'string' ? raw.trim().slice(0, 120) || null : null;
+
+      db.update(schema.channels)
+        .set({ topic: nextTopic })
+        .where(eq(schema.channels.id, id))
+        .run();
+
+      const updated = db.select().from(schema.channels).where(eq(schema.channels.id, id)).get();
+      if (!updated) {
+        return sendError(reply, 500, 'internal_error');
+      }
+
+      const channelData = rowToChannel(updated);
+      connectionManager.sendToChannel(spaceId, id, {
+        type: 'channel_updated',
+        channel: channelData,
+        spaceId,
+      });
+
+      return reply.code(200).send(channelData);
+    },
+  );
+
   // DELETE /api/channels/:id - Delete a channel (admin+)
   app.delete<{ Params: { id: string } }>('/api/channels/:id', {
     preHandler: authenticate,

@@ -365,6 +365,15 @@
         "facebook": "https://www.facebook.com/username",
         "website": "https://yoursite.com"
       }
+    },
+    "richPresence": {
+      "heading": "Rich Presence Game Filter",
+      "description": "Hide specific detected games or apps from showing on your profile.",
+      "detectedLabel": "Currently detected",
+      "hideButton": "Hide",
+      "inputPlaceholder": "Game or app name to hide...",
+      "addHidden": "Hide game",
+      "unhideAria": "Unhide {{game}}"
     }
   },
   "instance": {

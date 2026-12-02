@@ -472,5 +472,11 @@
     "flicker": {
       "auto": "Automatisch"
     }
+  },
+  "callStatus": {
+    "placeholder": "Anrufstatus festlegen...",
+    "addPrompt": "Anrufstatus setzen",
+    "editHint": "Anrufstatus bearbeiten",
+    "saveFailed": "Anrufstatus konnte nicht gespeichert werden."
   }
 }

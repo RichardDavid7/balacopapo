@@ -292,12 +292,15 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
             headers: {
               Authorization: `Bearer ${tokenData.access_token}`,
               Accept: 'application/json',
+              'Cache-Control': 'no-cache',
             },
             signal: AbortSignal.timeout(6000),
           });
           if (uiRes.ok) {
             const uiData = (await uiRes.json()) as Record<string, unknown>;
-            mergedClaims = { ...uiData, ...idClaims, picture: (uiData.picture as string | undefined) ?? idClaims.picture };
+            const uiPic = (uiData.picture ?? uiData.avatar_url ?? uiData.avatar) as string | undefined;
+            const idPic = (idClaims.picture ?? (idClaims as Record<string, unknown>).avatar_url ?? (idClaims as Record<string, unknown>).avatar) as string | undefined;
+            mergedClaims = { ...uiData, ...idClaims, picture: uiPic ?? idPic };
             // Merge groups/roles from both id_token and userinfo so neither is lost.
             const combinedGroups = new Set([
               ...extractOidcGroups(idClaims, config.oidc.groupsClaim),
