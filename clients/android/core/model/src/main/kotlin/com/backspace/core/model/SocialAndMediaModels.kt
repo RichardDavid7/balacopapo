@@ -71,21 +71,54 @@ data class FriendItem(
     val id: String = "",
     val userId: String = "",
     val user: User? = null,
+    val username: String = "",
+    val displayName: String? = null,
+    val avatar: String? = null,
+    val banner: String? = null,
+    val accentColor: String? = null,
+    val avatarColor: String? = null,
+    val bio: String? = null,
+    val status: String = "offline",
+    val customStatus: String? = null,
+    val lastfmUsername: String? = null,
+    val lastfmShowNowPlaying: Boolean = true,
+    val socialConnections: List<UserSocialConnection> = emptyList(),
+    val addedAt: Long = 0L,
 ) {
     val targetUserId: String get() = user?.id ?: userId.ifBlank { id }
-    val label: String get() = user?.label ?: targetUserId
+
+    val resolvedUser: User
+        get() = user ?: User(
+            id = targetUserId,
+            username = username.ifBlank { targetUserId },
+            displayName = displayName,
+            avatar = avatar,
+            banner = banner,
+            accentColor = accentColor,
+            avatarColor = avatarColor,
+            bio = bio,
+            status = status,
+            customStatus = customStatus,
+            lastfmUsername = lastfmUsername,
+            lastfmShowNowPlaying = lastfmShowNowPlaying,
+            socialConnections = socialConnections,
+        )
+
+    val label: String get() = resolvedUser.label
 }
 
 @Serializable
 data class FriendRequestItem(
     val id: String,
+    val fromId: String = "",
+    val toId: String = "",
     val fromUserId: String = "",
     val toUserId: String = "",
     val status: String = "pending",
     val direction: String = "incoming", // "incoming" | "outgoing"
     val user: User? = null,
 ) {
-    val label: String get() = user?.label ?: fromUserId.ifBlank { toUserId }
+    val label: String get() = user?.label ?: fromId.ifBlank { fromUserId }.ifBlank { toId }.ifBlank { toUserId }
 }
 
 @Serializable

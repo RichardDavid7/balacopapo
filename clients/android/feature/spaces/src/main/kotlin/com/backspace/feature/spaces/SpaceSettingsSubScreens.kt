@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,8 +83,12 @@ import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.PermissionBits
 import com.backspace.core.model.Role
 import com.backspace.core.model.Space
+import com.backspace.core.model.SpaceAuditLogEntry
 import com.backspace.core.model.SpaceBanItem
 import com.backspace.core.model.SpaceJoinRequestItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.backspace.core.network.BackspaceRestClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -2904,7 +2910,8 @@ internal fun SpaceInvitesSubScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            friend.user?.username?.let { uname ->
+                            val uname = friend.resolvedUser.username
+                            if (uname.isNotBlank()) {
                                 Text(
                                     text = "@$uname",
                                     style = MaterialTheme.typography.labelSmall,
@@ -2956,6 +2963,213 @@ internal fun SpaceInvitesSubScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+
+private val AUDIT_LOG_CATEGORIES: List<Pair<String?, String>> = listOf(
+    null to "Todas",
+    "message" to "Mensagens",
+    "channel" to "Canais",
+    "voice" to "Voz",
+    "space" to "Grupo",
+    "member" to "Membros",
+    "profile" to "Perfil",
+)
+
+@Composable
+internal fun SpaceAuditLogsSubScreen(
+    instanceUrl: String,
+    token: String,
+    space: Space,
+    restClient: BackspaceRestClient,
+) {
+    val colors = LocalAetherColors.current
+    val scope = rememberCoroutineScope()
+    val dateFmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
+
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var logs by remember { mutableStateOf<List<SpaceAuditLogEntry>>(emptyList()) }
+    var hasMore by remember { mutableStateOf(false) }
+    var retentionDays by remember { mutableIntStateOf(30) }
+    var isLoading by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun loadLogs(reset: Boolean) {
+        scope.launch {
+            if (reset) {
+                isLoading = true
+                errorMessage = null
+            } else {
+                isLoadingMore = true
+            }
+            val beforeTs = if (reset) null else logs.lastOrNull()?.createdAt
+            runCatching {
+                restClient.getSpaceAuditLogs(
+                    instanceUrl = instanceUrl,
+                    token = token,
+                    spaceId = space.id,
+                    category = selectedCategory,
+                    search = searchQuery.trim().ifBlank { null },
+                    limit = 50,
+                    before = beforeTs,
+                )
+            }.onSuccess { resp ->
+                retentionDays = resp.retentionDays
+                hasMore = resp.hasMore
+                logs = if (reset) resp.logs else (logs + resp.logs).distinctBy { it.id }
+            }.onFailure { err ->
+                errorMessage = err.message ?: "Não foi possível carregar o registro de auditoria."
+            }
+            isLoading = false
+            isLoadingMore = false
+        }
+    }
+
+    LaunchedEffect(space.id, selectedCategory) {
+        loadLogs(reset = true)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AetherSurfaceCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Registro de Auditoria",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Histórico retido por $retentionDays dias.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Buscar ação ou resumo") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { loadLogs(reset = true) }) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Buscar",
+                            tint = colors.accentPrimary,
+                        )
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(AUDIT_LOG_CATEGORIES, key = { it.first ?: "all" }) { (catKey, catLabel) ->
+                        FilterChip(
+                            selected = selectedCategory == catKey,
+                            onClick = { selectedCategory = catKey },
+                            label = { Text(catLabel) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.accentPeach,
+            )
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = colors.accentPrimary)
+            }
+        } else if (logs.isEmpty()) {
+            AetherSurfaceCard {
+                Text(
+                    text = "Nenhum registro encontrado para os filtros selecionados.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        } else {
+            logs.forEach { entry ->
+                AetherSurfaceCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val actorName = entry.actor?.label ?: entry.actorId.ifBlank { "Sistema" }
+                            Text(
+                                text = actorName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (entry.createdAt > 0L) dateFmt.format(Date(entry.createdAt)) else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textTertiary,
+                            )
+                        }
+                        Text(
+                            text = entry.summary.ifBlank { entry.action },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (entry.category.isNotBlank()) {
+                                Text(
+                                    text = entry.category.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentSky,
+                                )
+                            }
+                            val targetLbl = entry.targetLabel
+                            if (!targetLbl.isNullOrBlank()) {
+                                Text(
+                                    text = "· $targetLbl",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hasMore) {
+                OutlinedButton(
+                    enabled = !isLoadingMore,
+                    onClick = { loadLogs(reset = false) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isLoadingMore) "Carregando..." else "Carregar mais")
                 }
             }
         }

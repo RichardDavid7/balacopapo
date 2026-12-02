@@ -21,6 +21,7 @@ object PermissionBits {
     val CREATE_INVITE: BigInteger = BigInteger.ONE.shiftLeft(5)
     val KICK_MEMBERS: BigInteger = BigInteger.ONE.shiftLeft(6)
     val BAN_MEMBERS: BigInteger = BigInteger.ONE.shiftLeft(7)
+    val VIEW_AUDIT_LOG: BigInteger = BigInteger.ONE.shiftLeft(8)
 
     // Texto
     val SEND_MESSAGES: BigInteger = BigInteger.ONE.shiftLeft(10)
@@ -29,6 +30,7 @@ object PermissionBits {
     val READ_MESSAGE_HISTORY: BigInteger = BigInteger.ONE.shiftLeft(13)
     val ADD_REACTIONS: BigInteger = BigInteger.ONE.shiftLeft(14)
     val MENTION_EVERYONE: BigInteger = BigInteger.ONE.shiftLeft(15)
+    val CREATE_POLLS: BigInteger = BigInteger.ONE.shiftLeft(16)
 
     // Voz
     val CONNECT: BigInteger = BigInteger.ONE.shiftLeft(20)
@@ -40,6 +42,11 @@ object PermissionBits {
     val DISCONNECT_MEMBERS: BigInteger = BigInteger.ONE.shiftLeft(26)
     val USE_SOUNDBOARD: BigInteger = BigInteger.ONE.shiftLeft(27)
     val MANAGE_SOUNDBOARD: BigInteger = BigInteger.ONE.shiftLeft(28)
+    val MANAGE_MUSIC: BigInteger = BigInteger.ONE.shiftLeft(29)
+    val USE_STREAM_POINTER: BigInteger = BigInteger.ONE.shiftLeft(30)
+    val CUSTOM_STREAM_BITRATE: BigInteger = BigInteger.ONE.shiftLeft(31)
+    val USE_P2P: BigInteger = BigInteger.ONE.shiftLeft(32)
+    val SET_VOICE_STATUS: BigInteger = BigInteger.ONE.shiftLeft(33)
 
     val allPermissions: List<PermissionDescriptor> = listOf(
         // Geral
@@ -91,6 +98,12 @@ object PermissionBits {
             description = "Permite banir e desbanir membros do Espaço.",
             group = "Geral",
         ),
+        PermissionDescriptor(
+            bit = 8,
+            name = "Ver registro de auditoria",
+            description = "Permite visualizar o registro de auditoria de moderação e alterações do Grupo.",
+            group = "Geral",
+        ),
 
         // Texto
         PermissionDescriptor(
@@ -127,6 +140,12 @@ object PermissionBits {
             bit = 15,
             name = "Mencionar @everyone e cargos",
             description = "Permite usar @everyone, @here e menções a cargos.",
+            group = "Texto",
+        ),
+        PermissionDescriptor(
+            bit = 16,
+            name = "Criar enquetes",
+            description = "Permite criar e gerenciar enquetes nos canais de texto.",
             group = "Texto",
         ),
 
@@ -185,10 +204,40 @@ object PermissionBits {
             description = "Permite enviar, editar, organizar e remover sons do Espaço.",
             group = "Voz",
         ),
+        PermissionDescriptor(
+            bit = 29,
+            name = "Gerenciar música",
+            description = "Permite controlar a reprodução e a fila de música nos canais de voz.",
+            group = "Voz",
+        ),
+        PermissionDescriptor(
+            bit = 30,
+            name = "Usar ponteiro na transmissão",
+            description = "Permite apontar e destacar áreas na tela compartilhada durante uma transmissão.",
+            group = "Voz",
+        ),
+        PermissionDescriptor(
+            bit = 31,
+            name = "Bitrate personalizado na transmissão",
+            description = "Permite ajustar manualmente o bitrate ao transmitir tela ou câmera.",
+            group = "Voz",
+        ),
+        PermissionDescriptor(
+            bit = 32,
+            name = "Usar transmissão P2P",
+            description = "Permite usar conexões ponto a ponto (P2P) em chamadas de voz e vídeo.",
+            group = "Voz",
+        ),
+        PermissionDescriptor(
+            bit = 33,
+            name = "Definir status da chamada",
+            description = "Permite definir e alterar o status ou tópico de um canal de voz.",
+            group = "Voz",
+        ),
     )
 
-    private val textBits = setOf(1, 2, 5, 10, 11, 12, 13, 14, 15)
-    private val voiceBits = setOf(1, 2, 5, 20, 21, 22, 23, 24, 25, 26, 27, 28)
+    private val textBits = setOf(1, 2, 5, 10, 11, 12, 13, 14, 15, 16)
+    private val voiceBits = setOf(1, 2, 5, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33)
     private val categoryBits = textBits + voiceBits
 
     val textChannelPermissions: List<PermissionDescriptor> =

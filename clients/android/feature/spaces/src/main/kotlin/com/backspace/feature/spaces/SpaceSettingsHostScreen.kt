@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Shield
@@ -108,6 +109,11 @@ enum class SpaceSettingsSection(
         title = "Convites",
         subtitle = "Gerar link e enviar convite direto para amigos",
         icon = Icons.Default.PersonAdd,
+    ),
+    AUDIT_LOGS(
+        title = "Registro de Auditoria",
+        subtitle = "Histórico de moderação e alterações do Grupo",
+        icon = Icons.Default.History,
     ),
 }
 
@@ -402,6 +408,13 @@ fun SpaceSettingsHostScreen(
                 )
 
                 SpaceSettingsSection.INVITES -> SpaceInvitesSubScreen(
+                    instanceUrl = instanceUrl,
+                    token = token,
+                    space = activeSpace,
+                    restClient = restClient,
+                )
+
+                SpaceSettingsSection.AUDIT_LOGS -> SpaceAuditLogsSubScreen(
                     instanceUrl = instanceUrl,
                     token = token,
                     space = activeSpace,

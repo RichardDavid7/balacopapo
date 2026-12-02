@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Hub
@@ -130,6 +131,11 @@ enum class InstanceAdminSection(
         title = "Ban por IP",
         subtitle = "IPs banidos, expiração e feeds OPNsense/Nginx",
         icon = Icons.Filled.Block,
+    ),
+    REPORTS(
+        title = "Denúncias",
+        subtitle = "Mensagens e usuários denunciados",
+        icon = Icons.Filled.Flag,
     ),
 }
 
@@ -328,6 +334,12 @@ fun InstanceAdminHostScreen(
                     )
 
                     InstanceAdminSection.IP_BANS -> InstanceIpBansSubScreen(
+                        instanceUrl = instanceUrl,
+                        token = token,
+                        restClient = restClient,
+                    )
+
+                    InstanceAdminSection.REPORTS -> InstanceReportsSubScreen(
                         instanceUrl = instanceUrl,
                         token = token,
                         restClient = restClient,

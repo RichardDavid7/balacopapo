@@ -2,6 +2,7 @@ package com.backspace.feature.dm
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.PersonAdd
@@ -36,7 +39,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -110,6 +115,10 @@ fun DmListScreen(
     var friendPendingRemove by remember { mutableStateOf<FriendItem?>(null) }
     var selectedProfileUser by remember { mutableStateOf<User?>(null) }
     var openingProfileDm by remember { mutableStateOf(false) }
+    var reportingUser by remember { mutableStateOf<User?>(null) }
+    var reportReason by remember { mutableStateOf("spam") }
+    var reportDetails by remember { mutableStateOf("") }
+    var isSubmittingReport by remember { mutableStateOf(false) }
 
     fun reloadSocial() {
         scope.launch {
@@ -134,6 +143,7 @@ fun DmListScreen(
                         Text("Adicione amigos primeiro para criar um grupo.", color = colors.textSecondary)
                     } else {
                         friends.forEach { fr ->
+                            val resolved = fr.resolvedUser
                             val checked = selectedIds.value.contains(fr.targetUserId)
                             Row(
                                 modifier = Modifier
@@ -157,7 +167,7 @@ fun DmListScreen(
                                         }
                                     },
                                 )
-                                Text(fr.label, color = colors.textPrimary)
+                                Text(resolved.label, color = colors.textPrimary)
                             }
                         }
                     }
@@ -435,6 +445,28 @@ fun DmListScreen(
                             color = colors.textTertiary,
                         )
                     }
+                    if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                        OutlinedButton(
+                            enabled = !openingProfileDm,
+                            onClick = {
+                                selectedProfileUser = null
+                                reportReason = "spam"
+                                reportDetails = ""
+                                reportingUser = profileUser
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.5f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = null,
+                                tint = colors.accentAmber,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Denunciar usuário", color = colors.accentAmber)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -472,6 +504,108 @@ fun DmListScreen(
                     onClick = { selectedProfileUser = null },
                 ) {
                     Text("Fechar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    reportingUser?.let { targetUser ->
+        val reportReasons = remember {
+            listOf(
+                "spam" to "Spam",
+                "harassment" to "Assédio",
+                "hate_speech" to "Discurso de ódio",
+                "nsfw" to "Conteúdo impróprio (NSFW)",
+                "impersonation" to "Falsidade ideológica",
+                "other" to "Outro",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSubmittingReport) reportingUser = null },
+            containerColor = colors.bgChannel,
+            title = { Text("Denunciar ${targetUser.label}", color = colors.textPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Selecione o motivo da denúncia:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    reportReasons.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isSubmittingReport) { reportReason = code }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = reportReason == code,
+                                onClick = { if (!isSubmittingReport) reportReason = code },
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = reportDetails,
+                        onValueChange = { reportDetails = it },
+                        label = { Text("Detalhes (opcional)") },
+                        maxLines = 3,
+                        enabled = !isSubmittingReport,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSubmittingReport,
+                    onClick = {
+                        isSubmittingReport = true
+                        scope.launch {
+                            runCatching {
+                                restClient.createReport(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    targetType = "user",
+                                    reason = reportReason,
+                                    targetUserId = targetUser.id,
+                                    details = reportDetails.trim().ifBlank { null },
+                                )
+                            }.onSuccess {
+                                isSubmittingReport = false
+                                reportingUser = null
+                                Toast.makeText(context, "Denúncia enviada com sucesso.", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                isSubmittingReport = false
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Erro ao enviar denúncia.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isSubmittingReport) "Enviando..." else "Enviar denúncia",
+                        color = colors.accentAmber,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingReport,
+                    onClick = { reportingUser = null },
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
                 }
             },
         )
@@ -689,6 +823,7 @@ fun DmListScreen(
                 }
 
                 items(friends, key = { "fr:${it.targetUserId}" }) { friend ->
+                    val resolved = friend.resolvedUser
                     AetherSurfaceCard(
                         modifier = Modifier.clickable {
                             scope.launch {
@@ -707,26 +842,30 @@ fun DmListScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 AetherAvatar(
-                                    imageUrl = friend.user?.avatarUrl(instanceUrl),
-                                    fallbackLabel = friend.label,
+                                    imageUrl = resolved.avatarUrl(instanceUrl),
+                                    fallbackLabel = resolved.label,
                                     size = 38.dp,
-                                    status = friend.user?.status ?: "offline",
+                                    status = resolved.status,
                                     modifier = Modifier.clickable {
-                                        selectedProfileUser = friend.user ?: User(
-                                            id = friend.targetUserId,
-                                            username = friend.label,
-                                            displayName = friend.label,
-                                        )
+                                        selectedProfileUser = resolved
                                     },
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(friend.label, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = friend.user?.customStatus?.takeIf { it.isNotBlank() }
-                                            ?: "@${friend.user?.username.orEmpty()}",
+                                        text = resolved.label,
+                                        color = colors.textPrimary,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val customStatusText = resolved.customStatus?.takeIf { it.isNotBlank() }
+                                    Text(
+                                        text = customStatusText ?: "@${resolved.username}",
                                         color = colors.textSecondary,
                                         style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }

@@ -29,8 +29,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,13 +60,16 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
@@ -79,6 +84,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -125,6 +131,8 @@ import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.Message
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.PermissionBits
+import com.backspace.core.model.PollSummary
+import com.backspace.core.model.PollTokenParser
 import com.backspace.core.model.Role
 import com.backspace.core.model.StickerItem
 import com.backspace.core.model.StickerTokenParser
@@ -314,6 +322,30 @@ private data class ChatProfileTarget(
     val nickname: String? = null,
 )
 
+private data class ReportDraft(
+    val targetType: String,
+    val targetUserId: String?,
+    val targetMessageId: String?,
+    val targetLabel: String,
+    val messageSnapshot: String?,
+)
+
+private val REPORT_REASONS = listOf(
+    "spam" to "Spam",
+    "harassment" to "Assédio",
+    "hate_speech" to "Discurso de ódio",
+    "nsfw" to "Conteúdo adulto",
+    "impersonation" to "Falsidade ideológica",
+    "other" to "Outro",
+)
+
+private val POLL_DURATION_OPTIONS = listOf(
+    1 to "1h",
+    24 to "24h",
+    72 to "72h",
+    168 to "7d",
+)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChatChannelScreen(
@@ -391,6 +423,8 @@ fun ChatChannelScreen(
     var fullscreenImageUrl by remember { mutableStateOf<String?>(null) }
     var showCallConfirmDialog by remember { mutableStateOf(false) }
     var showMediaPicker by remember { mutableStateOf(false) }
+    var showCreatePollDialog by remember { mutableStateOf(false) }
+    var reportTarget by remember { mutableStateOf<ReportDraft?>(null) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var lastTypingSentMs by remember { mutableStateOf(0L) }
@@ -1043,6 +1077,45 @@ fun ChatChannelScreen(
                             color = colors.textTertiary,
                         )
                     }
+                    if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                        HorizontalDivider(color = colors.borderSoft)
+                        Surface(
+                            color = colors.accentAmber.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selectedProfileTarget = null
+                                    reportTarget = ReportDraft(
+                                        targetType = "user",
+                                        targetUserId = profileUser.id,
+                                        targetMessageId = null,
+                                        targetLabel = profileUser.label,
+                                        messageSnapshot = null,
+                                    )
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Flag,
+                                    contentDescription = null,
+                                    tint = colors.accentAmber,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Denunciar usuário",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.accentAmber,
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1092,9 +1165,10 @@ fun ChatChannelScreen(
             isSpaceAdmin ||
             PermissionBits.hasPermission(currentSpace?.myPermissions, PermissionBits.MANAGE_MESSAGES)
         val previewBody = when {
-            StickerTokenParser.extractImageUrl(targetMsg.safeContent) != null -> "[Figurinha]"
+            StickerTokenParser.extractImageUrl(targetMsg.safeContent) != null -> "🖼️ Figurinha"
+            PollTokenParser.extractPollId(targetMsg.safeContent) != null -> "📊 Enquete"
             targetMsg.safeContent.isNotBlank() -> targetMsg.safeContent
-            targetMsg.attachments.isNotEmpty() -> "[Anexo]"
+            targetMsg.attachments.isNotEmpty() -> "📎 Anexo (${targetMsg.attachments.size})"
             else -> ""
         }
         val actionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1337,6 +1411,39 @@ fun ChatChannelScreen(
                         }
                     }
 
+                    if (!isAuthor) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    selectedMessageForActions = null
+                                    reportTarget = ReportDraft(
+                                        targetType = "message",
+                                        targetUserId = targetMsg.userId.ifBlank { null },
+                                        targetMessageId = targetMsg.id,
+                                        targetLabel = targetMsg.authorLabel,
+                                        messageSnapshot = targetMsg.safeContent.take(300),
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = null,
+                                tint = colors.accentAmber,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                text = "Denunciar mensagem",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.accentAmber,
+                            )
+                        }
+                    }
+
                     if (canDeleteTarget) {
                         Row(
                             modifier = Modifier
@@ -1418,6 +1525,158 @@ fun ChatChannelScreen(
                     Text(cancelLabel, color = colors.textSecondary)
                 }
             },
+        )
+    }
+
+    reportTarget?.let { draftReport ->
+        var selectedReason by remember(draftReport) { mutableStateOf(REPORT_REASONS.first().first) }
+        var reportDetails by remember(draftReport) { mutableStateOf("") }
+        var submittingReport by remember(draftReport) { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!submittingReport) reportTarget = null },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = "Denunciar",
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = if (draftReport.targetType == "message") {
+                            "Mensagem de ${draftReport.targetLabel}"
+                        } else {
+                            "Usuário: ${draftReport.targetLabel}"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.accentAmber,
+                    )
+                    val snapshotPreview = draftReport.messageSnapshot
+                    if (!snapshotPreview.isNullOrBlank()) {
+                        Surface(
+                            color = colors.bgElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = snapshotPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Motivo",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        REPORT_REASONS.forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedReason == key,
+                                onClick = { if (!submittingReport) selectedReason = key },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reportDetails,
+                        onValueChange = { reportDetails = it },
+                        placeholder = { Text("Detalhes adicionais (opcional)") },
+                        enabled = !submittingReport,
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !submittingReport,
+                    onClick = {
+                        submittingReport = true
+                        scope.launch {
+                            runCatching {
+                                restClient.createReport(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    targetType = draftReport.targetType,
+                                    reason = selectedReason,
+                                    targetUserId = draftReport.targetUserId,
+                                    targetMessageId = draftReport.targetMessageId,
+                                    channelId = channelId,
+                                    spaceId = currentSpace?.id,
+                                    details = reportDetails.trim().ifBlank { null },
+                                    messageSnapshot = draftReport.messageSnapshot,
+                                )
+                            }.onSuccess {
+                                submittingReport = false
+                                reportTarget = null
+                                Toast.makeText(
+                                    context,
+                                    "Denúncia enviada com sucesso",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { err ->
+                                submittingReport = false
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Erro ao enviar denúncia",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (submittingReport) "Enviando..." else "Enviar denúncia",
+                        color = colors.accentAmber,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !submittingReport,
+                    onClick = { reportTarget = null },
+                ) {
+                    Text(cancelLabel, color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    if (showCreatePollDialog) {
+        CreatePollDialog(
+            instanceUrl = instanceUrl,
+            jwtToken = jwtToken,
+            channelId = channelId,
+            restClient = restClient,
+            onCreated = { created ->
+                wsClient.upsertPollLocal(created)
+                val replyId = replyingTo?.id
+                replyingTo = null
+                showCreatePollDialog = false
+                wsClient.enqueueOrSendMessage(
+                    channelId = channelId,
+                    content = PollTokenParser.buildToken(created.id),
+                    replyToId = replyId,
+                    isDm = isDm,
+                )
+            },
+            onDismiss = { showCreatePollDialog = false },
         )
     }
 
@@ -1630,19 +1889,31 @@ fun ChatChannelScreen(
                         colors.borderSoft
                     }
                     val isHighlighted = msg.id == highlightedMessageId
+                    val isReplyingTarget = msg.id == replyingTo?.id && !isHighlighted
                     val bubbleColor by animateColorAsState(
-                        targetValue = if (isHighlighted) {
-                            colors.accentPrimary.copy(alpha = 0.38f)
-                        } else {
-                            baseBubbleColor
+                        targetValue = when {
+                            isHighlighted -> colors.accentPrimary.copy(alpha = 0.38f)
+                            isReplyingTarget -> colors.accentSky.copy(alpha = 0.16f)
+                            else -> baseBubbleColor
                         },
                         label = "bubbleBg",
                     )
                     val animatedBorderColor by animateColorAsState(
-                        targetValue = if (isHighlighted) colors.accentPrimary else baseBorderColor,
+                        targetValue = when {
+                            isHighlighted -> colors.accentPrimary
+                            isReplyingTarget -> colors.accentSky.copy(alpha = 0.75f)
+                            else -> baseBorderColor
+                        },
                         label = "bubbleBorder",
                     )
-                    val bubbleBorder = BorderStroke(if (isHighlighted) 2.dp else 1.dp, animatedBorderColor)
+                    val bubbleBorder = BorderStroke(
+                        width = when {
+                            isHighlighted -> 2.dp
+                            isReplyingTarget -> 1.5.dp
+                            else -> 1.dp
+                        },
+                        color = animatedBorderColor,
+                    )
                     val bubbleMaxWidth = if (showSenderHeader) 285.dp else 310.dp
 
                     // Swipe-to-Reply para a direita estilo WhatsApp/Telegram
@@ -1783,8 +2054,15 @@ fun ChatChannelScreen(
                                                     }
                                                 },
                                         ) {
+                                            val quotedPreview = when {
+                                                StickerTokenParser.extractImageUrl(reply.safeContent) != null -> "🖼️ Figurinha"
+                                                PollTokenParser.extractPollId(reply.safeContent) != null -> "📊 Enquete"
+                                                reply.safeContent.isNotBlank() -> reply.safeContent
+                                                reply.attachments.isNotEmpty() -> "📎 Anexo (${reply.attachments.size})"
+                                                else -> "Mensagem"
+                                            }
                                             Text(
-                                                text = "↩ ${reply.authorLabel}: ${reply.safeContent.ifBlank { "[anexo]" }}",
+                                                text = "↩ ${reply.authorLabel}: $quotedPreview",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.textSecondary,
                                                 maxLines = 1,
@@ -1794,8 +2072,37 @@ fun ChatChannelScreen(
                                         }
                                     }
 
-                                val stickerImgUrl = StickerTokenParser.extractImageUrl(msg.safeContent)
-                                if (stickerImgUrl != null) {
+                                val pollId = PollTokenParser.extractPollId(msg.safeContent)
+                                val stickerImgUrl = if (pollId == null) {
+                                    StickerTokenParser.extractImageUrl(msg.safeContent)
+                                } else {
+                                    null
+                                }
+                                if (pollId != null) {
+                                    val poll = snapshot.pollsById[pollId]
+                                    if (poll == null) {
+                                        LaunchedEffect(pollId) {
+                                            runCatching { restClient.getPoll(instanceUrl, jwtToken, pollId) }
+                                                .onSuccess { wsClient.upsertPollLocal(it) }
+                                        }
+                                        Text(
+                                            text = "Carregando enquete...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    } else {
+                                        PollMessageCard(
+                                            poll = poll,
+                                            myUserId = myUserId,
+                                            isSpaceAdmin = isSpaceAdmin,
+                                            instanceUrl = instanceUrl,
+                                            jwtToken = jwtToken,
+                                            restClient = restClient,
+                                            wsClient = wsClient,
+                                            onError = { msgErr -> errorText = msgErr },
+                                        )
+                                    }
+                                } else if (stickerImgUrl != null) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(stickerImgUrl)
@@ -2167,30 +2474,66 @@ fun ChatChannelScreen(
 
         // Barra "Respondendo a..."
         replyingTo?.let { reply ->
+            val replyPreview = when {
+                StickerTokenParser.extractImageUrl(reply.safeContent) != null -> "🖼️ Figurinha"
+                PollTokenParser.extractPollId(reply.safeContent) != null -> "📊 Enquete"
+                reply.safeContent.isNotBlank() -> reply.safeContent
+                reply.attachments.isNotEmpty() -> "📎 Anexo (${reply.attachments.size})"
+                else -> "Mensagem"
+            }
             Spacer(Modifier.height(6.dp))
             Surface(
                 color = colors.bgChannel,
                 shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colors.borderSoft),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "$replyingToPrefix ${reply.authorLabel}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.accentSky,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(colors.accentPrimary),
                     )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "$replyingToPrefix ${reply.authorLabel}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = replyPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     IconButton(
                         onClick = { replyingTo = null },
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(28.dp),
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel reply", tint = colors.textSecondary)
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cancel reply",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
@@ -2252,17 +2595,33 @@ fun ChatChannelScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { filePickerLauncher.launch("*/*") }) {
+            IconButton(
+                onClick = { filePickerLauncher.launch("*/*") },
+                modifier = Modifier.size(38.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Default.AttachFile,
                     contentDescription = "Attach file",
                     tint = colors.textSecondary,
                 )
             }
-            IconButton(onClick = { showMediaPicker = true }) {
+            IconButton(
+                onClick = { showMediaPicker = true },
+                modifier = Modifier.size(38.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Default.EmojiEmotions,
                     contentDescription = "Emoji, GIF, Stickers",
+                    tint = colors.textSecondary,
+                )
+            }
+            IconButton(
+                onClick = { showCreatePollDialog = true },
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.BarChart,
+                    contentDescription = "Nova enquete",
                     tint = colors.textSecondary,
                 )
             }
@@ -2329,6 +2688,401 @@ fun ChatChannelScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PollMessageCard(
+    poll: PollSummary,
+    myUserId: String?,
+    isSpaceAdmin: Boolean,
+    instanceUrl: String,
+    jwtToken: String,
+    restClient: BackspaceRestClient,
+    wsClient: BackspaceWebSocketClient,
+    onError: (String?) -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val scope = rememberCoroutineScope()
+    var isBusy by remember(poll.id) { mutableStateOf(false) }
+    val sortedOptions = remember(poll.options) { poll.options.sortedBy { it.position } }
+    val totalVotesSafe = poll.totalVotes.coerceAtLeast(1)
+    val canClose = !poll.isClosed && (poll.creatorId == myUserId || isSpaceAdmin)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = poll.question,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+        )
+        if (poll.maxSelections != 1) {
+            Text(
+                text = if (poll.maxSelections <= 0) {
+                    "Múltipla escolha"
+                } else {
+                    "Escolha até ${poll.maxSelections}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textTertiary,
+            )
+        }
+
+        sortedOptions.forEach { opt ->
+            val isSelected = opt.id in poll.myOptionIds
+            val fraction = if (poll.totalVotes > 0) {
+                (opt.voteCount.toFloat() / totalVotesSafe.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val pct = if (poll.totalVotes > 0) {
+                ((opt.voteCount * 100f) / poll.totalVotes.toFloat()).roundToInt()
+            } else {
+                0
+            }
+
+            Surface(
+                color = colors.bgElevated,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSelected) colors.accentPrimary else colors.borderSoft,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !poll.isClosed && !isBusy) {
+                        val nextOptionIds = if (poll.maxSelections == 1) {
+                            if (isSelected) emptyList() else listOf(opt.id)
+                        } else {
+                            val current = poll.myOptionIds.toMutableList()
+                            if (isSelected) {
+                                current.remove(opt.id)
+                            } else if (poll.maxSelections <= 0 || current.size < poll.maxSelections) {
+                                current.add(opt.id)
+                            }
+                            current
+                        }
+                        isBusy = true
+                        scope.launch {
+                            runCatching {
+                                restClient.votePoll(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    pollId = poll.id,
+                                    optionIds = nextOptionIds,
+                                )
+                            }.onSuccess { updated ->
+                                wsClient.upsertPollLocal(updated)
+                            }.onFailure { err ->
+                                onError(err.message)
+                            }
+                            isBusy = false
+                        }
+                    },
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (fraction > 0f) {
+                        Box(modifier = Modifier.matchParentSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction)
+                                    .fillMaxHeight()
+                                    .background(
+                                        if (isSelected) {
+                                            colors.accentPrimary.copy(alpha = 0.28f)
+                                        } else {
+                                            colors.accentSky.copy(alpha = 0.16f)
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = colors.accentPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = opt.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${opt.voteCount} ($pct%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) colors.accentPrimary else colors.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+
+        val footerText = buildString {
+            append("${poll.totalVoters} votantes")
+            if (poll.isAnonymous) append(" · Anônima")
+            if (poll.isClosed) append(" · Encerrada")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = footerText,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textTertiary,
+                modifier = Modifier.weight(1f),
+            )
+            if (canClose) {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        isBusy = true
+                        scope.launch {
+                            runCatching {
+                                restClient.closePoll(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    pollId = poll.id,
+                                )
+                            }.onSuccess { closed ->
+                                wsClient.upsertPollLocal(closed)
+                            }.onFailure { err ->
+                                onError(err.message)
+                            }
+                            isBusy = false
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Encerrar",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accentPeach,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreatePollDialog(
+    instanceUrl: String,
+    jwtToken: String,
+    channelId: String,
+    restClient: BackspaceRestClient,
+    onCreated: (PollSummary) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val scope = rememberCoroutineScope()
+    var question by remember { mutableStateOf("") }
+    val options = remember { mutableStateListOf("", "") }
+    var allowMultiple by remember { mutableStateOf(false) }
+    var isAnonymous by remember { mutableStateOf(false) }
+    var durationHours by remember { mutableStateOf(24) }
+    var creating by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val validOptions = options.map { it.trim() }.filter { it.isNotEmpty() }
+    val canSubmit = question.trim().isNotEmpty() && validOptions.size >= 2 && !creating
+
+    AlertDialog(
+        onDismissRequest = { if (!creating) onDismiss() },
+        containerColor = colors.bgChannel,
+        title = {
+            Text(
+                text = "Nova Enquete",
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val errMsg = localError
+                if (!errMsg.isNullOrBlank()) {
+                    Text(
+                        text = errMsg,
+                        color = colors.accentPeach,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = { question = it },
+                    label = { Text("Pergunta") },
+                    enabled = !creating,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Opções",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    options.forEachIndexed { index, value ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedTextField(
+                                value = value,
+                                onValueChange = { options[index] = it },
+                                placeholder = { Text("Opção ${index + 1}") },
+                                singleLine = true,
+                                enabled = !creating,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (options.size > 2) {
+                                IconButton(
+                                    enabled = !creating,
+                                    onClick = { options.removeAt(index) },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remover opção",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (options.size < 6) {
+                        TextButton(
+                            enabled = !creating,
+                            onClick = { options.add("") },
+                        ) {
+                            Text("+ Opção", color = colors.accentPrimary)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Múltipla escolha",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                    )
+                    Switch(
+                        checked = allowMultiple,
+                        onCheckedChange = { allowMultiple = it },
+                        enabled = !creating,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Anônima",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                    )
+                    Switch(
+                        checked = isAnonymous,
+                        onCheckedChange = { isAnonymous = it },
+                        enabled = !creating,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Duração",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        POLL_DURATION_OPTIONS.forEach { (hours, label) ->
+                            FilterChip(
+                                selected = durationHours == hours,
+                                onClick = { if (!creating) durationHours = hours },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = {
+                    creating = true
+                    localError = null
+                    scope.launch {
+                        runCatching {
+                            restClient.createPoll(
+                                instanceUrl = instanceUrl,
+                                token = jwtToken,
+                                channelId = channelId,
+                                question = question.trim(),
+                                options = validOptions,
+                                isAnonymous = isAnonymous,
+                                maxSelections = if (allowMultiple) validOptions.size else 1,
+                                durationHours = durationHours,
+                            )
+                        }.onSuccess { created ->
+                            creating = false
+                            onCreated(created)
+                        }.onFailure { err ->
+                            creating = false
+                            localError = err.message ?: "Erro ao criar enquete"
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    text = if (creating) "Criando..." else "Criar enquete",
+                    color = if (canSubmit) colors.accentPrimary else colors.textTertiary,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !creating,
+                onClick = onDismiss,
+            ) {
+                Text("Cancelar", color = colors.textSecondary)
+            }
+        },
+    )
 }
 
 @Composable

@@ -88,6 +88,7 @@ import com.backspace.core.model.FederationApprovalItem
 import com.backspace.core.model.FederationPeerItem
 import com.backspace.core.model.FederationResetEventItem
 import com.backspace.core.model.InstanceAdminSettings
+import com.backspace.core.model.InstanceReport
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.InstanceUpdateStatusResponse
 import com.backspace.core.model.IpBanFeedInfoResponse
@@ -4529,6 +4530,441 @@ fun InstanceIpBansSubScreen(
                 TextButton(
                     enabled = !isBusy,
                     onClick = { banToDelete = null },
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 13. Denúncias
+// ─────────────────────────────────────────────────────────────────────────────
+
+private fun reportReasonLabel(reason: String): String = when (reason.trim().lowercase()) {
+    "spam" -> "Spam"
+    "harassment" -> "Assédio"
+    "hate_speech", "hate" -> "Discurso de ódio"
+    "nsfw", "adult", "adult_content" -> "Conteúdo adulto"
+    "impersonation" -> "Falsidade ideológica"
+    else -> "Outro"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun InstanceReportsSubScreen(
+    instanceUrl: String,
+    token: String,
+    restClient: BackspaceRestClient,
+) {
+    val colors = LocalAetherColors.current
+    val scope = rememberCoroutineScope()
+
+    var selectedStatus by remember { mutableStateOf("open") }
+    var reports by remember { mutableStateOf<List<InstanceReport>>(emptyList()) }
+    var openCount by remember { mutableIntStateOf(0) }
+    var isLoading by remember { mutableStateOf(true) }
+    var isBusy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    var pendingResolution by remember { mutableStateOf<Pair<InstanceReport, String>?>(null) }
+    var resolutionNoteInput by remember { mutableStateOf("") }
+    var reportToDelete by remember { mutableStateOf<InstanceReport?>(null) }
+
+    LaunchedEffect(instanceUrl, token, selectedStatus, reloadKey) {
+        isLoading = true
+        runCatching {
+            restClient.getAdminReports(instanceUrl, token, status = selectedStatus)
+        }.onSuccess { resp ->
+            reports = resp.reports
+            openCount = resp.openCount
+        }.onFailure { err ->
+            feedback = "Erro ao carregar denúncias: ${err.message ?: "desconhecido"}" to true
+        }
+        isLoading = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AdminStatusBanner(
+            message = feedback?.first,
+            isError = feedback?.second == true,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Denúncias da Instância",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                enabled = !isLoading && !isBusy,
+                onClick = { reloadKey++ },
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Atualizar",
+                    tint = colors.textSecondary,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedStatus == "open",
+                onClick = { selectedStatus = "open" },
+                label = { Text("Abertas ($openCount)") },
+            )
+            FilterChip(
+                selected = selectedStatus == "resolved",
+                onClick = { selectedStatus = "resolved" },
+                label = { Text("Resolvidas") },
+            )
+            FilterChip(
+                selected = selectedStatus == "dismissed",
+                onClick = { selectedStatus = "dismissed" },
+                label = { Text("Dispensadas") },
+            )
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.accentPrimary,
+                trackColor = colors.interactiveMuted,
+            )
+        } else if (reports.isEmpty()) {
+            AetherSurfaceCard {
+                Text(
+                    text = when (selectedStatus) {
+                        "open" -> "Nenhuma denúncia aberta no momento."
+                        "resolved" -> "Nenhuma denúncia resolvida."
+                        else -> "Nenhuma denúncia dispensada."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        } else {
+            reports.forEach { r ->
+                val isUserReport = r.targetType.equals("user", ignoreCase = true)
+                val reporterLabel = r.reporter?.label?.takeIf { it.isNotBlank() }
+                    ?: r.reporterId.ifBlank { "—" }
+                val targetUserLabel = r.targetUser?.label?.takeIf { it.isNotBlank() }
+                    ?: r.targetUserId?.takeIf { it.isNotBlank() }
+                val detailsText = r.details?.takeIf { it.isNotBlank() }
+                val snapshotText = r.messageSnapshot?.takeIf { it.isNotBlank() }
+                val resolutionNoteText = r.resolutionNote?.takeIf { it.isNotBlank() }
+                val resolverLabel = r.resolver?.label?.takeIf { it.isNotBlank() }
+
+                AetherSurfaceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AdminBadge(
+                            text = if (isUserReport) "Usuário" else "Mensagem",
+                            color = if (isUserReport) colors.accentSky else colors.accentPrimary,
+                        )
+                        AdminBadge(
+                            text = reportReasonLabel(r.reason),
+                            color = colors.accentAmber,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = formatTimestamp(r.createdAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary,
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        text = "Denunciado por: $reporterLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+
+                    if (targetUserLabel != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Alvo: $targetUserLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary,
+                        )
+                    }
+
+                    if (detailsText != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Detalhes: $detailsText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                        )
+                    }
+
+                    if (snapshotText != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "Mensagem denunciada",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textTertiary,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = snapshotText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+
+                    if (resolutionNoteText != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.accentMint.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, colors.accentMint.copy(alpha = 0.30f)),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = if (resolverLabel != null) {
+                                        "Nota de resolução ($resolverLabel)"
+                                    } else {
+                                        "Nota de resolução"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentMint,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = resolutionNoteText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = colors.borderSoft)
+                    Spacer(Modifier.height(8.dp))
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (r.status == "open") {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = {
+                                    resolutionNoteInput = ""
+                                    pendingResolution = r to "resolved"
+                                },
+                            ) {
+                                Text("Resolver", color = colors.accentMint)
+                            }
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = {
+                                    resolutionNoteInput = ""
+                                    pendingResolution = r to "dismissed"
+                                },
+                            ) {
+                                Text("Dispensar", color = colors.accentAmber)
+                            }
+                        } else {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        feedback = null
+                                        runCatching {
+                                            restClient.updateAdminReport(
+                                                instanceUrl = instanceUrl,
+                                                token = token,
+                                                reportId = r.id,
+                                                status = "open",
+                                            )
+                                        }.onSuccess {
+                                            feedback = "Denúncia reaberta." to false
+                                            reloadKey++
+                                        }.onFailure { err ->
+                                            feedback = "Erro ao reabrir denúncia: ${err.message ?: "desconhecido"}" to true
+                                        }
+                                        isBusy = false
+                                    }
+                                },
+                            ) {
+                                Text("Reabrir", color = colors.accentSky)
+                            }
+                        }
+                        OutlinedButton(
+                            enabled = !isBusy,
+                            onClick = { reportToDelete = r },
+                        ) {
+                            Text("Excluir", color = colors.accentPeach)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+
+    val resolutionAction = pendingResolution
+    if (resolutionAction != null) {
+        val (targetReport, nextStatus) = resolutionAction
+        val isResolve = nextStatus == "resolved"
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) pendingResolution = null },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = if (isResolve) "Resolver denúncia" else "Dispensar denúncia",
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isResolve) {
+                            "Marcar esta denúncia como resolvida."
+                        } else {
+                            "Marcar esta denúncia como dispensada."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = resolutionNoteInput,
+                        onValueChange = { resolutionNoteInput = it.take(500) },
+                        label = { Text("Nota de resolução (opcional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        scope.launch {
+                            isBusy = true
+                            feedback = null
+                            val noteVal = resolutionNoteInput.trim().ifBlank { null }
+                            runCatching {
+                                restClient.updateAdminReport(
+                                    instanceUrl = instanceUrl,
+                                    token = token,
+                                    reportId = targetReport.id,
+                                    status = nextStatus,
+                                    resolutionNote = noteVal,
+                                )
+                            }.onSuccess {
+                                pendingResolution = null
+                                feedback = if (isResolve) {
+                                    "Denúncia marcada como resolvida." to false
+                                } else {
+                                    "Denúncia dispensada." to false
+                                }
+                                reloadKey++
+                            }.onFailure { err ->
+                                feedback = "Erro ao atualizar denúncia: ${err.message ?: "desconhecido"}" to true
+                            }
+                            isBusy = false
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isResolve) "Resolver" else "Dispensar",
+                        color = if (isResolve) colors.accentMint else colors.accentAmber,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { pendingResolution = null },
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val confirmDeleteReport = reportToDelete
+    if (confirmDeleteReport != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) reportToDelete = null },
+            containerColor = colors.bgChannel,
+            title = { Text("Excluir denúncia", color = colors.textPrimary) },
+            text = {
+                Text(
+                    text = "Deseja excluir esta denúncia permanentemente?",
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        scope.launch {
+                            isBusy = true
+                            feedback = null
+                            runCatching {
+                                restClient.deleteAdminReport(instanceUrl, token, confirmDeleteReport.id)
+                            }.onSuccess {
+                                reportToDelete = null
+                                feedback = "Denúncia excluída." to false
+                                reloadKey++
+                            }.onFailure { err ->
+                                feedback = "Erro ao excluir denúncia: ${err.message ?: "desconhecido"}" to true
+                            }
+                            isBusy = false
+                        }
+                    },
+                ) {
+                    Text("Excluir", color = colors.accentPeach)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { reportToDelete = null },
                 ) {
                     Text("Cancelar", color = colors.textSecondary)
                 }

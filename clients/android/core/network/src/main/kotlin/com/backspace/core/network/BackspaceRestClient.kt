@@ -43,6 +43,8 @@ import com.backspace.core.model.GifItem
 import com.backspace.core.model.GifSearchResponse
 import com.backspace.core.model.InstanceAdminSettings
 import com.backspace.core.model.InstanceInfo
+import com.backspace.core.model.InstanceReport
+import com.backspace.core.model.InstanceReportsResponse
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.InstanceUpdateStatusResponse
 import com.backspace.core.model.InviteCodeExtractor
@@ -56,6 +58,7 @@ import com.backspace.core.model.OidcHandoffPollResponse
 import com.backspace.core.model.OidcHandoffStartResponse
 import com.backspace.core.model.OverridesResponse
 import com.backspace.core.model.PermissionOverrideItem
+import com.backspace.core.model.PollSummary
 import com.backspace.core.model.PutOverrideResponse
 import com.backspace.core.model.ReattachAccountResponse
 import com.backspace.core.model.ResetPasswordResponse
@@ -65,6 +68,7 @@ import com.backspace.core.model.SoundboardSound
 import com.backspace.core.model.SoundboardSpaceSettings
 import com.backspace.core.model.SoundboardSpaceSettingsResponse
 import com.backspace.core.model.Space
+import com.backspace.core.model.SpaceAuditLogsResponse
 import com.backspace.core.model.SpaceBanItem
 import com.backspace.core.model.SpaceInviteResponse
 import com.backspace.core.model.SpaceJoinRequestItem
@@ -2378,6 +2382,245 @@ class BackspaceRestClient(
                 ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
             }
         }.getOrNull()
+    }
+
+    // ── Denúncias (Reports) ──
+
+    suspend fun createReport(
+        instanceUrl: String,
+        token: String,
+        targetType: String,
+        reason: String,
+        targetUserId: String? = null,
+        targetMessageId: String? = null,
+        channelId: String? = null,
+        spaceId: String? = null,
+        details: String? = null,
+        messageSnapshot: String? = null,
+    ): InstanceReport {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("targetType", JsonPrimitive(targetType))
+            put("reason", JsonPrimitive(reason))
+            val trimmedTargetUserId = targetUserId?.trim()?.ifBlank { null }
+            if (trimmedTargetUserId != null) {
+                put("targetUserId", JsonPrimitive(trimmedTargetUserId))
+            }
+            val trimmedTargetMessageId = targetMessageId?.trim()?.ifBlank { null }
+            if (trimmedTargetMessageId != null) {
+                put("targetMessageId", JsonPrimitive(trimmedTargetMessageId))
+            }
+            val trimmedChannelId = channelId?.trim()?.ifBlank { null }
+            if (trimmedChannelId != null) {
+                put("channelId", JsonPrimitive(trimmedChannelId))
+            }
+            val trimmedSpaceId = spaceId?.trim()?.ifBlank { null }
+            if (trimmedSpaceId != null) {
+                put("spaceId", JsonPrimitive(trimmedSpaceId))
+            }
+            val trimmedDetails = details?.trim()?.ifBlank { null }
+            if (trimmedDetails != null) {
+                put("details", JsonPrimitive(trimmedDetails))
+            }
+            val trimmedSnapshot = messageSnapshot?.trim()?.ifBlank { null }
+            if (trimmedSnapshot != null) {
+                put("messageSnapshot", JsonPrimitive(trimmedSnapshot))
+            }
+        }.toString()
+        return executePost(
+            url = "$base/api/reports",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun getAdminReports(
+        instanceUrl: String,
+        token: String,
+        status: String? = null,
+    ): InstanceReportsResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val trimmedStatus = status?.trim()?.ifBlank { null }
+        val url = if (trimmedStatus != null) {
+            "$base/api/admin/reports?status=${URLEncoder.encode(trimmedStatus, "UTF-8")}"
+        } else {
+            "$base/api/admin/reports"
+        }
+        return executeGet(url, token = token)
+    }
+
+    suspend fun updateAdminReport(
+        instanceUrl: String,
+        token: String,
+        reportId: String,
+        status: String,
+        resolutionNote: String? = null,
+    ): InstanceReport {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("status", JsonPrimitive(status))
+            if (resolutionNote != null) {
+                val trimmedNote = resolutionNote.trim().ifBlank { null }
+                if (trimmedNote != null) {
+                    put("resolutionNote", JsonPrimitive(trimmedNote))
+                } else {
+                    put("resolutionNote", JsonNull)
+                }
+            }
+        }.toString()
+        return executePatch(
+            url = "$base/api/admin/reports/$reportId",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun deleteAdminReport(
+        instanceUrl: String,
+        token: String,
+        reportId: String,
+    ) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        executeDeleteVoid("$base/api/admin/reports/$reportId", token = token)
+    }
+
+    // ── Audit Logs (Registro de Auditoria) ──
+
+    suspend fun getSpaceAuditLogs(
+        instanceUrl: String,
+        token: String,
+        spaceId: String,
+        category: String? = null,
+        search: String? = null,
+        limit: Int = 50,
+        before: Long? = null,
+    ): SpaceAuditLogsResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val query = buildString {
+            append("limit=$limit")
+            val trimmedCategory = category?.trim()?.ifBlank { null }
+            if (trimmedCategory != null) {
+                append("&category=${URLEncoder.encode(trimmedCategory, "UTF-8")}")
+            }
+            val trimmedSearch = search?.trim()?.ifBlank { null }
+            if (trimmedSearch != null) {
+                append("&search=${URLEncoder.encode(trimmedSearch, "UTF-8")}")
+            }
+            if (before != null) {
+                append("&before=$before")
+            }
+        }
+        return executeGet("$base/api/spaces/$spaceId/audit-logs?$query", token = token)
+    }
+
+    // ── Enquetes (Polls) ──
+
+    suspend fun createPoll(
+        instanceUrl: String,
+        token: String,
+        channelId: String,
+        question: String,
+        options: List<String>,
+        isAnonymous: Boolean = false,
+        maxSelections: Int = 1,
+        durationHours: Int? = 24,
+    ): PollSummary {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("channelId", JsonPrimitive(channelId))
+            put("question", JsonPrimitive(question.trim()))
+            put(
+                "options",
+                buildJsonArray {
+                    options.forEach { opt ->
+                        val trimmed = opt.trim()
+                        if (trimmed.isNotEmpty()) {
+                            add(JsonPrimitive(trimmed))
+                        }
+                    }
+                },
+            )
+            put("isAnonymous", JsonPrimitive(isAnonymous))
+            put("maxSelections", JsonPrimitive(maxSelections))
+            if (durationHours != null && durationHours > 0) {
+                put("durationHours", JsonPrimitive(durationHours))
+            } else {
+                put("durationHours", JsonNull)
+            }
+        }.toString()
+        return executePost(
+            url = "$base/api/polls",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun getPoll(
+        instanceUrl: String,
+        token: String,
+        pollId: String,
+    ): PollSummary {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/polls/$pollId", token = token)
+    }
+
+    suspend fun votePoll(
+        instanceUrl: String,
+        token: String,
+        pollId: String,
+        optionIds: List<String>,
+    ): PollSummary {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put(
+                "optionIds",
+                buildJsonArray {
+                    optionIds.forEach { add(JsonPrimitive(it)) }
+                },
+            )
+        }.toString()
+        return executePost(
+            url = "$base/api/polls/$pollId/vote",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun closePoll(
+        instanceUrl: String,
+        token: String,
+        pollId: String,
+    ): PollSummary {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executePost(
+            url = "$base/api/polls/$pollId/close",
+            body = "{}",
+            token = token,
+        )
+    }
+
+    // ── Status da Call (Canal de Voz) ──
+
+    suspend fun updateVoiceChannelStatus(
+        instanceUrl: String,
+        token: String,
+        channelId: String,
+        topic: String?,
+    ): Channel {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val trimmedTopic = topic?.trim()?.ifBlank { null }
+        val payload = buildJsonObject {
+            if (trimmedTopic != null) {
+                put("topic", JsonPrimitive(trimmedTopic))
+            } else {
+                put("topic", JsonNull)
+            }
+        }.toString()
+        return executePatch(
+            url = "$base/api/channels/$channelId/voice-status",
+            body = payload,
+            token = token,
+        )
     }
 
     private fun decodeOverridesResponse(raw: String): OverridesResponse {

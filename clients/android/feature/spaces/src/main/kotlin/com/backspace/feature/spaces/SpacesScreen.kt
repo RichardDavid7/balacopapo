@@ -2,6 +2,7 @@ package com.backspace.feature.spaces
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
@@ -43,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -120,6 +124,7 @@ fun SpacesScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = AetherTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
     val voiceState by voiceEngine.state.collectAsStateWithLifecycle()
@@ -138,6 +143,10 @@ fun SpacesScreen(
     var showReorderStructure by remember { mutableStateOf(false) }
     var memberPendingKick by remember { mutableStateOf<MemberWithUser?>(null) }
     var memberPendingBan by remember { mutableStateOf<MemberWithUser?>(null) }
+    var memberPendingReport by remember { mutableStateOf<MemberWithUser?>(null) }
+    var reportReason by remember { mutableStateOf("spam") }
+    var reportDetails by remember { mutableStateOf("") }
+    var isSubmittingReport by remember { mutableStateOf(false) }
     val collapsedCategories = remember { mutableStateMapOf<String, Boolean>() }
 
     val selectedSpace = snapshot.spaces.firstOrNull { it.id == selectedSpaceId }
@@ -275,7 +284,117 @@ fun SpacesScreen(
                 selectedProfileMember = null
                 memberPendingBan = member
             },
+            onReport = {
+                selectedProfileMember = null
+                reportReason = "spam"
+                reportDetails = ""
+                memberPendingReport = member
+            },
             onDismiss = { selectedProfileMember = null },
+        )
+    }
+
+    memberPendingReport?.let { targetMember ->
+        val reportReasons = remember {
+            listOf(
+                "spam" to "Spam",
+                "harassment" to "Assédio",
+                "hate_speech" to "Discurso de ódio",
+                "nsfw" to "Conteúdo impróprio (NSFW)",
+                "impersonation" to "Falsidade ideológica",
+                "other" to "Outro",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSubmittingReport) memberPendingReport = null },
+            containerColor = colors.bgChannel,
+            title = { Text("Denunciar ${targetMember.label}", color = colors.textPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Selecione o motivo da denúncia:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    reportReasons.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isSubmittingReport) { reportReason = code }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = reportReason == code,
+                                onClick = { if (!isSubmittingReport) reportReason = code },
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = reportDetails,
+                        onValueChange = { reportDetails = it },
+                        label = { Text("Detalhes (opcional)") },
+                        maxLines = 3,
+                        enabled = !isSubmittingReport,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSubmittingReport,
+                    onClick = {
+                        val spaceId = selectedSpace?.id
+                        isSubmittingReport = true
+                        scope.launch {
+                            runCatching {
+                                restClient.createReport(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    targetType = "user",
+                                    reason = reportReason,
+                                    targetUserId = targetMember.userId,
+                                    spaceId = spaceId,
+                                    details = reportDetails.trim().ifBlank { null },
+                                )
+                            }.onSuccess {
+                                isSubmittingReport = false
+                                memberPendingReport = null
+                                Toast.makeText(context, "Denúncia enviada com sucesso.", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                isSubmittingReport = false
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Erro ao enviar denúncia.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isSubmittingReport) "Enviando..." else "Enviar denúncia",
+                        color = colors.accentAmber,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingReport,
+                    onClick = { memberPendingReport = null },
+                ) {
+                    Text(cancelLabel, color = colors.textSecondary)
+                }
+            },
         )
     }
 
@@ -632,18 +751,35 @@ fun SpacesScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                                 contentDescription = null,
                                                 tint = if (isCurrent) colors.accentMint else colors.accentPrimary,
                                             )
                                             Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = ch.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = colors.textPrimary,
-                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = ch.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val voiceTopic = ch.topic?.trim()
+                                                if (!voiceTopic.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "💬 $voiceTopic",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = colors.accentSky,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (userIds.isNotEmpty()) {
                                             Text(
@@ -783,6 +919,7 @@ private fun UserProfileDialog(
     onSendDm: () -> Unit,
     onKick: () -> Unit,
     onBan: () -> Unit,
+    onReport: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = AetherTheme.colors
@@ -958,6 +1095,20 @@ private fun UserProfileDialog(
                 if (!isMe) {
                     Spacer(Modifier.height(4.dp))
                     AetherPrimaryButton(text = sendDmLabel, onClick = onSendDm)
+                    OutlinedButton(
+                        onClick = onReport,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.5f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = null,
+                            tint = colors.accentAmber,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Denunciar usuário", color = colors.accentAmber)
+                    }
                 }
                 if (canModerate) {
                     OutlinedButton(onClick = onKick, modifier = Modifier.fillMaxWidth()) {

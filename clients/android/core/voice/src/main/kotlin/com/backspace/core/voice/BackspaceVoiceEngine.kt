@@ -96,6 +96,7 @@ data class VoiceSessionState(
     val spaceName: String = "",
     val channelId: String? = null,
     val channelName: String = "",
+    val channelTopic: String? = null,
     val isDmCall: Boolean = false,
     val isOutgoingRinging: Boolean = false,
     val isMuted: Boolean = false,
@@ -221,6 +222,7 @@ class BackspaceVoiceEngine(
                     spaceName = space.name,
                     channelId = channel.id,
                     channelName = channel.name,
+                    channelTopic = channel.topic,
                     isDmCall = false,
                     isOutgoingRinging = false,
                     effectiveAudio = effective,
@@ -310,6 +312,7 @@ class BackspaceVoiceEngine(
                     spaceName = "DM",
                     channelId = dmChannelId,
                     channelName = dmTitle,
+                    channelTopic = null,
                     isDmCall = true,
                     isOutgoingRinging = isOutgoing,
                     effectiveAudio = effective,
@@ -406,6 +409,7 @@ class BackspaceVoiceEngine(
                 spaceName = "",
                 channelId = null,
                 channelName = "",
+                channelTopic = null,
                 isDmCall = false,
                 isOutgoingRinging = false,
                 isIdleSuspended = false,
@@ -440,6 +444,23 @@ class BackspaceVoiceEngine(
                     runCatching { lkRoomToRelease.disconnect() }
                     runCatching { lkRoomToRelease.release() }
                 }
+            }
+        }
+    }
+
+    fun updateVoiceChannelStatus(topic: String?) {
+        val instUrl = currentInstanceUrl
+        val tok = currentJwt
+        val chId = _state.value.channelId
+        if (instUrl.isNullOrBlank() || tok.isNullOrBlank() || chId.isNullOrBlank() || _state.value.isDmCall) return
+        val cleaned = topic?.trim()?.take(120)?.ifBlank { null }
+        scope.launch {
+            runCatching {
+                restClient.updateVoiceChannelStatus(instUrl, tok, chId, cleaned)
+            }.onSuccess { updated ->
+                _state.update { it.copy(channelTopic = updated.topic) }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message ?: "Não foi possível atualizar o status da call") }
             }
         }
     }
@@ -985,6 +1006,10 @@ class BackspaceVoiceEngine(
                 val space = snap.spaces.firstOrNull { it.id == spaceId } ?: return@collect
                 val channel = space.channels.firstOrNull { it.id == channelId } ?: return@collect
                 val category = space.categories.firstOrNull { it.id == channel.categoryId }
+
+                if (channel.topic != _state.value.channelTopic) {
+                    _state.update { it.copy(channelTopic = channel.topic) }
+                }
 
                 val newPolicy = AudioPolicyResolver.resolvePolicy(
                     instance = snap.streamingLimits,

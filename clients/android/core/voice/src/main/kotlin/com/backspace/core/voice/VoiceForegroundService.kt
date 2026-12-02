@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -129,14 +130,27 @@ class VoiceForegroundService : Service() {
         val muteIntent = servicePendingIntent(VoiceServiceActions.ACTION_TOGGLE_MUTE, 101)
         val deafenIntent = servicePendingIntent(VoiceServiceActions.ACTION_TOGGLE_DEAFEN, 102)
         val leaveIntent = servicePendingIntent(VoiceServiceActions.ACTION_DISCONNECT, 103)
+        val openCallIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse("balacopapo://open/voice")
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = openCallIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                100,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
 
         val statusSummary = buildString {
             append("$spaceName · Opus ${bitrateKbps} kbps")
-            if (isDeafened) append(" · Deafened")
-            else if (isMuted) append(" · Muted")
+            if (isDeafened) append(" · Ensurdecido")
+            else if (isMuted) append(" · Mudo")
         }
 
-        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(channelName)
             .setContentText(statusSummary)
@@ -145,20 +159,23 @@ class VoiceForegroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .addAction(
                 0,
-                if (isMuted) "Unmute" else "Mute",
+                if (isMuted) "Ativar mic" else "Mudo",
                 muteIntent,
             )
             .addAction(
                 0,
-                if (isDeafened) "Undeafen" else "Deafen",
+                if (isDeafened) "Ouvir" else "Ensurdecer",
                 deafenIntent,
             )
             .addAction(
                 0,
-                "Leave",
+                "Sair",
                 leaveIntent,
             )
-            .build()
+        if (contentPendingIntent != null) {
+            builder.setContentIntent(contentPendingIntent)
+        }
+        return builder.build()
     }
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {

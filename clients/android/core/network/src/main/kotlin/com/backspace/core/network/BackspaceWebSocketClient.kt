@@ -11,6 +11,7 @@ import com.backspace.core.model.Message
 import com.backspace.core.model.MessageReaction
 import com.backspace.core.model.P2PSignalEvent
 import com.backspace.core.model.PendingAttachmentPayload
+import com.backspace.core.model.PollSummary
 import com.backspace.core.model.QueuedOutgoingMessage
 import com.backspace.core.model.Space
 import com.backspace.core.model.SpaceVoiceState
@@ -87,6 +88,7 @@ data class RealtimeSnapshot(
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
     val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
+    val pollsById: Map<String, PollSummary> = emptyMap(),
     val lastError: String? = null,
 ) {
     val totalUnreadDms: Int get() = unreadDmCounts.values.sum()
@@ -603,6 +605,7 @@ class BackspaceWebSocketClient(
             "typing_start" -> handleTypingStart(obj)
             "reaction_added" -> handleReactionAdded(obj)
             "reaction_removed" -> handleReactionRemoved(obj)
+            "poll_updated" -> handlePollUpdated(obj)
             "user_updated" -> handleUserUpdated(obj)
             "dm_call_incoming" -> handleDmCallIncoming(obj)
             "dm_call_accepted", "dm_call_rejected", "dm_call_ended" -> {
@@ -1015,6 +1018,25 @@ class BackspaceWebSocketClient(
 
     fun updateStreamingLimitsLocal(limits: InstanceStreamingLimits) {
         _snapshot.update { it.copy(streamingLimits = limits) }
+    }
+
+    fun upsertPollLocal(poll: PollSummary) {
+        if (poll.id.isBlank()) return
+        _snapshot.update { current ->
+            val existing = current.pollsById[poll.id]
+            val merged = if (poll.myOptionIds.isEmpty() && existing != null && existing.myOptionIds.isNotEmpty()) {
+                poll.copy(myOptionIds = existing.myOptionIds)
+            } else {
+                poll
+            }
+            current.copy(pollsById = current.pollsById + (merged.id to merged))
+        }
+    }
+
+    private fun handlePollUpdated(obj: JsonObject) {
+        val pollElem = obj["poll"] ?: return
+        val poll = runCatching { json.decodeFromJsonElement<PollSummary>(pollElem) }.getOrNull() ?: return
+        upsertPollLocal(poll)
     }
 
     fun refreshSpaceDetail(spaceId: String) {

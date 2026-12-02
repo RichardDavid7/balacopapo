@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Mic
@@ -75,6 +76,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -161,6 +163,8 @@ fun VoiceRoomScreen(
     var selectedParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showP2PDialog by remember { mutableStateOf(false) }
+    var showStatusDialog by remember { mutableStateOf(false) }
+    var statusDraft by remember { mutableStateOf("") }
     var lastProbeSentCount by remember { mutableStateOf<Int?>(null) }
     var showChatOverlay by remember { mutableStateOf(false) }
     var sawActiveCall by remember { mutableStateOf(state.status != VoiceConnectionStatus.IDLE) }
@@ -1016,6 +1020,57 @@ fun VoiceRoomScreen(
         )
     }
 
+    if (showStatusDialog && !state.isDmCall) {
+        AlertDialog(
+            onDismissRequest = { showStatusDialog = false },
+            containerColor = colors.bgChannel,
+            title = { Text("Status da Call", color = colors.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = statusDraft,
+                        onValueChange = { statusDraft = it.take(120) },
+                        label = { Text("O que estão fazendo na call?") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "${statusDraft.length}/120",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textTertiary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        voiceEngine.updateVoiceChannelStatus(statusDraft)
+                        showStatusDialog = false
+                    },
+                ) {
+                    Text("Salvar", color = colors.accentPrimary)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!state.channelTopic.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                voiceEngine.updateVoiceChannelStatus(null)
+                                showStatusDialog = false
+                            },
+                        ) {
+                            Text("Limpar", color = colors.accentPeach)
+                        }
+                    }
+                    TextButton(onClick = { showStatusDialog = false }) {
+                        Text("Cancelar", color = colors.textSecondary)
+                    }
+                }
+            },
+        )
+    }
+
     Scaffold(
         containerColor = colors.bgBase,
         topBar = {
@@ -1183,6 +1238,18 @@ fun VoiceRoomScreen(
                                 onClick = onOpenSoundboard,
                             )
                         }
+                        if (!state.isDmCall) {
+                            SecondaryDockChip(
+                                icon = Icons.Default.EditNote,
+                                label = "Status da call",
+                                active = !state.channelTopic.isNullOrBlank(),
+                                activeColor = colors.accentPrimary,
+                                onClick = {
+                                    statusDraft = state.channelTopic.orEmpty()
+                                    showStatusDialog = true
+                                },
+                            )
+                        }
                     }
 
                     // Dock principal com 5 controles diretos (ícone + rótulo curto)
@@ -1308,6 +1375,28 @@ fun VoiceRoomScreen(
                         selected = state.outputRoute == route,
                         onClick = { voiceEngine.setOutputRoute(route) },
                         label = { Text(label) },
+                    )
+                }
+            }
+
+            val currentTopic = state.channelTopic?.takeIf { it.isNotBlank() }
+            if (!state.isDmCall && currentTopic != null) {
+                Surface(
+                    onClick = {
+                        statusDraft = currentTopic
+                        showStatusDialog = true
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.accentPrimary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.35f)),
+                ) {
+                    Text(
+                        text = "💬 $currentTopic",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     )
                 }
             }

@@ -407,3 +407,110 @@ data class StreamPointerEvent(
     val color: String,
     val expiresAtMs: Long,
 )
+
+// ── Denúncias (Reports) ──
+
+@Serializable
+data class InstanceReportUserSummary(
+    val id: String = "",
+    val username: String = "",
+    val displayName: String? = null,
+    val avatar: String? = null,
+    val avatarColor: String? = null,
+) {
+    val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
+    fun avatarUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, avatar)
+}
+
+@Serializable
+data class InstanceReport(
+    val id: String = "",
+    val reporterId: String = "",
+    val reporter: InstanceReportUserSummary? = null,
+    val targetType: String = "message",
+    val targetUserId: String? = null,
+    val targetUser: InstanceReportUserSummary? = null,
+    val targetMessageId: String? = null,
+    val channelId: String? = null,
+    val spaceId: String? = null,
+    val reason: String = "other",
+    val details: String? = null,
+    val messageSnapshot: String? = null,
+    val status: String = "open",
+    val resolvedBy: String? = null,
+    val resolver: InstanceReportUserSummary? = null,
+    val resolutionNote: String? = null,
+    val createdAt: Long = 0L,
+    val resolvedAt: Long? = null,
+)
+
+@Serializable
+data class InstanceReportsResponse(
+    val reports: List<InstanceReport> = emptyList(),
+    val openCount: Int = 0,
+)
+
+// ── Audit Logs (Registro de Auditoria) ──
+
+@Serializable
+data class SpaceAuditLogEntry(
+    val id: String = "",
+    val spaceId: String = "",
+    val actorId: String = "",
+    val actor: InstanceReportUserSummary? = null,
+    val category: String = "",
+    val action: String = "",
+    val targetType: String? = null,
+    val targetId: String? = null,
+    val targetLabel: String? = null,
+    val summary: String = "",
+    val createdAt: Long = 0L,
+)
+
+@Serializable
+data class SpaceAuditLogsResponse(
+    val logs: List<SpaceAuditLogEntry> = emptyList(),
+    val retentionDays: Int = 30,
+    val hasMore: Boolean = false,
+)
+
+// ── Enquetes (Polls) ──
+
+@Serializable
+data class PollOptionSummary(
+    val id: String = "",
+    val label: String = "",
+    val position: Int = 0,
+    val voteCount: Int = 0,
+    val voters: List<InstanceReportUserSummary> = emptyList(),
+)
+
+@Serializable
+data class PollSummary(
+    val id: String = "",
+    val channelId: String = "",
+    val spaceId: String? = null,
+    val messageId: String? = null,
+    val creatorId: String = "",
+    val creatorName: String? = null,
+    val question: String = "",
+    val isAnonymous: Boolean = false,
+    val maxSelections: Int = 1,
+    val closesAt: Long? = null,
+    val closedAt: Long? = null,
+    val isClosed: Boolean = false,
+    val createdAt: Long = 0L,
+    val totalVotes: Int = 0,
+    val totalVoters: Int = 0,
+    val myOptionIds: List<String> = emptyList(),
+    val options: List<PollOptionSummary> = emptyList(),
+)
+
+object PollTokenParser {
+    private val regex = Regex("^\\[poll:([0-9a-fA-F-]{8,64})\\]$")
+
+    fun extractPollId(content: String?): String? =
+        content?.trim()?.let { regex.matchEntire(it)?.groupValues?.getOrNull(1) }
+
+    fun buildToken(pollId: String): String = "[poll:$pollId]"
+}

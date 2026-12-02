@@ -246,6 +246,18 @@ private fun BackspaceRootApp(
                             homeTab = 1
                             navController.navigate("chat/$targetId/${Uri.encode(titleArg.ifBlank { "canal" })}")
                         }
+                        "voice" -> {
+                            navController.navigate("voice") {
+                                launchSingleTop = true
+                            }
+                        }
+                        "call" -> {
+                            if (container.voiceEngine.state.value.status != VoiceConnectionStatus.IDLE) {
+                                navController.navigate("voice") {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
                     }
                 }
             }
