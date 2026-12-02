@@ -1,4 +1,4 @@
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import https from 'https';
 import path from 'path';
 import fs from 'fs';
@@ -688,7 +688,41 @@ const MAX_RUNNING_PROGRAMS = 300;
  * system's (anything run from /usr, /bin, ...). A Wine program is offered by
  * its Windows name, not by the loader's.
  */
+const WIN_SYSTEM_PROCS = new Set([
+  'system', 'system idle process', 'registry', 'smss.exe', 'csrss.exe', 'wininit.exe',
+  'services.exe', 'lsass.exe', 'svchost.exe', 'fontdrvhost.exe', 'dwm.exe', 'conhost.exe',
+  'sihost.exe', 'taskhostw.exe', 'explorer.exe', 'ctfmon.exe', 'runtimebroker.exe',
+  'searchhost.exe', 'startmenuexperiencehost.exe', 'shellexperiencehost.exe',
+  'textinputhost.exe', 'applicationframehost.exe', 'wmiprvse.exe', 'dllhost.exe',
+  'spoolsv.exe', 'audiodg.exe', 'msmpeng.exe', 'securityhealthservice.exe',
+  'tasklist.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'balacopapo.exe', 'backspace.exe',
+]);
+
 export function listRunningPrograms(procRoot = '/proc', uid: number | null = process.getuid?.() ?? null): RunningProgram[] {
+  if (process.platform === 'win32' && procRoot === '/proc') {
+    try {
+      const out = execFileSync('tasklist', ['/fo', 'csv', '/nh'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000,
+      });
+      const seen = new Map<string, RunningProgram>();
+      for (const line of out.split(/\r?\n/)) {
+        const match = line.match(/^"([^"]+)"/);
+        const proc = match?.[1]?.trim();
+        if (!proc) continue;
+        const key = proc.toLowerCase();
+        if (WIN_SYSTEM_PROCS.has(key) || seen.has(key)) continue;
+        seen.set(key, { label: proc.replace(/\.exe$/i, ''), process: proc });
+      }
+      return [...seen.values()]
+        .sort((a, b) => a.label.localeCompare(b.label))
+        .slice(0, MAX_RUNNING_PROGRAMS);
+    } catch {
+      return [];
+    }
+  }
+
   let infos: ProcessInfo[];
   try {
     infos = readProcessInfos(procRoot);

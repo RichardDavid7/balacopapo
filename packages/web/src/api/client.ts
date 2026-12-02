@@ -271,6 +271,7 @@ export class BackspaceApiClient {
     federationCredential: (data: FederationCredentialRequest) => Promise<FederationCredentialResponse>;
     deleteAccount: (data: DeleteAccountRequest) => Promise<{ success: boolean }>;
     getMutuals: (id: string, homeUserId?: string) => Promise<{ mutualFriends: User[]; mutualSpaces: { id: string; name: string; icon: string | null; avatarColor: string | null }[] }>;
+    uploadGameIcon: (mime: string, base64: string) => Promise<{ url: string }>;
     getFederationRegistry: () => Promise<{ registry: FederationRegistryEntry[]; updatedAt: number }>;
     putFederationRegistry: (data: { registry: FederationRegistryEntry[]; updatedAt: number }) => Promise<{ ok: boolean; updatedAt: number }>;
     deleteFederationIdentity: (data: FederationIdentityDeleteRequest) => Promise<FederationIdentityDeleteResponse>;
@@ -777,6 +778,8 @@ export class BackspaceApiClient {
           'GET', `/users/${id}/mutuals${qs ? `?${qs}` : ''}`
         );
       },
+      uploadGameIcon: (mime: string, base64: string) =>
+        request<{ url: string }>('POST', '/users/@me/game-icon', { mime, base64 }),
       getFederationRegistry: () =>
         request<{ registry: FederationRegistryEntry[]; updatedAt: number }>(
           'GET', '/users/@me/federation-registry'

@@ -331,6 +331,30 @@
       "sectionTitle": "Status de atividade",
       "label": "Compartilhar status de atividade",
       "description": "Permite que outras pessoas vejam o que você está fazendo, como jogos que você está jogando ou músicas que está ouvindo."
+    },
+    "games": {
+      "yourGamesTitle": "Seus jogos",
+      "yourGamesHint": "O primeiro jogo é o que aparece nas listas; mova os jogos para definir a prioridade. Jogos ocultos não são mostrados aos outros.",
+      "moveUp": "Subir prioridade",
+      "moveDown": "Descer prioridade",
+      "hide": "Ocultar",
+      "show": "Mostrar",
+      "manualTitle": "Adicionados manualmente",
+      "manualHint": "Adicione um jogo ou programa que não foi detectado: escolha o executável em execução e dê um nome. Ele aparecerá enquanto estiver aberto.",
+      "pickProgram": "Escolher um programa em execução...",
+      "gameNamePlaceholder": "Nome do jogo",
+      "add": "Adicionar",
+      "startFirstHint": "Abra o jogo primeiro e depois selecione o programa na lista.",
+      "remove": "Remover",
+      "waitingForProcess": "aguardando {{process}}",
+      "runningProcess": "em execução ({{process}})",
+      "wineTitle": "Programas Wine não reconhecidos",
+      "wineHint": "Estão rodando, mas não batem com nenhum jogo conhecido. Se for um jogo seu, adicione para exibir no perfil.",
+      "addToMyGames": "Adicionar aos meus jogos",
+      "detectedNowTitle": "Detectado agora",
+      "detectedNowHint": "Exiba um jogo detectado com outro nome. A escolha fica salva para a próxima vez.",
+      "showAsPlaceholder": "Mostrar como...",
+      "setAlias": "Definir"
     }
   },
   "connections": {

@@ -22,16 +22,14 @@ import {
   getCurrentActivity,
   getCurrentActivities,
   applyIpcActivity,
+  listRunningPrograms,
+  getUnknownWinePrograms,
+  setManualBindings,
 } from './activityDetector';
 import {
   startRichPresenceIpcServer,
   stopRichPresenceIpcServer,
 } from './richPresenceIpc';
-import {
-  startMediaDetection,
-  stopMediaDetection,
-  getCurrentMediaActivity,
-} from './mediaDetector';
 import { resolveGameIcon } from './gameIcons';
 import { KeybindManager } from './keybindManager';
 import { OverlayManager } from './overlay/OverlayManager';
@@ -1582,17 +1580,17 @@ if (!gotTheLock) {
 
     initAutoUpdater();
 
-    // Activity detection (Steam/GOG/Flatpak/Wine/Launchers/games.json + Discord IPC + Media SMTC/MPRIS)
-    const getEffectiveActivity = () => getCurrentActivity() ?? getCurrentMediaActivity();
-    const emitEffectiveActivity = () => {
-      mainWindow?.webContents.send('activity-detected', getEffectiveActivity());
+    // Activity detection (Steam/GOG/Flatpak/Wine/Launchers/games.json + Discord IPC + Manual bindings)
+    // Intentionally excludes OS media players (browser videos/music) so videos never appear as games/apps.
+    const emitGameActivities = () => {
+      const list = getCurrentActivities();
+      mainWindow?.webContents.send('activities-detected', list);
+      mainWindow?.webContents.send('activity-detected', list[0] ?? null);
     };
-    startActivityDetection(() => {
-      emitEffectiveActivity();
-    });
-    startMediaDetection(() => {
-      emitEffectiveActivity();
-    });
+    startActivityDetection(
+      () => { emitGameActivities(); },
+      () => { emitGameActivities(); },
+    );
     void startRichPresenceIpcServer({
       onActivity: (push) => {
         applyIpcActivity(push);
@@ -1600,17 +1598,20 @@ if (!gotTheLock) {
     }).catch((err) => {
       console.warn('[RichPresenceIPC] Failed to start IPC server:', err);
     });
-    ipcMain.handle('get-current-activity', () => getEffectiveActivity());
-    ipcMain.handle('get-current-activities', () => {
-      const games = getCurrentActivities();
-      const media = getCurrentMediaActivity();
-      return media ? [...games, media] : games;
+    ipcMain.handle('get-current-activity', () => getCurrentActivity());
+    ipcMain.handle('get-current-activities', () => getCurrentActivities());
+    ipcMain.handle('list-running-programs', () => listRunningPrograms());
+    ipcMain.handle('get-unknown-wine-programs', () => getUnknownWinePrograms());
+    ipcMain.handle('set-manual-bindings', (_event, bindings: unknown) => {
+      setManualBindings(bindings);
+      emitGameActivities();
+      return true;
     });
     ipcMain.handle('get-game-icon', async (_event, name: string) => {
       if (typeof name !== 'string' || !name.trim()) return null;
       const icon = await resolveGameIcon(name);
       if (!icon) return null;
-      return { mime: icon.mime, dataUrl: `data:${icon.mime};base64,${icon.bytes.toString('base64')}` };
+      return { mime: icon.mime, base64: icon.bytes.toString('base64') };
     });
 
     // Linux/AppImage path-refresh ONLY. On Windows and macOS the OS is the source
@@ -1707,7 +1708,6 @@ if (!gotTheLock) {
     overlayManager.destroy();
     isQuitting = true;
     stopRichPresenceIpcServer();
-    stopMediaDetection();
     stopActivityDetection();
     keybindManager.stop();
   });

@@ -330,6 +330,30 @@
       "sectionTitle": "Aktivitätsstatus",
       "label": "Aktivitätsstatus teilen",
       "description": "Andere dürfen sehen, was du gerade machst, etwa welche Spiele du spielst oder welche Musik du hörst."
+    },
+    "games": {
+      "yourGamesTitle": "Deine Spiele",
+      "yourGamesHint": "Das erste Spiel wird in Listen angezeigt; verschiebe Spiele für die Priorität. Versteckte Spiele werden anderen nicht gezeigt.",
+      "moveUp": "Nach oben",
+      "moveDown": "Nach unten",
+      "hide": "Verstecken",
+      "show": "Anzeigen",
+      "manualTitle": "Manuell hinzugefügt",
+      "manualHint": "Füge ein nicht erkanntes Spiel hinzu: wähle das laufende Programm und gib ihm einen Namen.",
+      "pickProgram": "Laufendes Programm wählen...",
+      "gameNamePlaceholder": "Spielname",
+      "add": "Hinzufügen",
+      "startFirstHint": "Starte das Spiel zuerst und wähle dann sein Programm aus der Liste.",
+      "remove": "Entfernen",
+      "waitingForProcess": "warte auf {{process}}",
+      "runningProcess": "läuft ({{process}})",
+      "wineTitle": "Unbekannte Wine-Programme",
+      "wineHint": "Diese laufen, passen aber zu keinem bekannten Spiel. Falls es dein Spiel ist, füge es hinzu.",
+      "addToMyGames": "Zu meinen Spielen hinzufügen",
+      "detectedNowTitle": "Gerade erkannt",
+      "detectedNowHint": "Zeige ein erkanntes Spiel unter einem anderen Namen an. Dies wird gespeichert.",
+      "showAsPlaceholder": "Anzeigen als...",
+      "setAlias": "Festlegen"
     }
   },
   "connections": {

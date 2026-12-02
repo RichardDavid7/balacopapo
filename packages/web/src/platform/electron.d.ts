@@ -181,9 +181,15 @@ interface BackspaceElectronAPI {
   setAutoLaunchSettings: (settings: { openAtLogin?: boolean; startMinimized?: boolean }) =>
     Promise<{ openAtLogin: boolean; startMinimized: boolean }>;
 
-  // Activity detection (game/app process scanning)
+  // Activity detection (game/app process scanning + Discord IPC + manual bindings)
   onActivityDetected: (callback: (activity: unknown) => void) => (() => void);
+  onActivitiesDetected?: (callback: (activities: unknown[]) => void) => (() => void);
   getCurrentActivity: () => Promise<unknown>;
+  getCurrentActivities?: () => Promise<unknown[]>;
+  listRunningPrograms?: () => Promise<Array<{ process: string; label?: string }>>;
+  getUnknownWinePrograms?: () => Promise<Array<{ process: string; label?: string }>>;
+  setManualBindings?: (bindings: Array<{ name: string; process: string }>) => Promise<boolean>;
+  getGameIcon?: (name: string) => Promise<{ mime: string; base64: string } | null>;
 
   // Keybind support
   getKeybindPortalStatus?: () => Promise<KeybindPortalStatus | null>;

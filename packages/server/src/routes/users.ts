@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { sendError, errorText } from '../utils/httpErrors';
 import { eq, ne, or, and, inArray, isNull } from 'drizzle-orm';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { getDb, schema } from '../db/index.js';
 import { authenticate, verifyPassword, hashPassword, signJwt } from '../utils/auth.js';
 import { connectionManager } from '../ws/handler.js';
@@ -1324,5 +1325,37 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       : [];
 
     return reply.code(200).send({ mutualFriends, mutualSpaces });
+  });
+
+  // POST /api/users/@me/game-icon — upload a locally extracted game icon (deduplicated by SHA-256)
+  app.post<{ Body: { mime?: string; base64?: string } }>('/api/users/@me/game-icon', {
+    preHandler: authenticate,
+  }, async (request, reply) => {
+    const mime = typeof request.body?.mime === 'string' ? request.body.mime.trim().toLowerCase() : '';
+    const base64 = typeof request.body?.base64 === 'string' ? request.body.base64.trim() : '';
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : null;
+    if (!ext || !base64 || base64.length > 750_000) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+    const bytes = Buffer.from(base64, 'base64');
+    if (bytes.length === 0 || bytes.length > 512 * 1024) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+    // Verify image magic bytes
+    const isPng = bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    const isJpg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isWebp = bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+    if (!isPng && !isJpg && !isWebp) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+    const filename = `game-icon-${hash}.${ext}`;
+    const dest = path.join(config.uploadDir, filename);
+    if (!fs.existsSync(dest)) {
+      fs.mkdirSync(config.uploadDir, { recursive: true });
+      fs.writeFileSync(dest, bytes);
+    }
+    return reply.code(200).send({ url: `/api/uploads/${filename}` });
   });
 }

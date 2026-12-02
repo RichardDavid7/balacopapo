@@ -1,23 +1,38 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { Activity, ActivityType, User } from '@backspace/shared';
 import { api } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { activitiesFor, useActivityStore } from '../../stores/activityStore';
 import { useManualPresenceStore } from '../../stores/manualPresenceStore';
+import { resolveAssetUrl } from '../../utils/assetUrls';
 
 const LASTFM_POLL_MS = 30_000;
 
+function formatElapsedTime(startMs: number, nowMs: number, t: TFunction<'common'>): string {
+  const elapsed = Math.max(0, nowMs - startMs);
+  const minutes = Math.floor(elapsed / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const duration = hours > 0
+    ? t('time.hoursMinutesShort', { hours, minutes: minutes % 60 })
+    : t('time.minutesShort', { minutes });
+  return t('time.elapsed', { duration });
+}
+
 /**
- * Keeps the user's Rich Presence activities synchronized by merging all 3 sources:
- * 1. Automatic Desktop game/app detection (`detectedActivity` from `activityBridge.ts`)
+ * Keeps the user's Rich Presence activities synchronized by merging:
+ * 1. Automatic Desktop game detection + Discord IPC + manual process bindings (`detectedActivities`)
+ *    ordered by `gameOrder`, filtered by `hiddenGameNames`, with `gameAliases` applied.
  * 2. Optional manual activity chosen in the Status Picker (Looking to play / Watching / etc.)
  * 3. Automatic Last.fm "Now Playing" scrobble pushed as a `listening` activity
  */
 export function useRichPresenceSync(): void {
   const user = useAuthStore((s) => s.user);
-  const detectedActivity = useManualPresenceStore((s) => s.detectedActivity);
+  const detectedActivities = useManualPresenceStore((s) => s.detectedActivities);
+  const gameOrder = useManualPresenceStore((s) => s.gameOrder);
   const hiddenGameNames = useManualPresenceStore((s) => s.hiddenGameNames);
+  const gameAliases = useManualPresenceStore((s) => s.gameAliases);
   const manual = useManualPresenceStore((s) => s.manual);
   const lastfmActivity = useManualPresenceStore((s) => s.lastfmActivity);
   const setLastfmActivity = useManualPresenceStore((s) => s.setLastfmActivity);
@@ -63,20 +78,33 @@ export function useRichPresenceSync(): void {
     };
   }, [user?.id, user?.lastfmUsername, user?.lastfmShowNowPlaying, setLastfmActivity]);
 
-  // Merge automatic desktop game + manual status + Last.fm and push via WebSocket
+  // Merge automatic desktop games (ordered + aliased + filtered) + manual status + Last.fm
   useEffect(() => {
     if (!user?.id) return;
     if (!showActivity) {
       pushActivities([]);
       return;
     }
-    const list: Activity[] = [];
-    if (detectedActivity) {
-      const hidden = hiddenGameNames.some((g) => g.toLowerCase() === detectedActivity.name.trim().toLowerCase());
-      if (!hidden) {
-        list.push(detectedActivity);
-      }
-    }
+
+    const orderMap = new Map<string, number>();
+    gameOrder.forEach((name, idx) => orderMap.set(name.trim().toLowerCase(), idx));
+    const hiddenSet = new Set(hiddenGameNames.map((g) => g.trim().toLowerCase()));
+
+    const visibleGames = detectedActivities
+      .filter((act) => !hiddenSet.has(act.name.trim().toLowerCase()))
+      .slice()
+      .sort((a, b) => {
+        const ai = orderMap.get(a.name.trim().toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        const bi = orderMap.get(b.name.trim().toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        return ai - bi;
+      })
+      .map((act) => {
+        const alias = gameAliases[act.name.trim().toLowerCase()];
+        return alias ? { ...act, name: alias } : act;
+      });
+
+    const list: Activity[] = [...visibleGames];
+
     if (manual && manual.name.trim()) {
       list.push({
         type: manual.type,
@@ -87,151 +115,159 @@ export function useRichPresenceSync(): void {
     if (lastfmActivity) {
       list.push(lastfmActivity);
     }
-    pushActivities(list);
-  }, [user?.id, showActivity, detectedActivity, hiddenGameNames, manual, lastfmActivity, pushActivities]);
+
+    pushActivities(list.slice(0, 5));
+  }, [user?.id, showActivity, detectedActivities, gameOrder, hiddenGameNames, gameAliases, manual, lastfmActivity, pushActivities]);
 }
 
-function ActivityTypeIcon({ type }: { type: ActivityType }) {
+function ActivityHeaderEmoji({ type }: { type: ActivityType }) {
   switch (type) {
     case 'playing':
     case 'looking_to_play':
-      return (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
-        </svg>
-      );
-    case 'watching':
-      return (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12zm-5-6l-6 3.5v-7L16 11z" />
-        </svg>
-      );
+      return <span aria-hidden="true">🎮</span>;
     case 'listening':
-      return (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
-        </svg>
-      );
+      return <span aria-hidden="true">🎵</span>;
+    case 'watching':
+      return <span aria-hidden="true">📺</span>;
+    case 'streaming':
+      return <span aria-hidden="true">🔴</span>;
     default:
-      return (
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <circle cx="12" cy="12" r="6" />
-        </svg>
-      );
+      return <span aria-hidden="true">✨</span>;
   }
 }
 
-function accentBadgeClasses(type: ActivityType): { iconBg: string; liveDot: string; liveText: string } {
+function FallbackIcon({ type }: { type: ActivityType }) {
+  if (type === 'listening') {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
+    </svg>
+  );
+}
+
+function cardTheme(type: ActivityType): { box: string; header: string; sub: string; muted: string } {
   if (type === 'listening') {
     return {
-      iconBg: 'bg-accent-rose/20 text-accent-rose',
-      liveDot: 'bg-accent-mint',
-      liveText: 'text-accent-mint',
+      box: 'bg-accent-sky/[0.08] border-accent-sky/20',
+      header: 'text-accent-sky',
+      sub: 'text-txt-secondary',
+      muted: 'text-accent-sky/80',
     };
   }
   if (type === 'looking_to_play') {
     return {
-      iconBg: 'bg-accent-amber/20 text-accent-amber',
-      liveDot: 'bg-accent-amber',
-      liveText: 'text-accent-amber',
+      box: 'bg-accent-amber/[0.08] border-accent-amber/20',
+      header: 'text-accent-amber',
+      sub: 'text-txt-secondary',
+      muted: 'text-accent-amber/80',
+    };
+  }
+  if (type === 'watching') {
+    return {
+      box: 'bg-accent-lavender/[0.08] border-accent-lavender/20',
+      header: 'text-accent-lavender',
+      sub: 'text-txt-secondary',
+      muted: 'text-accent-lavender/80',
     };
   }
   return {
-    iconBg: 'bg-accent-primary/20 text-accent-primary',
-    liveDot: 'bg-accent-mint',
-    liveText: 'text-accent-mint',
+    box: 'bg-accent-mint/[0.08] border-accent-mint/20',
+    header: 'text-accent-mint',
+    sub: 'text-accent-mint/90',
+    muted: 'text-accent-mint/75',
   };
 }
 
 export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: string }) {
-  const { t } = useTranslation(['social']);
+  const { t } = useTranslation(['social', 'common']);
   const userActivities = useActivityStore((s) => s.userActivities);
-  const activities = activitiesFor(userActivities, user, origin);
+  const activities = activitiesFor(userActivities, user, origin).filter((a) => a.type !== 'custom');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasTimestamps = activities.some((a) => typeof a.timestamps?.start === 'number');
+  useEffect(() => {
+    if (!hasTimestamps) return;
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [hasTimestamps]);
 
   if (activities.length === 0) return null;
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       {activities.map((act, idx) => {
-        const colors = accentBadgeClasses(act.type);
+        const theme = cardTheme(act.type);
         const isLastFmListening = act.type === 'listening' && Boolean(user.lastfmUsername);
-        const headerLabel = isLastFmListening
-          ? t('social:lastfm.profileLabel', { username: user.lastfmUsername })
+        const headerText = isLastFmListening
+          ? `${t('social:presence.activityTypes.listening')} · Last.fm`
           : t(`social:presence.activityTypes.${act.type}`);
-        const liveLabel = act.type === 'listening'
-          ? t('social:lastfm.nowPlaying')
-          : t(`social:presence.activityTypes.${act.type}`);
-        const headerHref = isLastFmListening && user.lastfmUsername
-          ? `https://www.last.fm/user/${encodeURIComponent(user.lastfmUsername)}`
+        const imageSrc = act.assets?.largeImage
+          ? (act.assets.largeImage.startsWith('http') || act.assets.largeImage.startsWith('data:')
+              ? act.assets.largeImage
+              : resolveAssetUrl(act.assets.largeImage, origin))
           : null;
 
         return (
           <div
             key={`${act.type}-${act.name}-${idx}`}
-            className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2.5 space-y-2"
+            className={`rounded-xl border p-3 space-y-2.5 ${theme.box}`}
           >
-            {/* Header row (styled like the Last.fm card) */}
-            <div className="flex items-center justify-between gap-2">
-              {headerHref ? (
-                <a
-                  href={headerHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-txt-secondary hover:text-txt-primary transition-colors min-w-0"
-                >
-                  <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${colors.iconBg}`}>
-                    <ActivityTypeIcon type={act.type} />
-                  </span>
-                  <span className="truncate">{headerLabel}</span>
-                </a>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-txt-secondary min-w-0">
-                  <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${colors.iconBg}`}>
-                    <ActivityTypeIcon type={act.type} />
-                  </span>
-                  <span className="truncate">{headerLabel}</span>
-                </span>
-              )}
-
-              <span className={`inline-flex items-center gap-1 text-[10px] font-semibold shrink-0 ${colors.liveText}`}>
-                <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${colors.liveDot}`} />
-                {liveLabel}
-              </span>
+            {/* Header: 🎮 PLAYING A GAME / 🎵 LISTENING */}
+            <div className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${theme.header}`}>
+              <ActivityHeaderEmoji type={act.type} />
+              <span className="truncate">{headerText}</span>
             </div>
 
-            {/* Body row: cover/icon + title/details/state */}
-            <div className="flex items-center gap-2.5 min-w-0">
-              {act.assets?.largeImage ? (
+            {/* Body: 48x48 program/game icon + title, details, state & live elapsed time */}
+            <div className="flex items-center gap-3 min-w-0">
+              {imageSrc ? (
                 <img
-                  src={act.assets.largeImage}
-                  alt={act.assets.largeText || act.name}
-                  className="w-10 h-10 rounded object-cover shrink-0 border border-white/[0.08]"
+                  src={imageSrc}
+                  alt={act.assets?.largeText || act.name}
+                  className="w-12 h-12 rounded-lg object-cover shrink-0 bg-black/25 border border-white/[0.08]"
                   loading="lazy"
                 />
               ) : (
-                <div className="w-10 h-10 rounded bg-white/[0.06] border border-white/[0.06] flex items-center justify-center text-txt-tertiary shrink-0">
-                  <ActivityTypeIcon type={act.type} />
+                <div className="w-12 h-12 rounded-lg bg-black/25 border border-white/[0.08] flex items-center justify-center text-txt-secondary shrink-0">
+                  <FallbackIcon type={act.type} />
                 </div>
               )}
 
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 {act.url ? (
                   <a
                     href={act.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="block text-xs font-semibold text-txt-primary hover:underline truncate"
+                    className="block text-sm font-bold text-txt-primary hover:underline truncate leading-tight"
                   >
                     {act.name}
                   </a>
                 ) : (
-                  <div className="text-xs font-semibold text-txt-primary truncate">{act.name}</div>
+                  <div className="text-sm font-bold text-txt-primary truncate leading-tight">
+                    {act.name}
+                  </div>
                 )}
                 {act.details && (
-                  <div className="text-[11px] text-txt-secondary truncate">{act.details}</div>
+                  <div className={`text-xs truncate leading-snug ${theme.sub}`}>
+                    {act.details}
+                  </div>
                 )}
                 {act.state && (
-                  <div className="text-[10px] text-txt-tertiary truncate">{act.state}</div>
+                  <div className={`text-xs truncate leading-snug ${theme.muted}`}>
+                    {act.state}
+                  </div>
+                )}
+                {typeof act.timestamps?.start === 'number' && (
+                  <div className={`text-[11px] tabular-nums leading-snug ${theme.muted}`}>
+                    {formatElapsedTime(act.timestamps.start, nowMs, t as unknown as TFunction<'common'>)}
+                  </div>
                 )}
               </div>
             </div>

@@ -329,6 +329,30 @@
       "sectionTitle": "活动状态",
       "label": "分享活动状态",
       "description": "允许他人查看您正在进行的活动，例如您正在玩的游戏或正在听的音乐。"
+    },
+    "games": {
+      "yourGamesTitle": "你的游戏",
+      "yourGamesHint": "第一个游戏会显示在列表中；调整顺序以设置优先级。隐藏的游戏不会向他人显示。",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "hide": "隐藏",
+      "show": "显示",
+      "manualTitle": "手动添加",
+      "manualHint": "添加未被自动识别的游戏：选择正在运行的程序并为其命名。程序运行时将会显示。",
+      "pickProgram": "选择正在运行的程序...",
+      "gameNamePlaceholder": "游戏名称",
+      "add": "添加",
+      "startFirstHint": "请先启动游戏，然后从列表中选择其程序。",
+      "remove": "移除",
+      "waitingForProcess": "等待 {{process}}",
+      "runningProcess": "运行中 ({{process}})",
+      "wineTitle": "未识别的 Wine 程序",
+      "wineHint": "这些程序正在运行但未匹配已知游戏。如果其中有你的游戏，可将其添加。",
+      "addToMyGames": "添加到我的游戏",
+      "detectedNowTitle": "当前检测到",
+      "detectedNowHint": "以自定义名称显示检测到的游戏，下次将自动记住。",
+      "showAsPlaceholder": "显示为...",
+      "setAlias": "设置"
     }
   },
   "connections": {
