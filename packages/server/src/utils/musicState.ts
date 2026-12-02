@@ -97,15 +97,21 @@ function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): voi
 
 export function inferMusicSource(url: string, explicit?: MusicSourceKind): MusicSourceKind {
   if (explicit) return explicit;
-  const lower = url.toLowerCase();
-  if (lower.includes('youtube.com') || lower.includes('youtu.be') || lower.includes('music.youtube.com')) {
-    return 'youtube';
-  }
-  if (lower.includes('navidrome') || lower.includes('/rest/stream')) {
-    return 'navidrome';
-  }
-  if (lower.startsWith('dlna://') || lower.includes(':8200/')) {
-    return 'dlna';
+  try {
+    const parsed = new URL(url);
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+      return 'youtube';
+    }
+    if (host === 'navidrome' || host.endsWith('.navidrome') || parsed.pathname.toLowerCase().includes('/rest/stream')) {
+      return 'navidrome';
+    }
+    if (protocol === 'dlna:' || parsed.port === '8200') {
+      return 'dlna';
+    }
+  } catch {
+    // Fallback for non-URL queries (e.g. plain search terms)
   }
   return 'url';
 }

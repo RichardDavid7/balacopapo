@@ -387,7 +387,7 @@ export class P2PMeshManager {
         await pc.addIceCandidate(candidate);
       }
     } catch (err) {
-      console.warn(`[P2P] Signal (${signal.kind}) error with ${signal.fromUserId}:`, err);
+      console.warn('[P2P] Signal error:', signal.kind, signal.fromUserId, err);
     }
   }
 
@@ -662,7 +662,7 @@ export class P2PMeshManager {
       try {
         await session.pc.addIceCandidate(candidate);
       } catch (err) {
-        console.warn(`[P2P] Deferred ICE candidate error with ${session.userId}:`, err);
+        console.warn('[P2P] Deferred ICE candidate error:', session.userId, err);
       }
     }
   }
@@ -675,7 +675,7 @@ export class P2PMeshManager {
       await session.pc.setLocalDescription(offer);
       this.emitSignal(session.userId, session.roomKey, 'offer', JSON.stringify(session.pc.localDescription));
     } catch (err) {
-      console.warn(`[P2P] Failed to create offer for ${session.userId}:`, err);
+      console.warn('[P2P] Failed to create offer:', session.userId, err);
     } finally {
       session.makingOffer = false;
     }

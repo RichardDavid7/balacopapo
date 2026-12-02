@@ -298,11 +298,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // federated account authenticates with its own home-issued per-remote
     // secret, so the home password is not a credential anywhere else and there
     // is nothing to propagate (client-federation.md §1).
-    const response = await api.users.changePassword({ currentPassword, newPassword });
+    const { token: sessionToken } = await api.users.changePassword({ currentPassword, newPassword });
 
-    // Update token in state and localStorage
-    localStorage.setItem('backspace_token', response.token);
-    set({ token: response.token });
+    // Store the refreshed JWT session token (not a password)
+    localStorage.setItem('backspace_token', sessionToken);
+    set({ token: sessionToken });
   },
 
   deleteAccount: async (password: string, username: string) => {

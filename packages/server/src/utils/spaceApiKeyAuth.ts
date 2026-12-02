@@ -9,16 +9,21 @@ export const VALID_SPACE_API_SCOPES: readonly SpaceApiKeyScope[] = ['music', 'vo
 const LAST_USED_THROTTLE_MS = 60_000;
 const lastUsedTouchCache = new Map<string, number>();
 
-export function hashSpaceApiKey(secret: string): string {
-  return crypto.createHash('sha256').update(secret, 'utf8').digest('hex');
+/**
+ * Computes a SHA-256 digest of a high-entropy random API key (`bp_` + 192-bit CSPRNG hex).
+ * API keys are machine-generated high-entropy bearer tokens (not human passwords), so a
+ * fast cryptographic digest avoids CPU DoS on per-request bot authentication.
+ */
+export function hashSpaceApiKey(apiKey: string): string {
+  return crypto.createHash('sha256').update(apiKey, 'utf8').digest('hex');
 }
 
 export function generateSpaceApiKey(): { secret: string; keyPrefix: string; keyHash: string } {
   const token = crypto.randomBytes(24).toString('hex');
-  const secret = `bp_${token}`;
-  const keyPrefix = secret.slice(0, 12);
-  const keyHash = hashSpaceApiKey(secret);
-  return { secret, keyPrefix, keyHash };
+  const apiKey = `bp_${token}`;
+  const keyPrefix = apiKey.slice(0, 12);
+  const keyHash = hashSpaceApiKey(apiKey);
+  return { secret: apiKey, keyPrefix, keyHash };
 }
 
 export function parseSpaceApiKeyScopes(raw: string): SpaceApiKeyScope[] {
@@ -78,11 +83,11 @@ export interface ResolvedSpaceApiKey {
 }
 
 export function resolveSpaceApiKey(
-  secret: string,
+  apiKey: string,
   requiredScope?: SpaceApiKeyScope,
 ): ResolvedSpaceApiKey | null {
-  if (!secret || !secret.startsWith('bp_')) return null;
-  const keyHash = hashSpaceApiKey(secret);
+  if (!apiKey || !apiKey.startsWith('bp_')) return null;
+  const keyHash = hashSpaceApiKey(apiKey);
   const db = getDb();
   const row = db
     .select()
