@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -245,6 +246,10 @@ fun VoiceRoomScreen(
             fullscreenTileId = null
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             isLandscapeForced = false
+        }
+
+        BackHandler(enabled = true) {
+            exitFullscreen()
         }
 
         Box(

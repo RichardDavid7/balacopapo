@@ -112,6 +112,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -507,88 +509,95 @@ fun ChatChannelScreen(
         }
     }
 
-    // Visualizador de imagem em tela cheia
+    // Visualizador de imagem em tela cheia (Dialog fullscreen: mantém o scroll do chat intacto e trata o Voltar)
     if (fullscreenImageUrl != null) {
         val imgUrl = fullscreenImageUrl!!
         var zoomScale by remember(imgUrl) { mutableStateOf(1f) }
         var zoomOffset by remember(imgUrl) { mutableStateOf(Offset.Zero) }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .pointerInput(imgUrl) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (zoomScale > 1.1f) {
-                                zoomScale = 1f
-                                zoomOffset = Offset.Zero
-                            } else {
-                                zoomScale = 2.5f
-                            }
-                        },
-                    )
-                }
-                .pointerInput(imgUrl) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
-                        zoomScale = nextScale
-                        zoomOffset = if (nextScale > 1f) {
-                            Offset(
-                                x = (zoomOffset.x + pan.x).coerceIn(-1200f, 1200f),
-                                y = (zoomOffset.y + pan.y).coerceIn(-1200f, 1200f),
-                            )
-                        } else {
-                            Offset.Zero
-                        }
-                    }
-                },
+        Dialog(
+            onDismissRequest = { fullscreenImageUrl = null },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imgUrl)
-                    .addHeader("Authorization", "Bearer $jwtToken")
-                    .crossfade(true)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = zoomScale,
-                        scaleY = zoomScale,
-                        translationX = zoomOffset.x,
-                        translationY = zoomOffset.y,
-                    ),
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                IconButton(
-                    onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(imgUrl))) }
+                    .background(Color.Black)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .pointerInput(imgUrl) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoomScale > 1.1f) {
+                                    zoomScale = 1f
+                                    zoomOffset = Offset.Zero
+                                } else {
+                                    zoomScale = 2.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(imgUrl) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                            zoomScale = nextScale
+                            zoomOffset = if (nextScale > 1f) {
+                                Offset(
+                                    x = (zoomOffset.x + pan.x).coerceIn(-1200f, 1200f),
+                                    y = (zoomOffset.y + pan.y).coerceIn(-1200f, 1200f),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
                     },
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(imgUrl)
+                        .addHeader("Authorization", "Bearer $jwtToken")
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f)),
-                ) {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = "Open", tint = Color.White)
-                }
-                IconButton(
-                    onClick = { fullscreenImageUrl = null },
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = zoomScale,
+                            scaleY = zoomScale,
+                            translationX = zoomOffset.x,
+                            translationY = zoomOffset.y,
+                        ),
+                )
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f)),
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    IconButton(
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(imgUrl))) }
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f)),
+                    ) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = "Open", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = { fullscreenImageUrl = null },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f)),
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
                 }
             }
         }
-        return
     }
 
     if (showMediaPicker) {
