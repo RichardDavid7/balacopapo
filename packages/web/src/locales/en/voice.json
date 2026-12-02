@@ -191,6 +191,16 @@
     "pointerOverlay": {
       "label": "On-Screen Pointer Overlay",
       "hint": "Show viewer pointer pings directly on your screen (disable for games that conflict with overlays, like CS2)."
+    },
+    "p2pDirect": {
+      "label": "Direct P2P Screen Share (High Sharpness)",
+      "hint": "Sends video and audio directly between peers (LAN/NAT) without auto-downscale, with automatic relay/server fallback.",
+      "badgeTitle": "Direct low-latency P2P screen share active",
+      "route": {
+        "lan": "LAN",
+        "nat": "Direct",
+        "relay": "Relay"
+      }
     }
   },
   "stream": {

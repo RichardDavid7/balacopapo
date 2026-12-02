@@ -2664,9 +2664,9 @@ function handleP2PSignal(
   const allowedTargets = collectProfileBroadcastTargetIds(userId);
   if (!allowedTargets.has(targetUserId)) return;
 
-  // Enforce USE_P2P permission when signaling for a space voice channel (`voice:<channelId>`)
-  if (roomKey.startsWith('voice:')) {
-    const chId = roomKey.slice('voice:'.length);
+  // Enforce USE_P2P permission when signaling for a space voice/screen channel (`voice:<channelId>` or `screen:<channelId>`)
+  if (roomKey.startsWith('voice:') || roomKey.startsWith('screen:')) {
+    const chId = roomKey.slice(roomKey.indexOf(':') + 1);
     const db = getDb();
     const ch = db.select({ id: schema.channels.id, spaceId: schema.channels.spaceId })
       .from(schema.channels)

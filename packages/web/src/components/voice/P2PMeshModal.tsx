@@ -7,6 +7,7 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { P2PMeshManager } from '../../p2p/P2PMeshManager';
+import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
 import { wsSend } from '../../hooks/useWebSocket';
 import { reconnectVoice } from '../../utils/voiceActions';
 import { useUIStore } from '../../stores/uiStore';
@@ -31,11 +32,16 @@ function rttColor(rttMs: number | null): string {
 export function useP2PGlobalBridge(): void {
   const myUserId = useAuthStore((s) => s.user?.id ?? null);
   useEffect(() => {
+    const send = (targetUserId: string, roomKey: string, kind: Parameters<typeof wsSend>[0] extends never ? never : 'offer' | 'answer' | 'ice' | 'hello' | 'bye', payload?: string) => {
+      wsSend({ type: 'p2p_signal', targetUserId, roomKey, kind, payload });
+    };
     const manager = P2PMeshManager.getInstance();
     manager.setLocalUserId(myUserId);
-    manager.registerSignalSender((targetUserId, roomKey, kind, payload) => {
-      wsSend({ type: 'p2p_signal', targetUserId, roomKey, kind, payload });
-    });
+    manager.registerSignalSender(send);
+
+    const screenManager = P2PScreenShareManager.getInstance();
+    screenManager.setLocalUserId(myUserId);
+    screenManager.registerSignalSender(send);
   }, [myUserId]);
 }
 
@@ -73,14 +79,17 @@ export function useP2PMeshSync(): void {
 
   useEffect(() => {
     const manager = P2PMeshManager.getInstance();
+    const screenManager = P2PScreenShareManager.getInstance();
     const roomKey = currentVoiceChannelId
       ? `ch:${currentVoiceChannelId}`
       : activeDmCall
         ? `dm:${activeDmCall.dmChannelId}`
         : null;
+    const screenChannelId = currentVoiceChannelId ?? activeDmCall?.dmChannelId ?? null;
 
     if (!myUserId || !roomKey || !p2pEnabled) {
       manager.leaveRoom();
+      screenManager.leaveRoom();
       return;
     }
 
@@ -88,6 +97,7 @@ export function useP2PMeshSync(): void {
       .filter((p) => !p.isLocal && p.userId)
       .map((p) => p.userId);
     manager.syncRoomPeers(myUserId, roomKey, remoteIds);
+    screenManager.syncRoomPeers(screenChannelId, remoteIds);
   }, [myUserId, currentVoiceChannelId, activeDmCall, participants, p2pEnabled]);
 
   const survivalMode = useP2PStore((s) => s.survivalMode);

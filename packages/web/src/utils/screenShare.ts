@@ -12,6 +12,7 @@ import { openScreenShareSetup } from '../stores/screenShareSetupStore';
 import i18n from '../i18n';
 import { isElectron, getElectronAPI } from '../platform/platform';
 import { acquireAppExcludedSystemAudio } from './systemAudioSource';
+import { P2PScreenShareManager } from '../p2p/P2PScreenShareManager';
 import type { InstanceStreamingLimits } from '@backspace/shared';
 import {
   STANDARD_RESOLUTIONS, STANDARD_FRAMERATES, WIDTH_MAP,
@@ -684,6 +685,11 @@ export async function publishScreenShare(
     });
     scheduleScreenShareOverdrive(room);
     scheduleEncoderDetection(room, opts.publish.videoCodec, videoTrack.id);
+    const voiceState = useVoiceStore.getState();
+    const activeChannelId = voiceState.currentVoiceChannelId ?? voiceState.activeDmCall?.dmChannelId ?? null;
+    if (activeChannelId) {
+      P2PScreenShareManager.getInstance().startHosting(activeChannelId, videoTrack, audioToPublish);
+    }
     return true;
   } catch (err) {
     console.error('[ScreenShare] Failed to publish screen share:', err);
@@ -1291,6 +1297,7 @@ export async function stopScreenShare(room: Room): Promise<void> {
     _stopping = false;
   }
   deactivateHwOverdrive();
+  P2PScreenShareManager.getInstance().stopHosting();
   endScreenShareAudio(room);
   _publishedScreenShareCodec = null;
   _requestedPublishedScreenShareCodec = null;
@@ -1386,6 +1393,7 @@ function endLocalShare(room: Room): void {
   _reconnectingRoom = null;
   announceShare(room, 'stream_stop');
   deactivateHwOverdrive();
+  P2PScreenShareManager.getInstance().stopHosting();
   endScreenShareAudio(room);
   _publishedScreenShareCodec = null;
   _requestedPublishedScreenShareCodec = null;

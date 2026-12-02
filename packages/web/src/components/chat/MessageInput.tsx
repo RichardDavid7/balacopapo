@@ -15,6 +15,8 @@ import { CreatePollModal } from './CreatePollModal';
 import { StagedTransferTiles } from './StagedTransferTiles';
 import { ChatDropOverlay } from './ChatDropOverlay';
 import { DmP2PSendButton } from '../voice/P2PMeshModal';
+import { useP2PStore } from '../../stores/p2pStore';
+import { P2PMeshManager } from '../../p2p/P2PMeshManager';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { MAX_MESSAGE_LENGTH } from '@backspace/shared';
@@ -52,7 +54,9 @@ function makeFileHandleKey(): string {
 }
 
 export function MessageInput({ channelId, channelName, placeholder }: MessageInputProps) {
-  const { t } = useTranslation(['chat', 'common']);
+  const { t } = useTranslation(['chat', 'common', 'voice']);
+  const p2pEnabled = useP2PStore((s) => s.enabled);
+  const p2pFileInputRef = useRef<HTMLInputElement>(null);
   // Composer state lives in composerStore (per-channel, persisted)
   const composerState = useComposerStore((s) => s.states.get(channelId)) ?? {
     draftText: '',
@@ -889,6 +893,22 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
                     <span>{t('chat:composer.attachFile')}</span>
                   </button>
                 )}
+                {directDmPeerId && p2pEnabled && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      p2pFileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-txt-primary hover:bg-interactive-hover transition-colors text-left"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-accent-mint shrink-0" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4" />
+                    </svg>
+                    <span>{t('voice:p2p.sendFileDmTitle')}</span>
+                  </button>
+                )}
                 {canCreatePolls && (
                   <button
                     type="button"
@@ -920,6 +940,23 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
                 void enqueueFile({ file: f });
               }
               e.target.value = '';
+            }}
+          />
+
+          <input
+            ref={p2pFileInputRef}
+            type="file"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file || !directDmPeerId) return;
+              try {
+                await P2PMeshManager.getInstance().sendFileToPeer(directDmPeerId, file, `dm:${channelId}`);
+                addToast(t('voice:p2p.offerSent', { name: file.name }), 'info', 2500);
+              } catch {
+                addToast(t('voice:p2p.transferFailed'), 'warning', 3000);
+              }
             }}
           />
 

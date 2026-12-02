@@ -104,8 +104,14 @@ Itens já identificados durante os testes e uso real:
   - [ ] **Integração com Navidrome** (API Subsonic/OpenSubsonic para puxar sua biblioteca e playlists direto do servidor).
   - [ ] **Suporte a DLNA / UPnP** (descobrir e tocar faixas de servidores de mídia na rede local).
 
-### Fase 8 — Controle Remoto, Personalização e Idiomas *(último)*
-- [ ] **Controlar outro PC** — acesso remoto seguro (mouse e teclado) via app desktop nativo, com permissão explícita do dono da tela e revogação instantânea a qualquer momento.
+### Fase 8 — Transmissão P2P de Alta Nitidez, Controle Remoto Opt-in, Personalização e Idiomas *(último)*
+- [x] **Fase A — Enlace P2P de Baixa Latência e Alta Nitidez (`P2PScreenShareManager.ts` + `p2pControlProtocol.ts` + `p2pScreenShareStore.ts`):**
+  - Enlace WebRTC P2P dedicado para transmissão de tela + áudio isolado (`roomKey: screen:<channelId>`, sinalização via sala com `USE_P2P`, STUN + fallback automático para TURN/LiveKit).
+  - Nitidez preservada (`contentHint = 'detail'`, `degradationPreference: 'maintain-resolution'`, bitrate alto configurável sem downscale automático, hints de baixa latência no SDP).
+  - Canal de controle separado (`balacopapo-screen-ctrl`) carregando `pointer:ping` por cima da transmissão P2P e medição real de rota (`LAN / Direto / Relay`), RTT (ms) e bitrate (Mbps) exibidos no `StreamTile`.
+- [ ] **Fase B — Segurança e Controles de Permissão (antes de injetar input):** chave explícita "Permitir pedirem controle da tela" (desativada por padrão), aprovação explícita por sessão (`input:request` / `input:grant` / `input:revoke`) e atalho/botão de pânico (kill-switch) que corta imediatamente e libera teclas presas.
+- [ ] **Fase C — Controle Remoto Estilo Parsec (Mouse e Teclado):** mapeamento normalizado `(0.0–1.0)` para a área real do vídeo/janela e injeção nativa (`SendInput` no Windows / X11 & Wayland portal no Linux), respeitando limites de jogos com anti-cheat kernel.
+- [ ] **Fase D — Estabilidade em Rede Real e Isolamento no Fork:** limpeza garantida de teclas presas em queda abrupta, indicador visual claro de quem está controlando e manutenção modular isolada.
 - [x] **Temas de interface** — sistema de temas sobre os tokens CSS do Aether Drift + seletor em Configurações → Aparência (`themeStore.ts` + `ThemeSection.tsx`), junto com o modo **Economia de CPU e RAM**.
 - [x] **Preferências regionais independentes do idioma** — controles em Configurações → Aparência (`LanguageSection.tsx` + `regionalStore.ts` + `formatters.ts`) para formato de hora (**Automático / 24h / 12h**), formato de data (**Automático / DD/MM/AAAA / MM/DD/AAAA / AAAA-MM-DD**) e separador numérico (**Automático / 1.234,56 / 1,234.56**) com pré-visualização ao vivo, sem ficar preso ao idioma escolhido.
 - [ ] **Idiomas adicionais & revisão final de traduções** — adicionar **Espanhol (`es`)** e fazer a revisão completa de **Alemão (`de`)**, **Russo (`ru`)** e **Chinês (`zh`)** ao final das entregas (durante o desenvolvimento ativo o foco fica em **Português (`pt`)** e **Inglês (`en`)**).

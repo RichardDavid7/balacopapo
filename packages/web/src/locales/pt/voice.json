@@ -191,6 +191,16 @@
     "pointerOverlay": {
       "label": "Sobreposição de Apontar na Tela",
       "hint": "Exibe na sua tela onde os espectadores apontam (desative para jogos que conflitam com sobreposições, como CS2)."
+    },
+    "p2pDirect": {
+      "label": "Transmissão P2P direta (alta nitidez)",
+      "hint": "Envia vídeo e áudio direto entre os participantes (LAN/NAT) sem downscale automático, com fallback automático para relay/servidor.",
+      "badgeTitle": "Transmissão P2P direta de baixa latência ativa",
+      "route": {
+        "lan": "Rede local",
+        "nat": "Direto",
+        "relay": "Retransmissão"
+      }
     }
   },
   "stream": {

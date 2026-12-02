@@ -19,6 +19,8 @@ import {
   type StreamPointerMode,
 } from '../../utils/streamPointerProtocol';
 import { useStreamPointerStore } from '../../stores/streamPointerStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
+import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
 import { useAuthStore } from '../../stores/authStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { getSfxVolume } from '../../utils/sfx';
@@ -303,8 +305,21 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     return out;
   }, [watcherSet, participants, participant.identity, isLocal, isWatching]);
 
-  const liveScreenTrack = tile.screenTrack?.readyState === 'live' ? tile.screenTrack : null;
-  const liveLkScreenTrack = liveScreenTrack ? tile.lkScreenTrack : null;
+  const p2pInbound = useP2PScreenShareStore((s) => s.inboundStreams[userId]);
+  const p2pOutboundPeers = useP2PScreenShareStore((s) => s.outboundPeers);
+  const p2pVideoTrack = !isLocal && isWatching && p2pInbound?.state === 'connected' && p2pInbound.videoTrack?.readyState === 'live'
+    ? p2pInbound.videoTrack
+    : null;
+  const p2pConnectedOutbound = React.useMemo(() => {
+    if (!isLocal) return null;
+    const connected = Object.values(p2pOutboundPeers).filter((p) => p.state === 'connected');
+    if (connected.length === 0) return null;
+    return connected.sort((a, b) => (a.rttMs ?? 9999) - (b.rttMs ?? 9999))[0];
+  }, [isLocal, p2pOutboundPeers]);
+  const activeP2PMetrics = isLocal ? p2pConnectedOutbound : (p2pVideoTrack ? p2pInbound : null);
+
+  const liveScreenTrack = p2pVideoTrack ?? (tile.screenTrack?.readyState === 'live' ? tile.screenTrack : null);
+  const liveLkScreenTrack = !p2pVideoTrack && tile.screenTrack?.readyState === 'live' ? tile.lkScreenTrack : null;
 
   // Quality badge state: the raw dimensions, rendered through the catalog so a language switch relabels them.
   const [qualityBadge, setQualityBadge] = useState<{ height: number; fps: number | null } | null>(null);
@@ -403,7 +418,16 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         color,
       });
 
-      if (room?.localParticipant) {
+      const sentViaP2P = !isLocal && P2PScreenShareManager.getInstance().sendPointerPing(userId, {
+        type: 'pointer:ping',
+        streamIdentity: participant.identity,
+        x,
+        y,
+        mode,
+        color,
+      });
+
+      if (room?.localParticipant && !sentViaP2P) {
         const bytes = encodeStreamPointer({
           type: 'stream_pointer',
           streamIdentity: participant.identity,
@@ -438,7 +462,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         }
       }
     },
-    [isLocal, participant.identity, localUser?.id, localUser?.displayName, localUser?.username],
+    [isLocal, userId, participant.identity, localUser?.id, localUser?.displayName, localUser?.username],
   );
 
   const handleWheel = useCallback(
@@ -623,18 +647,25 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   });
   const healthWarning = useStreamHealthWarning(healthCandidate, stats);
 
-  // --- VIDEO --- use LiveKit's track.attach() to register the element
-  // with the adaptive stream observer (enables SFU layer switching by viewport size)
+  // --- VIDEO --- prefer direct high-sharpness P2P screen track when connected;
+  // otherwise use LiveKit's track.attach() for SFU adaptive stream fallback.
   useEffect(() => {
     const videoEl = videoRef.current;
     if (!videoEl) return;
+    if (p2pVideoTrack) {
+      videoEl.srcObject = new MediaStream([p2pVideoTrack]);
+      void videoEl.play().catch(() => { /* autoplay policy */ });
+      return () => {
+        if (videoEl.srcObject) videoEl.srcObject = null;
+      };
+    }
     if (liveLkScreenTrack) {
       liveLkScreenTrack.attach(videoEl);
       return () => { liveLkScreenTrack.detach(videoEl); };
     } else {
       videoEl.srcObject = null;
     }
-  }, [liveLkScreenTrack]);
+  }, [p2pVideoTrack, liveLkScreenTrack]);
 
   // Quality badge (poll every 3s)
   useEffect(() => {
@@ -936,6 +967,32 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
           {t('voice:badges.live')}
         </div>
+        {activeP2PMetrics && (
+          <div
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent-mint/20 border border-accent-mint/40 text-accent-mint text-[10px] font-semibold tabular-nums"
+            title={t('voice:streamSettings.p2pDirect.badgeTitle')}
+          >
+            {/* i18n-check: allow-literal "P2P" is the protocol acronym */}
+            <span>P2P</span>
+            {activeP2PMetrics.route !== 'unknown' && (
+              <span>
+                • {t(`voice:streamSettings.p2pDirect.route.${activeP2PMetrics.route}`)}
+              </span>
+            )}
+            {activeP2PMetrics.rttMs !== null && (
+              <span>
+                {/* i18n-check: allow-literal SI millisecond unit */}
+                • {`${activeP2PMetrics.rttMs}ms`}
+              </span>
+            )}
+            {activeP2PMetrics.bitrateKbps !== null && activeP2PMetrics.bitrateKbps > 0 && (
+              <span>
+                {/* i18n-check: allow-literal bitrate unit */}
+                • {`${(activeP2PMetrics.bitrateKbps / 1000).toFixed(1)} Mbps`}
+              </span>
+            )}
+          </div>
+        )}
         {(isLocal || watcherList.length > 0) && (
           <div className="relative">
             <button

@@ -2,6 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
 import type { ScreenShareConfig, ScreenShareAudioState } from '../../stores/voiceStore';
+import { useP2PStore } from '../../stores/p2pStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { buildScreenShareOptions, effectiveScreenShareConfig } from '../../utils/screenShare';
@@ -138,6 +140,9 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
   const liveAudio = useVoiceStore((s) => s.screenShareAudio);
   const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
+  const p2pGlobalEnabled = useP2PStore((s) => s.enabled);
+  const preferP2PScreenShare = useP2PScreenShareStore((s) => s.preferP2PScreenShare);
+  const setPreferP2PScreenShare = useP2PScreenShareStore((s) => s.setPreferP2PScreenShare);
   const audioSwitch = systemAudioSwitch(isScreenSharing, liveAudio, config.shareAudio);
   const ownAudio = useOwnAudioInSystemAudio();
   const audioNote = systemAudioNote(electronPlatform ?? null, ownAudio, audioSwitch.checked);
@@ -444,6 +449,25 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
           ariaLabel={t('voice:streamSettings.pointerOverlay.label')}
         />
       </div>
+
+      {/* Phase A: Direct high-sharpness P2P screen share toggle */}
+      {p2pGlobalEnabled && (
+        <div className="pt-2 border-t border-white/[0.04] flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-txt-tertiary font-semibold uppercase tracking-wider">
+              {t('voice:streamSettings.p2pDirect.label')}
+            </div>
+            <div className="text-[10px] text-txt-tertiary mt-0.5">
+              {t('voice:streamSettings.p2pDirect.hint')}
+            </div>
+          </div>
+          <Toggle
+            enabled={preferP2PScreenShare}
+            onChange={setPreferP2PScreenShare}
+            ariaLabel={t('voice:streamSettings.p2pDirect.label')}
+          />
+        </div>
+      )}
     </div>
   );
 }

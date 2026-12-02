@@ -191,6 +191,16 @@
     "pointerOverlay": {
       "label": "Zeiger-Overlay auf dem Bildschirm",
       "hint": "Zeigt Zeiger-Pings der Zuschauer direkt auf deinem Bildschirm an (für Spiele mit Overlay-Konflikten wie CS2 deaktivieren)."
+    },
+    "p2pDirect": {
+      "label": "Direkte P2P-Übertragung (Hohe Schärfe)",
+      "hint": "Sendet Video und Audio direkt zwischen Peers (LAN/NAT) ohne Auto-Downscale, mit automatischem Relay-/Server-Fallback.",
+      "badgeTitle": "Direkte P2P-Bildschirmübertragung mit geringer Latenz aktiv",
+      "route": {
+        "lan": "Lokal",
+        "nat": "Direkt",
+        "relay": "Relais"
+      }
     }
   },
   "stream": {
