@@ -407,6 +407,41 @@ function UpdateSettings() {
   );
 }
 
+function BackgroundUnloadSettings() {
+  const { t } = useTranslation('settings');
+  const [enabled, setEnabled] = useState(false);
+  const [supported, setSupported] = useState(false);
+
+  useEffect(() => {
+    const get = window.backspace?.getBackgroundUnload;
+    if (typeof get !== 'function') return;
+    setSupported(true);
+    get().then(setEnabled).catch(() => {});
+  }, []);
+
+  if (!supported) return null;
+
+  const handleToggle = (next: boolean) => {
+    setEnabled(next);
+    window.backspace?.setBackgroundUnload?.(next).catch(() => {});
+  };
+
+  return (
+    <>
+      <div className="flex items-center justify-between py-1">
+        <div className="flex-1 mr-4">
+          <div className="text-sm text-txt-primary">{t('desktop.backgroundUnload.label')}</div>
+          <div className="text-xs text-txt-tertiary mt-0.5 leading-relaxed">
+            {t('desktop.backgroundUnload.description')}
+          </div>
+        </div>
+        <Toggle enabled={enabled} onChange={handleToggle} />
+      </div>
+      <div className="border-t border-white/[0.04]" />
+    </>
+  );
+}
+
 export function DesktopPanel() {
   const { t } = useTranslation('settings');
   const initialize = useUpdateStore((s) => s.initialize);
@@ -430,6 +465,7 @@ export function DesktopPanel() {
 
       <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5 space-y-3">
         {sandboxed === false && <AutoLaunchSettings />}
+        <BackgroundUnloadSettings />
         <UpdateSettings />
 
         <div className="border-t border-white/[0.04]" />

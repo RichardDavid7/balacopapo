@@ -10,6 +10,7 @@ import { TitleBarUpdateButton } from './components/ui/TitleBarUpdateButton';
 import { TelemetryAsk } from './components/telemetry/TelemetryAsk';
 import { ScreenShareSetup } from './components/voice/ScreenShareSetup';
 import { useAuthStore } from './stores/authStore';
+import { useVoiceStore } from './stores/voiceStore';
 import { api } from './api/client';
 import { isElectron } from './platform/platform';
 import { parseDeepLinkUrl } from './platform/deepLink';
@@ -128,6 +129,14 @@ export function App() {
       // ignore invalid stored overlay config
     }
   }, []);
+
+  const inVoiceCall = useVoiceStore((s) => s.currentVoiceChannelId !== null || s.activeDmCall !== null);
+
+  // Inform Electron main process whether a voice call is active so background UI
+  // unloading never interrupts live WebRTC audio or screen sharing.
+  useEffect(() => {
+    window.backspace?.setVoiceCallActive?.(inVoiceCall);
+  }, [inVoiceCall]);
 
   const showTitleBar = isElectron();
 

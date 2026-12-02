@@ -126,6 +126,11 @@ interface BackspaceElectronAPI {
   // Screen share picker coordination
   onScreenShareSources: (callback: (sources: ElectronScreenSource[]) => void) => void;
   selectScreenSource: (sourceId: string | null, shareAudio?: boolean) => void;
+
+  // Background UI unload (frees Chromium Renderer + GPU memory when hidden to tray)
+  getBackgroundUnload?: () => Promise<boolean>;
+  setBackgroundUnload?: (enabled: boolean) => Promise<void>;
+  setVoiceCallActive?: (active: boolean) => void;
   /**
    * Optional: desktop builds before the setup-screen flow lack these two. The
    * web client feature-detects them and falls back to the prompted flow

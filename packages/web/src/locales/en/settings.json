@@ -582,6 +582,10 @@
       "current": "Currently connected instance",
       "change": "Change Instance"
     },
+    "backgroundUnload": {
+      "label": "Unload UI in background",
+      "description": "Closes the Electron renderer & GPU processes 15s after hiding to the tray to save RAM and GPU. Never unloads during voice calls; real-time chat notifications pause until reopened."
+    },
     "overlay": {
       "title": "In-Game Overlay",
       "description": "Click-through transparent overlay for Borderless games (anti-cheat safe).",

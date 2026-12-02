@@ -582,6 +582,10 @@
       "current": "Aktuell verbundene Instanz",
       "change": "Instanz wechseln"
     },
+    "backgroundUnload": {
+      "label": "Oberfläche im Hintergrund entladen",
+      "description": "Beendet die Electron-Renderer- und GPU-Prozesse 15 s nach dem Ausblenden im Tray, um RAM und GPU zu sparen. Wird während Sprachanrufen nie entladen; Chat-Benachrichtigungen pausieren bis zum Wiederöffnen."
+    },
     "overlay": {
       "title": "In-Game-Overlay",
       "description": "Transparentes Click-Through-Overlay für randlose Fenster (Anti-Cheat-sicher).",

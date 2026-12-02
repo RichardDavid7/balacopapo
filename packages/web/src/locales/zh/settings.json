@@ -581,6 +581,10 @@
       "current": "当前连接的实例",
       "change": "切换实例"
     },
+    "backgroundUnload": {
+      "label": "在后台卸载界面",
+      "description": "隐藏到系统托盘 15 秒后关闭 Electron 渲染与 GPU 进程以节省内存和显卡占用。语音通话期间不会卸载；实时聊天通知将暂停直至重新打开窗口。"
+    },
     "overlay": {
       "title": "屏幕叠加层",
       "description": "适用于无边框窗口游戏的透明鼠标穿透叠加层（不影响反作弊）。",

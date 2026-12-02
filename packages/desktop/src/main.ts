@@ -79,6 +79,11 @@ import {
   type ScreenSharePickerMode,
 } from './screenSharePolicy';
 import { getDesktopLanguage, isDesktopLanguage, saveStoredLanguage, translateDesktop } from './l10n';
+import {
+  createBackgroundUnloadController,
+  loadBackgroundUnloadEnabled,
+  saveBackgroundUnloadEnabled,
+} from './backgroundUnload';
 
 // Override Electron's package.json-derived app name so userData lives at
 // "<appData>/Backspace" instead of leaking the monorepo's "@backspace/desktop"
@@ -123,6 +128,28 @@ const overlayManager = new OverlayManager();
 let tray: Tray | null = null;
 let isQuitting = false;
 let pendingDeepLink: string | null = null;
+
+const backgroundUnload = createBackgroundUnloadController({
+  initialEnabled: loadBackgroundUnloadEnabled(app.getPath('userData')),
+  onUnload: () => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    console.log('[BackgroundUnload] Destroying hidden BrowserWindow to free Renderer/GPU memory');
+    saveWindowState(mainWindow);
+    mainWindow.destroy();
+    mainWindow = null;
+  },
+});
+
+function ensureMainWindowVisible(): void {
+  backgroundUnload.markShown();
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow(true);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
 
 const knownInstanceOrigins = new Set<string>();
 
@@ -387,7 +414,7 @@ function loadTrayIcon(): Electron.NativeImage {
 
 // ─── Window & Tray Creation ─────────────────────────────────────────────────
 
-function createWindow(): void {
+function createWindow(forceShow = false): void {
   const savedState = validateWindowBounds(loadWindowState());
 
   mainWindow = new BrowserWindow({
@@ -451,8 +478,12 @@ function createWindow(): void {
       process.argv.includes('--hidden') ||
       (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden);
 
-    if (!launchedHidden) {
+    if (forceShow || !launchedHidden) {
+      backgroundUnload.markShown();
       mainWindow?.show();
+      if (forceShow) mainWindow?.focus();
+    } else {
+      backgroundUnload.markHidden();
     }
 
     // Send any pending deep link that launched the app
@@ -515,12 +546,24 @@ function createWindow(): void {
     recoveryStore.update({ mode: 'normal', reason: null });
   });
 
-  // Window focus IPC for notification suppression
+  // Window focus IPC for notification suppression & background power saving
   mainWindow.on('focus', () => {
     mainWindow?.webContents.send('window-focus-changed', true);
   });
   mainWindow.on('blur', () => {
     mainWindow?.webContents.send('window-focus-changed', false);
+  });
+  mainWindow.on('hide', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.setBackgroundThrottling(true);
+    }
+    backgroundUnload.markHidden();
+  });
+  mainWindow.on('show', () => {
+    backgroundUnload.markShown();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.setBackgroundThrottling(false);
+    }
   });
 
   // Intercept own-instance /join/* URLs so they open in-app instead of the
@@ -571,11 +614,10 @@ function createTray(): void {
   // which keeps the menu in sync with update/recovery state.
 
   tray.on('click', () => {
-    if (mainWindow?.isVisible()) {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
       mainWindow.hide();
     } else {
-      mainWindow?.show();
-      mainWindow?.focus();
+      ensureMainWindowVisible();
     }
   });
 }
@@ -827,6 +869,17 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('get-app-version', () => app.getVersion());
+
+  ipcMain.handle('get-background-unload', () => backgroundUnload.isEnabled());
+  ipcMain.handle('set-background-unload', (_event, enabled: boolean) => {
+    const next = Boolean(enabled);
+    saveBackgroundUnloadEnabled(app.getPath('userData'), next);
+    backgroundUnload.setEnabled(next);
+  });
+  ipcMain.on('voice-call-active-changed', (event, active: boolean) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    backgroundUnload.setInVoiceCall(Boolean(active));
+  });
 
   // Screen share picker coordination (used by setDisplayMediaRequestHandler)
   ipcMain.on('screen-share-selected', (_event, _sourceId: string | null, _shareAudio?: boolean) => {
@@ -1268,11 +1321,13 @@ function handleDeepLink(url: string): void {
 
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('deep-link', url);
-    mainWindow.show();
-    mainWindow.focus();
+    ensureMainWindowVisible();
   } else {
-    // App not ready yet — store for later
+    // App not ready yet or unloaded in background — store and restore if ready
     pendingDeepLink = url;
+    if (backgroundUnload.isUnloaded() && app.isReady()) {
+      ensureMainWindowVisible();
+    }
   }
 }
 
@@ -1339,12 +1394,8 @@ if (!gotTheLock) {
       handleDeepLink(deepLinkArg);
     }
 
-    // Focus the existing window
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    // Focus the existing window (or recreate it if unloaded in background)
+    ensureMainWindowVisible();
   });
 
   // ─── App Lifecycle ──────────────────────────────────────────────────────────
@@ -1510,12 +1561,15 @@ if (!gotTheLock) {
     // Tray + macOS app-menu actions. Defined once so the subscriber and the
     // initial-fire share one implementation (no drift on future menu changes).
     const trayActions = {
-      onShow: () => { mainWindow?.show(); mainWindow?.focus(); },
+      onShow: () => ensureMainWindowVisible(),
       onHide: () => mainWindow?.hide(),
       // Delegate to handleRecoveryAction so both the tray and the recovery
       // surface share one implementation path (avoids drift and ensures
       // recovery state is always cleared on a Change Instance action).
-      onChangeInstance: () => handleRecoveryAction('change-instance'),
+      onChangeInstance: () => {
+        ensureMainWindowVisible();
+        handleRecoveryAction('change-instance');
+      },
       onCheckForUpdates: () => handleRecoveryAction('check-update'),
       onRestartToInstall: () => handleRecoveryAction('install-update'),
       onOpenReleases: () => handleRecoveryAction('open-releases'),
@@ -1655,6 +1709,9 @@ if (!gotTheLock) {
   });
 
   app.on('window-all-closed', () => {
+    if (backgroundUnload.isUnloaded() && !isQuitting) {
+      return;
+    }
     if (process.platform !== 'darwin') {
       app.quit();
     }
@@ -1662,9 +1719,9 @@ if (!gotTheLock) {
 
   app.on('activate', () => {
     if (mainWindow === null) {
-      createWindow();
+      ensureMainWindowVisible();
     } else {
-      mainWindow.show();
+      ensureMainWindowVisible();
     }
   });
 
@@ -1707,6 +1764,7 @@ if (!gotTheLock) {
     winProcessAudio.stop();
     overlayManager.destroy();
     isQuitting = true;
+    backgroundUnload.dispose();
     stopRichPresenceIpcServer();
     stopActivityDetection();
     keybindManager.stop();

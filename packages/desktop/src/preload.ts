@@ -84,6 +84,11 @@ contextBridge.exposeInMainWorld('backspace', {
   setConnectedOrigins: (origins: string[]) => {
     ipcRenderer.send('set-connected-origins', origins);
   },
+
+  // Background UI unload (frees Chromium Renderer + GPU memory when hidden to tray)
+  getBackgroundUnload: () => ipcRenderer.invoke('get-background-unload'),
+  setBackgroundUnload: (enabled: boolean) => ipcRenderer.invoke('set-background-unload', enabled),
+  setVoiceCallActive: (active: boolean) => ipcRenderer.send('voice-call-active-changed', active),
   onOpenInternalRoute: (callback: (path: string) => void) => {
     const handler = (_evt: Electron.IpcRendererEvent, path: string) => callback(path);
     ipcRenderer.on('open-internal-route', handler);
