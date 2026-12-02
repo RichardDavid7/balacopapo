@@ -291,7 +291,11 @@ export function createWinProcessAudioController(
 
   return {
     isAvailable(): boolean {
-      return unavailableReason() === null || findHelperBinary() !== null;
+      const reason = unavailableReason();
+      if (reason === 'unsupported-platform' || reason === 'unsupported-os') {
+        return false;
+      }
+      return reason === null || findHelperBinary() !== null;
     },
 
     start(opts?: WinProcessAudioStartOptions): WinProcessAudioStartResult {
