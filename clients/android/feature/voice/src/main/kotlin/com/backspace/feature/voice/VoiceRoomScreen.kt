@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Chat
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -83,6 +86,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -842,67 +846,122 @@ fun VoiceRoomScreen(
                         }
                     }
 
+                    // Faixa secundária discreta (Ensurdecer, Trocar câmera, Soundboard)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SecondaryDockChip(
+                            icon = if (state.isDeafened) Icons.Default.HeadsetOff else Icons.Default.Headset,
+                            label = if (state.isDeafened) "Ensurdecido" else "Ensurdecer",
+                            active = state.isDeafened,
+                            activeColor = colors.accentPeach,
+                            onClick = { voiceEngine.toggleDeafen() },
+                        )
+                        if (state.isCameraOn) {
+                            SecondaryDockChip(
+                                icon = Icons.Default.Cameraswitch,
+                                label = "Trocar câm.",
+                                active = false,
+                                activeColor = colors.accentSky,
+                                onClick = { voiceEngine.switchCamera() },
+                            )
+                        }
+                        if (onOpenSoundboard != null) {
+                            SecondaryDockChip(
+                                icon = Icons.Default.MusicNote,
+                                label = "Sons",
+                                active = false,
+                                activeColor = colors.accentPrimary,
+                                onClick = onOpenSoundboard,
+                            )
+                        }
+                    }
+
+                    // Dock principal com 5 controles diretos (ícone + rótulo curto)
+                    val speakerIcon = when (state.outputRoute) {
+                        AudioOutputRoute.SPEAKER -> Icons.Default.VolumeUp
+                        AudioOutputRoute.BLUETOOTH -> Icons.Default.BluetoothAudio
+                        AudioOutputRoute.WIRED_HEADSET -> Icons.Default.Headset
+                        AudioOutputRoute.EARPIECE -> Icons.Default.PhoneInTalk
+                    }
+                    val speakerLabel = when (state.outputRoute) {
+                        AudioOutputRoute.SPEAKER -> "Viva-voz"
+                        AudioOutputRoute.BLUETOOTH -> "Bluetooth"
+                        AudioOutputRoute.WIRED_HEADSET -> "Fone"
+                        AudioOutputRoute.EARPIECE -> "Ouvido"
+                    }
+                    val speakerTint = when (state.outputRoute) {
+                        AudioOutputRoute.SPEAKER -> colors.accentPrimary
+                        AudioOutputRoute.BLUETOOTH -> colors.accentSky
+                        else -> colors.textPrimary
+                    }
+                    val speakerBg = when (state.outputRoute) {
+                        AudioOutputRoute.SPEAKER -> colors.accentPrimary.copy(alpha = 0.22f)
+                        AudioOutputRoute.BLUETOOTH -> colors.accentSky.copy(alpha = 0.18f)
+                        else -> colors.bgElevated
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                     ) {
-                    DockControlButton(
-                        icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                        tint = if (state.isMuted) colors.accentPeach else colors.accentMint,
-                        bg = if (state.isMuted) colors.accentPeach.copy(alpha = 0.16f) else colors.bgElevated,
-                        onClick = { voiceEngine.toggleMute() },
-                    )
-                    DockControlButton(
-                        icon = if (state.isDeafened) Icons.Default.HeadsetOff else Icons.Default.Headset,
-                        tint = if (state.isDeafened) colors.accentPeach else colors.textPrimary,
-                        bg = if (state.isDeafened) colors.accentPeach.copy(alpha = 0.16f) else colors.bgElevated,
-                        onClick = { voiceEngine.toggleDeafen() },
-                    )
-                    DockControlButton(
-                        icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        tint = if (state.isCameraOn) colors.accentMint else colors.textPrimary,
-                        bg = if (state.isCameraOn) colors.accentMint.copy(alpha = 0.16f) else colors.bgElevated,
-                        onClick = { voiceEngine.toggleCamera() },
-                    )
-                    if (state.isCameraOn) {
                         DockControlButton(
-                            icon = Icons.Default.Cameraswitch,
-                            tint = colors.accentSky,
-                            bg = colors.bgElevated,
-                            onClick = { voiceEngine.switchCamera() },
+                            icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            label = if (state.isMuted) "Mudo" else "Mic",
+                            tint = if (state.isMuted) colors.accentPeach else colors.accentMint,
+                            bg = if (state.isMuted) colors.accentPeach.copy(alpha = 0.20f) else colors.bgElevated,
+                            labelColor = if (state.isMuted) colors.accentPeach else colors.textSecondary,
+                            onClick = { voiceEngine.toggleMute() },
                         )
-                    }
-                    DockControlButton(
-                        icon = if (state.isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                        tint = if (state.isScreenSharing) colors.accentSky else colors.textPrimary,
-                        bg = if (state.isScreenSharing) colors.accentSky.copy(alpha = 0.16f) else colors.bgElevated,
-                        onClick = {
-                            if (state.isScreenSharing) {
-                                voiceEngine.stopScreenShare()
+                        DockControlButton(
+                            icon = speakerIcon,
+                            label = speakerLabel,
+                            tint = speakerTint,
+                            bg = speakerBg,
+                            labelColor = if (state.outputRoute == AudioOutputRoute.SPEAKER) {
+                                colors.accentPrimary
                             } else {
-                                val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
-                            }
-                        },
-                    )
-                    if (onOpenSoundboard != null) {
-                        DockControlButton(
-                            icon = Icons.Default.MusicNote,
-                            tint = colors.accentPrimary,
-                            bg = colors.bgElevated,
-                            onClick = onOpenSoundboard,
+                                colors.textSecondary
+                            },
+                            onClick = { voiceEngine.toggleSpeakerphone() },
                         )
-                    }
-                    DockControlButton(
-                        icon = Icons.Default.CallEnd,
-                        tint = Color.White,
-                        bg = Color(0xFFD94A5A),
-                        onClick = {
-                            voiceEngine.leaveChannel()
-                            safeBack()
-                        },
-                    )
+                        DockControlButton(
+                            icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            label = "Câmera",
+                            tint = if (state.isCameraOn) colors.accentMint else colors.textPrimary,
+                            bg = if (state.isCameraOn) colors.accentMint.copy(alpha = 0.20f) else colors.bgElevated,
+                            labelColor = if (state.isCameraOn) colors.accentMint else colors.textSecondary,
+                            onClick = { voiceEngine.toggleCamera() },
+                        )
+                        DockControlButton(
+                            icon = if (state.isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                            label = "Tela",
+                            tint = if (state.isScreenSharing) colors.accentSky else colors.textPrimary,
+                            bg = if (state.isScreenSharing) colors.accentSky.copy(alpha = 0.20f) else colors.bgElevated,
+                            labelColor = if (state.isScreenSharing) colors.accentSky else colors.textSecondary,
+                            onClick = {
+                                if (state.isScreenSharing) {
+                                    voiceEngine.stopScreenShare()
+                                } else {
+                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                    screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                                }
+                            },
+                        )
+                        DockControlButton(
+                            icon = Icons.Default.CallEnd,
+                            label = "Desligar",
+                            tint = Color.White,
+                            bg = Color(0xFFD94A5A),
+                            labelColor = colors.accentPeach,
+                            onClick = {
+                                voiceEngine.leaveChannel()
+                                safeBack()
+                            },
+                        )
                     }
                 }
             }
@@ -929,9 +988,9 @@ fun VoiceRoomScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
-                    AudioOutputRoute.BLUETOOTH to "BT",
-                    AudioOutputRoute.SPEAKER to "Speaker",
-                    AudioOutputRoute.EARPIECE to "Ear",
+                    AudioOutputRoute.BLUETOOTH to "Bluetooth",
+                    AudioOutputRoute.SPEAKER to "Viva-voz",
+                    AudioOutputRoute.EARPIECE to "Ouvido",
                 ).forEach { (route, label) ->
                     FilterChip(
                         selected = state.outputRoute == route,
@@ -1155,17 +1214,77 @@ private fun parseHexColor(hex: String, fallback: Color = Color(0xFFA78BFA)): Col
 @Composable
 private fun DockControlButton(
     icon: ImageVector,
+    label: String,
     tint: Color,
     bg: Color,
+    labelColor: Color,
     onClick: () -> Unit,
 ) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint)
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(50.dp)
+                .clip(CircleShape)
+                .background(bg),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SecondaryDockChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val contentColor = if (active) activeColor else colors.textSecondary
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) activeColor.copy(alpha = 0.16f) else colors.bgElevated,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) activeColor.copy(alpha = 0.45f) else colors.borderSoft,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 

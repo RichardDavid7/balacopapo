@@ -17,7 +17,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -65,6 +67,7 @@ import com.backspace.feature.settings.SettingsScreen
 import com.backspace.feature.soundboard.SoundboardScreen
 import com.backspace.feature.spaces.SpacesScreen
 import com.backspace.feature.voice.GlobalVoiceMiniBar
+import com.backspace.feature.voice.IncomingCallScreen
 import com.backspace.feature.voice.VoiceRoomScreen
 import kotlinx.coroutines.launch
 
@@ -147,8 +150,16 @@ private fun BackspaceRootApp(
     val scope = rememberCoroutineScope()
     val navController = rememberNavController()
     var session by remember { mutableStateOf(container.sessionStorage.load()) }
-    var homeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Mensagens (home), 1 = Grupos, 2 = Configurações
+    var homeTab by rememberSaveable { mutableIntStateOf(2) } // 0 = Configurações, 1 = Grupos, 2 = Mensagens (home)
     var pendingOidcTicket by remember { mutableStateOf<String?>(null) }
+    val notificationManager = remember(context) { BalacopapoNotificationManager(context) }
+
+    LaunchedEffect(container.wsClient, notificationManager) {
+        notificationManager.ensureChannels()
+        container.wsClient.notifications.collect { event ->
+            notificationManager.showNotification(event)
+        }
+    }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -219,6 +230,25 @@ private fun BackspaceRootApp(
                 }
                 onConsumeDeepLink()
             }
+            "open" -> {
+                val segments = uri.pathSegments
+                val kind = segments.getOrNull(0)
+                val targetId = segments.getOrNull(1)?.let { Uri.decode(it) }.orEmpty()
+                val titleArg = segments.getOrNull(2)?.let { Uri.decode(it) }.orEmpty()
+                onConsumeDeepLink()
+                if (session != null) {
+                    when (kind) {
+                        "dm" -> if (targetId.isNotBlank()) {
+                            homeTab = 2
+                            navController.navigate("dm/$targetId/${Uri.encode(titleArg.ifBlank { "DM" })}")
+                        }
+                        "channel" -> if (targetId.isNotBlank()) {
+                            homeTab = 1
+                            navController.navigate("chat/$targetId/${Uri.encode(titleArg.ifBlank { "canal" })}")
+                        }
+                    }
+                }
+            }
             else -> {
                 onConsumeDeepLink()
             }
@@ -226,65 +256,10 @@ private fun BackspaceRootApp(
     }
 
     val startDestination = if (session != null) "home" else "auth"
-    val updateUpToDateText = stringResource(R.string.updater_up_to_date)
     val rootSnapshot by container.wsClient.snapshot.collectAsStateWithLifecycle()
     val incomingCall = rootSnapshot.incomingCall
 
-    // Tela de Chamada Recebida (Incoming Call) com toque do sistema
-    if (incomingCall != null && session != null) {
-        val activeSession = session!!
-        DisposableEffect(incomingCall.callerId, incomingCall.dmChannelId) {
-            val ringtone = runCatching {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                RingtoneManager.getRingtone(context, uri)?.also { it.play() }
-            }.getOrNull()
-            onDispose {
-                runCatching { ringtone?.stop() }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = {
-                container.wsClient.sendDmCallReject(incomingCall.dmChannelId, incomingCall.federatedCallId)
-            },
-            containerColor = AetherTheme.colors.bgChannel,
-            title = { Text("📞 Chamada recebida", color = AetherTheme.colors.textPrimary) },
-            text = {
-                Text(
-                    text = "${incomingCall.callerName} está te ligando...",
-                    color = AetherTheme.colors.textSecondary,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        container.wsClient.sendDmCallAccept(incomingCall.dmChannelId, incomingCall.federatedCallId)
-                        val dmId = incomingCall.dmChannelId
-                        if (!dmId.isNullOrBlank()) {
-                            container.voiceEngine.joinDmCall(
-                                instanceUrl = activeSession.instanceUrl,
-                                jwtToken = activeSession.token,
-                                dmChannelId = dmId,
-                                dmTitle = incomingCall.callerName,
-                            )
-                            navController.navigate("voice")
-                        }
-                    },
-                ) {
-                    Text("Atender", color = AetherTheme.colors.accentMint)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        container.wsClient.sendDmCallReject(incomingCall.dmChannelId, incomingCall.federatedCallId)
-                    },
-                ) {
-                    Text("Recusar", color = AetherTheme.colors.accentPeach)
-                }
-            },
-        )
-    }
-
+    Box(modifier = Modifier.fillMaxSize()) {
     NavHost(navController = navController, startDestination = startDestination) {
         composable("auth") {
             AuthScreen(
@@ -300,7 +275,7 @@ private fun BackspaceRootApp(
                 onOidcTicketConsumed = { pendingOidcTicket = null },
                 onAuthenticated = { url, token ->
                     session = StoredSession(url, token)
-                    homeTab = 0
+                    homeTab = 2
                     navController.navigate("home") {
                         popUpTo("auth") { inclusive = true }
                     }
@@ -330,20 +305,8 @@ private fun BackspaceRootApp(
                         NavigationBarItem(
                             selected = homeTab == 0,
                             onClick = { homeTab = 0 },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (snap.totalUnreadDms > 0) {
-                                            Badge(containerColor = colors.accentPeach) {
-                                                Text("${snap.totalUnreadDms}")
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
-                                }
-                            },
-                            label = { Text(stringResource(R.string.dm_tab_label)) },
+                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            label = { Text(stringResource(R.string.settings_title)) },
                         )
                         NavigationBarItem(
                             selected = homeTab == 1,
@@ -366,8 +329,20 @@ private fun BackspaceRootApp(
                         NavigationBarItem(
                             selected = homeTab == 2,
                             onClick = { homeTab = 2 },
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text(stringResource(R.string.settings_title)) },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (snap.totalUnreadDms > 0) {
+                                            Badge(containerColor = colors.accentPeach) {
+                                                Text("${snap.totalUnreadDms}")
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
+                                }
+                            },
+                            label = { Text(stringResource(R.string.dm_tab_label)) },
                         )
                     }
                     }
@@ -376,7 +351,7 @@ private fun BackspaceRootApp(
                 val tabModifier = Modifier.padding(innerPadding)
 
                 when (homeTab) {
-                    0 -> DmListScreen(
+                    2 -> DmListScreen(
                         instanceUrl = active.instanceUrl,
                         jwtToken = active.token,
                         restClient = container.restClient,
@@ -626,5 +601,53 @@ private fun BackspaceRootApp(
                 onBack = { navController.popBackStack() },
             )
         }
+    }
+
+    // Tela Fullscreen de Chamada Recebida com 2 controles deslizáveis + toque do sistema
+    if (incomingCall != null && session != null) {
+        val activeSession = session!!
+        DisposableEffect(incomingCall.callerId, incomingCall.dmChannelId) {
+            val ringtone = runCatching {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                RingtoneManager.getRingtone(context, uri)?.also { it.play() }
+            }.getOrNull()
+            onDispose {
+                runCatching { ringtone?.stop() }
+                notificationManager.cancelIncomingCallNotification()
+            }
+        }
+        val callerAvatarUrl = remember(incomingCall.callerId, rootSnapshot.dmChannels, rootSnapshot.spaces) {
+            val fromDm = rootSnapshot.dmChannels
+                .flatMap { it.members }
+                .firstOrNull { it.id == incomingCall.callerId }
+                ?.avatarUrl(activeSession.instanceUrl)
+            fromDm ?: rootSnapshot.spaces
+                .flatMap { it.members }
+                .firstOrNull { it.userId == incomingCall.callerId }
+                ?.user?.avatarUrl(activeSession.instanceUrl)
+        }
+        IncomingCallScreen(
+            callerName = incomingCall.callerName,
+            callerAvatarUrl = callerAvatarUrl,
+            onAccept = {
+                notificationManager.cancelIncomingCallNotification()
+                container.wsClient.sendDmCallAccept(incomingCall.dmChannelId, incomingCall.federatedCallId)
+                val dmId = incomingCall.dmChannelId
+                if (!dmId.isNullOrBlank()) {
+                    container.voiceEngine.joinDmCall(
+                        instanceUrl = activeSession.instanceUrl,
+                        jwtToken = activeSession.token,
+                        dmChannelId = dmId,
+                        dmTitle = incomingCall.callerName,
+                    )
+                    navController.navigate("voice")
+                }
+            },
+            onReject = {
+                notificationManager.cancelIncomingCallNotification()
+                container.wsClient.sendDmCallReject(incomingCall.dmChannelId, incomingCall.federatedCallId)
+            },
+        )
+    }
     }
 }

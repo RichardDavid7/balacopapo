@@ -15,6 +15,7 @@ import com.backspace.core.model.QueuedOutgoingMessage
 import com.backspace.core.model.Space
 import com.backspace.core.model.SpaceVoiceState
 import com.backspace.core.model.StatusRevertDuration
+import com.backspace.core.model.StickerTokenParser
 import com.backspace.core.model.User
 import com.backspace.core.model.VoiceUserState
 import java.util.UUID
@@ -57,6 +58,19 @@ enum class WsConnectionState {
     RECONNECTING,
 }
 
+enum class NotificationKind {
+    DM_MESSAGE,
+    SPACE_MENTION,
+    INCOMING_CALL,
+}
+
+data class IncomingNotificationEvent(
+    val kind: NotificationKind,
+    val targetId: String,
+    val title: String,
+    val body: String,
+)
+
 data class RealtimeSnapshot(
     val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
     val currentUser: User? = null,
@@ -93,6 +107,8 @@ class BackspaceWebSocketClient(
 
     private val _p2pSignals = MutableSharedFlow<P2PSignalEvent>(extraBufferCapacity = 64)
     val p2pSignals: SharedFlow<P2PSignalEvent> = _p2pSignals.asSharedFlow()
+    private val _notifications = MutableSharedFlow<IncomingNotificationEvent>(extraBufferCapacity = 32)
+    val notifications: SharedFlow<IncomingNotificationEvent> = _notifications.asSharedFlow()
     private val p2pHelloReplyLastMs = ConcurrentHashMap<String, Long>()
 
     @Volatile private var webSocket: WebSocket? = null
@@ -670,6 +686,14 @@ class BackspaceWebSocketClient(
                 ),
             )
         }
+        _notifications.tryEmit(
+            IncomingNotificationEvent(
+                kind = NotificationKind.INCOMING_CALL,
+                targetId = dmChannelId.orEmpty(),
+                title = callerName,
+                body = "Chamada de voz recebida",
+            ),
+        )
     }
 
     private fun handleReady(obj: JsonObject) {
@@ -851,10 +875,12 @@ class BackspaceWebSocketClient(
         val msg = runCatching { json.decodeFromJsonElement<Message>(msgElem) }.getOrNull() ?: return
         appendLocalMessage(msg.channelId, msg)
 
-        val me = _snapshot.value.currentUser
+        val snapshotNow = _snapshot.value
+        val me = snapshotNow.currentUser
         if (me != null && msg.userId != me.id && activeOpenChannelId != msg.channelId) {
             val content = msg.safeContent
             val isMentioned = msg.mentionEveryone ||
+                content.contains("<@${me.id}>") ||
                 content.contains("@${me.username}", ignoreCase = true) ||
                 content.contains("@everyone", ignoreCase = true) ||
                 content.contains("@here", ignoreCase = true)
@@ -862,6 +888,27 @@ class BackspaceWebSocketClient(
                 _snapshot.update { cur ->
                     val prev = cur.channelMentionCounts[msg.channelId] ?: 0
                     cur.copy(channelMentionCounts = cur.channelMentionCounts + (msg.channelId to (prev + 1)))
+                }
+                if (me.status != "dnd") {
+                    val channelName = snapshotNow.spaces
+                        .asSequence()
+                        .flatMap { it.channels.asSequence() }
+                        .firstOrNull { it.id == msg.channelId }
+                        ?.name
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "canal"
+                    val authorName = msg.authorLabel.ifBlank { "Alguém" }
+                    _notifications.tryEmit(
+                        IncomingNotificationEvent(
+                            kind = NotificationKind.SPACE_MENTION,
+                            targetId = msg.channelId,
+                            title = "#$channelName · $authorName",
+                            body = buildMessageNotificationPreview(
+                                content = msg.content,
+                                hasAttachments = msg.attachments.isNotEmpty(),
+                            ),
+                        ),
+                    )
                 }
             }
         }
@@ -976,13 +1023,45 @@ class BackspaceWebSocketClient(
         val dmMsg = runCatching { json.decodeFromJsonElement<DmMessage>(msgElem) }.getOrNull() ?: return
         appendLocalMessage(dmMsg.dmChannelId, dmMsg.toChannelMessage())
 
-        val myId = _snapshot.value.currentUser?.id
+        val snapshotNow = _snapshot.value
+        val me = snapshotNow.currentUser
+        val myId = me?.id
         if (myId != null && dmMsg.userId != myId && activeOpenChannelId != dmMsg.dmChannelId) {
             _snapshot.update { cur ->
                 val prev = cur.unreadDmCounts[dmMsg.dmChannelId] ?: 0
                 cur.copy(unreadDmCounts = cur.unreadDmCounts + (dmMsg.dmChannelId to (prev + 1)))
             }
+            if (me.status != "dnd") {
+                val dmChannel = snapshotNow.dmChannels.firstOrNull { it.id == dmMsg.dmChannelId }
+                val title = dmChannel?.displayTitle(myId)?.takeIf { it.isNotBlank() }
+                    ?: dmMsg.authorLabel.ifBlank { "Nova mensagem" }
+                _notifications.tryEmit(
+                    IncomingNotificationEvent(
+                        kind = NotificationKind.DM_MESSAGE,
+                        targetId = dmMsg.dmChannelId,
+                        title = title,
+                        body = buildMessageNotificationPreview(
+                            content = dmMsg.content,
+                            hasAttachments = dmMsg.attachments.isNotEmpty(),
+                        ),
+                    ),
+                )
+            }
         }
+    }
+
+    private fun buildMessageNotificationPreview(content: String?, hasAttachments: Boolean): String {
+        val trimmed = content?.trim().orEmpty()
+        if (StickerTokenParser.extractImageUrl(trimmed) != null) {
+            return "🖼️ Figurinha"
+        }
+        if (trimmed.isNotBlank()) {
+            return if (trimmed.length > 140) trimmed.take(137) + "..." else trimmed
+        }
+        if (hasAttachments) {
+            return "📎 Anexo"
+        }
+        return "Nova mensagem"
     }
 
     private fun handleDmMessageDeleted(obj: JsonObject) {

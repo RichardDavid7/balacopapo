@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -544,9 +543,7 @@ fun DmListScreen(
                                         size = 40.dp,
                                         status = if (dm.isGroup) null else other?.status,
                                         modifier = if (!dm.isGroup && other != null) {
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .clickable { selectedProfileUser = other }
+                                            Modifier.clickable { selectedProfileUser = other }
                                         } else {
                                             Modifier
                                         },
@@ -656,9 +653,7 @@ fun DmListScreen(
                                         fallbackLabel = req.label,
                                         size = 34.dp,
                                         modifier = if (req.user != null) {
-                                            Modifier
-                                                .clip(CircleShape)
-                                                .clickable { selectedProfileUser = req.user }
+                                            Modifier.clickable { selectedProfileUser = req.user }
                                         } else {
                                             Modifier
                                         },
@@ -716,15 +711,13 @@ fun DmListScreen(
                                     fallbackLabel = friend.label,
                                     size = 38.dp,
                                     status = friend.user?.status ?: "offline",
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            selectedProfileUser = friend.user ?: User(
-                                                id = friend.targetUserId,
-                                                username = friend.label,
-                                                displayName = friend.label,
-                                            )
-                                        },
+                                    modifier = Modifier.clickable {
+                                        selectedProfileUser = friend.user ?: User(
+                                            id = friend.targetUserId,
+                                            username = friend.label,
+                                            displayName = friend.label,
+                                        )
+                                    },
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Column {

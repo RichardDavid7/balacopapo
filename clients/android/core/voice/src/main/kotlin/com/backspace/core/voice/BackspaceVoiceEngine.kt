@@ -570,6 +570,16 @@ class BackspaceVoiceEngine(
         _state.update { it.copy(outputRoute = route) }
     }
 
+    fun toggleSpeakerphone() {
+        val current = _state.value.outputRoute
+        val next = if (current == AudioOutputRoute.SPEAKER) {
+            AudioOutputRoute.EARPIECE
+        } else {
+            AudioOutputRoute.SPEAKER
+        }
+        setOutputRoute(next)
+    }
+
     fun setSoundboardVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
         prefsStorage.saveSoundboardVolume(clamped)

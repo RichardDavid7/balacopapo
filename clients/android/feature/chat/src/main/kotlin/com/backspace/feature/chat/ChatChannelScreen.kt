@@ -1268,9 +1268,7 @@ fun ChatChannelScreen(
                                 imageUrl = msg.user?.avatarUrl(instanceUrl),
                                 fallbackLabel = msg.authorLabel,
                                 size = 32.dp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { selectedProfileTarget = resolveProfileTarget(msg) },
+                                modifier = Modifier.clickable { selectedProfileTarget = resolveProfileTarget(msg) },
                             )
                             Spacer(Modifier.width(6.dp))
                         }
