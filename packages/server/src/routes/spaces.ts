@@ -1189,11 +1189,11 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // PATCH /api/spaces/:id/roles/:roleId - Update a role
-  app.patch<{ Params: { id: string; roleId: string }; Body: { name?: string; color?: string; position?: number; above?: unknown; below?: unknown; permissions?: string; permissionsVersion?: unknown } }>('/api/spaces/:id/roles/:roleId', {
+  app.patch<{ Params: { id: string; roleId: string }; Body: { name?: string; color?: string; position?: number; above?: unknown; below?: unknown; permissions?: string; denyPermissions?: string; permissionsVersion?: unknown } }>('/api/spaces/:id/roles/:roleId', {
     preHandler: authenticate,
   }, async (request, reply) => {
     const { id, roleId } = request.params;
-    const { name, color, permissions, above, below, permissionsVersion } = request.body;
+    const { name, color, permissions, denyPermissions, above, below, permissionsVersion } = request.body;
     let position = request.body.position;
     const db = getDb();
 
@@ -1291,6 +1291,26 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, refusal);
       }
       updates.permissions = permissionsToString(requested);
+    }
+
+    if (denyPermissions !== undefined) {
+      const requestedDeny = parsePermissionString(denyPermissions);
+      if (requestedDeny === null) {
+        return sendError(reply, 400, 'permissions_invalid');
+      }
+      const refusal = roleBitsChangeRefusal(
+        computePermissions(request.userId, id),
+        stringToPermissions(role.denyPermissions),
+        requestedDeny,
+      );
+      if (refusal) {
+        return sendError(reply, 403, refusal);
+      }
+      const effectiveAllow = updates.permissions !== undefined
+        ? stringToPermissions(updates.permissions)
+        : stringToPermissions(role.permissions);
+      // A bit cannot be simultaneously allowed and denied on the same role.
+      updates.denyPermissions = permissionsToString(requestedDeny & ~effectiveAllow);
     }
 
     if (Object.keys(updates).length === 0 && position === undefined) {

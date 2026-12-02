@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MemberWithUser, Role, User } from '@backspace/shared';
 
@@ -72,7 +72,30 @@ async function openRole(name: string): Promise<void> {
 }
 
 function toggle(name: string): HTMLElement {
-  return screen.getByRole('switch', { name });
+  const sw = screen.queryByRole('switch', { name });
+  if (sw) return sw;
+  const group = screen.getByRole('group', { name });
+  return within(group).getByRole('button', { name: 'Allow' });
+}
+
+function expectLocked(name: string, locked: boolean): void {
+  const el = toggle(name);
+  if (el.getAttribute('role') === 'switch') {
+    expect(el).toHaveAttribute('aria-disabled', locked ? 'true' : 'false');
+  } else if (locked) {
+    expect(el).toBeDisabled();
+  } else {
+    expect(el).toBeEnabled();
+  }
+}
+
+function expectChecked(name: string, checked: boolean): void {
+  const el = toggle(name);
+  if (el.getAttribute('role') === 'switch') {
+    expect(el).toHaveAttribute('aria-checked', checked ? 'true' : 'false');
+  } else {
+    expect(el).toHaveAttribute('aria-pressed', checked ? 'true' : 'false');
+  }
 }
 
 const LOCK_NOTE = /only switch permissions you have yourself/i;
@@ -93,13 +116,13 @@ describe('permission toggles the viewer does not hold', () => {
     await openRole('Helpers');
 
     expect(screen.getByText(LOCK_NOTE)).toBeInTheDocument();
-    expect(toggle('Ban Members')).toHaveAttribute('aria-disabled', 'true');
-    expect(toggle('Administrator')).toHaveAttribute('aria-disabled', 'true');
-    expect(toggle('Kick Members')).toHaveAttribute('aria-disabled', 'false');
-    expect(toggle('Send Messages')).toHaveAttribute('aria-disabled', 'false');
+    expectLocked('Ban Members', true);
+    expectLocked('Administrator', true);
+    expectLocked('Kick Members', false);
+    expectLocked('Send Messages', false);
 
     await userEvent.click(toggle('Ban Members'));
-    expect(toggle('Ban Members')).toHaveAttribute('aria-checked', 'false');
+    expectChecked('Ban Members', false);
   });
 
   it('keep an unheld bit the role already has while the viewer switches the others', async () => {
@@ -108,8 +131,8 @@ describe('permission toggles the viewer does not hold', () => {
     render(<RolesPanel spaceId={SPACE_ID} />);
     await openRole('Banners');
 
-    expect(toggle('Ban Members')).toHaveAttribute('aria-checked', 'true');
-    expect(toggle('Ban Members')).toHaveAttribute('aria-disabled', 'true');
+    expectChecked('Ban Members', true);
+    expectLocked('Ban Members', true);
     await userEvent.click(toggle('Ban Members'));
     await userEvent.click(toggle('Kick Members'));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -123,9 +146,9 @@ describe('permission toggles the viewer does not hold', () => {
     seed(VIEWER_HELD);
     render(<RolesPanel spaceId={SPACE_ID} />);
     await openRole('@everyone');
-    expect(toggle('Administrator')).toHaveAttribute('aria-disabled', 'true');
-    expect(toggle('Manage Space')).toHaveAttribute('aria-disabled', 'true');
-    expect(toggle('Manage Roles')).toHaveAttribute('aria-disabled', 'false');
+    expectLocked('Administrator', true);
+    expectLocked('Manage Space', true);
+    expectLocked('Manage Roles', false);
   });
 
   it('block copying a role that carries a bit the viewer does not hold, and say why', async () => {
@@ -159,8 +182,8 @@ describe('permission toggles the viewer does not hold', () => {
     render(<RolesPanel spaceId={SPACE_ID} />);
     await openRole('Banners');
     expect(screen.queryByText(LOCK_NOTE)).toBeNull();
-    expect(toggle('Administrator')).toHaveAttribute('aria-disabled', 'false');
-    expect(toggle('Ban Members')).toHaveAttribute('aria-disabled', 'false');
+    expectLocked('Administrator', false);
+    expectLocked('Ban Members', false);
     expect(screen.getByRole('button', { name: 'Copy Role' })).toBeEnabled();
   });
 
@@ -170,7 +193,7 @@ describe('permission toggles the viewer does not hold', () => {
     render(<RolesPanel spaceId={SPACE_ID} />);
     await openRole('Helpers');
     expect(screen.queryByText(LOCK_NOTE)).toBeNull();
-    expect(toggle('Ban Members')).toHaveAttribute('aria-disabled', 'false');
+    expectLocked('Ban Members', false);
   });
 
   it('can be switched from the keyboard when held', async () => {
@@ -179,9 +202,9 @@ describe('permission toggles the viewer does not hold', () => {
     await openRole('Helpers');
     toggle('Send Messages').focus();
     await userEvent.keyboard(' ');
-    expect(toggle('Send Messages')).toHaveAttribute('aria-checked', 'true');
+    expectChecked('Send Messages', true);
     toggle('Ban Members').focus();
     await userEvent.keyboard(' ');
-    expect(toggle('Ban Members')).toHaveAttribute('aria-checked', 'false');
+    expectChecked('Ban Members', false);
   });
 });

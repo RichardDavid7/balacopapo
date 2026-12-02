@@ -344,6 +344,13 @@
       "when": 1796350400000,
       "tag": "0048_role_permission_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1796436800000,
+      "tag": "0049_role_deny_permissions",
+      "breakpoints": true
     }
   ]
 }

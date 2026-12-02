@@ -312,7 +312,8 @@ export const roles = sqliteTable('roles', {
   name: text('name').notNull(),
   color: text('color').default('#b9bbbe'),
   position: integer('position').default(0),
-  permissions: text('permissions'), // JSON string of permission keys
+  permissions: text('permissions'), // Decimal string bitmask (allow)
+  denyPermissions: text('deny_permissions').default('0'), // Decimal string bitmask (explicit deny)
   createdAt: integer('created_at').notNull(),
 }, (table) => ({
   spaceIdx: index('idx_roles_space_id').on(table.spaceId),

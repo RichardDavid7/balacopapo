@@ -275,7 +275,8 @@ export interface Role {
   name: string;
   color: string;
   position: number;
-  permissions?: string; // BigInt decimal string (bitwise)
+  permissions?: string; // BigInt decimal string (bitwise allow)
+  denyPermissions?: string; // BigInt decimal string (bitwise explicit deny)
   isEveryone?: boolean; // UI hint: true when role.id === space.id
   createdAt: number;
 }

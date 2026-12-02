@@ -177,6 +177,7 @@ export interface RoleUpdateBody {
   above?: string;
   below?: string;
   permissions?: string;
+  denyPermissions?: string;
   permissionsVersion?: string;
 }
 

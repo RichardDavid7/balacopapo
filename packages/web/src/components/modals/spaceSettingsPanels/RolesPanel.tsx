@@ -6,6 +6,7 @@ import { HttpError, type RoleUpdateBody } from '../../../api/client';
 import { PermissionBits, stringToPermissions, permissionsToString, rolePermissionsVersion } from '../../../utils/permissions';
 import { PERMISSION_GROUPS, type PermDef, type PermissionGroupId } from '../../../utils/permissionGroups';
 import { usePermissionNames } from '../../ui/OverrideEntry';
+import { TriStateToggle, type TriState } from '../../ui/TriStateToggle';
 import { describeError } from '../../../i18n/errors';
 import type { Role } from '@backspace/shared';
 import {
@@ -195,16 +196,28 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
   // overwritten. While there is no local edit, the base follows the role, so
   // such a change shows here instead of reading as an edit of the viewer's.
   const storedPermissions = role.permissions ?? '0';
+  const storedDenyPermissions = role.denyPermissions ?? '0';
   const [basePermissions, setBasePermissions] = useState(storedPermissions);
+  const [baseDenyPermissions, setBaseDenyPermissions] = useState(storedDenyPermissions);
   const [draftPermissions, setDraftPermissions] = useState<bigint>(
     stringToPermissions(storedPermissions)
   );
+  const [draftDenyPermissions, setDraftDenyPermissions] = useState<bigint>(
+    stringToPermissions(storedDenyPermissions)
+  );
   const [syncedPermissions, setSyncedPermissions] = useState(storedPermissions);
-  if (syncedPermissions !== storedPermissions) {
+  const [syncedDenyPermissions, setSyncedDenyPermissions] = useState(storedDenyPermissions);
+  if (syncedPermissions !== storedPermissions || syncedDenyPermissions !== storedDenyPermissions) {
     setSyncedPermissions(storedPermissions);
-    if (draftPermissions === stringToPermissions(basePermissions)) {
+    setSyncedDenyPermissions(storedDenyPermissions);
+    if (
+      draftPermissions === stringToPermissions(basePermissions)
+      && draftDenyPermissions === stringToPermissions(baseDenyPermissions)
+    ) {
       setBasePermissions(storedPermissions);
+      setBaseDenyPermissions(storedDenyPermissions);
       setDraftPermissions(stringToPermissions(storedPermissions));
+      setDraftDenyPermissions(stringToPermissions(storedDenyPermissions));
     }
   }
   const addToast = useUIStore((s) => s.addToast);
@@ -216,11 +229,26 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
   const hasNameChange = !isEveryone && draftName.trim() !== role.name;
   const hasColorChange = !isEveryone && draftColor !== role.color;
   const hasPermChange = draftPermissions !== stringToPermissions(basePermissions);
-  const hasChanges = hasNameChange || hasColorChange || hasPermChange;
+  const hasDenyChange = !isEveryone && draftDenyPermissions !== stringToPermissions(baseDenyPermissions);
+  const hasChanges = hasNameChange || hasColorChange || hasPermChange || hasDenyChange;
 
   const togglePermission = (bit: bigint) => {
     if (!canEdit || !viewerCanSwitchBit(held, bit)) return;
     setDraftPermissions((prev) => (prev & bit) !== 0n ? prev & ~bit : prev | bit);
+  };
+
+  const setTriStatePermission = (bit: bigint, state: TriState) => {
+    if (!canEdit || !viewerCanSwitchBit(held, bit)) return;
+    if (state === 'allow') {
+      setDraftPermissions((prev) => prev | bit);
+      setDraftDenyPermissions((prev) => prev & ~bit);
+    } else if (state === 'deny') {
+      setDraftPermissions((prev) => prev & ~bit);
+      setDraftDenyPermissions((prev) => prev | bit);
+    } else {
+      setDraftPermissions((prev) => prev & ~bit);
+      setDraftDenyPermissions((prev) => prev & ~bit);
+    }
   };
 
   const handleSave = async () => {
@@ -235,11 +263,17 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
         data.permissions = permissionsToString(draftPermissions);
         data.permissionsVersion = rolePermissionsVersion(basePermissions);
       }
+      if (hasDenyChange) {
+        data.denyPermissions = permissionsToString(draftDenyPermissions);
+      }
       const saved = await roleApi().update(spaceId, role.id, data);
       // What the server now holds is the base of the next edit.
       const savedPermissions = saved.permissions ?? data.permissions ?? basePermissions;
+      const savedDenyPermissions = saved.denyPermissions ?? data.denyPermissions ?? baseDenyPermissions;
       setBasePermissions(savedPermissions);
+      setBaseDenyPermissions(savedDenyPermissions);
       setDraftPermissions(stringToPermissions(savedPermissions));
+      setDraftDenyPermissions(stringToPermissions(savedDenyPermissions));
       // Show what was saved at once; space_access_changed refreshes the rest.
       setRoles(withSavedRole(useSpaceStore.getState().roles, saved));
       addToast(t('spaces:roles.saved'), 'success', 2000);
@@ -253,8 +287,11 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
         await loadSpaceDetail(spaceId, { quiet: true });
         const fresh = useSpaceStore.getState().roles.find((r) => r.id === role.id);
         const freshPermissions = fresh?.permissions ?? basePermissions;
+        const freshDenyPermissions = fresh?.denyPermissions ?? baseDenyPermissions;
         setBasePermissions(freshPermissions);
+        setBaseDenyPermissions(freshDenyPermissions);
         setDraftPermissions(stringToPermissions(freshPermissions));
+        setDraftDenyPermissions(stringToPermissions(freshDenyPermissions));
         setSaveError(describeError(err));
       } else {
         setSaveError(describeError(err));
@@ -268,7 +305,9 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
     setDraftName(role.name);
     setDraftColor(role.color);
     setBasePermissions(storedPermissions);
+    setBaseDenyPermissions(storedDenyPermissions);
     setDraftPermissions(stringToPermissions(storedPermissions));
+    setDraftDenyPermissions(stringToPermissions(storedDenyPermissions));
     setConfirmDelete(false);
     setSaveError('');
     setNameError('');
@@ -434,15 +473,17 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
                 const isAdminBit = perm.bit === PermissionBits.ADMINISTRATOR;
                 const hasAdmin = (draftPermissions & PermissionBits.ADMINISTRATOR) !== 0n;
                 const isOn = isAdminBit ? hasAdmin : hasAdmin || (draftPermissions & perm.bit) !== 0n;
+                const isDenied = !isEveryone && !isAdminBit && !hasAdmin && (draftDenyPermissions & perm.bit) !== 0n;
+                const triValue: TriState = isOn ? 'allow' : isDenied ? 'deny' : 'neutral';
                 const isInherited = !isAdminBit && hasAdmin;
                 const isUnheld = canEdit && !viewerCanSwitchBit(held, perm.bit);
                 const isLocked = isInherited || !canEdit || isUnheld;
                 const name = permissionNames[perm.key];
                 return (
-                  <label
+                  <div
                     key={perm.key}
                     className={`flex items-center justify-between gap-3 py-1.5 px-2 rounded group/perm ${
-                      isLocked ? 'cursor-default' : 'cursor-pointer hover:bg-interactive-hover'
+                      isLocked ? 'cursor-default' : 'hover:bg-interactive-hover'
                     }`}
                   >
                     <span className={`text-sm ${isLocked ? 'opacity-50 ' : ''}${isAdminBit ? 'text-txt-danger font-medium' : 'text-txt-primary'}`}>
@@ -460,33 +501,42 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
                           <path d={LOCK_ICON} />
                         </svg>
                       )}
-                      <div
-                        role="switch"
-                        aria-checked={isOn}
-                        aria-disabled={isLocked}
-                        aria-label={name}
-                        tabIndex={isLocked ? -1 : 0}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (!isLocked) togglePermission(perm.bit);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key !== ' ' && e.key !== 'Enter') return;
-                          e.preventDefault();
-                          if (!isLocked) togglePermission(perm.bit);
-                        }}
-                        className={`relative w-9 h-5 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
-                          isLocked ? 'cursor-default opacity-50' : 'cursor-pointer'
-                        } ${isOn ? 'bg-accent-primary' : 'bg-interactive-muted'}`}
-                      >
+                      {isEveryone || isAdminBit ? (
                         <div
-                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-                            isOn ? 'translate-x-4' : 'translate-x-0.5'
-                          }`}
+                          role="switch"
+                          aria-checked={isOn}
+                          aria-disabled={isLocked}
+                          aria-label={name}
+                          tabIndex={isLocked ? -1 : 0}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (!isLocked) togglePermission(perm.bit);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key !== ' ' && e.key !== 'Enter') return;
+                            e.preventDefault();
+                            if (!isLocked) togglePermission(perm.bit);
+                          }}
+                          className={`relative w-9 h-5 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary ${
+                            isLocked ? 'cursor-default opacity-50' : 'cursor-pointer'
+                          } ${isOn ? 'bg-accent-primary' : 'bg-interactive-muted'}`}
+                        >
+                          <div
+                            className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                              isOn ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </div>
+                      ) : (
+                        <TriStateToggle
+                          value={triValue}
+                          disabled={isLocked}
+                          label={name}
+                          onChange={(next) => setTriStatePermission(perm.bit, next)}
                         />
-                      </div>
+                      )}
                     </span>
-                  </label>
+                  </div>
                 );
               })}
             </div>

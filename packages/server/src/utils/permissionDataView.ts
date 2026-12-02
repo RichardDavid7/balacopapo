@@ -44,7 +44,10 @@ export function roleView(row: RoleRow, withPermissions: boolean): Role {
     isEveryone: row.id === row.spaceId,
     createdAt: row.createdAt,
   };
-  if (withPermissions) role.permissions = row.permissions ?? '0';
+  if (withPermissions) {
+    role.permissions = row.permissions ?? '0';
+    role.denyPermissions = row.denyPermissions ?? '0';
+  }
   return role;
 }
 

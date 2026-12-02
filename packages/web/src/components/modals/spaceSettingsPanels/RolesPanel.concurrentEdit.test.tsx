@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MemberWithUser, Role, User } from '@backspace/shared';
 
@@ -68,7 +68,19 @@ function seed(): void {
   });
 }
 
-const toggle = (name: string): HTMLElement => screen.getByRole('switch', { name });
+const toggle = (name: string): HTMLElement => {
+  const sw = screen.queryByRole('switch', { name });
+  if (sw) return sw;
+  return within(screen.getByRole('group', { name })).getByRole('button', { name: 'Allow' });
+};
+const expectChecked = (name: string, checked: boolean): void => {
+  const el = toggle(name);
+  if (el.getAttribute('role') === 'switch') {
+    expect(el).toHaveAttribute('aria-checked', checked ? 'true' : 'false');
+  } else {
+    expect(el).toHaveAttribute('aria-pressed', checked ? 'true' : 'false');
+  }
+};
 const saveButton = (): HTMLElement | null => screen.queryByRole('button', { name: 'Save' });
 
 function setHelpers(permissions: bigint): void {
@@ -123,11 +135,11 @@ describe('RolesPanel: concurrent edits (#365)', () => {
     seed();
     render(<RolesPanel spaceId={SPACE_ID} />);
     await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
-    expect(toggle('View Channels')).toHaveAttribute('aria-checked', 'false');
+    expectChecked('View Channels', false);
 
     setHelpers(PermissionBits.KICK_MEMBERS | PermissionBits.VIEW_CHANNEL);
 
-    expect(toggle('View Channels')).toHaveAttribute('aria-checked', 'true');
+    expectChecked('View Channels', true);
     expect(saveButton()).toBeNull();
   });
 
@@ -146,9 +158,9 @@ describe('RolesPanel: concurrent edits (#365)', () => {
 
     expect(await screen.findByText("Someone else changed this role's permissions. Review them and save again.")).toBeInTheDocument();
     expect(loadSpaceDetail).toHaveBeenCalledWith(SPACE_ID, { quiet: true });
-    expect(toggle('View Channels')).toHaveAttribute('aria-checked', 'true');
-    expect(toggle('Kick Members')).toHaveAttribute('aria-checked', 'false');
-    expect(toggle('Attach Files')).toHaveAttribute('aria-checked', 'false');
+    expectChecked('View Channels', true);
+    expectChecked('Kick Members', false);
+    expectChecked('Attach Files', false);
     expect(saveButton()).toBeNull();
   });
 });
@@ -161,7 +173,7 @@ describe('RolesPanel: a lower role a member ranked above the viewer also holds (
     await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
 
     expect(screen.queryByText(/ranks at or above your highest role/)).toBeNull();
-    expect(toggle('Kick Members')).toHaveAttribute('aria-disabled', 'false');
+    expect(toggle('Kick Members')).toBeEnabled();
     await userEvent.click(toggle('Kick Members'));
     await userEvent.click(saveButton()!);
 

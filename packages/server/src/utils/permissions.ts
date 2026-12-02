@@ -60,12 +60,17 @@ export function computePermissions(userId: string, spaceId: string, channelId?: 
   const assignedRoleIds = memberRoleRows.map(mr => mr.roleId);
 
   if (assignedRoleIds.length > 0) {
-    // Fetch all assigned roles and OR their permissions into base
-    for (const roleId of assignedRoleIds) {
-      const role = db.select().from(schema.roles).where(eq(schema.roles.id, roleId)).get();
-      if (role) {
-        base |= stringToPermissions(role.permissions);
-      }
+    // Fetch all assigned roles sorted by position ascending so higher-ranked
+    // roles override allow/deny bits from lower-ranked roles and @everyone.
+    const assignedRoles = assignedRoleIds
+      .map((roleId) => db.select().from(schema.roles).where(eq(schema.roles.id, roleId)).get())
+      .filter((r): r is NonNullable<typeof r> => Boolean(r))
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+
+    for (const role of assignedRoles) {
+      const deny = stringToPermissions(role.denyPermissions);
+      const allow = stringToPermissions(role.permissions);
+      base = (base & ~deny) | allow;
     }
   }
 
