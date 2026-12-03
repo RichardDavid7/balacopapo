@@ -12,7 +12,7 @@ import type {
 import { getDb, schema } from '../db/index.js';
 import { authenticate, requireAdmin } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
-import { connectionManager } from '../ws/connections.js';
+import { connectionManager } from '../ws/handler.js';
 
 const VALID_REASONS = new Set<ReportReason>([
   'spam',
@@ -204,7 +204,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       const admins = db
         .select({ id: schema.users.id })
         .from(schema.users)
-        .where(eq(schema.users.role, 'admin'))
+        .where(eq(schema.users.isAdmin, 1))
         .all();
       for (const admin of admins) {
         connectionManager.sendToUser(admin.id, { type: 'report_created', report });
