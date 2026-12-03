@@ -185,10 +185,16 @@
       "options": {
         "aether": "Aether Drift (Default)",
         "midnight": "Midnight (OLED)",
+        "oled-green": "Black & Green",
+        "oled-red": "Black & Red",
+        "oled-yellow": "Black & Yellow",
         "nord": "Nord Arctic",
         "emerald": "Emerald",
         "amethyst": "Amethyst",
-        "amber": "Amber"
+        "amber": "Amber",
+        "light-clean": "Light Clean",
+        "light-lavender": "Light Lavender",
+        "light-paper": "Light Paper"
       }
     },
     "lowPower": {
@@ -499,6 +505,7 @@
       "pushToTalk": "Push to Talk",
       "toggleCamera": "Toggle Camera",
       "toggleScreenShare": "Toggle Screen Share",
+      "toggleStreamPointer": "Toggle Stream Pointer",
       "disconnect": "Disconnect",
       "toggleSoundboardMute": "Toggle Soundboard Mute"
     },

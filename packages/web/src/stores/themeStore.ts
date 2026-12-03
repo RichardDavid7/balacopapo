@@ -1,6 +1,18 @@
 import { create } from 'zustand';
 
-export type AppThemeId = 'aether' | 'midnight' | 'nord' | 'emerald' | 'amethyst' | 'amber';
+export type AppThemeId =
+  | 'aether'
+  | 'midnight'
+  | 'oled-green'
+  | 'oled-red'
+  | 'oled-yellow'
+  | 'nord'
+  | 'emerald'
+  | 'amethyst'
+  | 'amber'
+  | 'light-clean'
+  | 'light-lavender'
+  | 'light-paper';
 
 export interface ThemeOption {
   id: AppThemeId;
@@ -12,10 +24,16 @@ export interface ThemeOption {
 export const APP_THEMES: readonly ThemeOption[] = [
   { id: 'aether', previewBg: '#0b0b10', previewSurface: '#1a1a23', previewAccent: '#7c6cf6' },
   { id: 'midnight', previewBg: '#000000', previewSurface: '#101014', previewAccent: '#6366f1' },
+  { id: 'oled-green', previewBg: '#000000', previewSurface: '#0d1410', previewAccent: '#22c55e' },
+  { id: 'oled-red', previewBg: '#000000', previewSurface: '#160b0d', previewAccent: '#ef4444' },
+  { id: 'oled-yellow', previewBg: '#000000', previewSurface: '#161308', previewAccent: '#facc15' },
   { id: 'nord', previewBg: '#1c212b', previewSurface: '#262d3a', previewAccent: '#88c0d0' },
   { id: 'emerald', previewBg: '#0a1210', previewSurface: '#13221d', previewAccent: '#34d399' },
   { id: 'amethyst', previewBg: '#110c19', previewSurface: '#1f162d', previewAccent: '#c084fc' },
   { id: 'amber', previewBg: '#14100b', previewSurface: '#241d14', previewAccent: '#f59e0b' },
+  { id: 'light-clean', previewBg: '#f4f5f8', previewSurface: '#ffffff', previewAccent: '#5b50e6' },
+  { id: 'light-lavender', previewBg: '#f3f0fa', previewSurface: '#fbf9ff', previewAccent: '#7c3aed' },
+  { id: 'light-paper', previewBg: '#f6f1e7', previewSurface: '#fffdf8', previewAccent: '#d97706' },
 ] as const;
 
 const THEME_STORAGE_KEY = 'balacopapo:theme';

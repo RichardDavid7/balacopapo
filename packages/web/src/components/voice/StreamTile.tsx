@@ -335,7 +335,8 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   // - Desktop: Shift+click (or click when pointMode is active) sends an immediate ping.
   // - Touch / mobile: dragging the floating aim button moves a crosshair offset 64px
   //   above the finger so the finger never covers the target; releasing sends the ping.
-  const [pointMode, setPointMode] = useState(false);
+  const pointMode = useStreamPointerStore((s) => s.pointMode);
+  const togglePointMode = useStreamPointerStore((s) => s.togglePointMode);
   const isPointDraggingRef = useRef(false);
   const lastDragPingAtRef = useRef(0);
   const [touchAim, setTouchAim] = useState<{ fingerX: number; fingerY: number; targetX: number; targetY: number } | null>(null);
@@ -1038,7 +1039,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         {hasVideo && isWatching && (
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); setPointMode((prev) => !prev); }}
+            onClick={(e) => { e.stopPropagation(); togglePointMode(); }}
             title={t('voice:stream.pointModeHint')}
             aria-pressed={pointMode}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${

@@ -185,10 +185,16 @@
       "options": {
         "aether": "Aether Drift (Standard)",
         "midnight": "Mitternacht (OLED)",
+        "oled-green": "Schwarz & Grün",
+        "oled-red": "Schwarz & Rot",
+        "oled-yellow": "Schwarz & Gelb",
         "nord": "Nord Arktis",
         "emerald": "Smaragd",
         "amethyst": "Amethyst-Violett",
-        "amber": "Bernstein"
+        "amber": "Bernstein",
+        "light-clean": "Hell Klassisch",
+        "light-lavender": "Hell Lavendel",
+        "light-paper": "Hell Papier"
       }
     },
     "lowPower": {
@@ -499,6 +505,7 @@
       "pushToTalk": "Push-to-Talk",
       "toggleCamera": "Kamera ein/aus",
       "toggleScreenShare": "Bildschirmfreigabe ein/aus",
+      "toggleStreamPointer": "Stream-Zeiger umschalten",
       "disconnect": "Verbindung trennen",
       "toggleSoundboardMute": "Soundboard stummschalten"
     },

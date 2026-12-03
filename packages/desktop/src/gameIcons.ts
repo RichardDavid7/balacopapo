@@ -383,6 +383,11 @@ function installedGameId(target: GameIconTarget, home: string): string | null {
  * directory (exact name first, then ignoring case: Windows paths do not care).
  */
 async function windowsProgramIcon(target: GameIconTarget): Promise<GameIcon | null> {
+  // Native Windows processes expose their exact .exe path directly on `target.exe`.
+  if (target.exe && /\.exe$/i.test(target.exe) && isFile(target.exe)) {
+    const bytes = await extractPeIcon(target.exe, MAX_ICON_BYTES);
+    if (bytes) return { bytes, mime: 'image/png' };
+  }
   if (!target.cwd || !target.winExes) return null;
   let entries: string[] | null = null;
   for (const name of target.winExes) {

@@ -187,6 +187,153 @@
     --glass-modal-bg: rgba(28, 22, 16, 0.92);
   }
 
+  :root[data-theme="oled-green"] {
+    --bg-base: 0 0 0;
+    --bg-channel: 10 15 12;
+    --bg-chat: 5 8 6;
+    --bg-members: 10 15 12;
+    --bg-elevated: 18 27 21;
+    --bg-input: 8 12 10;
+    --border-hard: 22 36 27;
+    --border-soft: 30 48 37;
+    --accent-primary: 34 197 94;
+    --accent-primary-hover: 22 163 74;
+    --accent-primary-active: 21 128 61;
+    --glass-bg: rgba(6, 12, 8, 0.76);
+    --glass-modal-bg: rgba(8, 14, 10, 0.94);
+  }
+
+  :root[data-theme="oled-red"] {
+    --bg-base: 0 0 0;
+    --bg-channel: 17 10 11;
+    --bg-chat: 9 5 6;
+    --bg-members: 17 10 11;
+    --bg-elevated: 30 17 19;
+    --bg-input: 13 8 9;
+    --border-hard: 42 22 25;
+    --border-soft: 56 29 33;
+    --accent-primary: 239 68 68;
+    --accent-primary-hover: 220 38 38;
+    --accent-primary-active: 185 28 28;
+    --glass-bg: rgba(14, 7, 8, 0.76);
+    --glass-modal-bg: rgba(16, 8, 10, 0.94);
+  }
+
+  :root[data-theme="oled-yellow"] {
+    --bg-base: 0 0 0;
+    --bg-channel: 16 14 8;
+    --bg-chat: 9 8 4;
+    --bg-members: 16 14 8;
+    --bg-elevated: 29 25 14;
+    --bg-input: 13 11 6;
+    --border-hard: 42 36 18;
+    --border-soft: 56 48 24;
+    --accent-primary: 250 204 21;
+    --accent-primary-hover: 234 179 8;
+    --accent-primary-active: 202 138 4;
+    --glass-bg: rgba(14, 12, 6, 0.76);
+    --glass-modal-bg: rgba(16, 14, 8, 0.94);
+  }
+
+  :root[data-theme="light-clean"] {
+    color-scheme: light;
+    --bg-base: 232 235 241;
+    --bg-channel: 243 245 249;
+    --bg-chat: 255 255 255;
+    --bg-members: 243 245 249;
+    --bg-elevated: 226 230 238;
+    --bg-input: 238 241 246;
+    --bg-overlay: rgba(15, 23, 42, 0.45);
+    --border-hard: 203 210 222;
+    --border-soft: 218 223 233;
+    --accent-primary: 91 80 230;
+    --accent-primary-hover: 75 64 214;
+    --accent-primary-active: 62 52 192;
+    --text-primary: 22 25 36;
+    --text-secondary: 71 79 97;
+    --text-tertiary: 110 119 138;
+    --text-category: 95 104 122;
+    --text-message: 31 36 51;
+    --text-link: 37 99 235;
+    --text-positive: 21 128 61;
+    --text-warning: 180 83 9;
+    --text-danger: 185 28 28;
+    --interactive-hover: rgba(15, 23, 42, 0.06);
+    --interactive-active: rgba(15, 23, 42, 0.11);
+    --interactive-selected: rgba(91, 80, 230, 0.14);
+    --interactive-muted: 165 173 188;
+    --glass-bg: rgba(255, 255, 255, 0.84);
+    --glass-modal-bg: rgba(255, 255, 255, 0.96);
+    --glass-border: rgba(15, 23, 42, 0.10);
+    --glass-highlight: rgba(255, 255, 255, 0.70);
+  }
+
+  :root[data-theme="light-lavender"] {
+    color-scheme: light;
+    --bg-base: 234 229 246;
+    --bg-channel: 244 240 252;
+    --bg-chat: 252 250 255;
+    --bg-members: 244 240 252;
+    --bg-elevated: 227 220 242;
+    --bg-input: 239 234 249;
+    --bg-overlay: rgba(24, 16, 48, 0.45);
+    --border-hard: 207 198 228;
+    --border-soft: 221 213 238;
+    --accent-primary: 124 58 237;
+    --accent-primary-hover: 109 40 217;
+    --accent-primary-active: 91 33 182;
+    --text-primary: 29 22 46;
+    --text-secondary: 82 70 110;
+    --text-tertiary: 120 108 148;
+    --text-category: 104 92 132;
+    --text-message: 38 30 58;
+    --text-link: 109 40 217;
+    --text-positive: 21 128 61;
+    --text-warning: 180 83 9;
+    --text-danger: 185 28 28;
+    --interactive-hover: rgba(46, 24, 92, 0.06);
+    --interactive-active: rgba(46, 24, 92, 0.11);
+    --interactive-selected: rgba(124, 58, 237, 0.14);
+    --interactive-muted: 170 160 192;
+    --glass-bg: rgba(250, 247, 255, 0.86);
+    --glass-modal-bg: rgba(252, 250, 255, 0.96);
+    --glass-border: rgba(46, 24, 92, 0.10);
+    --glass-highlight: rgba(255, 255, 255, 0.72);
+  }
+
+  :root[data-theme="light-paper"] {
+    color-scheme: light;
+    --bg-base: 237 230 217;
+    --bg-channel: 246 241 231;
+    --bg-chat: 255 253 248;
+    --bg-members: 246 241 231;
+    --bg-elevated: 232 224 209;
+    --bg-input: 242 236 225;
+    --bg-overlay: rgba(40, 30, 16, 0.45);
+    --border-hard: 214 204 186;
+    --border-soft: 226 218 202;
+    --accent-primary: 217 119 6;
+    --accent-primary-hover: 180 83 9;
+    --accent-primary-active: 146 64 14;
+    --text-primary: 38 30 21;
+    --text-secondary: 94 80 63;
+    --text-tertiary: 132 118 100;
+    --text-category: 114 100 82;
+    --text-message: 48 39 28;
+    --text-link: 180 83 9;
+    --text-positive: 21 128 61;
+    --text-warning: 180 83 9;
+    --text-danger: 185 28 28;
+    --interactive-hover: rgba(48, 36, 20, 0.06);
+    --interactive-active: rgba(48, 36, 20, 0.11);
+    --interactive-selected: rgba(217, 119, 6, 0.14);
+    --interactive-muted: 182 170 152;
+    --glass-bg: rgba(255, 252, 245, 0.86);
+    --glass-modal-bg: rgba(255, 253, 248, 0.96);
+    --glass-border: rgba(48, 36, 20, 0.10);
+    --glass-highlight: rgba(255, 255, 255, 0.72);
+  }
+
   /* ── CPU & RAM Saver Mode ── */
   :root[data-low-power="true"] *,
   :root[data-low-power="true"] *::before,

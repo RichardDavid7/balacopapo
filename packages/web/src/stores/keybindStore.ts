@@ -14,6 +14,7 @@ export const BINDABLE_ACTIONS = [
   { id: 'pushToTalk', label: 'Push to Talk', type: 'hold' as const },
   { id: 'toggleCamera', label: 'Toggle Camera', type: 'toggle' as const },
   { id: 'toggleScreenShare', label: 'Toggle Screen Share', type: 'toggle' as const },
+  { id: 'toggleStreamPointer', label: 'Toggle Stream Pointer', type: 'toggle' as const },
   { id: 'toggleSoundboardMute', label: 'Toggle Soundboard Mute', type: 'toggle' as const },
   { id: 'disconnect', label: 'Disconnect', type: 'toggle' as const },
 ] as const;

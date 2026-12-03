@@ -185,10 +185,16 @@
       "options": {
         "aether": "Aether Drift（默认）",
         "midnight": "午夜（OLED）",
+        "oled-green": "黑绿配色",
+        "oled-red": "黑红配色",
+        "oled-yellow": "黑黄配色",
         "nord": "Nord 极光",
         "emerald": "翡翠绿",
         "amethyst": "紫水晶",
-        "amber": "琥珀金"
+        "amber": "琥珀金",
+        "light-clean": "浅色纯净",
+        "light-lavender": "浅色薰衣草",
+        "light-paper": "浅色暖纸"
       }
     },
     "lowPower": {
@@ -498,6 +504,7 @@
       "pushToTalk": "按键发言",
       "toggleCamera": "切换摄像头",
       "toggleScreenShare": "切换屏幕共享",
+      "toggleStreamPointer": "切换直播指点模式",
       "disconnect": "断开连接",
       "toggleSoundboardMute": "切换音效板静音"
     },

@@ -185,10 +185,16 @@
       "options": {
         "aether": "Aether Drift (По умолчанию)",
         "midnight": "Полночь (OLED)",
+        "oled-green": "Чёрно-зелёная",
+        "oled-red": "Чёрно-красная",
+        "oled-yellow": "Чёрно-жёлтая",
         "nord": "Nord Арктика",
         "emerald": "Изумруд",
         "amethyst": "Аметист",
-        "amber": "Янтарь"
+        "amber": "Янтарь",
+        "light-clean": "Светлая классика",
+        "light-lavender": "Светлая лаванда",
+        "light-paper": "Светлая бумага"
       }
     },
     "lowPower": {
@@ -501,6 +507,7 @@
       "pushToTalk": "Говорить при нажатии",
       "toggleCamera": "Включить/выключить камеру",
       "toggleScreenShare": "Включить/выключить демонстрацию экрана",
+      "toggleStreamPointer": "Переключить режим указки в трансляции",
       "disconnect": "Отключиться",
       "toggleSoundboardMute": "Вкл./выкл. звук саундборда"
     },

@@ -17,6 +17,9 @@ export interface ActiveStreamPointer {
 
 interface StreamPointerState {
   pointers: Record<string, ActiveStreamPointer>;
+  pointMode: boolean;
+  setPointMode: (enabled: boolean) => void;
+  togglePointMode: () => void;
   upsertPointer: (input: {
     streamIdentity: string;
     senderIdentity: string;
@@ -50,6 +53,9 @@ function ensureSweepRunning(): void {
 
 export const useStreamPointerStore = create<StreamPointerState>((set) => ({
   pointers: {},
+  pointMode: false,
+  setPointMode: (pointMode) => set({ pointMode }),
+  togglePointMode: () => set((s) => ({ pointMode: !s.pointMode })),
 
   upsertPointer: ({ streamIdentity, senderIdentity, senderName, x, y, mode, color }) => {
     const id = `${streamIdentity}:${senderIdentity}`;

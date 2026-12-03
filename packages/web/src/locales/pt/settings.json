@@ -185,10 +185,16 @@
       "options": {
         "aether": "Aether Drift (Padrão)",
         "midnight": "Meia-Noite (OLED)",
+        "oled-green": "Preto & Verde",
+        "oled-red": "Preto & Vermelho",
+        "oled-yellow": "Preto & Amarelo",
         "nord": "Nord Ártico",
         "emerald": "Esmeralda",
         "amethyst": "Ametista",
-        "amber": "Âmbar"
+        "amber": "Âmbar",
+        "light-clean": "Claro Padrão",
+        "light-lavender": "Claro Lavanda",
+        "light-paper": "Claro Papel"
       }
     },
     "lowPower": {
@@ -500,6 +506,7 @@
       "pushToTalk": "Aperte para falar",
       "toggleCamera": "Alternar câmera",
       "toggleScreenShare": "Alternar compartilhamento de tela",
+      "toggleStreamPointer": "Alternar modo apontar na transmissão",
       "disconnect": "Desconectar",
       "toggleSoundboardMute": "Silenciar / reativar Soundboard"
     },

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useKeybindStore, Keybind, parseSoundboardActionId } from '../stores/keybindStore';
 import { useVoiceStore } from '../stores/voiceStore';
+import { useStreamPointerStore } from '../stores/streamPointerStore';
 import { isElectron } from '../platform/platform';
 import { toggleMuteFromControl, toggleDeafenFromControl, handleCameraAction, handleScreenShareAction, handleDisconnectAction } from '../utils/voiceActions';
 import { broadcastVoiceStatus } from '../utils/voice';
@@ -43,6 +44,9 @@ function dispatchKeybindAction(actionId: string, pressed: boolean, deduplicate =
       break;
     case 'toggleScreenShare':
       if (pressed) handleScreenShareAction();
+      break;
+    case 'toggleStreamPointer':
+      if (pressed) useStreamPointerStore.getState().togglePointMode();
       break;
     case 'toggleSoundboardMute':
       if (pressed) voice.setSoundboardMuted(!voice.soundboardMuted);

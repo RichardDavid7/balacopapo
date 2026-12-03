@@ -202,6 +202,64 @@ export function deriveWindowsExes(exeLink: string | null, cmdlineTokens: string[
  * `procRoot` is injectable so tests can fabricate a fake /proc tree.
  */
 export function readProcessInfos(procRoot = '/proc'): ProcessInfo[] {
+  if (process.platform === 'win32' && procRoot === '/proc') {
+    const winInfos: ProcessInfo[] = [];
+    try {
+      const out = execFileSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-Process | Where-Object { $_.Path } | Select-Object Id,ProcessName,Path | ConvertTo-Json -Compress',
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 4000, maxBuffer: 4 * 1024 * 1024 },
+      ).trim();
+      if (out) {
+        const raw = JSON.parse(out) as unknown;
+        const rows = Array.isArray(raw) ? raw : [raw];
+        for (const item of rows) {
+          if (!item || typeof item !== 'object') continue;
+          const row = item as { Id?: unknown; ProcessName?: unknown; Path?: unknown };
+          const pid = Number(row.Id);
+          const procBase = typeof row.ProcessName === 'string' ? row.ProcessName.trim() : '';
+          const exePath = typeof row.Path === 'string' ? row.Path.trim() : '';
+          if (!Number.isFinite(pid) || !procBase || !exePath) continue;
+          const exeName = procBase.toLowerCase().endsWith('.exe') ? procBase : `${procBase}.exe`;
+          if (WIN_SYSTEM_PROCS.has(exeName.toLowerCase())) continue;
+          winInfos.push({
+            pid,
+            name: exeName,
+            cmdline: exePath,
+            exe: exePath,
+            cwd: path.dirname(exePath),
+            winExes: [exeName],
+          });
+        }
+        if (winInfos.length > 0) return winInfos;
+      }
+    } catch {
+      // Fall back to tasklist if PowerShell is unavailable or timed out
+    }
+    try {
+      const out = execFileSync('tasklist', ['/fo', 'csv', '/nh'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000,
+      });
+      for (const line of out.split(/\r?\n/)) {
+        const match = line.match(/^"([^"]+)","(\d+)"/);
+        const proc = match?.[1]?.trim();
+        const pid = Number(match?.[2]);
+        if (!proc || !Number.isFinite(pid) || WIN_SYSTEM_PROCS.has(proc.toLowerCase())) continue;
+        winInfos.push({ pid, name: proc, cmdline: proc, exe: null, winExes: [proc] });
+      }
+    } catch {
+      // ignore
+    }
+    return winInfos;
+  }
+
   const infos: ProcessInfo[] = [];
   let pids: string[];
   try {

@@ -395,6 +395,93 @@ export function ChannelSidebar() {
     openContextMenu({ x: e.clientX, y: e.clientY }, items);
   }, [canManageChannels, canCreateInvite, openModal, openContextMenu, t]);
 
+  const handleChannelContextMenu = useCallback((e: React.MouseEvent, channel: Channel) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const origin = getChannelOrigin(channel.id);
+    const chPerms = channelPermissions.get(channel.id);
+    const canManage = hasPermissionBit(chPerms, PermissionBits.MANAGE_CHANNELS);
+    const store = useNotificationSettingsStore.getState();
+    const policy = store.getEffective(origin, channel.spaceId, channel.id, channel.categoryId ?? null);
+    const currentRow = store.getRaw(origin, channel.spaceId, channel.id);
+
+    const applyChannelNotif = async (change: { level?: 'all' | 'mentions' | 'nothing' | null; mute?: 'indefinite' | null }) => {
+      await useNotificationSettingsStore.getState().update(
+        origin,
+        { spaceId: channel.spaceId, channelId: channel.id, categoryId: null },
+        change,
+      );
+    };
+
+    const items: ContextMenuItem[] = [
+      {
+        key: 'ch-notif-inherit',
+        type: 'action',
+        label: `${currentRow?.level == null ? '✓ ' : ''}${t('spaces:notifications.channel.inheritDefault')}`,
+        onClick: () => { void applyChannelNotif({ level: null }); },
+      },
+      {
+        key: 'ch-notif-all',
+        type: 'action',
+        label: `${currentRow?.level === 'all' ? '✓ ' : ''}${t('spaces:notifications.levels.all')}`,
+        onClick: () => { void applyChannelNotif({ level: 'all' }); },
+      },
+      {
+        key: 'ch-notif-mentions',
+        type: 'action',
+        label: `${currentRow?.level === 'mentions' ? '✓ ' : ''}${t('spaces:notifications.levels.mentions')}`,
+        onClick: () => { void applyChannelNotif({ level: 'mentions' }); },
+      },
+      {
+        key: 'ch-notif-nothing',
+        type: 'action',
+        label: `${currentRow?.level === 'nothing' ? '✓ ' : ''}${t('spaces:notifications.levels.nothing')}`,
+        onClick: () => { void applyChannelNotif({ level: 'nothing' }); },
+      },
+      { key: 'ch-notif-sep', type: 'separator' },
+      policy.channelMuted
+        ? {
+            key: 'ch-unmute',
+            type: 'action',
+            label: t('spaces:notifications.unmute'),
+            onClick: () => { void applyChannelNotif({ mute: null }); },
+          }
+        : {
+            key: 'ch-mute',
+            type: 'action',
+            label: t('spaces:notifications.mute'),
+            onClick: () => { void applyChannelNotif({ mute: 'indefinite' }); },
+          },
+      {
+        key: 'ch-notif-more',
+        type: 'action',
+        label: t('spaces:notifications.moreOptions'),
+        onClick: () => {
+          setNotifModalTarget({
+            kind: 'channel',
+            origin,
+            spaceId: channel.spaceId,
+            channelId: channel.id,
+            categoryId: channel.categoryId ?? null,
+            name: channel.name,
+          });
+        },
+      },
+    ];
+
+    if (canManage) {
+      items.push({ key: 'ch-manage-sep', type: 'separator' });
+      items.push({
+        key: 'ch-settings',
+        type: 'action',
+        label: t('spaces:channels.settings'),
+        onClick: () => openModal('channelSettings', { channelId: channel.id }),
+      });
+    }
+
+    openContextMenu({ x: e.clientX, y: e.clientY }, items);
+  }, [channelPermissions, openContextMenu, openModal, t]);
+
   const handleDmContextMenu = useCallback((e: React.MouseEvent, dmId: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -675,6 +762,7 @@ export function ChannelSidebar() {
                     if (canConnect) handleVoiceJoin(channel.id);
                   }) : (() => handleChannelClick(channel.id))}
                   onSettingsClick={() => openModal('channelSettings', { channelId: channel.id })}
+                  onContextMenu={(e) => handleChannelContextMenu(e, channel)}
                   channelDragHandlers={channelHandlers(channel.id)}
                   voiceUserHandlers={voiceUserHandlers}
                   voiceChannelDropZone={voiceChannelDropZone(channel.id)}
@@ -873,6 +961,7 @@ export function ChannelSidebar() {
                         if (canConnect) handleVoiceJoin(channel.id);
                       }) : (() => handleChannelClick(channel.id))}
                       onSettingsClick={() => openModal('channelSettings', { channelId: channel.id })}
+                  onContextMenu={(e) => handleChannelContextMenu(e, channel)}
                       channelDragHandlers={channelHandlers(channel.id)}
                       voiceUserHandlers={voiceUserHandlers}
                       voiceChannelDropZone={voiceChannelDropZone(channel.id)}
@@ -1393,6 +1482,7 @@ function ChannelItem({
   dropIndicator,
   onChannelClick,
   onSettingsClick,
+  onContextMenu,
   channelDragHandlers,
   voiceUserHandlers,
   voiceChannelDropZone,
@@ -1406,6 +1496,7 @@ function ChannelItem({
   dropIndicator: 'before' | 'after' | null;
   onChannelClick: () => void;
   onSettingsClick: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
   channelDragHandlers: {
     draggable: boolean;
     onDragStart: (e: React.DragEvent) => void;
@@ -1438,6 +1529,7 @@ function ChannelItem({
     return (
       <div
         className={`relative ${isDragging ? 'opacity-50' : ''}`}
+        onContextMenu={onContextMenu}
         {...channelDragHandlers}
       >
         {dropIndicator === 'before' && <div className="absolute -top-[1px] left-2 right-2 h-[2px] bg-accent-mint rounded-full z-10" />}
@@ -1460,6 +1552,7 @@ function ChannelItem({
   return (
     <div
       className={`relative ${isDragging ? 'opacity-50' : ''}`}
+      onContextMenu={onContextMenu}
       {...channelDragHandlers}
     >
       {dropIndicator === 'before' && <div className="absolute -top-[1px] left-2 right-2 h-[2px] bg-accent-mint rounded-full z-10" />}

@@ -10,14 +10,14 @@ import { resolveAssetUrl } from '../../utils/assetUrls';
 
 const LASTFM_POLL_MS = 30_000;
 
-function formatElapsedTime(startMs: number, nowMs: number, t: TFunction<'common'>): string {
+function formatElapsedTime(startMs: number, nowMs: number, t: TFunction<readonly ['social', 'common']>): string {
   const elapsed = Math.max(0, nowMs - startMs);
   const minutes = Math.floor(elapsed / 60_000);
   const hours = Math.floor(minutes / 60);
   const duration = hours > 0
-    ? t('time.hoursMinutesShort', { hours, minutes: minutes % 60 })
-    : t('time.minutesShort', { minutes });
-  return t('time.elapsed', { duration });
+    ? t('common:time.hoursMinutesShort', { hours, minutes: minutes % 60 })
+    : t('common:time.minutesShort', { minutes });
+  return t('common:time.elapsed', { duration });
 }
 
 /**
@@ -266,7 +266,7 @@ export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: s
                 )}
                 {typeof act.timestamps?.start === 'number' && (
                   <div className={`text-[11px] tabular-nums leading-snug ${theme.muted}`}>
-                    {formatElapsedTime(act.timestamps.start, nowMs, t as unknown as TFunction<'common'>)}
+                    {formatElapsedTime(act.timestamps.start, nowMs, t)}
                   </div>
                 )}
               </div>
