@@ -458,7 +458,7 @@ export function ChannelSidebar() {
             label: t('spaces:notifications.unmute'),
             onClick: () => { void applyChannelNotif({ mute: null }); },
           },
-          { key: 'ch-notif-sep2', type: 'separator' },
+          { key: 'ch-notif-divider', type: 'separator' },
           {
             key: 'ch-notif-more',
             type: 'action',
