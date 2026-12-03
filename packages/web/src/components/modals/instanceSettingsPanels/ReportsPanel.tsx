@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InstanceReport, ReportStatus } from '@backspace/shared';
+import type { InstanceReport, InstanceReportUserSummary, ReportStatus, User } from '@backspace/shared';
 import { api } from '../../../api/client';
 import { useUIStore } from '../../../stores/uiStore';
 import { useFormatters } from '../../../i18n/formatters';
+import { layoutRect } from '../../../platform/interfaceScale';
 
 interface ReportsPanelProps {
   onOpenCountChange?: (count: number) => void;
@@ -15,6 +16,28 @@ export function ReportsPanel({ onOpenCountChange }: ReportsPanelProps) {
   const { t } = useTranslation(['settings', 'common']);
   const f = useFormatters();
   const addToast = useUIStore((s) => s.addToast);
+  const openUserProfile = useUIStore((s) => s.openUserProfile);
+
+  const handleOpenUser = (summary: InstanceReportUserSummary | null, fallbackId: string, el: HTMLElement) => {
+    const rect = layoutRect(el.getBoundingClientRect());
+    const userId = summary?.id ?? fallbackId;
+    const fallbackUser = {
+      id: userId,
+      username: summary?.username ?? fallbackId,
+      displayName: summary?.displayName ?? summary?.username ?? fallbackId,
+      avatar: summary?.avatar ?? null,
+      avatarColor: (summary?.avatarColor ?? null) as User['avatarColor'],
+      banner: null,
+      accentColor: null,
+      bio: null,
+      customStatus: null,
+      status: 'offline',
+      createdAt: 0,
+    } as User;
+    void api.users.get(userId)
+      .then((fullUser) => openUserProfile(fullUser, '', rect, 'right'))
+      .catch(() => openUserProfile(fallbackUser, '', rect, 'right'));
+  };
 
   const [filter, setFilter] = useState<ReportStatus | 'all'>('open');
   const [reports, setReports] = useState<InstanceReport[]>([]);
@@ -57,6 +80,7 @@ export function ReportsPanel({ onOpenCountChange }: ReportsPanelProps) {
     setBusyId(id);
     try {
       await api.admin.reports.delete(id);
+      addToast(t('settings:instance.reports.deleted'), 'success');
       await loadReports();
     } catch {
       addToast(t('settings:instance.reports.updateFailed'), 'warning');
@@ -136,16 +160,24 @@ export function ReportsPanel({ onOpenCountChange }: ReportsPanelProps) {
                 <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2 text-xs">
                   <div className="text-txt-secondary">
                     <span className="text-txt-tertiary">{t('settings:instance.reports.reporterLabel')}: </span>
-                    <span className="font-medium text-txt-primary">
+                    <button
+                      type="button"
+                      onClick={(e) => handleOpenUser(report.reporter ?? null, report.reporterId, e.currentTarget)}
+                      className="font-medium text-txt-link hover:underline cursor-pointer"
+                    >
                       {report.reporter ? (report.reporter.displayName ?? report.reporter.username) : report.reporterId}
-                    </span>
+                    </button>
                   </div>
-                  {report.targetUser && (
+                  {(report.targetUser || report.targetUserId) && (
                     <div className="text-txt-secondary">
                       <span className="text-txt-tertiary">{t('settings:instance.reports.targetLabel')}: </span>
-                      <span className="font-medium text-txt-primary">
-                        {report.targetUser.displayName ?? report.targetUser.username}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenUser(report.targetUser ?? null, report.targetUserId ?? '', e.currentTarget)}
+                        className="font-medium text-txt-link hover:underline cursor-pointer"
+                      >
+                        {report.targetUser ? (report.targetUser.displayName ?? report.targetUser.username) : report.targetUserId}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -176,6 +208,7 @@ export function ReportsPanel({ onOpenCountChange }: ReportsPanelProps) {
                       <button
                         type="button"
                         disabled={isBusy}
+                        title={t('settings:instance.reports.resolveHint')}
                         onClick={() => { void handleUpdateStatus(report, 'resolved'); }}
                         className="px-3 py-1 rounded-md bg-accent-mint/20 hover:bg-accent-mint/30 text-accent-mint text-xs font-semibold transition-colors disabled:opacity-40"
                       >
@@ -186,6 +219,7 @@ export function ReportsPanel({ onOpenCountChange }: ReportsPanelProps) {
                       <button
                         type="button"
                         disabled={isBusy}
+                        title={t('settings:instance.reports.dismissHint')}
                         onClick={() => { void handleUpdateStatus(report, 'dismissed'); }}
                         className="px-3 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.10] text-txt-secondary text-xs font-medium transition-colors disabled:opacity-40"
                       >

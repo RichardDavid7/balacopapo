@@ -657,21 +657,38 @@ export async function publishScreenShare(
   let videoPublished = false;
   try {
     videoTrack.contentHint = opts.contentHint;
-    await room.localParticipant.publishTrack(videoTrack, {
-      source: Track.Source.ScreenShare,
-      videoCodec: opts.publish.videoCodec,
-      videoEncoding: opts.publish.videoEncoding,
-      // LiveKit uses screenShareEncoding (not videoEncoding) for screen share tracks.
-      // Without this, the default ScreenSharePresets.h1080fps15 caps at 15fps.
-      screenShareEncoding: opts.publish.videoEncoding,
-      simulcast: opts.publish.simulcast,
-      ...(opts.publish.backupCodec ? {
-        backupCodec: opts.publish.backupCodec,
-        backupCodecPolicy: opts.publish.backupCodecPolicy,
-      } : {}),
-    });
-    videoPublished = true;
-    if (audioToPublish) await publishScreenShareAudioTrack(room, audioToPublish);
+    const existingVideoPub = typeof room.localParticipant.getTrackPublication === 'function'
+      ? room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
+      : undefined;
+    const existingLocalVideo = existingVideoPub?.track as { replaceTrack?: (t: MediaStreamTrack, stopPrevious?: boolean) => Promise<unknown> } | undefined;
+
+    if (existingLocalVideo && typeof existingLocalVideo.replaceTrack === 'function') {
+      // Seamless source swap without ending the live stream for viewers
+      await existingLocalVideo.replaceTrack(videoTrack, true);
+      videoPublished = true;
+      const existingAudioPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+      if (existingAudioPub?.track) {
+        existingAudioPub.track.mediaStreamTrack?.stop();
+        await room.localParticipant.unpublishTrack(existingAudioPub.track, true).catch(() => {});
+      }
+      if (audioToPublish) await publishScreenShareAudioTrack(room, audioToPublish);
+    } else {
+      await room.localParticipant.publishTrack(videoTrack, {
+        source: Track.Source.ScreenShare,
+        videoCodec: opts.publish.videoCodec,
+        videoEncoding: opts.publish.videoEncoding,
+        // LiveKit uses screenShareEncoding (not videoEncoding) for screen share tracks.
+        // Without this, the default ScreenSharePresets.h1080fps15 caps at 15fps.
+        screenShareEncoding: opts.publish.videoEncoding,
+        simulcast: opts.publish.simulcast,
+        ...(opts.publish.backupCodec ? {
+          backupCodec: opts.publish.backupCodec,
+          backupCodecPolicy: opts.publish.backupCodecPolicy,
+        } : {}),
+      });
+      videoPublished = true;
+      if (audioToPublish) await publishScreenShareAudioTrack(room, audioToPublish);
+    }
 
     _requestedPublishedScreenShareCodec = opts.publish.videoCodec;
     _publishedScreenShareCodec = null;
@@ -1309,11 +1326,9 @@ export async function stopScreenShare(room: Room): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Change screen share source — stop, then reopen the setup screen
-// ---------------------------------------------------------------------------
-
-export async function changeScreenShare(room: Room): Promise<void> {
-  await stopScreenShare(room);
+// Change screen share source seamlessly — keep current stream live while picking a new source
+export async function changeScreenShare(_room?: Room): Promise<void> {
+  void _room;
   openScreenShareSetup();
 }
 

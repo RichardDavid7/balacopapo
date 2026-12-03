@@ -182,8 +182,13 @@
       "hate_speech": "Hate speech",
       "nsfw": "Inappropriate content",
       "impersonation": "Impersonation",
+      "foi_paia": "Not cool / Lame behavior",
+      "trava_zap": "Crash / Lag spam",
       "other": "Other"
     },
+    "adminNotificationTitle": "New report on Balacopapo",
+    "adminNewAlert": "New report from {{reporter}}: {{reason}}",
+    "adminOpenPanel": "View reports",
     "detailsLabel": "Details (optional)",
     "detailsPlaceholder": "Provide extra context for the instance admins...",
     "submit": "Submit Report",

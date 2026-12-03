@@ -39,6 +39,12 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const [actualCaps, setActualCaps] = useState<{ maxHeight: number | null; width: number | null; height: number | null; fps: number | null }>({
+    maxHeight: null,
+    width: null,
+    height: null,
+    fps: null,
+  });
 
   const stopPreviewStream = () => {
     if (streamRef.current) {
@@ -92,7 +98,18 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
       }
 
       streamRef.current = stream;
-      void applyCameraFlickerConstraint(stream.getVideoTracks()[0], cameraFlickerFrequency);
+      const vTrack = stream.getVideoTracks()[0];
+      void applyCameraFlickerConstraint(vTrack, cameraFlickerFrequency);
+      if (vTrack && !cancelled) {
+        const caps = typeof vTrack.getCapabilities === 'function' ? vTrack.getCapabilities() : null;
+        const st = typeof vTrack.getSettings === 'function' ? vTrack.getSettings() : null;
+        setActualCaps({
+          maxHeight: typeof caps?.height?.max === 'number' ? caps.height.max : null,
+          width: typeof st?.width === 'number' ? Math.round(st.width) : null,
+          height: typeof st?.height === 'number' ? Math.round(st.height) : null,
+          fps: typeof st?.frameRate === 'number' ? Math.round(st.frameRate) : null,
+        });
+      }
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
@@ -186,24 +203,37 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
           </div>
         )}
 
-        {/* Quality preset */}
+        {/* Quality preset (respects real camera capabilities) */}
         <div className="space-y-1">
-          <div className="text-[11px] font-medium text-txt-secondary">{t('voice:cameraPreview.qualityLabel')}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-medium text-txt-secondary">{t('voice:cameraPreview.qualityLabel')}</div>
+            {actualCaps.width && actualCaps.height && (
+              <span className="text-[10px] font-mono text-txt-tertiary">
+                {/* i18n-check: allow-literal resolution/fps readout */}
+                {`${actualCaps.width}×${actualCaps.height}${actualCaps.fps ? ` • ${actualCaps.fps}fps` : ''}`}
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-3 gap-1.5">
-            {QUALITY_OPTIONS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => setCameraQuality(q)}
-                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
-                  cameraQuality === q
-                    ? 'bg-accent-primary text-white border-accent-primary'
-                    : 'bg-surface-base text-txt-secondary border-border-soft hover:text-txt-primary'
-                }`}
-              >
-                {t(`voice:cameraPreview.qualities.${q}`)}
-              </button>
-            ))}
+            {QUALITY_OPTIONS.map((q) => {
+              const reqHeight = getCameraCaptureSpec(q, cameraFlickerFrequency).resolution.height;
+              const unsupported = actualCaps.maxHeight !== null && reqHeight > actualCaps.maxHeight + 16;
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={unsupported}
+                  onClick={() => setCameraQuality(q)}
+                  className={`py-1.5 rounded-md text-xs font-medium border transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                    cameraQuality === q
+                      ? 'bg-accent-primary text-white border-accent-primary'
+                      : 'bg-surface-base text-txt-secondary border-border-soft hover:text-txt-primary'
+                  }`}
+                >
+                  {t(`voice:cameraPreview.qualities.${q}`)}
+                </button>
+              );
+            })}
           </div>
         </div>
 

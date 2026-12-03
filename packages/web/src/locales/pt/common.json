@@ -182,8 +182,13 @@
       "hate_speech": "Discurso de ódio",
       "nsfw": "Conteúdo impróprio",
       "impersonation": "Falsidade ideológica",
+      "foi_paia": "Foi paia",
+      "trava_zap": "Trava zap",
       "other": "Outro"
     },
+    "adminNotificationTitle": "Nova denúncia no Balacopapo",
+    "adminNewAlert": "Nova denúncia de {{reporter}}: {{reason}}",
+    "adminOpenPanel": "Ver denúncias",
     "detailsLabel": "Detalhes (opcional)",
     "detailsPlaceholder": "Adicione contexto extra para os administradores...",
     "submit": "Enviar denúncia",

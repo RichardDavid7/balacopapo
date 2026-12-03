@@ -291,6 +291,22 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
         });
       }
       break;
+    case 'report_created': {
+      const rep = event.report;
+      const reporterName = rep.reporter?.displayName || rep.reporter?.username || rep.reporterId;
+      const reasonLabel = i18n.t(`common:reports.reasons.${rep.reason}`, { defaultValue: rep.reason });
+      const toastMsg = i18n.t('common:reports.adminNewAlert', { reporter: reporterName, reason: reasonLabel });
+      useUIStore.getState().addToast(toastMsg, 'warning', 10_000, {
+        label: i18n.t('common:reports.adminOpenPanel'),
+        onClick: () => useUIStore.getState().openModal('userSettings', { tab: 'instance' }),
+      });
+      if (typeof document !== 'undefined' && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification(i18n.t('common:reports.adminNotificationTitle'), { body: toastMsg });
+        } catch { /* ignore */ }
+      }
+      break;
+    }
     case 'channel_poke':
       // The stored row joins the timeline as a passive system message (no
       // unread dot, sound or notification; chatStore keeps channel system

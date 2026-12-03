@@ -49,6 +49,8 @@ const REASONS: readonly ReportReason[] = [
   'hate_speech',
   'nsfw',
   'impersonation',
+  'foi_paia',
+  'trava_zap',
   'other',
 ];
 

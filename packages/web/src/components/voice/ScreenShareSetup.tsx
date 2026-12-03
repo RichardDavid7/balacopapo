@@ -77,7 +77,6 @@ export function ScreenShareSetup() {
   const close = useScreenShareSetupStore((s) => s.close);
   const portalContainer = usePortalContainer();
   const config = useVoiceStore((s) => s.screenShareConfig);
-  const setConfig = useVoiceStore((s) => s.setScreenShareConfig);
   const lastSourceId = useVoiceStore((s) => s.lastScreenShareSourceId);
   const isScreenSharing = useVoiceStore((s) => s.isScreenSharing);
 
@@ -585,94 +584,6 @@ export function ScreenShareSetup() {
                       )}
                     </div>
                   </div>
-                </div>
-
-                {/* Inline per-app audio & surround channel bar — immediately visible when choosing a window or screen */}
-                <div className="flex-shrink-0 mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] ring-1 ring-white/[0.06] px-3.5 py-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary mr-1">
-                      {t('voice:screenPicker.audio.label')}
-                    </span>
-                    {(() => {
-                      const isWindowContext =
-                        selectedId
-                          ? selectedId.startsWith('window:')
-                          : activeTab === 'windows';
-                      const currentAudioMode: 'off' | 'window' | 'system' = !config.shareAudio
-                        ? 'off'
-                        : (config.audioScope ?? 'window') === 'window' && isWindowContext
-                          ? 'window'
-                          : 'system';
-                      const applyAudioMode = (nextMode: 'off' | 'window' | 'system') => {
-                        if (nextMode === 'off') {
-                          setConfig({ shareAudio: false });
-                        } else {
-                          setConfig({ shareAudio: true, audioScope: nextMode });
-                        }
-                        if (selectedId && !promptInFlightRef.current) {
-                          void stageSource(selectedId);
-                        }
-                      };
-                      const options: Array<{ id: 'off' | 'window' | 'system'; label: string }> = [
-                        ...(isWindowContext
-                          ? [{ id: 'window' as const, label: t('voice:screenPicker.audio.appOnly') }]
-                          : []),
-                        { id: 'system', label: t('voice:screenPicker.audio.system') },
-                        { id: 'off', label: t('voice:screenPicker.audio.off') },
-                      ];
-                      return options.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => applyAudioMode(opt.id)}
-                          aria-pressed={currentAudioMode === opt.id}
-                          className={`px-2.5 py-1 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
-                            currentAudioMode === opt.id
-                              ? 'bg-accent-primary text-white'
-                              : 'bg-surface-elevated text-txt-secondary hover:text-txt-primary hover:bg-interactive-hover'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ));
-                    })()}
-                  </div>
-
-                  {config.shareAudio && (
-                    <div className="flex items-center gap-1">
-                      {(['stereo', '5.1', '7.1'] as const).map((ch) => {
-                        const normalizedCurrent =
-                          config.streamAudioChannels === 'multichannel'
-                            ? '5.1'
-                            : (config.streamAudioChannels ?? 'stereo');
-                        const active = normalizedCurrent === ch;
-                        return (
-                          <button
-                            key={ch}
-                            type="button"
-                            onClick={() => {
-                              setConfig({ streamAudioChannels: ch });
-                              if (selectedId && !promptInFlightRef.current) {
-                                void stageSource(selectedId);
-                              }
-                            }}
-                            aria-pressed={active}
-                            className={`px-2 py-1 rounded-full text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-accent-primary/90 text-white'
-                                : 'bg-surface-elevated text-txt-secondary hover:text-txt-primary hover:bg-interactive-hover'
-                            }`}
-                          >
-                            {ch === 'stereo'
-                              ? t('voice:streamSettings.streamAudioChannels.stereoShort')
-                              : ch === '5.1'
-                                ? t('voice:streamSettings.streamAudioChannels.surround51')
-                                : t('voice:streamSettings.streamAudioChannels.surround71')}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               </>
             ) : (

@@ -367,12 +367,14 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           title={soundboardMuted ? t('soundboard.unmuteAll') : t('soundboard.muteAll')}
         >
           {soundboardMuted ? (
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
             </svg>
           ) : (
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+              <circle cx="12" cy="12" r="9" />
+              <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" opacity="0.55" />
             </svg>
           )}
         </button>

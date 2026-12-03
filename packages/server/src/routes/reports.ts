@@ -12,6 +12,7 @@ import type {
 import { getDb, schema } from '../db/index.js';
 import { authenticate, requireAdmin } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
+import { connectionManager } from '../ws/connections.js';
 
 const VALID_REASONS = new Set<ReportReason>([
   'spam',
@@ -19,6 +20,8 @@ const VALID_REASONS = new Set<ReportReason>([
   'hate_speech',
   'nsfw',
   'impersonation',
+  'foi_paia',
+  'trava_zap',
   'other',
 ]);
 
@@ -197,6 +200,16 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
         resolvedAt: null,
       };
 
+      // Notify all connected instance admins in real time so they don't have to poll the panel
+      const admins = db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.role, 'admin'))
+        .all();
+      for (const admin of admins) {
+        connectionManager.sendToUser(admin.id, { type: 'report_created', report });
+      }
+
       return reply.code(201).send(report);
     },
   );
@@ -334,7 +347,7 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
       db.delete(schema.instanceReports)
         .where(eq(schema.instanceReports.id, request.params.id))
         .run();
-      return reply.code(204).send();
+      return reply.code(200).send({ ok: true });
     },
   );
 }

@@ -182,8 +182,13 @@
       "hate_speech": "Hassrede",
       "nsfw": "Unangemessener Inhalt",
       "impersonation": "Identitätsmissbrauch",
+      "foi_paia": "Unangebrachtes Verhalten",
+      "trava_zap": "Absturz- / Lag-Spam",
       "other": "Sonstiges"
     },
+    "adminNotificationTitle": "Neue Meldung in Balacopapo",
+    "adminNewAlert": "Neue Meldung von {{reporter}}: {{reason}}",
+    "adminOpenPanel": "Meldungen ansehen",
     "detailsLabel": "Einzelheiten (optional)",
     "detailsPlaceholder": "Zusätzlicher Kontext für die Instanz-Admins...",
     "submit": "Meldung senden",

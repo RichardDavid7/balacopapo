@@ -182,8 +182,13 @@
       "hate_speech": "仇恨言论",
       "nsfw": "不当内容",
       "impersonation": "冒充他人",
+      "foi_paia": "扫兴 / 不当行为",
+      "trava_zap": "卡顿 / 崩溃刷屏",
       "other": "其他"
     },
+    "adminNotificationTitle": "Balacopapo 新举报",
+    "adminNewAlert": "来自 {{reporter}} 的新举报：{{reason}}",
+    "adminOpenPanel": "查看举报",
     "detailsLabel": "详细信息（可选）",
     "detailsPlaceholder": "向实例管理员提供更多说明...",
     "submit": "提交举报",

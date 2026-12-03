@@ -182,8 +182,13 @@
       "hate_speech": "Разжигание ненависти",
       "nsfw": "Неприемлемый контент",
       "impersonation": "Выдача себя за другого",
+      "foi_paia": "Некультурное поведение",
+      "trava_zap": "Краш-спам / лаги",
       "other": "Другое"
     },
+    "adminNotificationTitle": "Новая жалоба в Balacopapo",
+    "adminNewAlert": "Новая жалоба от {{reporter}}: {{reason}}",
+    "adminOpenPanel": "Открыть жалобы",
     "detailsLabel": "Подробности (необязательно)",
     "detailsPlaceholder": "Добавьте контекст для администраторов...",
     "submit": "Отправить жалобу",

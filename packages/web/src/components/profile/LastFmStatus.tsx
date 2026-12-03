@@ -62,7 +62,7 @@ export function LastFmStatus({
   if (showDiagnostics && !track && !loading && showNowPlaying && data) {
     if (!data.configured) diagnosticText = t('social:lastfm.diag.notConfigured');
     else if (data.privateProfile || data.errorCode === 17) diagnosticText = t('social:lastfm.diag.privateProfile');
-    else if (data.errorCode === 10) diagnosticText = t('social:lastfm.diag.invalidApiKey');
+    else if (data.errorCode === 10 || data.errorCode === 26 || data.errorCode === 33) diagnosticText = t('social:lastfm.diag.invalidApiKey');
     else if (data.errorCode === 6) diagnosticText = t('social:lastfm.diag.userNotFound');
     else if (data.errorCode) diagnosticText = t('social:lastfm.diag.apiError');
     else diagnosticText = t('social:lastfm.diag.idle');

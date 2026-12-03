@@ -4,8 +4,9 @@ import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
 
 const LASTFM_ENDPOINT = 'https://ws.audioscrobbler.com/2.0/';
-const CACHE_TTL_MS = 25_000;
-const ERROR_CACHE_TTL_MS = 5_000;
+const CACHE_TTL_MS = 45_000;
+const ERROR_CACHE_TTL_MS = 15_000;
+const RATE_OR_KEY_ERROR_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const LASTFM_USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/;
 // Last.fm returns this generic gray star image when an album has no artwork.
@@ -116,8 +117,11 @@ export function parseLastFmRecentTracksPayload(
   }
 
   if (typeof data.error === 'number') {
+    const backoff = data.error === 10 || data.error === 26 || data.error === 29 || data.error === 33
+      ? RATE_OR_KEY_ERROR_TTL_MS
+      : ERROR_CACHE_TTL_MS;
     return {
-      expiresAt: nowMs + ERROR_CACHE_TTL_MS,
+      expiresAt: nowMs + backoff,
       isPlaying: false,
       privateProfile: false,
       errorCode: data.error,

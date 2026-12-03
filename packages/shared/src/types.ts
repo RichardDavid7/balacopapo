@@ -813,6 +813,7 @@ export interface PresenceIdentity {
 // Server → Client Events
 export type ServerEvent =
   | { type: 'p2p_signal'; fromUserId: string; roomKey: string; kind: P2PSignalKind; payload?: string }
+  | { type: 'report_created'; report: InstanceReport }
   | { type: 'music_state_updated'; state: MusicPlayerState }
   | { type: 'channel_poke'; message: MessageWithUser }
   | { type: 'ready'; user: User; spaces: SpaceWithChannelsAndMembers[]; dmChannels: DmChannel[]; folders?: SpaceFolder[]; spaceLayout?: SpaceLayoutItem[] | null; layoutUpdatedAt?: number; voiceStates?: Record<string, string[]>; voiceChannelElapsedSeconds?: Record<string, number>; voiceUserStates?: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>; supportsPoke?: boolean; unreadCounts?: Record<string, number>; readStates?: ReadState[]; activeCalls?: ActiveCallInfo[]; spaceVoiceStates?: Record<string, { spaceMuted: boolean; spaceDeafened: boolean }>; userActivities?: Record<string, Activity[]>; userActivityIdentities?: Record<string, PresenceIdentity>; rejectedPeerOrigins?: string[]; awaitingApprovalPeerOrigins?: string[]; activePeerOrigins?: string[]; pendingApprovalCount?: number }
@@ -2556,7 +2557,7 @@ export interface AdminLastFmUpdateRequest {
 
 export type ReportTargetType = 'message' | 'user';
 export type ReportStatus = 'open' | 'resolved' | 'dismissed';
-export type ReportReason = 'spam' | 'harassment' | 'hate_speech' | 'nsfw' | 'impersonation' | 'other';
+export type ReportReason = 'spam' | 'harassment' | 'hate_speech' | 'nsfw' | 'impersonation' | 'foi_paia' | 'trava_zap' | 'other';
 
 export interface InstanceReportUserSummary {
   id: string;
