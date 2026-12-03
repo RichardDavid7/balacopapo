@@ -224,6 +224,21 @@ interface BackspaceElectronAPI {
   setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
   setLowPowerMode?: (enabled: boolean) => void;
   showStreamPointerOverlay?: (payload: { x: number; y: number; senderName: string; color: string }) => void;
+
+  // Native GPU Stream Engine sidecar (DXGI + NVENC/AMF/QSV + direct UDP, outside Electron)
+  probeNativeStreamEngine?: () => Promise<{
+    available: boolean;
+    sidecarFound: boolean;
+    ffmpegFound: boolean;
+    ffplayFound: boolean;
+    captureBackend: 'dxgi' | 'gdigrab' | 'x11grab' | 'avfoundation' | 'unknown';
+    gpuEncoderHevc: string | null;
+    gpuEncoderH264: string | null;
+    localIp: string | null;
+  }>;
+  startNativeStreamHost?: (opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }) => Promise<{ ok: boolean; encoder?: string; error?: string }>;
+  startNativeStreamViewer?: (opts: { listenPort: number; title?: string }) => Promise<{ ok: boolean; error?: string }>;
+  stopNativeStreamEngine?: (role?: 'host' | 'viewer' | 'all') => Promise<void>;
 }
 
 interface Window {

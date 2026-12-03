@@ -2,6 +2,19 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { P2PPeerState, P2PRouteKind } from './p2pStore';
 
+export type StreamEngineMode = 'standard' | 'p2p_webrtc' | 'native_gpu';
+
+export interface NativeStreamEngineProbeState {
+  available: boolean;
+  sidecarFound: boolean;
+  ffmpegFound: boolean;
+  ffplayFound: boolean;
+  captureBackend: 'dxgi' | 'gdigrab' | 'x11grab' | 'avfoundation' | 'unknown';
+  gpuEncoderHevc: string | null;
+  gpuEncoderH264: string | null;
+  localIp: string | null;
+}
+
 export interface P2PScreenPeerMetrics {
   userId: string;
   state: P2PPeerState;
@@ -21,9 +34,29 @@ export interface P2PInboundScreenStream extends P2PScreenPeerMetrics {
 }
 
 interface P2PScreenShareState {
-  /** User preference: establish direct high-sharpness P2P link for screen shares (with TURN/LiveKit fallback). */
+  /** Selected streaming engine: 'standard' (LiveKit SFU, default), 'p2p_webrtc' (browser P2P), or 'native_gpu' (DXGI+NVENC+UDP sidecar outside Electron). */
+  streamEngineMode: StreamEngineMode;
+  setStreamEngineMode: (mode: StreamEngineMode) => void;
+
+  /** Derived convenience flag kept in sync with `streamEngineMode === 'p2p_webrtc'`. */
   preferP2PScreenShare: boolean;
   setPreferP2PScreenShare: (enabled: boolean) => void;
+
+  /** Native GPU Engine settings (Parsec-style sidecar outside Electron). */
+  nativeCodec: 'hevc' | 'h264';
+  setNativeCodec: (codec: 'hevc' | 'h264') => void;
+  nativeBitrateMbps: number;
+  setNativeBitrateMbps: (mbps: number) => void;
+  nativeTargetAddress: string;
+  setNativeTargetAddress: (addr: string) => void;
+  nativeListenPort: number;
+  setNativeListenPort: (port: number) => void;
+  nativeHostRunning: boolean;
+  setNativeHostRunning: (running: boolean) => void;
+  nativeViewerRunning: boolean;
+  setNativeViewerRunning: (running: boolean) => void;
+  nativeProbe: NativeStreamEngineProbeState | null;
+  setNativeProbe: (probe: NativeStreamEngineProbeState | null) => void;
 
   /** Phase B/C reservation: strictly OFF by default; input injection is never enabled in Phase A. */
   allowRemoteControlRequests: boolean;
@@ -50,8 +83,34 @@ interface P2PScreenShareState {
 export const useP2PScreenShareStore = create<P2PScreenShareState>()(
   persist(
     (set) => ({
-      preferP2PScreenShare: true,
-      setPreferP2PScreenShare: (preferP2PScreenShare) => set({ preferP2PScreenShare }),
+      streamEngineMode: 'standard',
+      setStreamEngineMode: (streamEngineMode) =>
+        set({
+          streamEngineMode,
+          preferP2PScreenShare: streamEngineMode === 'p2p_webrtc',
+        }),
+      preferP2PScreenShare: false,
+      setPreferP2PScreenShare: (enabled) =>
+        set({
+          preferP2PScreenShare: enabled,
+          streamEngineMode: enabled ? 'p2p_webrtc' : 'standard',
+        }),
+
+      nativeCodec: 'hevc',
+      setNativeCodec: (nativeCodec) => set({ nativeCodec }),
+      nativeBitrateMbps: 25,
+      setNativeBitrateMbps: (nativeBitrateMbps) => set({ nativeBitrateMbps }),
+      nativeTargetAddress: '',
+      setNativeTargetAddress: (nativeTargetAddress) => set({ nativeTargetAddress }),
+      nativeListenPort: 47998,
+      setNativeListenPort: (nativeListenPort) => set({ nativeListenPort }),
+      nativeHostRunning: false,
+      setNativeHostRunning: (nativeHostRunning) => set({ nativeHostRunning }),
+      nativeViewerRunning: false,
+      setNativeViewerRunning: (nativeViewerRunning) => set({ nativeViewerRunning }),
+      nativeProbe: null,
+      setNativeProbe: (nativeProbe) => set({ nativeProbe }),
+
       allowRemoteControlRequests: false,
       activeRoomKey: null,
       isHosting: false,
@@ -90,9 +149,14 @@ export const useP2PScreenShareStore = create<P2PScreenShareState>()(
         }),
     }),
     {
-      name: 'balacopapo-p2p-screen-prefs',
+      name: 'balacopapo-p2p-screen-prefs-v2',
       partialize: (state) => ({
+        streamEngineMode: state.streamEngineMode,
         preferP2PScreenShare: state.preferP2PScreenShare,
+        nativeCodec: state.nativeCodec,
+        nativeBitrateMbps: state.nativeBitrateMbps,
+        nativeTargetAddress: state.nativeTargetAddress,
+        nativeListenPort: state.nativeListenPort,
       }),
     },
   ),

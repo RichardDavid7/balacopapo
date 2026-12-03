@@ -201,6 +201,27 @@
         "nat": "Direct",
         "relay": "Relay"
       }
+    },
+    "engine": {
+      "label": "Streaming Engine",
+      "hint": "Choose between the standard server, browser WebRTC P2P, or the Native GPU Engine (outside Electron, Parsec-style).",
+      "standard": "Standard",
+      "p2pWebrtc": "Browser P2P",
+      "nativeGpu": "GPU Engine",
+      "desktopRequired": "The Native GPU Engine (DXGI + NVENC/AMF/QSV + direct UDP) bypasses the browser and requires the Balacopapo Desktop app.",
+      "ffmpegMissing": "Install FFmpeg in PATH to enable the GPU Engine",
+      "codecLabel": "Native Codec",
+      "bitrateLabel": "CBR Bitrate",
+      "hostTargetLabel": "Peer UDP target (IP:port)",
+      "hostTargetPlaceholder": "e.g. 192.168.1.50:47998",
+      "startHost": "Stream",
+      "stopHost": "Stop",
+      "hostStarted": "Native GPU Engine started ({{encoder}})",
+      "viewerPortLabel": "Local UDP port (Watch outside Electron)",
+      "startViewer": "Open Native GPU Player",
+      "stopViewer": "Close Native Player",
+      "viewerStarted": "Native GPU Player listening on port {{port}}",
+      "startFailed": "Could not start Native GPU Engine"
     }
   },
   "stream": {

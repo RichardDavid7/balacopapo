@@ -81,9 +81,9 @@ interface InboundScreenSession {
  * codec parameters for direct P2P screen-share negotiation.
  */
 export function patchLowLatencyScreenSdp(sdp: string, maxBitrateBps: number): string {
-  const maxKbps = Math.max(2000, Math.round(maxBitrateBps / 1000));
-  const startKbps = Math.min(maxKbps, Math.max(4000, Math.round(maxKbps * 0.6)));
-  const minKbps = Math.min(startKbps, 2500);
+  const maxKbps = Math.max(8000, Math.round(maxBitrateBps / 1000));
+  const startKbps = Math.min(maxKbps, Math.max(8000, Math.round(maxKbps * 0.75)));
+  const minKbps = Math.min(startKbps, Math.max(6000, Math.round(maxKbps * 0.5)));
 
   const lines = sdp.split('\r\n');
   const out: string[] = [];
@@ -215,7 +215,7 @@ export class P2PScreenShareManager {
 
   private canUseP2PInChannel(channelId: string | null): boolean {
     if (!useP2PStore.getState().enabled) return false;
-    if (!useP2PScreenShareStore.getState().preferP2PScreenShare) return false;
+    if (useP2PScreenShareStore.getState().streamEngineMode !== 'p2p_webrtc') return false;
     if (!channelId) return false;
     const chPerms = useSpaceStore.getState().channelPermissions.get(channelId);
     if (chPerms !== undefined && !hasPermissionBit(chPerms, PermissionBits.USE_P2P)) {

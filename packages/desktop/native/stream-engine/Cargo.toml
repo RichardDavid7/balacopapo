@@ -1,0 +1,10 @@
+[package]
+name = "balacopapo-stream-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Native GPU screen-capture, hardware low-latency encoding (DXGI/NVENC/AMF/QSV/VAAPI), and direct UDP P2P transport sidecar for Balacopapo (outside Electron)."
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

@@ -46,6 +46,14 @@ import { getUpdateCapability, isSandboxed } from './updateCapability';
 import { ownAudioInSystemAudio } from './systemAudioCapability';
 import { createSystemAudioController, withSystemAudioSource, type PatchBayModule } from './systemAudio';
 import { createWinProcessAudioController } from './winProcessAudio';
+import {
+  probeNativeStreamEngine,
+  startNativeStreamHost,
+  startNativeStreamViewer,
+  stopNativeStreamHost,
+  stopNativeStreamViewer,
+  stopAllNativeStreamEngine,
+} from './streamEngine';
 import { loadDismissedVersion, setDismissedVersion } from './updateDismissal';
 import { purgeUpdaterCache } from './updaterCache';
 import {
@@ -543,18 +551,20 @@ function createWindow(forceShow = false): void {
   // download, and the page that keeps running may be sharing. `did-navigate` fires for a
   // committed cross-document main-frame load; `did-fail-load` for the main frame is the error
   // page that replaced it (-3, ERR_ABORTED, is a cancelled navigation that replaced nothing).
-  mainWindow.webContents.on('render-process-gone', () => { systemAudio.stop(); winProcessAudio.stop(); });
-  mainWindow.webContents.on('did-navigate', () => { systemAudio.stop(); winProcessAudio.stop(); });
+  mainWindow.webContents.on('render-process-gone', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); });
+  mainWindow.webContents.on('did-navigate', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); });
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) {
       systemAudio.stop();
       winProcessAudio.stop();
+    stopAllNativeStreamEngine();
     }
   });
 
   mainWindow.on('closed', () => {
     systemAudio.stop();
     winProcessAudio.stop();
+    stopAllNativeStreamEngine();
     setMainWindow(null);
     mainWindow = null;
     // Clear recovery state so macOS dock-activate (which calls createWindow again)
@@ -964,6 +974,27 @@ function registerIpcHandlers(): void {
   ipcMain.handle('win-process-audio-stop', (event) => {
     if (event.sender !== mainWindow?.webContents) return;
     winProcessAudio.stop();
+    stopAllNativeStreamEngine();
+  });
+
+  // Native GPU Stream Engine sidecar (DXGI + NVENC/AMF/QSV + direct UDP, outside Electron)
+  ipcMain.handle('stream-engine:probe', (event) => {
+    if (event.sender !== mainWindow?.webContents) return null;
+    return probeNativeStreamEngine();
+  });
+  ipcMain.handle('stream-engine:start-host', (event, opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }) => {
+    if (event.sender !== mainWindow?.webContents) return { ok: false, error: 'Unauthorized' };
+    return startNativeStreamHost(opts);
+  });
+  ipcMain.handle('stream-engine:start-viewer', (event, opts: { listenPort: number; title?: string }) => {
+    if (event.sender !== mainWindow?.webContents) return { ok: false, error: 'Unauthorized' };
+    return startNativeStreamViewer(opts);
+  });
+  ipcMain.handle('stream-engine:stop', (event, role?: 'host' | 'viewer' | 'all') => {
+    if (event.sender !== mainWindow?.webContents) return;
+    if (role === 'host') stopNativeStreamHost();
+    else if (role === 'viewer') stopNativeStreamViewer();
+    else stopAllNativeStreamEngine();
   });
   // handle, not on: the renderer awaits this before calling getDisplayMedia(),
   // so the selection is guaranteed to be armed when the display-media handler
@@ -1786,6 +1817,7 @@ if (!gotTheLock) {
     globalShortcut.unregisterAll();
     systemAudio.stop();
     winProcessAudio.stop();
+    stopAllNativeStreamEngine();
     overlayManager.destroy();
     isQuitting = true;
     setVoicePowerSaveBlocker(false);

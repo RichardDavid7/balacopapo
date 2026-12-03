@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
 import type { ScreenShareConfig, ScreenShareAudioState } from '../../stores/voiceStore';
 import { useP2PStore } from '../../stores/p2pStore';
-import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
+import { useP2PScreenShareStore, type StreamEngineMode } from '../../stores/p2pScreenShareStore';
+import { useUIStore } from '../../stores/uiStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { buildScreenShareOptions, effectiveScreenShareConfig } from '../../utils/screenShare';
@@ -141,8 +142,34 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
   const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
   const p2pGlobalEnabled = useP2PStore((s) => s.enabled);
-  const preferP2PScreenShare = useP2PScreenShareStore((s) => s.preferP2PScreenShare);
-  const setPreferP2PScreenShare = useP2PScreenShareStore((s) => s.setPreferP2PScreenShare);
+  const streamEngineMode = useP2PScreenShareStore((s) => s.streamEngineMode);
+  const setStreamEngineMode = useP2PScreenShareStore((s) => s.setStreamEngineMode);
+  const nativeCodec = useP2PScreenShareStore((s) => s.nativeCodec);
+  const setNativeCodec = useP2PScreenShareStore((s) => s.setNativeCodec);
+  const nativeBitrateMbps = useP2PScreenShareStore((s) => s.nativeBitrateMbps);
+  const setNativeBitrateMbps = useP2PScreenShareStore((s) => s.setNativeBitrateMbps);
+  const nativeTargetAddress = useP2PScreenShareStore((s) => s.nativeTargetAddress);
+  const setNativeTargetAddress = useP2PScreenShareStore((s) => s.setNativeTargetAddress);
+  const nativeListenPort = useP2PScreenShareStore((s) => s.nativeListenPort);
+  const setNativeListenPort = useP2PScreenShareStore((s) => s.setNativeListenPort);
+  const nativeHostRunning = useP2PScreenShareStore((s) => s.nativeHostRunning);
+  const setNativeHostRunning = useP2PScreenShareStore((s) => s.setNativeHostRunning);
+  const nativeViewerRunning = useP2PScreenShareStore((s) => s.nativeViewerRunning);
+  const setNativeViewerRunning = useP2PScreenShareStore((s) => s.setNativeViewerRunning);
+  const nativeProbe = useP2PScreenShareStore((s) => s.nativeProbe);
+  const setNativeProbe = useP2PScreenShareStore((s) => s.setNativeProbe);
+  const addToast = useUIStore((s) => s.addToast);
+  const [nativeBusy, setNativeBusy] = useState(false);
+
+  useEffect(() => {
+    if (streamEngineMode !== 'native_gpu') return;
+    if (!window.backspace?.probeNativeStreamEngine) return;
+    let cancelled = false;
+    void window.backspace.probeNativeStreamEngine().then((res) => {
+      if (!cancelled && res) setNativeProbe(res);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [streamEngineMode, setNativeProbe]);
   const audioSwitch = systemAudioSwitch(isScreenSharing, liveAudio, config.shareAudio);
   const ownAudio = useOwnAudioInSystemAudio();
   const audioNote = systemAudioNote(electronPlatform ?? null, ownAudio, audioSwitch.checked);
@@ -450,24 +477,210 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
         />
       </div>
 
-      {/* Phase A: Direct high-sharpness P2P screen share toggle */}
-      {p2pGlobalEnabled && (
-        <div className="pt-2 border-t border-white/[0.04] flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] text-txt-tertiary font-semibold uppercase tracking-wider">
-              {t('voice:streamSettings.p2pDirect.label')}
-            </div>
-            <div className="text-[10px] text-txt-tertiary mt-0.5">
-              {t('voice:streamSettings.p2pDirect.hint')}
-            </div>
+      {/* Streaming Engine Selector: Standard (LiveKit) | WebRTC P2P | Native GPU Engine (outside Electron) */}
+      <div className="pt-2 border-t border-white/[0.04] space-y-2">
+        <div>
+          <div className="text-[11px] text-txt-tertiary font-semibold uppercase tracking-wider">
+            {t('voice:streamSettings.engine.label')}
           </div>
-          <Toggle
-            enabled={preferP2PScreenShare}
-            onChange={setPreferP2PScreenShare}
-            ariaLabel={t('voice:streamSettings.p2pDirect.label')}
-          />
+          <div className="text-[10px] text-txt-tertiary mt-0.5">
+            {t('voice:streamSettings.engine.hint')}
+          </div>
         </div>
-      )}
+
+        <div className="grid grid-cols-3 gap-1">
+          {([
+            { id: 'standard' as StreamEngineMode, labelKey: 'voice:streamSettings.engine.standard' as const, disabled: false },
+            { id: 'p2p_webrtc' as StreamEngineMode, labelKey: 'voice:streamSettings.engine.p2pWebrtc' as const, disabled: !p2pGlobalEnabled },
+            { id: 'native_gpu' as StreamEngineMode, labelKey: 'voice:streamSettings.engine.nativeGpu' as const, disabled: false },
+          ]).map((opt) => {
+            const active = streamEngineMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={opt.disabled}
+                onClick={() => setStreamEngineMode(opt.id)}
+                className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors text-center disabled:opacity-40 ${
+                  active
+                    ? 'bg-accent-primary/20 border-accent-primary text-accent-primary'
+                    : 'bg-surface-elevated/60 border-white/[0.06] text-txt-secondary hover:text-txt-primary hover:bg-interactive-hover'
+                }`}
+              >
+                {t(opt.labelKey)}
+              </button>
+            );
+          })}
+        </div>
+
+        {streamEngineMode === 'native_gpu' && (
+          <div className="p-2.5 rounded-lg bg-surface-elevated/60 border border-white/[0.06] space-y-2.5">
+            {!window.backspace?.probeNativeStreamEngine ? (
+              <div className="text-[11px] text-txt-tertiary leading-snug">
+                {t('voice:streamSettings.engine.desktopRequired')}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className={`px-1.5 py-0.5 rounded font-semibold ${
+                    nativeProbe?.available
+                      ? 'bg-accent-mint/15 text-accent-mint border border-accent-mint/30'
+                      : 'bg-accent-amber/15 text-accent-amber border border-accent-amber/30'
+                  }`}>
+                    {nativeProbe?.available
+                      ? `${nativeProbe.captureBackend.toUpperCase()} • ${(nativeCodec === 'hevc' ? nativeProbe.gpuEncoderHevc : nativeProbe.gpuEncoderH264) ?? nativeProbe.gpuEncoderH264 ?? 'CPU'}`
+                      : t('voice:streamSettings.engine.ffmpegMissing')}
+                  </span>
+                  {nativeProbe?.localIp && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.05] text-txt-secondary font-mono">
+                      {`${nativeProbe.localIp}:${nativeListenPort}`}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-[10px] text-txt-tertiary mb-1">{t('voice:streamSettings.engine.codecLabel')}</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(['hevc', 'h264'] as const).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setNativeCodec(c)}
+                          className={`py-1 rounded text-[11px] font-semibold border transition-colors ${
+                            nativeCodec === c
+                              ? 'bg-accent-primary/20 border-accent-primary text-accent-primary'
+                              : 'bg-surface-base/60 border-white/[0.06] text-txt-secondary hover:text-txt-primary'
+                          }`}
+                        >
+                          {/* i18n-check: allow-literal codec acronym */}
+                          {c === 'hevc' ? 'H.265' : 'H.264'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-txt-tertiary mb-1">{t('voice:streamSettings.engine.bitrateLabel')}</div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[15, 25, 35, 50].map((mbps) => (
+                        <button
+                          key={mbps}
+                          type="button"
+                          onClick={() => setNativeBitrateMbps(mbps)}
+                          className={`py-1 rounded text-[10px] font-semibold border transition-colors ${
+                            nativeBitrateMbps === mbps
+                              ? 'bg-accent-primary/20 border-accent-primary text-accent-primary'
+                              : 'bg-surface-base/60 border-white/[0.06] text-txt-secondary hover:text-txt-primary'
+                          }`}
+                        >
+                          {/* i18n-check: allow-literal Mbps unit shorthand */}
+                          {`${mbps}M`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Host UDP target + Start/Stop */}
+                <div className="space-y-1">
+                  <div className="text-[10px] text-txt-tertiary">{t('voice:streamSettings.engine.hostTargetLabel')}</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={nativeTargetAddress}
+                      onChange={(e) => setNativeTargetAddress(e.target.value)}
+                      placeholder={t('voice:streamSettings.engine.hostTargetPlaceholder')}
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-surface-base border border-white/[0.08] text-xs text-txt-primary font-mono focus:outline-none focus:border-accent-primary"
+                    />
+                    <button
+                      type="button"
+                      disabled={nativeBusy || (!nativeHostRunning && !nativeTargetAddress.trim())}
+                      onClick={async () => {
+                        setNativeBusy(true);
+                        try {
+                          if (nativeHostRunning) {
+                            await window.backspace?.stopNativeStreamEngine?.('host');
+                            setNativeHostRunning(false);
+                          } else {
+                            const res = await window.backspace?.startNativeStreamHost?.({
+                              target: nativeTargetAddress.trim(),
+                              codec: nativeCodec,
+                              bitrateMbps: nativeBitrateMbps,
+                              fps: config.fps,
+                            });
+                            if (res?.ok) {
+                              setNativeHostRunning(true);
+                              addToast(t('voice:streamSettings.engine.hostStarted', { encoder: res.encoder ?? nativeCodec }), 'info', 3000);
+                            } else {
+                              addToast(res?.error || t('voice:streamSettings.engine.startFailed'), 'warning', 4000);
+                            }
+                          }
+                        } finally {
+                          setNativeBusy(false);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold shrink-0 transition-colors disabled:opacity-40 ${
+                        nativeHostRunning
+                          ? 'bg-accent-rose text-white hover:bg-accent-rose/85'
+                          : 'bg-accent-primary text-white hover:bg-accent-primary/85'
+                      }`}
+                    >
+                      {t(nativeHostRunning ? 'voice:streamSettings.engine.stopHost' : 'voice:streamSettings.engine.startHost')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Viewer UDP listen port + Open Native Player */}
+                <div className="space-y-1">
+                  <div className="text-[10px] text-txt-tertiary">{t('voice:streamSettings.engine.viewerPortLabel')}</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1024}
+                      max={65535}
+                      value={nativeListenPort}
+                      onChange={(e) => setNativeListenPort(Number(e.target.value) || 47998)}
+                      className="w-24 px-2 py-1 rounded bg-surface-base border border-white/[0.08] text-xs text-txt-primary font-mono focus:outline-none focus:border-accent-primary"
+                    />
+                    <button
+                      type="button"
+                      disabled={nativeBusy}
+                      onClick={async () => {
+                        setNativeBusy(true);
+                        try {
+                          if (nativeViewerRunning) {
+                            await window.backspace?.stopNativeStreamEngine?.('viewer');
+                            setNativeViewerRunning(false);
+                          } else {
+                            const res = await window.backspace?.startNativeStreamViewer?.({
+                              listenPort: nativeListenPort,
+                            });
+                            if (res?.ok) {
+                              setNativeViewerRunning(true);
+                              addToast(t('voice:streamSettings.engine.viewerStarted', { port: nativeListenPort }), 'info', 3000);
+                            } else {
+                              addToast(res?.error || t('voice:streamSettings.engine.startFailed'), 'warning', 4000);
+                            }
+                          }
+                        } finally {
+                          setNativeBusy(false);
+                        }
+                      }}
+                      className={`flex-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                        nativeViewerRunning
+                          ? 'bg-accent-rose text-white hover:bg-accent-rose/85'
+                          : 'bg-accent-mint/20 border border-accent-mint/40 text-accent-mint hover:bg-accent-mint/30'
+                      }`}
+                    >
+                      {t(nativeViewerRunning ? 'voice:streamSettings.engine.stopViewer' : 'voice:streamSettings.engine.startViewer')}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

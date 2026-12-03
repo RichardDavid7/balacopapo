@@ -218,4 +218,18 @@ contextBridge.exposeInMainWorld('backspace', {
   showStreamPointerOverlay: (payload: { x: number; y: number; senderName: string; color: string }): void => {
     ipcRenderer.send('overlay:dispatch', { kind: 'pointer_ping', ...payload });
   },
+
+  // Native GPU Stream Engine sidecar (DXGI + NVENC/AMF/QSV + direct UDP, outside Electron)
+  probeNativeStreamEngine: (): Promise<unknown> => {
+    return ipcRenderer.invoke('stream-engine:probe');
+  },
+  startNativeStreamHost: (opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }): Promise<{ ok: boolean; encoder?: string; error?: string }> => {
+    return ipcRenderer.invoke('stream-engine:start-host', opts);
+  },
+  startNativeStreamViewer: (opts: { listenPort: number; title?: string }): Promise<{ ok: boolean; error?: string }> => {
+    return ipcRenderer.invoke('stream-engine:start-viewer', opts);
+  },
+  stopNativeStreamEngine: (role?: 'host' | 'viewer' | 'all'): Promise<void> => {
+    return ipcRenderer.invoke('stream-engine:stop', role ?? 'all');
+  },
 });

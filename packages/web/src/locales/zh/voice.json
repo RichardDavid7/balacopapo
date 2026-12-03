@@ -201,6 +201,27 @@
         "nat": "直连",
         "relay": "中继"
       }
+    },
+    "engine": {
+      "label": "推流引擎",
+      "hint": "可在标准服务器、浏览器 WebRTC P2P 或原生 GPU 引擎（脱离 Electron，类似 Parsec）之间切换。",
+      "standard": "标准模式",
+      "p2pWebrtc": "浏览器 P2P",
+      "nativeGpu": "GPU 引擎",
+      "desktopRequired": "原生 GPU 引擎（DXGI + NVENC/AMF/QSV + UDP 直连）绕过浏览器，需要使用 Balacopapo 桌面端。",
+      "ffmpegMissing": "请在系统 PATH 中安装 FFmpeg 以启用 GPU 引擎",
+      "codecLabel": "原生编码",
+      "bitrateLabel": "恒定码率 CBR",
+      "hostTargetLabel": "对方 UDP 地址（IP:端口）",
+      "hostTargetPlaceholder": "例如 192.168.1.50:47998",
+      "startHost": "开始推流",
+      "stopHost": "停止",
+      "hostStarted": "原生 GPU 引擎已启动（{{encoder}}）",
+      "viewerPortLabel": "本地 UDP 端口（脱离 Electron 观看）",
+      "startViewer": "打开原生 GPU 播放器",
+      "stopViewer": "关闭原生播放器",
+      "viewerStarted": "原生 GPU 播放器正在监听端口 {{port}}",
+      "startFailed": "无法启动原生 GPU 引擎"
     }
   },
   "stream": {

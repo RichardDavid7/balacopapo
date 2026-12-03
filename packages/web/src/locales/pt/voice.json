@@ -201,6 +201,27 @@
         "nat": "Direto",
         "relay": "Retransmissão"
       }
+    },
+    "engine": {
+      "label": "Motor de Transmissão",
+      "hint": "Escolha entre o servidor padrão, WebRTC P2P do navegador ou o Motor Nativo GPU (fora do Electron, estilo Parsec).",
+      "standard": "Padrão",
+      "p2pWebrtc": "WebRTC P2P",
+      "nativeGpu": "Motor GPU",
+      "desktopRequired": "O Motor Nativo GPU (DXGI + NVENC/AMF/QSV + UDP direto) roda fora do navegador e requer o aplicativo Balacopapo Desktop.",
+      "ffmpegMissing": "Instale o FFmpeg no PATH para usar o Motor GPU",
+      "codecLabel": "Codec Nativo",
+      "bitrateLabel": "Bitrate CBR",
+      "hostTargetLabel": "Destino UDP do amigo (IP:porta)",
+      "hostTargetPlaceholder": "Ex: 192.168.1.50:47998",
+      "startHost": "Transmitir",
+      "stopHost": "Parar",
+      "hostStarted": "Motor Nativo GPU iniciado ({{encoder}})",
+      "viewerPortLabel": "Porta UDP local (Assistir fora do Electron)",
+      "startViewer": "Abrir Player Nativo GPU",
+      "stopViewer": "Fechar Player Nativo",
+      "viewerStarted": "Player Nativo GPU escutando na porta {{port}}",
+      "startFailed": "Não foi possível iniciar o Motor Nativo GPU"
     }
   },
   "stream": {

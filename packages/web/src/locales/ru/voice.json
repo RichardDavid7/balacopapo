@@ -201,6 +201,27 @@
         "nat": "Напрямую",
         "relay": "Ретранслятор"
       }
+    },
+    "engine": {
+      "label": "Движок трансляции",
+      "hint": "Выберите стандартный сервер, браузерный WebRTC P2P или нативный GPU-движок (вне Electron, как в Parsec).",
+      "standard": "Стандарт",
+      "p2pWebrtc": "Браузер P2P",
+      "nativeGpu": "GPU-движок",
+      "desktopRequired": "Нативный GPU-движок (DXGI + NVENC/AMF/QSV + прямой UDP) работает вне браузера и требует приложение Balacopapo Desktop.",
+      "ffmpegMissing": "Установите FFmpeg в PATH для включения GPU-движка",
+      "codecLabel": "Нативный кодек",
+      "bitrateLabel": "Битрейт CBR",
+      "hostTargetLabel": "UDP-адрес получателя (IP:порт)",
+      "hostTargetPlaceholder": "Напр.: 192.168.1.50:47998",
+      "startHost": "Транслировать",
+      "stopHost": "Остановить",
+      "hostStarted": "Нативный GPU-движок запущен ({{encoder}})",
+      "viewerPortLabel": "Локальный UDP-порт (просмотр вне Electron)",
+      "startViewer": "Открыть нативный GPU-плеер",
+      "stopViewer": "Закрыть нативный плеер",
+      "viewerStarted": "Нативный GPU-плеер слушает порт {{port}}",
+      "startFailed": "Не удалось запустить нативный GPU-движок"
     }
   },
   "stream": {

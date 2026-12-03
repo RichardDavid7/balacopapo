@@ -1,0 +1,280 @@
+import { spawn, execFile, type ChildProcess } from 'child_process';
+import { existsSync } from 'fs';
+import { join } from 'path';
+import os from 'os';
+
+export interface NativeStreamEngineProbe {
+  available: boolean;
+  sidecarFound: boolean;
+  ffmpegFound: boolean;
+  ffplayFound: boolean;
+  captureBackend: 'dxgi' | 'gdigrab' | 'x11grab' | 'avfoundation' | 'unknown';
+  gpuEncoderHevc: string | null;
+  gpuEncoderH264: string | null;
+  localIp: string | null;
+}
+
+export interface NativeStreamHostOptions {
+  target: string;
+  codec: 'hevc' | 'h264';
+  bitrateMbps: number;
+  fps: number;
+  monitor?: number;
+}
+
+export interface NativeStreamViewerOptions {
+  listenPort: number;
+  title?: string;
+}
+
+const TARGET_PATTERN = /^[0-9a-zA-Z.:\[\]-]+:\d{1,5}$/;
+
+let activeHostProc: ChildProcess | null = null;
+let activeViewerProc: ChildProcess | null = null;
+
+function findSidecarBinary(): string | null {
+  const exeName = process.platform === 'win32'
+    ? 'balacopapo-stream-engine.exe'
+    : 'balacopapo-stream-engine';
+  const candidates = [
+    join(process.resourcesPath ?? '', 'bin', exeName),
+    join(__dirname, '..', 'native', 'stream-engine', 'target', 'release', exeName),
+    join(__dirname, '..', 'native', 'stream-engine', 'target', 'debug', exeName),
+  ];
+  for (const p of candidates) {
+    if (p && existsSync(p)) return p;
+  }
+  return null;
+}
+
+function detectLanIp(): string | null {
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    if (!list) continue;
+    for (const info of list) {
+      if (info.family === 'IPv4' && !info.internal) {
+        return info.address;
+      }
+    }
+  }
+  return null;
+}
+
+function execStdout(cmd: string, args: string[], timeoutMs = 4000): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
+      if (err) {
+        resolve(null);
+        return;
+      }
+      resolve(String(stdout ?? ''));
+    });
+  });
+}
+
+export async function probeNativeStreamEngine(): Promise<NativeStreamEngineProbe> {
+  const sidecar = findSidecarBinary();
+  if (sidecar) {
+    const out = await execStdout(sidecar, ['probe'], 5000);
+    if (out) {
+      try {
+        const parsed = JSON.parse(out.trim()) as Partial<NativeStreamEngineProbe>;
+        return {
+          available: Boolean(parsed.available),
+          sidecarFound: true,
+          ffmpegFound: Boolean(parsed.ffmpegFound),
+          ffplayFound: Boolean(parsed.ffplayFound),
+          captureBackend: parsed.captureBackend ?? 'unknown',
+          gpuEncoderHevc: parsed.gpuEncoderHevc ?? null,
+          gpuEncoderH264: parsed.gpuEncoderH264 ?? null,
+          localIp: parsed.localIp ?? detectLanIp(),
+        };
+      } catch {
+        // Fall through to direct ffmpeg probe
+      }
+    }
+  }
+
+  const [encodersOut, filtersOut, ffplayOut] = await Promise.all([
+    execStdout('ffmpeg', ['-hide_banner', '-encoders']),
+    execStdout('ffmpeg', ['-hide_banner', '-filters']),
+    execStdout('ffplay', ['-version']),
+  ]);
+
+  const ffmpegFound = encodersOut !== null;
+  const encoders = encodersOut ?? '';
+  const filters = filtersOut ?? '';
+
+  const captureBackend: NativeStreamEngineProbe['captureBackend'] =
+    process.platform === 'win32'
+      ? (filters.includes('ddagrab') ? 'dxgi' : 'gdigrab')
+      : process.platform === 'linux'
+        ? 'x11grab'
+        : 'avfoundation';
+
+  const gpuEncoderHevc = ['hevc_nvenc', 'hevc_amf', 'hevc_qsv', 'hevc_vaapi'].find((e) => encoders.includes(e)) ?? null;
+  const gpuEncoderH264 = ['h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_vaapi'].find((e) => encoders.includes(e)) ?? null;
+
+  return {
+    available: ffmpegFound,
+    sidecarFound: false,
+    ffmpegFound,
+    ffplayFound: ffplayOut !== null,
+    captureBackend,
+    gpuEncoderHevc,
+    gpuEncoderH264,
+    localIp: detectLanIp(),
+  };
+}
+
+export async function startNativeStreamHost(
+  opts: NativeStreamHostOptions,
+): Promise<{ ok: boolean; encoder?: string; error?: string }> {
+  if (!opts.target || !TARGET_PATTERN.test(opts.target)) {
+    return { ok: false, error: 'Invalid UDP target (expected ip:port)' };
+  }
+
+  stopNativeStreamHost();
+
+  const bitrateMbps = Math.max(5, Math.min(100, Math.round(opts.bitrateMbps || 25)));
+  const fps = Math.max(30, Math.min(240, Math.round(opts.fps || 60)));
+  const monitor = Math.max(0, Math.min(8, Math.round(opts.monitor ?? 0)));
+  const codec = opts.codec === 'h264' ? 'h264' : 'hevc';
+
+  const sidecar = findSidecarBinary();
+  if (sidecar) {
+    try {
+      activeHostProc = spawn(
+        sidecar,
+        [
+          'host',
+          '--target', opts.target,
+          '--codec', codec,
+          '--bitrate-mbps', String(bitrateMbps),
+          '--fps', String(fps),
+          '--monitor', String(monitor),
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+      );
+      activeHostProc.on('exit', () => { activeHostProc = null; });
+      return { ok: true, encoder: `sidecar:${codec}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  const probe = await probeNativeStreamEngine();
+  if (!probe.ffmpegFound) {
+    return { ok: false, error: 'ffmpeg not found in PATH' };
+  }
+
+  const encoder = codec === 'hevc'
+    ? (probe.gpuEncoderHevc ?? probe.gpuEncoderH264 ?? 'libx264')
+    : (probe.gpuEncoderH264 ?? 'libx264');
+
+  const bitrateStr = `${bitrateMbps}M`;
+  const gop = String(fps * 2);
+  const args: string[] = ['-hide_banner', '-loglevel', 'warning'];
+
+  if (process.platform === 'win32' && probe.captureBackend === 'dxgi') {
+    args.push(
+      '-init_hw_device', 'd3d11va',
+      '-filter_complex', `ddagrab=output_idx=${monitor}:framerate=${fps}:draw_mouse=1,hwdownload,format=bgra,format=yuv420p`,
+    );
+  } else if (process.platform === 'win32') {
+    args.push('-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', '1', '-i', 'desktop', '-pix_fmt', 'yuv420p');
+  } else {
+    args.push('-f', 'x11grab', '-framerate', String(fps), '-i', process.env.DISPLAY || ':0.0', '-pix_fmt', 'yuv420p');
+  }
+
+  args.push('-c:v', encoder);
+  if (encoder.endsWith('_nvenc')) {
+    args.push('-preset', 'p1', '-tune', 'ull', '-rc', 'cbr', '-zerolatency', '1', '-bf', '0', '-g', gop, '-b:v', bitrateStr, '-maxrate', bitrateStr, '-bufsize', bitrateStr);
+  } else if (encoder.endsWith('_amf')) {
+    args.push('-usage', 'ultralowlatency', '-rc', 'cbr', '-bf', '0', '-g', gop, '-b:v', bitrateStr, '-maxrate', bitrateStr, '-bufsize', bitrateStr);
+  } else if (encoder.endsWith('_qsv')) {
+    args.push('-preset', 'veryfast', '-low_power', '1', '-bf', '0', '-g', gop, '-b:v', bitrateStr, '-maxrate', bitrateStr, '-bufsize', bitrateStr);
+  } else {
+    args.push('-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0', '-g', gop, '-b:v', bitrateStr, '-maxrate', bitrateStr, '-bufsize', bitrateStr);
+  }
+
+  args.push('-f', 'mpegts', `udp://${opts.target}?pkt_size=1316&buffer_size=4194304`);
+
+  try {
+    activeHostProc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    activeHostProc.on('exit', () => { activeHostProc = null; });
+    return { ok: true, encoder };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function startNativeStreamViewer(
+  opts: NativeStreamViewerOptions,
+): Promise<{ ok: boolean; error?: string }> {
+  const port = Math.max(1024, Math.min(65535, Math.round(opts.listenPort || 47998)));
+  const title = (opts.title || 'Balacopapo Native GPU Stream').slice(0, 80);
+
+  stopNativeStreamViewer();
+
+  const sidecar = findSidecarBinary();
+  if (sidecar) {
+    try {
+      activeViewerProc = spawn(
+        sidecar,
+        ['viewer', '--listen-port', String(port), '--title', title],
+        { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
+      );
+      activeViewerProc.on('exit', () => { activeViewerProc = null; });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  const ffplayOk = (await execStdout('ffplay', ['-version'])) !== null;
+  if (!ffplayOk) {
+    return { ok: false, error: 'ffplay not found in PATH' };
+  }
+
+  try {
+    activeViewerProc = spawn(
+      'ffplay',
+      [
+        '-hide_banner',
+        '-loglevel', 'warning',
+        '-window_title', title,
+        '-fflags', 'nobuffer',
+        '-flags', 'low_delay',
+        '-framedrop',
+        '-strict', 'experimental',
+        '-vf', 'setpts=0',
+        '-i', `udp://0.0.0.0:${port}?fifo_size=5000000&overrun_nonfatal=1`,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
+    );
+    activeViewerProc.on('exit', () => { activeViewerProc = null; });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function stopNativeStreamHost(): void {
+  if (activeHostProc) {
+    try { activeHostProc.kill(); } catch { /* ignore */ }
+    activeHostProc = null;
+  }
+}
+
+export function stopNativeStreamViewer(): void {
+  if (activeViewerProc) {
+    try { activeViewerProc.kill(); } catch { /* ignore */ }
+    activeViewerProc = null;
+  }
+}
+
+export function stopAllNativeStreamEngine(): void {
+  stopNativeStreamHost();
+  stopNativeStreamViewer();
+}
