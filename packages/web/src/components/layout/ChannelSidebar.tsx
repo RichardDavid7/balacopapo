@@ -401,9 +401,6 @@ export function ChannelSidebar() {
     const origin = getChannelOrigin(channel.id);
     const chPerms = channelPermissions.get(channel.id);
     const canManage = hasPermissionBit(chPerms, PermissionBits.MANAGE_CHANNELS);
-    const store = useNotificationSettingsStore.getState();
-    const policy = store.getEffective(origin, channel.spaceId, channel.id, channel.categoryId ?? null);
-    const currentRow = store.getRaw(origin, channel.spaceId, channel.id);
 
     const applyChannelNotif = async (change: { level?: 'all' | 'mentions' | 'nothing' | null; mute?: 'indefinite' | null }) => {
       await useNotificationSettingsStore.getState().update(
@@ -415,57 +412,68 @@ export function ChannelSidebar() {
 
     const items: ContextMenuItem[] = [
       {
-        key: 'ch-notif-inherit',
-        type: 'action',
-        label: `${currentRow?.level == null ? '✓ ' : ''}${t('spaces:notifications.channel.inheritDefault')}`,
-        onClick: () => { void applyChannelNotif({ level: null }); },
-      },
-      {
-        key: 'ch-notif-all',
-        type: 'action',
-        label: `${currentRow?.level === 'all' ? '✓ ' : ''}${t('spaces:notifications.levels.all')}`,
-        onClick: () => { void applyChannelNotif({ level: 'all' }); },
-      },
-      {
-        key: 'ch-notif-mentions',
-        type: 'action',
-        label: `${currentRow?.level === 'mentions' ? '✓ ' : ''}${t('spaces:notifications.levels.mentions')}`,
-        onClick: () => { void applyChannelNotif({ level: 'mentions' }); },
-      },
-      {
-        key: 'ch-notif-nothing',
-        type: 'action',
-        label: `${currentRow?.level === 'nothing' ? '✓ ' : ''}${t('spaces:notifications.levels.nothing')}`,
-        onClick: () => { void applyChannelNotif({ level: 'nothing' }); },
-      },
-      { key: 'ch-notif-sep', type: 'separator' },
-      policy.channelMuted
-        ? {
+        key: 'channel-notifications',
+        type: 'submenu',
+        label: t('spaces:notifications.open'),
+        icon: (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+        ),
+        children: [
+          {
+            key: 'ch-notif-inherit',
+            type: 'action',
+            label: t('spaces:channels.categoryNotifInherit'),
+            onClick: () => { void applyChannelNotif({ level: null, mute: null }); },
+          },
+          {
+            key: 'ch-notif-all',
+            type: 'action',
+            label: t('spaces:notifications.level.all'),
+            onClick: () => { void applyChannelNotif({ level: 'all', mute: null }); },
+          },
+          {
+            key: 'ch-notif-mentions',
+            type: 'action',
+            label: t('spaces:notifications.level.mentions'),
+            onClick: () => { void applyChannelNotif({ level: 'mentions', mute: null }); },
+          },
+          {
+            key: 'ch-notif-nothing',
+            type: 'action',
+            label: t('spaces:notifications.level.nothing'),
+            onClick: () => { void applyChannelNotif({ level: 'nothing', mute: null }); },
+          },
+          { key: 'ch-notif-sep', type: 'separator' },
+          {
+            key: 'ch-mute',
+            type: 'action',
+            label: t('spaces:channels.categoryMute'),
+            onClick: () => { void applyChannelNotif({ mute: 'indefinite' }); },
+          },
+          {
             key: 'ch-unmute',
             type: 'action',
             label: t('spaces:notifications.unmute'),
             onClick: () => { void applyChannelNotif({ mute: null }); },
-          }
-        : {
-            key: 'ch-mute',
-            type: 'action',
-            label: t('spaces:notifications.mute'),
-            onClick: () => { void applyChannelNotif({ mute: 'indefinite' }); },
           },
-      {
-        key: 'ch-notif-more',
-        type: 'action',
-        label: t('spaces:notifications.moreOptions'),
-        onClick: () => {
-          setNotifModalTarget({
-            kind: 'channel',
-            origin,
-            spaceId: channel.spaceId,
-            channelId: channel.id,
-            categoryId: channel.categoryId ?? null,
-            name: channel.name,
-          });
-        },
+          { key: 'ch-notif-sep2', type: 'separator' },
+          {
+            key: 'ch-notif-more',
+            type: 'action',
+            label: t('spaces:channels.categoryNotifMore'),
+            onClick: () => {
+              setNotifModalTarget({
+                kind: 'channel',
+                origin,
+                spaceId: channel.spaceId,
+                channelId: channel.id,
+                channelName: channel.name,
+              });
+            },
+          },
+        ],
       },
     ];
 

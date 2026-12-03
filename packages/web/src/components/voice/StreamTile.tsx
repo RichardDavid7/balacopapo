@@ -336,6 +336,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   // - Touch / mobile: dragging the floating aim button moves a crosshair offset 64px
   //   above the finger so the finger never covers the target; releasing sends the ping.
   const pointMode = useStreamPointerStore((s) => s.pointMode);
+  const setPointMode = useStreamPointerStore((s) => s.setPointMode);
   const togglePointMode = useStreamPointerStore((s) => s.togglePointMode);
   const isPointDraggingRef = useRef(false);
   const lastDragPingAtRef = useRef(0);
@@ -373,7 +374,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       resetZoom();
       setPointMode(false);
     }
-  }, [large, liveScreenTrack, isWatching, participant.identity, resetZoom]);
+  }, [large, liveScreenTrack, isWatching, participant.identity, resetZoom, setPointMode]);
 
   // Track container + video natural dimensions so normalized pointers map exactly onto the object-contain video box
   useEffect(() => {
