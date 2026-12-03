@@ -27,6 +27,7 @@ export type OverlayEvent =
       kind: 'toast';
       title: string;
       subtitle?: string;
+      icon?: string;
       tone?: 'info' | 'join' | 'leave';
       category?: 'join_leave' | 'moved' | 'general';
     };

@@ -292,6 +292,7 @@ export class OverlayManager {
         kind: 'toast',
         title: String(event.title || '').slice(0, 80),
         subtitle: event.subtitle ? String(event.subtitle).slice(0, 120) : undefined,
+        icon: event.icon ? String(event.icon).slice(0, 16) : undefined,
         tone: event.tone ?? 'info',
         category: event.category ?? 'general',
       };

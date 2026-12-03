@@ -219,7 +219,7 @@ interface BackspaceElectronAPI {
     | { kind: 'pointer_ping'; x: number; y: number; senderName: string; color: string }
     | { kind: 'pointer_clear' }
     | { kind: 'speaking_update'; speakers: Array<{ id: string; name: string; avatarColor?: string; muted?: boolean; deafened?: boolean }> }
-    | { kind: 'toast'; title: string; subtitle?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'moved' | 'general' }
+    | { kind: 'toast'; title: string; subtitle?: string; icon?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'moved' | 'general' }
   ) => void;
   setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
   setLowPowerMode?: (enabled: boolean) => void;

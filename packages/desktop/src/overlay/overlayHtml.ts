@@ -284,7 +284,36 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       if (!toasts) return;
       var item = document.createElement('div');
       item.className = 'toast-item';
-      item.textContent = ev.subtitle ? (String(ev.title || '') + ' · ' + String(ev.subtitle)) : String(ev.title || '');
+      item.style.display = 'inline-flex';
+      item.style.alignItems = 'center';
+      item.style.gap = '7px';
+
+      var badge = document.createElement('span');
+      badge.style.display = 'inline-flex';
+      badge.style.alignItems = 'center';
+      badge.style.justifyContent = 'center';
+      badge.style.fontSize = '13px';
+      badge.style.lineHeight = '1';
+      badge.style.flexShrink = '0';
+
+      if (ev.icon) {
+        badge.textContent = String(ev.icon);
+      } else if (ev.tone === 'join') {
+        badge.style.color = '#34d399';
+        badge.textContent = '➜';
+      } else if (ev.tone === 'leave') {
+        badge.style.color = '#f43f5e';
+        badge.textContent = '↩';
+      } else {
+        badge.style.color = '#818cf8';
+        badge.textContent = '●';
+      }
+
+      var text = document.createElement('span');
+      text.textContent = ev.subtitle ? (String(ev.title || '') + ' · ' + String(ev.subtitle)) : String(ev.title || '');
+
+      item.appendChild(badge);
+      item.appendChild(text);
       toasts.appendChild(item);
       setTimeout(function() { item.remove(); }, 3300);
     }

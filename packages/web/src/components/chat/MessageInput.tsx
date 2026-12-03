@@ -14,7 +14,6 @@ import { InputPopover, type InputPopoverTab } from './InputPopover';
 import { CreatePollModal } from './CreatePollModal';
 import { StagedTransferTiles } from './StagedTransferTiles';
 import { ChatDropOverlay } from './ChatDropOverlay';
-import { DmP2PSendButton } from '../voice/P2PMeshModal';
 import { useP2PStore } from '../../stores/p2pStore';
 import { P2PMeshManager } from '../../p2p/P2PMeshManager';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
@@ -959,11 +958,6 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
               }
             }}
           />
-
-          {/* Dedicated P2P direct file button in 1-on-1 DMs (left side, next to attach) */}
-          {directDmPeerId && (
-            <DmP2PSendButton peerUserId={directDmPeerId} dmChannelId={channelId} variant="composer" />
-          )}
 
           {/* Text input */}
           <MentionTextarea

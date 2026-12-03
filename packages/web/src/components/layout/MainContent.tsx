@@ -7,7 +7,6 @@ import { useUIStore } from '../../stores/uiStore';
 import { MessageList } from '../chat/MessageList';
 import { MessageInput } from '../chat/MessageInput';
 import { VoiceGrid } from '../voice/VoiceGrid';
-import { DmP2PSendButton } from '../voice/P2PMeshModal';
 import { VoiceControlBar } from '../voice/VoiceControlBar';
 import { VoiceHeaderMusicButton } from '../voice/VoiceHeaderMusicButton';
 import { VoiceCallStatusEditor } from '../voice/VoiceCallStatusEditor';
@@ -378,9 +377,6 @@ export function MainContent() {
             )}
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
-            {!isGroupDm && !dmPartnerDeleted && firstOther && currentChannelId && (
-              <DmP2PSendButton peerUserId={firstOther.id} dmChannelId={currentChannelId} />
-            )}
             {/* A 1-on-1 whose partner was deleted has nobody to ring, as on mobile. */}
             {!dmPartnerDeleted && (
               <>
