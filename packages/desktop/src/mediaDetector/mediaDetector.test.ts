@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sanitizeTrackUrl } from './trackUrl';
 import { isAppIdleTitle, parsePlayerWindowTitle } from './titleParser';
 import { convertTrackToActivity, nextMediaTimeline } from './index';
@@ -328,20 +328,27 @@ describe('Media Detector - Activity Conversion', () => {
   });
 
   it('uses a stable timeline start when converting later track snapshots', () => {
-    const timelineStart = Date.now() - 60000;
-    const activity = convertTrackToActivity({
-      title: 'Video',
-      artist: 'Creator',
-      positionMs: 0,
-      durationMs: 300000,
-      isPlaying: true,
-      player: 'Chrome',
-      mediaType: 'video',
-    }, timelineStart);
+    vi.useFakeTimers();
+    try {
+      const now = 1_700_000_000_000;
+      vi.setSystemTime(now);
+      const timelineStart = now - 60000;
+      const activity = convertTrackToActivity({
+        title: 'Video',
+        artist: 'Creator',
+        positionMs: 0,
+        durationMs: 300000,
+        isPlaying: true,
+        player: 'Chrome',
+        mediaType: 'video',
+      }, timelineStart);
 
-    expect(activity?.timestamps?.start).toBe(timelineStart);
-    expect(activity?.timestamps?.end).toBe(timelineStart + 300000);
-    expect(activity?.playback).toEqual({ positionMs: 60000, durationMs: 300000 });
+      expect(activity?.timestamps?.start).toBe(timelineStart);
+      expect(activity?.timestamps?.end).toBe(timelineStart + 300000);
+      expect(activity?.playback).toEqual({ positionMs: 60000, durationMs: 300000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('converts track with mediaType video to watching activity', () => {
