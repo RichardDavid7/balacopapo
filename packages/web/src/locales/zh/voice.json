@@ -212,6 +212,7 @@
       "ffmpegMissing": "请在系统 PATH 中安装 FFmpeg 以启用 GPU 引擎",
       "codecLabel": "原生编码",
       "bitrateLabel": "恒定码率 CBR",
+      "autoFallbackNote": "通过房间自动协商 P2P 连接（无需手动填 IP），若直连失败则自动回退到服务器。",
       "hostTargetLabel": "对方 UDP 地址（IP:端口）",
       "hostTargetPlaceholder": "例如 192.168.1.50:47998",
       "startHost": "开始推流",

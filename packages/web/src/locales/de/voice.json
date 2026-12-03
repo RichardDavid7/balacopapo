@@ -212,6 +212,7 @@
       "ffmpegMissing": "Installiere FFmpeg im PATH für die GPU-Engine",
       "codecLabel": "Nativer Codec",
       "bitrateLabel": "CBR-Bitrate",
+      "autoFallbackNote": "Automatische P2P-Aushandlung im Raum (ohne manuelle IP). Fällt automatisch auf den Server zurück, falls direktes P2P nicht klappt.",
       "hostTargetLabel": "UDP-Ziel des Peers (IP:Port)",
       "hostTargetPlaceholder": "z. B. 192.168.1.50:47998",
       "startHost": "Übertragen",

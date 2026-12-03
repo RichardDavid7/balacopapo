@@ -212,6 +212,7 @@
       "ffmpegMissing": "Установите FFmpeg в PATH для включения GPU-движка",
       "codecLabel": "Нативный кодек",
       "bitrateLabel": "Битрейт CBR",
+      "autoFallbackNote": "Автоматическое P2P-подключение через комнату (без ручного IP). При неудаче автоматически используется сервер.",
       "hostTargetLabel": "UDP-адрес получателя (IP:порт)",
       "hostTargetPlaceholder": "Напр.: 192.168.1.50:47998",
       "startHost": "Транслировать",

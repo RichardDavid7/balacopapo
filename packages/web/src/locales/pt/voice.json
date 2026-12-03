@@ -212,6 +212,7 @@
       "ffmpegMissing": "Instale o FFmpeg no PATH para usar o Motor GPU",
       "codecLabel": "Codec Nativo",
       "bitrateLabel": "Bitrate CBR",
+      "autoFallbackNote": "Negociação P2P automática pela sala (sem configurar IP). Se o link direto não conectar, usa automaticamente o servidor.",
       "hostTargetLabel": "Destino UDP do amigo (IP:porta)",
       "hostTargetPlaceholder": "Ex: 192.168.1.50:47998",
       "startHost": "Transmitir",

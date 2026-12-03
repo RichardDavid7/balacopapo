@@ -212,6 +212,7 @@
       "ffmpegMissing": "Install FFmpeg in PATH to enable the GPU Engine",
       "codecLabel": "Native Codec",
       "bitrateLabel": "CBR Bitrate",
+      "autoFallbackNote": "Automatic P2P room negotiation (no manual IP). Falls back seamlessly to the server if direct P2P cannot connect.",
       "hostTargetLabel": "Peer UDP target (IP:port)",
       "hostTargetPlaceholder": "e.g. 192.168.1.50:47998",
       "startHost": "Stream",

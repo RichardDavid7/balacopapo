@@ -43,9 +43,14 @@ export interface IncomingScreenP2PSignal {
 }
 
 interface SignalEnvelope {
-  role: 'host' | 'viewer';
+  role: 'host' | 'viewer' | 'native_host' | 'native_viewer';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
+  ip?: string;
+  port?: number;
+  codec?: 'hevc' | 'h264';
+  bitrateMbps?: number;
+  fps?: number;
 }
 
 interface OutboundScreenSession {
@@ -156,11 +161,16 @@ function parseSignalEnvelope(payload?: string): SignalEnvelope | null {
   if (!payload) return null;
   try {
     const obj = JSON.parse(payload) as Record<string, unknown>;
-    if (obj.role !== 'host' && obj.role !== 'viewer') return null;
+    if (obj.role !== 'host' && obj.role !== 'viewer' && obj.role !== 'native_host' && obj.role !== 'native_viewer') return null;
     return {
       role: obj.role,
       sdp: obj.sdp as RTCSessionDescriptionInit | undefined,
       candidate: obj.candidate as RTCIceCandidateInit | undefined,
+      ip: typeof obj.ip === 'string' ? obj.ip : undefined,
+      port: typeof obj.port === 'number' ? obj.port : undefined,
+      codec: obj.codec === 'h264' ? 'h264' : obj.codec === 'hevc' ? 'hevc' : undefined,
+      bitrateMbps: typeof obj.bitrateMbps === 'number' ? obj.bitrateMbps : undefined,
+      fps: typeof obj.fps === 'number' ? obj.fps : undefined,
     };
   } catch {
     return null;
@@ -215,7 +225,8 @@ export class P2PScreenShareManager {
 
   private canUseP2PInChannel(channelId: string | null): boolean {
     if (!useP2PStore.getState().enabled) return false;
-    if (useP2PScreenShareStore.getState().streamEngineMode !== 'p2p_webrtc') return false;
+    const mode = useP2PScreenShareStore.getState().streamEngineMode;
+    if (mode !== 'p2p_webrtc' && mode !== 'native_gpu') return false;
     if (!channelId) return false;
     const chPerms = useSpaceStore.getState().channelPermissions.get(channelId);
     if (chPerms !== undefined && !hasPermissionBit(chPerms, PermissionBits.USE_P2P)) {
@@ -309,12 +320,46 @@ export class P2PScreenShareManager {
 
     useP2PScreenShareStore.getState().setIsHosting(true);
 
+    const engineMode = useP2PScreenShareStore.getState().streamEngineMode;
+    if (engineMode === 'native_gpu') {
+      // Automatically announce Native GPU Engine availability to room peers;
+      // peers running Desktop + Native GPU reply with their local UDP endpoint
+      // and others seamlessly stay on the LiveKit server fallback.
+      const store = useP2PScreenShareStore.getState();
+      if (this.sendSignal && window.backspace?.startNativeStreamHost) {
+        for (const peerId of this.roomPeerUserIds) {
+          this.sendSignal(
+            peerId,
+            roomKey,
+            'hello',
+            JSON.stringify({
+              role: 'native_host',
+              codec: store.nativeCodec,
+              bitrateMbps: store.nativeBitrateMbps,
+              fps: resolveTargetFrameRate(),
+            } satisfies SignalEnvelope),
+          );
+        }
+      }
+      return;
+    }
+
     for (const peerId of this.roomPeerUserIds) {
       void this.startOutboundToViewer(peerId);
     }
   }
 
   stopHosting(): void {
+    const wasNative = useP2PScreenShareStore.getState().nativeHostRunning;
+    if (wasNative || window.backspace?.stopNativeStreamEngine) {
+      void window.backspace?.stopNativeStreamEngine?.('host');
+      useP2PScreenShareStore.getState().setNativeHostRunning(false);
+    }
+    if (this.activeRoomKey && this.sendSignal && useP2PScreenShareStore.getState().streamEngineMode === 'native_gpu') {
+      for (const peerId of this.roomPeerUserIds) {
+        this.sendSignal(peerId, this.activeRoomKey, 'bye', JSON.stringify({ role: 'native_host' } satisfies SignalEnvelope));
+      }
+    }
     for (const viewerId of Array.from(this.outboundSessions.keys())) {
       this.closeOutboundSession(viewerId, true);
     }
@@ -367,6 +412,11 @@ export class P2PScreenShareManager {
 
     if (signal.kind === 'bye') {
       const env = parseSignalEnvelope(signal.payload);
+      if (env?.role === 'native_host') {
+        void window.backspace?.stopNativeStreamEngine?.('viewer');
+        useP2PScreenShareStore.getState().setNativeViewerRunning(false);
+        return;
+      }
       if (env?.role === 'host') {
         this.closeInboundSession(signal.fromUserId);
       } else if (env?.role === 'viewer') {
@@ -380,6 +430,41 @@ export class P2PScreenShareManager {
 
     const env = parseSignalEnvelope(signal.payload);
     if (!env) return;
+
+    // Automatic Native GPU Engine negotiation (no manual IP entry; silent server fallback if unavailable)
+    if (env.role === 'native_host' && signal.kind === 'hello') {
+      if (useP2PScreenShareStore.getState().streamEngineMode !== 'native_gpu') return;
+      if (!window.backspace?.probeNativeStreamEngine || !window.backspace?.startNativeStreamViewer) return;
+      const probe = await window.backspace.probeNativeStreamEngine().catch(() => null);
+      if (!probe?.ffplayFound || !probe.localIp) return;
+      const listenPort = useP2PScreenShareStore.getState().nativeListenPort || 47998;
+      const started = await window.backspace.startNativeStreamViewer({ listenPort }).catch(() => ({ ok: false }));
+      if (!started.ok) return;
+      useP2PScreenShareStore.getState().setNativeViewerRunning(true);
+      this.sendSignal?.(
+        signal.fromUserId,
+        signal.roomKey,
+        'offer',
+        JSON.stringify({ role: 'native_viewer', ip: probe.localIp, port: listenPort } satisfies SignalEnvelope),
+      );
+      return;
+    }
+
+    if (env.role === 'native_viewer' && signal.kind === 'offer' && env.ip && env.port) {
+      if (useP2PScreenShareStore.getState().streamEngineMode !== 'native_gpu') return;
+      if (!window.backspace?.startNativeStreamHost) return;
+      const store = useP2PScreenShareStore.getState();
+      const res = await window.backspace.startNativeStreamHost({
+        target: `${env.ip}:${env.port}`,
+        codec: store.nativeCodec,
+        bitrateMbps: store.nativeBitrateMbps,
+        fps: resolveTargetFrameRate(),
+      }).catch(() => ({ ok: false }));
+      if (res.ok) {
+        useP2PScreenShareStore.getState().setNativeHostRunning(true);
+      }
+      return;
+    }
 
     // Signals from a host are handled by our inbound (viewer) session
     if (env.role === 'host') {
