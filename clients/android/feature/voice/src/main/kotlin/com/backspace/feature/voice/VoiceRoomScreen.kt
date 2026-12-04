@@ -70,6 +70,8 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -102,6 +104,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -120,6 +123,7 @@ import com.backspace.core.model.TransmissionMode
 import com.backspace.core.voice.BackspaceVoiceEngine
 import com.backspace.core.voice.VoiceConnectionStatus
 import com.backspace.core.voice.VoiceParticipantUi
+import com.backspace.core.voice.VoiceSessionState
 import com.backspace.core.voice.VoiceVideoTile
 import io.livekit.android.renderer.TextureViewRenderer
 import kotlin.math.roundToInt
@@ -694,6 +698,30 @@ fun VoiceRoomScreen(
                 }
             }
         }
+        return
+    }
+
+    // Modo Leigo: interface dedicada, acessível e intuitiva para chamadas diretas (1:1 / DM)
+    if (state.userPrefs.easyModeEnabled && state.isDmCall) {
+        EasyModeDmCallScreen(
+            state = state,
+            voiceEngine = voiceEngine,
+            screenShareBadge = screenShareBadge,
+            onBack = safeBack,
+            onOpenFullscreen = { tileId -> fullscreenTileId = tileId },
+            onToggleScreenShare = {
+                if (state.isScreenSharing) {
+                    voiceEngine.stopScreenShare()
+                } else {
+                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                }
+            },
+            onHangUp = {
+                voiceEngine.leaveChannel()
+                safeBack()
+            },
+        )
         return
     }
 
@@ -1379,6 +1407,45 @@ fun VoiceRoomScreen(
                 }
             }
 
+            // Controle de Volume da Chamada (0% – 250% com Boost) em ligações diretas
+            if (state.isDmCall) {
+                val dmVol = state.userPrefs.dmCallVolume.coerceIn(0f, 2.5f)
+                val dmVolPct = (dmVol * 100).toInt()
+                AetherSurfaceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Volume da chamada · $dmVolPct%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                        )
+                        if (dmVol > 1.05f) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.accentAmber.copy(alpha = 0.2f),
+                                border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.6f)),
+                            ) {
+                                Text(
+                                    text = "BOOST",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.accentAmber,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    AetherPurpleSlider(
+                        value = dmVol,
+                        valueRange = 0f..2.5f,
+                        onValueChange = { voiceEngine.setDmCallVolume(it) },
+                    )
+                }
+            }
+
             val currentTopic = state.channelTopic?.takeIf { it.isNotBlank() }
             if (!state.isDmCall && currentTopic != null) {
                 Surface(
@@ -1820,4 +1887,339 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+@Composable
+private fun EasyModeDmCallScreen(
+    state: VoiceSessionState,
+    voiceEngine: BackspaceVoiceEngine,
+    screenShareBadge: String,
+    onBack: () -> Unit,
+    onOpenFullscreen: (String) -> Unit,
+    onToggleScreenShare: () -> Unit,
+    onHangUp: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val dmVol = state.userPrefs.dmCallVolume.coerceIn(0f, 2.5f)
+    val dmVolPct = (dmVol * 100).toInt()
+    val speakerOn = state.outputRoute == AudioOutputRoute.SPEAKER
+    val speakerIcon = when (state.outputRoute) {
+        AudioOutputRoute.SPEAKER -> Icons.Default.VolumeUp
+        AudioOutputRoute.BLUETOOTH -> Icons.Default.BluetoothAudio
+        AudioOutputRoute.WIRED_HEADSET -> Icons.Default.Headset
+        AudioOutputRoute.EARPIECE -> Icons.Default.PhoneInTalk
+    }
+
+    Scaffold(
+        containerColor = colors.bgBase,
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.bgBase)
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Voltar",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.channelName.ifBlank { "Chamada" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (state.isOutgoingRinging) "Chamando..." else "Em chamada",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (state.isOutgoingRinging) colors.accentAmber else colors.accentMint,
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            Surface(
+                color = colors.bgBase,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Button(
+                    onClick = onHangUp,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFD94A5A),
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "DESLIGAR CHAMADA",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            val errMsg = state.errorMessage
+            if (!errMsg.isNullOrBlank()) {
+                Text(
+                    text = errMsg,
+                    color = colors.accentPeach,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            if (state.isOutgoingRinging) {
+                OutgoingRingingCard(
+                    targetName = state.channelName.ifBlank { "contato" },
+                )
+            }
+
+            if (state.videoTiles.isNotEmpty()) {
+                val sortedTiles = state.videoTiles.sortedByDescending { it.isScreenShare }
+                if (sortedTiles.size == 1) {
+                    val singleTile = sortedTiles.first()
+                    VideoTileCard(
+                        tile = singleTile,
+                        voiceEngine = voiceEngine,
+                        screenShareBadge = screenShareBadge,
+                        pointers = state.streamPointers.filter { it.streamIdentity == singleTile.id },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
+                        onClick = { onOpenFullscreen(singleTile.id) },
+                    )
+                } else {
+                    sortedTiles.chunked(2).forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowTiles.forEach { tile ->
+                                VideoTileCard(
+                                    tile = tile,
+                                    voiceEngine = voiceEngine,
+                                    screenShareBadge = screenShareBadge,
+                                    pointers = state.streamPointers.filter { it.streamIdentity == tile.id },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(16f / 10f),
+                                    onClick = { onOpenFullscreen(tile.id) },
+                                )
+                            }
+                            if (rowTiles.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card grande de Volume da Chamada (0% – 250%) com botões − e + (±25%) + slider
+            AetherSurfaceCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Volume da chamada · $dmVolPct%",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                    )
+                    if (dmVol > 1.05f) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.accentAmber.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.65f)),
+                        ) {
+                            Text(
+                                text = "BOOST",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accentAmber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        onClick = { voiceEngine.setDmCallVolume((dmVol - 0.25f).coerceIn(0f, 2.5f)) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.bgElevated,
+                        border = BorderStroke(1.5.dp, colors.borderSoft),
+                        modifier = Modifier.size(54.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "−",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    }
+                    AetherPurpleSlider(
+                        value = dmVol,
+                        valueRange = 0f..2.5f,
+                        onValueChange = { voiceEngine.setDmCallVolume(it) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { voiceEngine.setDmCallVolume((dmVol + 0.25f).coerceIn(0f, 2.5f)) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.bgElevated,
+                        border = BorderStroke(1.5.dp, colors.borderSoft),
+                        modifier = Modifier.size(54.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "+",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Grade 2x2 de botões grandes de alto contraste
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    EasyModeActionTile(
+                        icon = if (state.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        label = if (state.isMuted) "Mutado" else "Falar",
+                        active = state.isMuted,
+                        activeColor = colors.accentPeach,
+                        inactiveColor = colors.accentMint,
+                        onClick = { voiceEngine.toggleMute() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    EasyModeActionTile(
+                        icon = speakerIcon,
+                        label = if (speakerOn) "Viva-voz Ligado" else "Viva-voz",
+                        active = speakerOn,
+                        activeColor = colors.accentPrimary,
+                        inactiveColor = colors.textPrimary,
+                        onClick = { voiceEngine.toggleSpeakerphone() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    EasyModeActionTile(
+                        icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        label = if (state.isCameraOn) "Desligar Câmera" else "Ligar Câmera",
+                        active = state.isCameraOn,
+                        activeColor = colors.accentMint,
+                        inactiveColor = colors.textPrimary,
+                        onClick = { voiceEngine.toggleCamera() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    EasyModeActionTile(
+                        icon = if (state.isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                        label = if (state.isScreenSharing) "Parar Tela" else "Compartilhar Tela",
+                        active = state.isScreenSharing,
+                        activeColor = colors.accentSky,
+                        inactiveColor = colors.textPrimary,
+                        onClick = onToggleScreenShare,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EasyModeActionTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AetherTheme.colors
+    val accent = if (active) activeColor else inactiveColor
+    val bgColor = if (active) activeColor.copy(alpha = 0.22f) else colors.bgChannel
+    val borderColor = if (active) activeColor.copy(alpha = 0.75f) else colors.borderSoft
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = bgColor,
+        border = BorderStroke(1.5.dp, borderColor),
+        modifier = modifier.height(84.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(32.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) activeColor else colors.textPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

@@ -67,6 +67,39 @@ fun VoiceVideoSettingsSubScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // ── Card 0: Modo Leigo (Chamadas simplificadas) ──
+        AetherSurfaceCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    Text(
+                        text = "Modo Leigo (Chamadas simplificadas)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Deixa a tela de chamada direta com botões grandes, alto contraste e controle de volume simplificado.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = prefs.easyModeEnabled,
+                    onCheckedChange = { next ->
+                        voiceEngine.setEasyModeEnabled(next)
+                    },
+                )
+            }
+        }
+
         // ── Card 1: Microfone & Transmissão ──
         AetherSurfaceCard {
             Text(

@@ -40,6 +40,8 @@ class AudioPreferencesStorage(context: Context) {
         screenShareFps = prefs.getInt("screen_share_fps", 30),
         jitterBufferMs = prefs.getInt("jitter_buffer_ms", 0),
         p2pEnabled = prefs.getBoolean("p2p_enabled", true),
+        easyModeEnabled = prefs.getBoolean("easy_mode_enabled", false),
+        dmCallVolume = prefs.getFloat("dm_call_volume", 1.0f).coerceIn(0f, 2.5f),
     )
 
     fun save(p: UserAudioPreferences) {
@@ -66,6 +68,8 @@ class AudioPreferencesStorage(context: Context) {
             .putInt("screen_share_fps", p.screenShareFps)
             .putInt("jitter_buffer_ms", p.jitterBufferMs)
             .putBoolean("p2p_enabled", p.p2pEnabled)
+            .putBoolean("easy_mode_enabled", p.easyModeEnabled)
+            .putFloat("dm_call_volume", p.dmCallVolume.coerceIn(0f, 2.5f))
             .apply()
     }
 

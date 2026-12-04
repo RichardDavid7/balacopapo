@@ -75,6 +75,8 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -424,6 +426,7 @@ fun ChatChannelScreen(
     var showCallConfirmDialog by remember { mutableStateOf(false) }
     var showMediaPicker by remember { mutableStateOf(false) }
     var showCreatePollDialog by remember { mutableStateOf(false) }
+    var showComposerMenu by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportDraft?>(null) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -522,7 +525,6 @@ fun ChatChannelScreen(
             } else {
                 val history = restClient.getChannelMessages(instanceUrl, jwtToken, channelId)
                 wsClient.mergeChannelHistory(channelId, history)
-                wsClient.sendChannelAck(channelId)
             }
         }.onFailure { err ->
             errorText = err.message
@@ -532,6 +534,12 @@ fun ChatChannelScreen(
     val lastMessageId = messages.lastOrNull()?.id
     val lastQueuedId = queuedForChannel.lastOrNull()?.localId
     var previousLastKey by remember(channelId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(channelId, lastMessageId) {
+        if (lastMessageId != null) {
+            wsClient.sendChannelAck(channelId, lastMessageId)
+        }
+    }
 
     LaunchedEffect(channelId, lastMessageId, lastQueuedId) {
         val currentLastKey = lastQueuedId ?: lastMessageId
@@ -2595,36 +2603,67 @@ fun ChatChannelScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
-                onClick = { filePickerLauncher.launch("*/*") },
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AttachFile,
-                    contentDescription = "Attach file",
-                    tint = colors.textSecondary,
-                )
+            Box {
+                IconButton(
+                    onClick = { showComposerMenu = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AttachFile,
+                        contentDescription = "Anexar, mídia ou enquete",
+                        tint = if (showComposerMenu) colors.accentPrimary else colors.textSecondary,
+                    )
+                }
+                DropdownMenu(
+                    expanded = showComposerMenu,
+                    onDismissRequest = { showComposerMenu = false },
+                    modifier = Modifier.background(colors.bgElevated),
+                ) {
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.AttachFile,
+                                contentDescription = null,
+                                tint = colors.accentSky,
+                            )
+                        },
+                        text = { Text("Anexo (arquivo / foto)", color = colors.textPrimary) },
+                        onClick = {
+                            showComposerMenu = false
+                            filePickerLauncher.launch("*/*")
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEmotions,
+                                contentDescription = null,
+                                tint = colors.accentAmber,
+                            )
+                        },
+                        text = { Text("Emoji, GIF e Figurinha", color = colors.textPrimary) },
+                        onClick = {
+                            showComposerMenu = false
+                            showMediaPicker = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.BarChart,
+                                contentDescription = null,
+                                tint = colors.accentMint,
+                            )
+                        },
+                        text = { Text("Criar Enquete", color = colors.textPrimary) },
+                        onClick = {
+                            showComposerMenu = false
+                            showCreatePollDialog = true
+                        },
+                    )
+                }
             }
-            IconButton(
-                onClick = { showMediaPicker = true },
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EmojiEmotions,
-                    contentDescription = "Emoji, GIF, Stickers",
-                    tint = colors.textSecondary,
-                )
-            }
-            IconButton(
-                onClick = { showCreatePollDialog = true },
-                modifier = Modifier.size(38.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.BarChart,
-                    contentDescription = "Nova enquete",
-                    tint = colors.textSecondary,
-                )
-            }
+            Spacer(Modifier.width(4.dp))
             OutlinedTextField(
                 value = draft,
                 onValueChange = { nextText ->

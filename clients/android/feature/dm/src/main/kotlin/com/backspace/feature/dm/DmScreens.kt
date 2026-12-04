@@ -102,7 +102,13 @@ fun DmListScreen(
     val sortedDms = remember(snapshot.dmChannels, snapshot.messagesByChannel) {
         snapshot.dmChannels.sortedByDescending { dm ->
             val latestLoaded = snapshot.messagesByChannel[dm.id]?.maxOfOrNull { it.createdAt } ?: 0L
-            maxOf(dm.lastMessageAt ?: 0L, dm.updatedAt ?: 0L, latestLoaded)
+            maxOf(
+                dm.lastMessage?.createdAt ?: 0L,
+                dm.lastMessageAt ?: 0L,
+                dm.updatedAt ?: 0L,
+                latestLoaded,
+                dm.createdAt,
+            )
         }
     }
 
@@ -697,9 +703,12 @@ fun DmListScreen(
                                                 text = dm.displayTitle(myUserId),
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = colors.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        val sub = if (dm.isGroup) {
+                                        val lastMsgPreview = dm.lastMessage?.content?.trim()?.takeIf { it.isNotBlank() }
+                                        val sub = lastMsgPreview ?: if (dm.isGroup) {
                                             "$groupBadge · ${dm.members.size}"
                                         } else {
                                             other?.customStatus?.takeIf { it.isNotBlank() } ?: "@${other?.username.orEmpty()}"
@@ -708,6 +717,8 @@ fun DmListScreen(
                                             text = sub,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -757,65 +768,154 @@ fun DmListScreen(
                 }
             }
 
-            if (!socialFeedback.isNullOrBlank()) {
+            val feedbackText = socialFeedback
+            if (!feedbackText.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text(socialFeedback!!, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
+                Text(feedbackText, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
             }
 
             Spacer(Modifier.height(10.dp))
 
+            val myId = snapshot.currentUser?.id.orEmpty()
+            val incomingRequests = requests.filter {
+                (it.toId == myId || it.toUserId == myId) ||
+                    (it.fromId != myId && it.fromUserId != myId && it.direction == "incoming")
+            }
+            val outgoingRequests = requests.filter {
+                it.fromId == myId || it.fromUserId == myId
+            }
+
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val incoming = requests.filter { it.direction == "incoming" || it.toUserId == myUserId }
-                if (incoming.isNotEmpty()) {
-                    item {
+                if (incomingRequests.isNotEmpty()) {
+                    item(key = "header:incoming") {
                         Text(
-                            text = "$pendingRequestsHeader (${incoming.size})",
+                            text = "Pedidos recebidos (${incomingRequests.size})",
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.accentAmber,
                         )
                     }
-                    items(incoming, key = { "req:${it.id}" }) { req ->
+                    items(incomingRequests, key = { "req:in:${it.id}" }) { req ->
+                        val reqUser = req.user
                         AetherSurfaceCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
                                     AetherAvatar(
-                                        imageUrl = req.user?.avatarUrl(instanceUrl),
+                                        imageUrl = reqUser?.avatarUrl(instanceUrl),
                                         fallbackLabel = req.label,
                                         size = 34.dp,
-                                        modifier = if (req.user != null) {
-                                            Modifier.clickable { selectedProfileUser = req.user }
+                                        modifier = if (reqUser != null) {
+                                            Modifier.clickable { selectedProfileUser = reqUser }
                                         } else {
                                             Modifier
                                         },
                                     )
                                     Spacer(Modifier.width(10.dp))
-                                    Text(req.label, color = colors.textPrimary)
+                                    Text(
+                                        text = req.label,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                                 Row {
                                     IconButton(
                                         onClick = {
                                             scope.launch {
-                                                runCatching { restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, true) }
-                                                reloadSocial()
+                                                socialFeedback = null
+                                                runCatching {
+                                                    restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, true)
+                                                }.onSuccess {
+                                                    reloadSocial()
+                                                }.onFailure { err ->
+                                                    socialFeedback = err.message ?: "Erro ao aceitar pedido."
+                                                }
                                             }
                                         },
                                     ) {
-                                        Icon(Icons.Default.Check, contentDescription = "Accept", tint = colors.accentMint)
+                                        Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = colors.accentMint)
                                     }
                                     IconButton(
                                         onClick = {
                                             scope.launch {
-                                                runCatching { restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, false) }
-                                                reloadSocial()
+                                                socialFeedback = null
+                                                runCatching {
+                                                    restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, false)
+                                                }.onSuccess {
+                                                    reloadSocial()
+                                                }.onFailure { err ->
+                                                    socialFeedback = err.message ?: "Erro ao recusar pedido."
+                                                }
                                             }
                                         },
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Decline", tint = colors.accentPeach)
+                                        Icon(Icons.Default.Close, contentDescription = "Recusar", tint = colors.accentPeach)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (outgoingRequests.isNotEmpty()) {
+                    item(key = "header:outgoing") {
+                        Text(
+                            text = "Pedidos enviados (${outgoingRequests.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.accentSky,
+                        )
+                    }
+                    items(outgoingRequests, key = { "req:out:${it.id}" }) { req ->
+                        val reqUser = req.user
+                        AetherSurfaceCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = reqUser?.avatarUrl(instanceUrl),
+                                        fallbackLabel = req.label,
+                                        size = 34.dp,
+                                        modifier = if (reqUser != null) {
+                                            Modifier.clickable { selectedProfileUser = reqUser }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = req.label,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            socialFeedback = null
+                                            runCatching {
+                                                restClient.cancelFriendRequest(instanceUrl, jwtToken, req.id)
+                                            }.onSuccess {
+                                                reloadSocial()
+                                            }.onFailure { err ->
+                                                socialFeedback = err.message ?: "Erro ao cancelar pedido."
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text("Cancelar", color = colors.accentPeach)
                                 }
                             }
                         }

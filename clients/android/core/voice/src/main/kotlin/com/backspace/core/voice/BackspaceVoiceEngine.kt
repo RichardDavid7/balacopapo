@@ -225,6 +225,8 @@ class BackspaceVoiceEngine(
                     channelTopic = channel.topic,
                     isDmCall = false,
                     isOutgoingRinging = false,
+                    isMuted = false,
+                    isDeafened = false,
                     effectiveAudio = effective,
                     outputRoute = preferredRoute,
                     isIdleSuspended = false,
@@ -238,6 +240,7 @@ class BackspaceVoiceEngine(
 
                 audioRouter.enterVoiceMode()
                 audioRouter.setOutputRoute(preferredRoute)
+                delay(180L)
 
                 val lkRoom = createConfiguredRoom(effective)
                 room = lkRoom
@@ -246,12 +249,21 @@ class BackspaceVoiceEngine(
                 lkRoom.connect(url = tokenResp.url, token = tokenResp.token)
                 // Mantém hardware do microfone aquecido para PTT sem corte no início da fala
                 lkRoom.localParticipant.setMicrophoneEnabled(true)
-                applyInstantMicGate(lkRoom, computeDesiredMicEnabled(_state.value))
+                delay(120L)
+                val desiredMicEnabled = computeDesiredMicEnabled(_state.value)
+                val micPub = lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                if (micPub == null || micPub.first.muted || micPub.second == null) {
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                }
+                (lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                    ?.second as? LocalAudioTrack)?.enabled = desiredMicEnabled
                 uiSounds.play(VoiceUiSound.USER_JOIN, _state.value.userPrefs.uiSoundsEnabled)
 
                 wsClient.sendVoiceStatus(
-                    isMuted = _state.value.isMuted,
-                    isDeafened = _state.value.isDeafened,
+                    isMuted = false,
+                    isDeafened = false,
                     isCameraOn = false,
                     isScreenSharing = false,
                 )
@@ -315,6 +327,8 @@ class BackspaceVoiceEngine(
                     channelTopic = null,
                     isDmCall = true,
                     isOutgoingRinging = isOutgoing,
+                    isMuted = false,
+                    isDeafened = false,
                     effectiveAudio = effective,
                     outputRoute = preferredRoute,
                     isIdleSuspended = false,
@@ -330,6 +344,7 @@ class BackspaceVoiceEngine(
                 val tokenResp = restClient.requestLiveKitDmToken(instanceUrl, jwtToken, dmChannelId)
                 audioRouter.enterVoiceMode()
                 audioRouter.setOutputRoute(preferredRoute)
+                delay(180L)
 
                 val lkRoom = createConfiguredRoom(effective)
                 room = lkRoom
@@ -338,8 +353,24 @@ class BackspaceVoiceEngine(
                 lkRoom.connect(url = tokenResp.url, token = tokenResp.token)
                 // Mantém hardware do microfone aquecido para PTT sem corte no início da fala
                 lkRoom.localParticipant.setMicrophoneEnabled(true)
-                applyInstantMicGate(lkRoom, computeDesiredMicEnabled(_state.value))
+                delay(120L)
+                val desiredMicEnabled = computeDesiredMicEnabled(_state.value)
+                val micPub = lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                if (micPub == null || micPub.first.muted || micPub.second == null) {
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                }
+                (lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                    ?.second as? LocalAudioTrack)?.enabled = desiredMicEnabled
                 uiSounds.play(VoiceUiSound.USER_JOIN, _state.value.userPrefs.uiSoundsEnabled)
+
+                wsClient.sendVoiceStatus(
+                    isMuted = false,
+                    isDeafened = false,
+                    isCameraOn = false,
+                    isScreenSharing = false,
+                )
 
                 VoiceForegroundService.startOrUpdate(
                     context = appContext,
@@ -660,6 +691,20 @@ class BackspaceVoiceEngine(
         val clamped = volume.coerceIn(0f, 1f)
         prefsStorage.saveSoundboardVolume(clamped)
         _state.update { it.copy(soundboardVolume = clamped) }
+    }
+
+    fun setDmCallVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 2.5f)
+        val updatedPrefs = _state.value.userPrefs.copy(dmCallVolume = clamped)
+        prefsStorage.save(updatedPrefs)
+        _state.update { it.copy(userPrefs = updatedPrefs) }
+        room?.let { applyRemoteAudioVolume(it, muted = _state.value.isDeafened) }
+    }
+
+    fun setEasyModeEnabled(enabled: Boolean) {
+        val updatedPrefs = _state.value.userPrefs.copy(easyModeEnabled = enabled)
+        prefsStorage.save(updatedPrefs)
+        _state.update { it.copy(userPrefs = updatedPrefs) }
     }
 
     fun setParticipantVolume(userId: String, volume: Float) {
@@ -1248,11 +1293,16 @@ class BackspaceVoiceEngine(
 
     private fun computeRemoteVolume(userId: String, deafened: Boolean): Double {
         if (deafened) return 0.0
-        if (_state.value.localMutedUsers.contains(userId)) return 0.0
-        val userVol = (_state.value.participantVolumes[userId] ?: 1.0f).toDouble()
-        val masterVol = _state.value.userPrefs.masterOutputVolume.toDouble()
-        val isTalking = _state.value.isPttPressed || (room?.localParticipant?.isSpeaking == true)
-        val duckFactor = if (_state.value.userPrefs.audioDuckingEnabled && isTalking) 0.35 else 1.0
+        val stateNow = _state.value
+        if (stateNow.localMutedUsers.contains(userId)) return 0.0
+        val userVol = (stateNow.participantVolumes[userId] ?: 1.0f).toDouble()
+        val masterVol = if (stateNow.isDmCall) {
+            stateNow.userPrefs.dmCallVolume.coerceIn(0f, 2.5f).toDouble()
+        } else {
+            stateNow.userPrefs.masterOutputVolume.coerceIn(0f, 2.5f).toDouble()
+        }
+        val isTalking = stateNow.isPttPressed || (room?.localParticipant?.isSpeaking == true)
+        val duckFactor = if (stateNow.userPrefs.audioDuckingEnabled && isTalking) 0.35 else 1.0
         return (userVol * masterVol * duckFactor).coerceIn(0.0, 2.5)
     }
 

@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,9 +130,7 @@ fun SpacesScreen(
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
     val voiceState by voiceEngine.state.collectAsStateWithLifecycle()
 
-    var selectedSpaceId by remember(snapshot.spaces) {
-        mutableStateOf(snapshot.spaces.firstOrNull()?.id)
-    }
+    var selectedSpaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var showStatusDialog by remember { mutableStateOf(false) }
     var showMembersDialog by remember { mutableStateOf(false) }
     var selectedProfileMember by remember { mutableStateOf<MemberWithUser?>(null) }

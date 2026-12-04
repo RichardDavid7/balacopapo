@@ -112,6 +112,7 @@ class BackspaceWebSocketClient(
     private val _notifications = MutableSharedFlow<IncomingNotificationEvent>(extraBufferCapacity = 32)
     val notifications: SharedFlow<IncomingNotificationEvent> = _notifications.asSharedFlow()
     private val p2pHelloReplyLastMs = ConcurrentHashMap<String, Long>()
+    private val numericIdRegex = Regex("^\\d+$")
 
     @Volatile private var webSocket: WebSocket? = null
     @Volatile private var activeInstanceUrl: String? = null
@@ -310,7 +311,17 @@ class BackspaceWebSocketClient(
                 current.dmChannels.map { dm ->
                     if (dm.id == channelId) {
                         val prevTs = dm.lastMessageAt ?: 0L
-                        dm.copy(lastMessageAt = maxOf(prevTs, dmTs))
+                        dm.copy(
+                            lastMessageAt = maxOf(prevTs, dmTs),
+                            lastMessage = DmMessage(
+                                id = message.id,
+                                dmChannelId = channelId,
+                                userId = message.userId,
+                                content = message.content,
+                                createdAt = dmTs,
+                                user = message.user,
+                            ),
+                        )
                     } else {
                         dm
                     }
@@ -337,13 +348,35 @@ class BackspaceWebSocketClient(
         }
     }
 
-    fun sendChannelAck(channelId: String) {
-        sendJson(
-            buildJsonObject {
-                put("type", "channel_ack")
-                put("channelId", channelId)
-            },
-        )
+    fun sendChannelAck(channelId: String, messageId: String? = null) {
+        val snap = _snapshot.value
+        val resolvedMsgId = messageId?.trim()?.takeIf { numericIdRegex.matches(it) }
+            ?: snap.messagesByChannel[channelId]
+                .orEmpty()
+                .lastOrNull { numericIdRegex.matches(it.id) }
+                ?.id
+            ?: snap.dmChannels
+                .firstOrNull { it.id == channelId }
+                ?.lastMessage
+                ?.id
+                ?.takeIf { numericIdRegex.matches(it) }
+
+        if (resolvedMsgId != null) {
+            sendJson(
+                buildJsonObject {
+                    put("type", "channel_ack")
+                    put("channelId", channelId)
+                    put("messageId", resolvedMsgId)
+                },
+            )
+        }
+
+        _snapshot.update { cur ->
+            cur.copy(
+                unreadDmCounts = cur.unreadDmCounts - channelId,
+                channelMentionCounts = cur.channelMentionCounts - channelId,
+            )
+        }
     }
 
     fun sendTypingStart(channelId: String) {
@@ -611,7 +644,18 @@ class BackspaceWebSocketClient(
             "dm_call_accepted", "dm_call_rejected", "dm_call_ended" -> {
                 _snapshot.update { it.copy(incomingCall = null) }
             }
+            "channel_ack" -> handleChannelAck(obj)
             "p2p_signal" -> handleP2PSignal(obj)
+        }
+    }
+
+    private fun handleChannelAck(obj: JsonObject) {
+        val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
+        _snapshot.update { cur ->
+            cur.copy(
+                unreadDmCounts = cur.unreadDmCounts - channelId,
+                channelMentionCounts = cur.channelMentionCounts - channelId,
+            )
         }
     }
 

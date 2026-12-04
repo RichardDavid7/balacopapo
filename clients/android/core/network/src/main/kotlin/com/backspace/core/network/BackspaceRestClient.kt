@@ -154,7 +154,7 @@ data class CreateCategoryRequest(val name: String)
 data class SendFriendRequestBody(val username: String)
 
 @Serializable
-data class RespondFriendRequestBody(val action: String)
+data class RespondFriendRequestBody(val status: String)
 
 @Serializable
 data class UpdateSpaceAdminRequest(
@@ -637,9 +637,25 @@ class BackspaceRestClient(
                 .patch(
                     json.encodeToString(
                         RespondFriendRequestBody.serializer(),
-                        RespondFriendRequestBody(if (accept) "accept" else "decline"),
+                        RespondFriendRequestBody(if (accept) "accepted" else "declined"),
                     ).toRequestBody(jsonMediaType),
                 )
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw BackspaceApiException(resp.code, null, "HTTP ${resp.code}")
+                }
+            }
+        }
+    }
+
+    suspend fun cancelFriendRequest(instanceUrl: String, token: String, requestId: String) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("$base/api/social/requests/$requestId")
+                .header("Authorization", "Bearer $token")
+                .delete()
                 .build()
             okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {

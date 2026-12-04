@@ -323,6 +323,8 @@ data class UserAudioPreferences(
     val screenShareFps: Int = 30, // 15, 30 ou 60
     val jitterBufferMs: Int = 0, // 0 = Auto, 40, 80, 120
     val p2pEnabled: Boolean = true,
+    val easyModeEnabled: Boolean = false,
+    val dmCallVolume: Float = 1.0f, // 0.0..2.5
 )
 
 data class IncomingCallEvent(

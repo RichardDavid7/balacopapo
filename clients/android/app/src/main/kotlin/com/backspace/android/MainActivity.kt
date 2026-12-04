@@ -154,11 +154,8 @@ private fun BackspaceRootApp(
     var pendingOidcTicket by remember { mutableStateOf<String?>(null) }
     val notificationManager = remember(context) { BalacopapoNotificationManager(context) }
 
-    LaunchedEffect(container.wsClient, notificationManager) {
+    LaunchedEffect(notificationManager) {
         notificationManager.ensureChannels()
-        container.wsClient.notifications.collect { event ->
-            notificationManager.showNotification(event)
-        }
     }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
@@ -183,6 +180,9 @@ private fun BackspaceRootApp(
         val active = session
         if (active != null) {
             container.wsClient.connect(active.instanceUrl, active.token)
+            BalacopapoBackgroundService.start(context)
+        } else {
+            BalacopapoBackgroundService.stop(context)
         }
     }
 
@@ -442,6 +442,7 @@ private fun BackspaceRootApp(
                         },
                         onLogout = {
                             container.voiceEngine.leaveChannel()
+                            BalacopapoBackgroundService.stop(context)
                             container.wsClient.disconnect()
                             container.sessionStorage.clear()
                             session = null
@@ -620,13 +621,16 @@ private fun BackspaceRootApp(
     // Tela Fullscreen de Chamada Recebida com 2 controles deslizáveis + toque do sistema
     if (incomingCall != null && session != null) {
         val activeSession = session!!
-        DisposableEffect(incomingCall.callerId, incomingCall.dmChannelId) {
-            val ringtone = runCatching {
+        val activeRingtone = remember(incomingCall.callerId, incomingCall.dmChannelId) {
+            runCatching {
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                RingtoneManager.getRingtone(context, uri)?.also { it.play() }
+                RingtoneManager.getRingtone(context, uri)
             }.getOrNull()
+        }
+        DisposableEffect(incomingCall.callerId, incomingCall.dmChannelId) {
+            runCatching { activeRingtone?.play() }
             onDispose {
-                runCatching { ringtone?.stop() }
+                runCatching { activeRingtone?.stop() }
                 notificationManager.cancelIncomingCallNotification()
             }
         }
@@ -644,6 +648,8 @@ private fun BackspaceRootApp(
             callerName = incomingCall.callerName,
             callerAvatarUrl = callerAvatarUrl,
             onAccept = {
+                // Para o toque imediatamente antes de abrir o microfone no LiveKit
+                runCatching { activeRingtone?.stop() }
                 notificationManager.cancelIncomingCallNotification()
                 container.wsClient.sendDmCallAccept(incomingCall.dmChannelId, incomingCall.federatedCallId)
                 val dmId = incomingCall.dmChannelId
@@ -659,6 +665,7 @@ private fun BackspaceRootApp(
                 }
             },
             onReject = {
+                runCatching { activeRingtone?.stop() }
                 notificationManager.cancelIncomingCallNotification()
                 container.wsClient.sendDmCallReject(incomingCall.dmChannelId, incomingCall.federatedCallId)
             },
