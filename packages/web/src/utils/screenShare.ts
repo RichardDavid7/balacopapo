@@ -13,6 +13,7 @@ import i18n from '../i18n';
 import { isElectron, getElectronAPI } from '../platform/platform';
 import { acquireAppExcludedSystemAudio } from './systemAudioSource';
 import { P2PScreenShareManager } from '../p2p/P2PScreenShareManager';
+import { remoteControlManager } from '../p2p/remoteControlManager';
 import type { InstanceStreamingLimits } from '@backspace/shared';
 import {
   STANDARD_RESOLUTIONS, STANDARD_FRAMERATES, WIDTH_MAP,
@@ -1315,6 +1316,7 @@ export async function stopScreenShare(room: Room): Promise<void> {
   }
   deactivateHwOverdrive();
   P2PScreenShareManager.getInstance().stopHosting();
+  remoteControlManager.handleHostStreamStopped();
   endScreenShareAudio(room);
   _publishedScreenShareCodec = null;
   _requestedPublishedScreenShareCodec = null;
@@ -1409,6 +1411,7 @@ function endLocalShare(room: Room): void {
   announceShare(room, 'stream_stop');
   deactivateHwOverdrive();
   P2PScreenShareManager.getInstance().stopHosting();
+  remoteControlManager.handleHostStreamStopped();
   endScreenShareAudio(room);
   _publishedScreenShareCodec = null;
   _requestedPublishedScreenShareCodec = null;

@@ -544,5 +544,33 @@
     "movedToChannel": "Verschoben nach {{channel}}",
     "movedWithPeers": "Mit: {{names}}",
     "movedAlone": "Raum ist derzeit leer"
+  },
+  "remoteControl": {
+    "allowToggle": {
+      "label": "Fernsteuerungs-Anfragen erlauben",
+      "hint": "Standardmäßig deaktiviert. Erfordert explizite Genehmigung pro Sitzung; Strg+Alt+Esc stoppt sofort."
+    },
+    "requestButton": "Steuerung anfragen",
+    "requestPending": "Angefragt… Abbrechen",
+    "cancelRequest": "Anfrage abbrechen",
+    "controlActiveBadge": "Steuerung aktiv • Stopp",
+    "releaseControl": "Steuerung beenden",
+    "hostControlBadge": "Steuerung: {{name}} • Stopp",
+    "pendingTitle": "{{name}} fragt nach Bildschirmsteuerung",
+    "pendingSubtitle": "Nur genehmigen, wenn du dieser Person temporäre Kontrolle vertraust.",
+    "approve": "Genehmigen",
+    "deny": "Ablehnen",
+    "activeBanner": "{{name}} hat Berechtigung zur Bildschirmsteuerung",
+    "panicButton": "Steuerung stoppen",
+    "toast": {
+      "grantedHost": "Steuerung für {{name}} freigegeben",
+      "grantedViewer": "Steuerungsfreigabe von {{name}} erhalten",
+      "denied": "{{name}} hat die Anfrage abgelehnt",
+      "disabled": "Fernsteuerung von {{name}} deaktiviert",
+      "expired": "Steuerungsanfrage abgelaufen",
+      "revoked": "Steuerung von {{name}} beendet",
+      "killSwitch": "Fernsteuerung sofort widerrufen (Kill-Switch)",
+      "disconnected": "Steuerungssitzung mit {{name}} beendet"
+    }
   }
 }

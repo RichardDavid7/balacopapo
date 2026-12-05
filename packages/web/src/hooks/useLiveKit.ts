@@ -35,6 +35,8 @@ import { parseStreamPointer } from '../utils/streamPointerProtocol';
 import { useStreamPointerStore } from '../stores/streamPointerStore';
 import { useP2PStore } from '../stores/p2pStore';
 import { P2PMeshManager } from '../p2p/P2PMeshManager';
+import { parseLiveKitRemoteControl } from '../p2p/p2pControlProtocol';
+import { remoteControlManager } from '../p2p/remoteControlManager';
 import { resolveAudioPolicyHierarchy } from '../utils/audioPolicy';
 import {
   CAMERA_OVERDRIVE,
@@ -919,7 +921,21 @@ export function useLiveKit() {
         const sharerIdentity = streamWatchKey(sw, useVoiceStore.getState().participants);
         if (sharerIdentity) {
           useVoiceStore.getState().recordStreamWatch(sharerIdentity, participant.identity, sw.watching);
+          if (sw.watching && sharerIdentity === room.localParticipant.identity) {
+            remoteControlManager.announceHostStatus(resolveParticipantUserId(participant.identity));
+          }
         }
+        return;
+      }
+      const rcEnvelope = parseLiveKitRemoteControl(payload);
+      if (rcEnvelope) {
+        const myUserId = resolveParticipantUserId(room.localParticipant.identity);
+        if (rcEnvelope.targetUserId && rcEnvelope.targetUserId !== myUserId) {
+          return;
+        }
+        const senderUserId = resolveParticipantUserId(participant.identity);
+        const senderName = resolveParticipantDisplayName(participant);
+        remoteControlManager.handleIncomingControlMessage(senderUserId, senderName, rcEnvelope.msg);
         return;
       }
       const signal = parseShareSignal(payload);
@@ -1498,6 +1514,7 @@ export function useLiveKit() {
         // also catches a viewer that really left in that window.
         if (newRoom.state === ConnectionState.Connected) {
           useVoiceStore.getState().evictWatcher(participant.identity);
+          remoteControlManager.handlePeerDisconnected(resolveParticipantUserId(participant.identity));
           getRoomPeerCodecMap(newRoom).delete(participant.identity);
           if (!participant.identity.startsWith('bot-music-')) {
             scheduleAutoCodecRecompute(newRoom);
@@ -1867,6 +1884,7 @@ export function useLiveKit() {
     // yet. A late teardown must never stop a subsequent call's fresh capture.
     AudioManager.getInstance().releaseInputStream();
     useStreamPointerStore.getState().reset();
+    remoteControlManager.handleVoiceDisconnect();
     releasePendingAudioLease();
     releaseRoomAudioLease(roomRef.current || _activeRoom);
     SpeakingDetector.getInstance().clear();

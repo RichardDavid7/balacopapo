@@ -510,7 +510,8 @@
       "toggleScreenShare": "Toggle Screen Share",
       "toggleStreamPointer": "Toggle Stream Pointer",
       "disconnect": "Disconnect",
-      "toggleSoundboardMute": "Toggle Soundboard Mute"
+      "toggleSoundboardMute": "Toggle Soundboard Mute",
+      "remoteControlKillSwitch": "Stop Remote Control (Panic)"
     },
     "row": {
       "recordingPrompt": "Press a key combo…",

@@ -21,6 +21,8 @@ import {
 import { useStreamPointerStore } from '../../stores/streamPointerStore';
 import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
+import { useRemoteControlStore } from '../../stores/remoteControlStore';
+import { remoteControlManager } from '../../p2p/remoteControlManager';
 import { useAuthStore } from '../../stores/authStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { getSfxVolume } from '../../utils/sfx';
@@ -348,6 +350,10 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const localUser = useAuthStore((s) => s.user);
   const allPointers = useStreamPointerStore((s) => s.pointers);
+  const rcHostAvailability = useRemoteControlStore((s) => s.hostAvailability[userId]);
+  const rcOutgoingRequest = useRemoteControlStore((s) => s.outgoingRequest);
+  const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
+  const rcActiveController = useRemoteControlStore((s) => s.activeController);
   const activePointers = Object.values(allPointers).filter((p) => p.streamIdentity === participant.identity);
   const contentBox = computeVideoContentBox(boxDims.w, boxDims.h, boxDims.vw, boxDims.vh);
 
@@ -1055,6 +1061,58 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
               <path strokeLinecap="round" d="M12 2v3M12 19v3M2 12h3M19 12h3" />
             </svg>
             <span>{t('voice:stream.pointMode')}</span>
+          </button>
+        )}
+        {!isLocal && hasVideo && isWatching && (
+          rcControllingHost?.hostUserId === userId ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                remoteControlManager.releaseMyControl();
+              }}
+              title={t('voice:remoteControl.releaseControl')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
+            >
+              <span>{t('voice:remoteControl.controlActiveBadge')}</span>
+            </button>
+          ) : rcOutgoingRequest?.hostUserId === userId ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                remoteControlManager.cancelOutgoingRequest();
+              }}
+              title={t('voice:remoteControl.cancelRequest')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-amber/85 hover:bg-accent-amber text-black border border-white/20 animate-pulse transition-colors cursor-pointer"
+            >
+              <span>{t('voice:remoteControl.requestPending')}</span>
+            </button>
+          ) : rcHostAvailability?.allowRequests ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                remoteControlManager.requestControl(userId, displayName);
+              }}
+              title={t('voice:remoteControl.requestButton')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-black/75 hover:bg-black/90 border border-white/15 text-white/90 transition-colors cursor-pointer"
+            >
+              <span>{t('voice:remoteControl.requestButton')}</span>
+            </button>
+          ) : null
+        )}
+        {isLocal && hasVideo && rcActiveController && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              remoteControlManager.triggerKillSwitch();
+            }}
+            title={t('voice:remoteControl.panicButton')}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-rose hover:bg-accent-rose/90 border border-white/20 text-white transition-colors cursor-pointer"
+          >
+            <span>{t('voice:remoteControl.hostControlBadge', { name: rcActiveController.displayName })}</span>
           </button>
         )}
         {large && hasVideo && isWatching && zoom > 1 && (

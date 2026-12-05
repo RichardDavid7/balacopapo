@@ -544,5 +544,33 @@
     "movedToChannel": "Moved to {{channel}}",
     "movedWithPeers": "With: {{names}}",
     "movedAlone": "Empty room right now"
+  },
+  "remoteControl": {
+    "allowToggle": {
+      "label": "Allow remote control requests",
+      "hint": "Off by default each session. Viewers must ask and be approved explicitly; Ctrl+Alt+Esc revokes immediately."
+    },
+    "requestButton": "Request control",
+    "requestPending": "Requested… Cancel",
+    "cancelRequest": "Cancel remote control request",
+    "controlActiveBadge": "Control active • Stop",
+    "releaseControl": "Release remote control",
+    "hostControlBadge": "Controlling: {{name}} • Stop",
+    "pendingTitle": "{{name}} requested screen control",
+    "pendingSubtitle": "Approve only if you trust this person with temporary control of your screen.",
+    "approve": "Approve",
+    "deny": "Deny",
+    "activeBanner": "{{name}} has screen control permission",
+    "panicButton": "Stop Control",
+    "toast": {
+      "grantedHost": "Granted screen control to {{name}}",
+      "grantedViewer": "Control permission granted by {{name}}",
+      "denied": "{{name}} declined your control request",
+      "disabled": "Remote control is disabled by {{name}}",
+      "expired": "Control request expired",
+      "revoked": "Screen control ended by {{name}}",
+      "killSwitch": "Remote control revoked immediately (Kill-Switch)",
+      "disconnected": "Remote control session ended with {{name}}"
+    }
   }
 }

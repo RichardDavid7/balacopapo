@@ -31,6 +31,7 @@ import { GlobalAudioRenderer } from '../voice/GlobalAudioRenderer';
 import { CameraPreviewModal } from '../voice/CameraPreviewModal';
 import { GlobalReportModal } from '../modals/ReportModal';
 import { P2PTransferTray } from '../voice/P2PMeshModal';
+import { RemoteControlBanner } from '../voice/RemoteControlBanner';
 import { NotificationController } from '../NotificationController';
 import { UserProfilePopoutLayer } from '../ui/UserProfilePopoutLayer';
 import { ToastContainer } from '../ui/ToastContainer';
@@ -445,6 +446,7 @@ export function AppLayout() {
         <CameraPreviewModal />
         <GlobalReportModal />
         <P2PTransferTray />
+        <RemoteControlBanner />
         <NotificationController />
         <UpdateToast />
         <InstanceUpdateToast />
@@ -493,6 +495,7 @@ export function AppLayout() {
       <CameraPreviewModal />
       <GlobalReportModal />
       <P2PTransferTray />
+      <RemoteControlBanner />
       <NotificationController />
       <UpdateToast />
 

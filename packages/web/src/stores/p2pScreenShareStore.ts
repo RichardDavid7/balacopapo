@@ -58,8 +58,9 @@ interface P2PScreenShareState {
   nativeProbe: NativeStreamEngineProbeState | null;
   setNativeProbe: (probe: NativeStreamEngineProbeState | null) => void;
 
-  /** Phase B/C reservation: strictly OFF by default; input injection is never enabled in Phase A. */
+  /** Phase B/C opt-in master switch (strictly OFF by default and never persisted). */
   allowRemoteControlRequests: boolean;
+  setAllowRemoteControlRequests: (allow: boolean) => void;
 
   /** Active roomKey (`screen:<channelId>`) currently tracked by P2PScreenShareManager. */
   activeRoomKey: string | null;
@@ -112,6 +113,7 @@ export const useP2PScreenShareStore = create<P2PScreenShareState>()(
       setNativeProbe: (nativeProbe) => set({ nativeProbe }),
 
       allowRemoteControlRequests: false,
+      setAllowRemoteControlRequests: (allowRemoteControlRequests) => set({ allowRemoteControlRequests }),
       activeRoomKey: null,
       isHosting: false,
       outboundPeers: {},

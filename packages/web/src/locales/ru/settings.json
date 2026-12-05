@@ -512,7 +512,8 @@
       "toggleScreenShare": "Включить/выключить демонстрацию экрана",
       "toggleStreamPointer": "Переключить режим указки в трансляции",
       "disconnect": "Отключиться",
-      "toggleSoundboardMute": "Вкл./выкл. звук саундборда"
+      "toggleSoundboardMute": "Вкл./выкл. звук саундборда",
+      "remoteControlKillSwitch": "Экстренно остановить управление"
     },
     "row": {
       "recordingPrompt": "Нажмите комбинацию клавиш…",

@@ -546,5 +546,33 @@
     "movedToChannel": "Movido para {{channel}}",
     "movedWithPeers": "Com: {{names}}",
     "movedAlone": "Sala vazia no momento"
+  },
+  "remoteControl": {
+    "allowToggle": {
+      "label": "Permitir pedirem controle da tela",
+      "hint": "Começa desativado em toda transmissão. Exige aprovação explícita por sessão; Ctrl+Alt+Esc revoga na hora."
+    },
+    "requestButton": "Pedir controle",
+    "requestPending": "Solicitando… Cancelar",
+    "cancelRequest": "Cancelar pedido de controle",
+    "controlActiveBadge": "Controle ativo • Parar",
+    "releaseControl": "Encerrar controle remoto",
+    "hostControlBadge": "No controle: {{name}} • Parar",
+    "pendingTitle": "{{name}} pediu controle da sua tela",
+    "pendingSubtitle": "Aprove apenas se confiar em dar permissão temporária de controle.",
+    "approve": "Aprovar",
+    "deny": "Recusar",
+    "activeBanner": "{{name}} tem permissão de controle da tela",
+    "panicButton": "Parar Controle",
+    "toast": {
+      "grantedHost": "Controle concedido para {{name}}",
+      "grantedViewer": "Permissão de controle aceita por {{name}}",
+      "denied": "{{name}} recusou seu pedido de controle",
+      "disabled": "Pedidos de controle desativados por {{name}}",
+      "expired": "Pedido de controle expirou",
+      "revoked": "Controle encerrado por {{name}}",
+      "killSwitch": "Controle remoto revogado imediatamente (Pânico)",
+      "disconnected": "Sessão de controle encerrada com {{name}}"
+    }
   }
 }

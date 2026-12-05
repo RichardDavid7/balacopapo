@@ -511,7 +511,8 @@
       "toggleScreenShare": "Alternar compartilhamento de tela",
       "toggleStreamPointer": "Alternar modo apontar na transmissão",
       "disconnect": "Desconectar",
-      "toggleSoundboardMute": "Silenciar / reativar Soundboard"
+      "toggleSoundboardMute": "Silenciar / reativar Soundboard",
+      "remoteControlKillSwitch": "Parar controle remoto (Pânico)"
     },
     "row": {
       "recordingPrompt": "Pressione uma combinação de teclas…",

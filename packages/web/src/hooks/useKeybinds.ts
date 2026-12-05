@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useKeybindStore, Keybind, parseSoundboardActionId } from '../stores/keybindStore';
 import { useVoiceStore } from '../stores/voiceStore';
 import { useStreamPointerStore } from '../stores/streamPointerStore';
+import { useRemoteControlStore } from '../stores/remoteControlStore';
+import { remoteControlManager } from '../p2p/remoteControlManager';
 import { isElectron } from '../platform/platform';
 import { toggleMuteFromControl, toggleDeafenFromControl, handleCameraAction, handleScreenShareAction, handleDisconnectAction } from '../utils/voiceActions';
 import { broadcastVoiceStatus } from '../utils/voice';
@@ -20,6 +22,11 @@ function dispatchKeybindAction(actionId: string, pressed: boolean, deduplicate =
   const key = `${actionId}:${pressed}`;
   if (deduplicate && now - (lastDispatch[key] || 0) < 100) return;
   lastDispatch[key] = now;
+
+  if (actionId === 'remoteControlKillSwitch') {
+    if (pressed) remoteControlManager.triggerKillSwitch();
+    return;
+  }
 
   const voice = useVoiceStore.getState();
   if (!voice.currentVoiceChannelId && !voice.activeDmCall) return;
@@ -198,9 +205,26 @@ function setupWebFallback(keybindsRef: React.MutableRefObject<Keybind[]>, dedupl
 // Hook
 // ---------------------------------------------------------------------------
 
+function hashKeyCode(code: string): number {
+  let hash = 5381;
+  for (let i = 0; i < code.length; i++) {
+    hash = ((hash << 5) + hash + code.charCodeAt(i)) | 0;
+  }
+  return hash >>> 0;
+}
+
+const PANIC_KILL_SWITCH_KEYS = [
+  hashKeyCode('ControlLeft'),
+  hashKeyCode('AltLeft'),
+  hashKeyCode('Escape'),
+].sort((a, b) => a - b);
+
 export function useKeybinds(): void {
   const keybinds = useKeybindStore((s) => s.keybinds);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const isRemoteControlSessionActive = useRemoteControlStore(
+    (s) => s.activeController !== null || s.controllingHost !== null,
+  );
   const portalStatus = useKeybindPortalStatus();
   const portalRef = useRef(portalStatus);
   portalRef.current = portalStatus;
@@ -247,18 +271,26 @@ export function useKeybinds(): void {
     let cancelled = false;
     // The server can serve a newer renderer to an older installed shell,
     // whose send-based preload returns void instead of a hook-status promise.
-    void Promise.resolve(api.syncKeybinds(keybinds.map((kb) => ({
+    const synced = keybinds.map((kb) => ({
       actionId: kb.actionId,
       keys: kb.keys,
       mouseButton: kb.mouseButton,
-    })))).then((running) => {
+    }));
+    if (isRemoteControlSessionActive && !synced.some((kb) => kb.actionId === 'remoteControlKillSwitch')) {
+      synced.push({
+        actionId: 'remoteControlKillSwitch',
+        keys: PANIC_KILL_SWITCH_KEYS,
+        mouseButton: undefined,
+      });
+    }
+    void Promise.resolve(api.syncKeybinds(synced)).then((running) => {
       if (!cancelled) hookRunningRef.current = running === true;
     }).catch(() => {
       if (!cancelled) hookRunningRef.current = false;
     });
     return () => { cancelled = true; };
 
-  }, [keybinds]);
+  }, [keybinds, isRemoteControlSessionActive]);
 
   // --- Local backend: browser and non-Wayland desktop only ---
   // On web: this is the only keybind path (works when tab is focused).

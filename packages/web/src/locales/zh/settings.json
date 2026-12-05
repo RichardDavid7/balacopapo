@@ -509,7 +509,8 @@
       "toggleScreenShare": "切换屏幕共享",
       "toggleStreamPointer": "切换直播指点模式",
       "disconnect": "断开连接",
-      "toggleSoundboardMute": "切换音效板静音"
+      "toggleSoundboardMute": "切换音效板静音",
+      "remoteControlKillSwitch": "紧急停止远程控制"
     },
     "row": {
       "recordingPrompt": "请按下组合键…",

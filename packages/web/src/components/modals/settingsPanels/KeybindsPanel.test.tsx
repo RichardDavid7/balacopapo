@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeybindsPanel } from './KeybindsPanel';
-import { useKeybindStore } from '../../../stores/keybindStore';
+import { useKeybindStore, BINDABLE_ACTIONS } from '../../../stores/keybindStore';
 
 const mock = vi.hoisted(() => ({ status: null as KeybindPortalStatus | null }));
 vi.mock('../../../hooks/useKeybindPortalStatus', () => ({ useKeybindPortalStatus: () => mock.status }));
@@ -28,7 +28,7 @@ describe('system-managed Wayland shortcuts panel', () => {
   it('shows all bindable actions read-only and follows system assignment changes', () => {
     mock.status = { state: 'ready', shortcuts: { pushToTalk: 'F9' } };
     const { rerender, container } = render(<KeybindsPanel />);
-    expect(container.querySelectorAll('dt')).toHaveLength(7);
+    expect(container.querySelectorAll('dt')).toHaveLength(BINDABLE_ACTIONS.length);
     expect(screen.getByText('System shortcut: F9')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     mock.status = { state: 'ready', shortcuts: { pushToTalk: 'F10' } };

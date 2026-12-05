@@ -542,5 +542,33 @@
     "movedToChannel": "已移动到 {{channel}}",
     "movedWithPeers": "成员：{{names}}",
     "movedAlone": "当前房间为空"
+  },
+  "remoteControl": {
+    "allowToggle": {
+      "label": "允许请求控制屏幕",
+      "hint": "每次共享默认关闭，需明确批准；按 Ctrl+Alt+Esc 可立即收回控制。"
+    },
+    "requestButton": "请求控制",
+    "requestPending": "已请求… 取消",
+    "cancelRequest": "取消控制请求",
+    "controlActiveBadge": "正在控制 • 停止",
+    "releaseControl": "停止控制",
+    "hostControlBadge": "控制者：{{name}} • 停止",
+    "pendingTitle": "{{name}} 请求控制你的屏幕",
+    "pendingSubtitle": "仅在信任对方时授予临时屏幕控制权限。",
+    "approve": "批准",
+    "deny": "拒绝",
+    "activeBanner": "{{name}} 拥有屏幕控制权限",
+    "panicButton": "立即停止",
+    "toast": {
+      "grantedHost": "已向 {{name}} 授予屏幕控制权限",
+      "grantedViewer": "{{name}} 已批准控制权限",
+      "denied": "{{name}} 拒绝了你的控制请求",
+      "disabled": "{{name}} 已关闭远程控制请求",
+      "expired": "控制请求已超时",
+      "revoked": "{{name}} 已结束屏幕控制",
+      "killSwitch": "已紧急收回远程控制权限",
+      "disconnected": "与 {{name}} 的控制会话已结束"
+    }
   }
 }

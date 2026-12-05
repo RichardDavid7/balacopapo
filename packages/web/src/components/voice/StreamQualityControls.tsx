@@ -4,6 +4,8 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import type { ScreenShareConfig, ScreenShareAudioState } from '../../stores/voiceStore';
 import { useP2PStore } from '../../stores/p2pStore';
 import { useP2PScreenShareStore, type StreamEngineMode } from '../../stores/p2pScreenShareStore';
+import { useRemoteControlStore } from '../../stores/remoteControlStore';
+import { remoteControlManager } from '../../p2p/remoteControlManager';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { buildScreenShareOptions, effectiveScreenShareConfig } from '../../utils/screenShare';
@@ -149,6 +151,7 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
   const setNativeBitrateMbps = useP2PScreenShareStore((s) => s.setNativeBitrateMbps);
   const nativeProbe = useP2PScreenShareStore((s) => s.nativeProbe);
   const setNativeProbe = useP2PScreenShareStore((s) => s.setNativeProbe);
+  const allowRemoteControlRequests = useRemoteControlStore((s) => s.allowRequests);
 
   useEffect(() => {
     if (streamEngineMode !== 'native_gpu') return;
@@ -572,6 +575,23 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
             )}
           </div>
         )}
+      </div>
+
+      {/* Remote Control Opt-In Security Gate (Phase B — strictly OFF by default) */}
+      <div className="pt-2 border-t border-white/[0.04] flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] text-txt-tertiary font-semibold uppercase tracking-wider">
+            {t('voice:remoteControl.allowToggle.label')}
+          </div>
+          <div className="text-[10px] text-txt-tertiary mt-0.5 leading-snug">
+            {t('voice:remoteControl.allowToggle.hint')}
+          </div>
+        </div>
+        <Toggle
+          enabled={allowRemoteControlRequests}
+          onChange={(enabled) => remoteControlManager.setAllowRequests(enabled)}
+          ariaLabel={t('voice:remoteControl.allowToggle.label')}
+        />
       </div>
     </div>
   );

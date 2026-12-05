@@ -510,7 +510,8 @@
       "toggleScreenShare": "Bildschirmfreigabe ein/aus",
       "toggleStreamPointer": "Stream-Zeiger umschalten",
       "disconnect": "Verbindung trennen",
-      "toggleSoundboardMute": "Soundboard stummschalten"
+      "toggleSoundboardMute": "Soundboard stummschalten",
+      "remoteControlKillSwitch": "Fernsteuerung sofort beenden (Panik)"
     },
     "row": {
       "recordingPrompt": "Tastenkombination drücken…",

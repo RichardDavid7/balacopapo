@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KeybindManager } from './keybindManager';
+import { KeybindManager, isPanicKillSwitchPressed } from './keybindManager';
 import type { PortalKeybindStatus } from './portalShortcut';
 
 const mocks = vi.hoisted(() => ({ userData: '', clients: [] as Array<{
@@ -106,5 +106,16 @@ describe('Wayland keybind manager', () => {
     expect(mocks.clients).toHaveLength(3);
     manager.stop();
     expect(mocks.clients[2]!.stop).toHaveBeenCalledOnce();
+  });
+
+  it('detects built-in Ctrl+Alt+Escape panic kill-switch combo across left and right modifiers', () => {
+    const djb2 = (code: string) => {
+      let hash = 5381;
+      for (let i = 0; i < code.length; i++) hash = ((hash << 5) + hash + code.charCodeAt(i)) | 0;
+      return hash >>> 0;
+    };
+    expect(isPanicKillSwitchPressed(new Set([djb2('ControlLeft'), djb2('AltLeft'), djb2('Escape')]))).toBe(true);
+    expect(isPanicKillSwitchPressed(new Set([djb2('ControlRight'), djb2('AltRight'), djb2('Escape')]))).toBe(true);
+    expect(isPanicKillSwitchPressed(new Set([djb2('ControlLeft'), djb2('Escape')]))).toBe(false);
   });
 });

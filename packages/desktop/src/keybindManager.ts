@@ -67,6 +67,16 @@ for (const [keycode, domCode] of Object.entries(UIOHOOK_TO_DOM_CODE)) {
   UIOHOOK_TO_HASH.set(Number(keycode), djb2(domCode));
 }
 
+const PANIC_CTRL_HASHES = [djb2('ControlLeft'), djb2('ControlRight')];
+const PANIC_ALT_HASHES = [djb2('AltLeft'), djb2('AltRight')];
+const PANIC_ESCAPE_HASH = djb2('Escape');
+
+export function isPanicKillSwitchPressed(pressedKeys: ReadonlySet<number>): boolean {
+  const hasCtrl = PANIC_CTRL_HASHES.some((h) => pressedKeys.has(h));
+  const hasAlt = PANIC_ALT_HASHES.some((h) => pressedKeys.has(h));
+  return hasCtrl && hasAlt && pressedKeys.has(PANIC_ESCAPE_HASH);
+}
+
 interface KeybindConfig {
   actionId: string;
   keys: number[];
@@ -241,6 +251,11 @@ export class KeybindManager {
   }
 
   private evaluateKeybinds(): void {
+    // Always honor built-in Ctrl+Alt+Escape panic kill-switch when the hook is active.
+    if (!this.activeActions.has('remoteControlKillSwitch') && isPanicKillSwitchPressed(this.pressedKeys)) {
+      this.activeActions.add('remoteControlKillSwitch');
+      this.sendAction('remoteControlKillSwitch', true);
+    }
     for (const kb of this.keybinds) {
       if (this.activeActions.has(kb.actionId)) continue;
       if (kb.mouseButton) continue;
@@ -265,6 +280,13 @@ export class KeybindManager {
 
   private checkReleases(): void {
     for (const actionId of this.activeActions) {
+      if (actionId === 'remoteControlKillSwitch' && !this.keybinds.some((k) => k.actionId === actionId)) {
+        if (!isPanicKillSwitchPressed(this.pressedKeys)) {
+          this.activeActions.delete(actionId);
+          this.sendAction(actionId, false);
+        }
+        continue;
+      }
       const kb = this.keybinds.find((k) => k.actionId === actionId);
       if (!kb) continue;
       if (kb.mouseButton) continue;

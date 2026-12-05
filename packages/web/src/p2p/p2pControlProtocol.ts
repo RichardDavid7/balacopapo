@@ -1,11 +1,11 @@
 import type { StreamPointerMode } from '../utils/streamPointerProtocol';
 
 /**
- * Control-channel protocol for the dedicated P2P screen-share link.
+ * Control-channel protocol for the dedicated P2P screen-share link (and LiveKit fallback).
  *
  * Strictly separates:
  *  - Phase A (active): `pointer:ping` (click-and-point over P2P) + `stream:ping`/`stream:pong` (RTT probe)
- *  - Phase B (reserved): `input:request` / `input:grant` / `input:revoke` (explicit opt-in & kill-switch)
+ *  - Phase B (active security gate): `input:status` / `input:request` / `input:grant` / `input:revoke` (explicit opt-in & kill-switch)
  *  - Phase C (reserved): `input:mouse` / `input:key` (ONLY accepted when remote control is explicitly granted)
  */
 
@@ -30,6 +30,20 @@ export interface P2PStreamPongMessage {
   sentAt: number;
 }
 
+export type RemoteControlRevokeReason =
+  | 'host_revoked'
+  | 'kill_switch'
+  | 'disconnect'
+  | 'disabled'
+  | 'denied'
+  | 'expired';
+
+export interface P2PInputStatusMessage {
+  type: 'input:status';
+  allowRequests: boolean;
+  activeControllerId: string | null;
+}
+
 export interface P2PInputRequestMessage {
   type: 'input:request';
   requesterId: string;
@@ -43,7 +57,7 @@ export interface P2PInputGrantMessage {
 
 export interface P2PInputRevokeMessage {
   type: 'input:revoke';
-  reason: 'host_revoked' | 'kill_switch' | 'disconnect' | 'disabled';
+  reason: RemoteControlRevokeReason;
 }
 
 export interface P2PInputMouseMessage {
@@ -53,18 +67,21 @@ export interface P2PInputMouseMessage {
   action: 'move' | 'down' | 'up' | 'wheel';
   button?: number;
   deltaY?: number;
+  sessionToken?: string;
 }
 
 export interface P2PInputKeyMessage {
   type: 'input:key';
   code: string;
   action: 'down' | 'up';
+  sessionToken?: string;
 }
 
 export type P2PScreenControlMessage =
   | P2PPointerPingMessage
   | P2PStreamPingMessage
   | P2PStreamPongMessage
+  | P2PInputStatusMessage
   | P2PInputRequestMessage
   | P2PInputGrantMessage
   | P2PInputRevokeMessage
@@ -72,10 +89,12 @@ export type P2PScreenControlMessage =
   | P2PInputKeyMessage;
 
 export interface RemoteControlGuardState {
-  /** Phase B/C master switch; must remain false in Phase A. */
+  /** Phase B/C master switch; defaults to false on every startup/share. */
   allowRemoteControlRequests: boolean;
   /** Explicitly approved controller userId for the active session, or null. */
   activeControllerUserId: string | null;
+  /** Optional session token bound to the granted controller. */
+  activeSessionToken?: string | null;
 }
 
 const VALID_POINTER_MODES = new Set<StreamPointerMode>(['ping', 'drag', 'clear']);
@@ -115,6 +134,15 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
         if (typeof data.seq !== 'number' || typeof data.sentAt !== 'number') return null;
         return { type: data.type, seq: data.seq, sentAt: data.sentAt };
       }
+      case 'input:status': {
+        if (typeof data.allowRequests !== 'boolean') return null;
+        if (data.activeControllerId !== null && typeof data.activeControllerId !== 'string') return null;
+        return {
+          type: 'input:status',
+          allowRequests: data.allowRequests,
+          activeControllerId: data.activeControllerId,
+        };
+      }
       case 'input:request': {
         if (typeof data.requesterId !== 'string' || !data.requesterId) return null;
         return { type: 'input:request', requesterId: data.requesterId };
@@ -125,7 +153,14 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
       }
       case 'input:revoke': {
         const reason = data.reason;
-        if (reason !== 'host_revoked' && reason !== 'kill_switch' && reason !== 'disconnect' && reason !== 'disabled') {
+        if (
+          reason !== 'host_revoked'
+          && reason !== 'kill_switch'
+          && reason !== 'disconnect'
+          && reason !== 'disabled'
+          && reason !== 'denied'
+          && reason !== 'expired'
+        ) {
           return null;
         }
         return { type: 'input:revoke', reason };
@@ -141,12 +176,18 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
           action,
           button: typeof data.button === 'number' ? data.button : undefined,
           deltaY: typeof data.deltaY === 'number' ? data.deltaY : undefined,
+          sessionToken: typeof data.sessionToken === 'string' && data.sessionToken.length <= 128 ? data.sessionToken : undefined,
         };
       }
       case 'input:key': {
         if (typeof data.code !== 'string' || !data.code || data.code.length > 64) return null;
         if (data.action !== 'down' && data.action !== 'up') return null;
-        return { type: 'input:key', code: data.code, action: data.action };
+        return {
+          type: 'input:key',
+          code: data.code,
+          action: data.action,
+          sessionToken: typeof data.sessionToken === 'string' && data.sessionToken.length <= 128 ? data.sessionToken : undefined,
+        };
       }
       default:
         return null;
@@ -169,5 +210,43 @@ export function isRemoteControlInputAllowed(
   if (msg.type !== 'input:mouse' && msg.type !== 'input:key') return true;
   if (!guard.allowRemoteControlRequests) return false;
   if (!guard.activeControllerUserId) return false;
-  return guard.activeControllerUserId === senderUserId;
+  if (guard.activeControllerUserId !== senderUserId) return false;
+  if (guard.activeSessionToken && msg.sessionToken !== guard.activeSessionToken) return false;
+  return true;
+}
+
+const lkEncoder = new TextEncoder();
+const lkDecoder = new TextDecoder();
+
+/**
+ * Encodes a Phase B/C remote-control signaling message for transmission over the
+ * LiveKit DataChannel (used when Standard engine is selected or P2P control channel
+ * is unavailable).
+ */
+export function encodeLiveKitRemoteControl(msg: P2PScreenControlMessage, targetUserId?: string): Uint8Array<ArrayBuffer> {
+  const envelope: Record<string, unknown> = { __bp_rc: 1, msg };
+  if (targetUserId) envelope.targetUserId = targetUserId;
+  const encoded = lkEncoder.encode(JSON.stringify(envelope));
+  const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+  out.set(encoded);
+  return out;
+}
+
+export function parseLiveKitRemoteControl(
+  payload: Uint8Array,
+): { targetUserId?: string; msg: P2PScreenControlMessage } | null {
+  if (!payload || payload.byteLength === 0 || payload.byteLength > 8192) return null;
+  try {
+    const raw = lkDecoder.decode(payload);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || parsed.__bp_rc !== 1 || !parsed.msg || typeof parsed.msg !== 'object') return null;
+    const msg = parseP2PControlMessage(JSON.stringify(parsed.msg));
+    if (!msg) return null;
+    const targetUserId = typeof parsed.targetUserId === 'string' && parsed.targetUserId
+      ? parsed.targetUserId
+      : undefined;
+    return { targetUserId, msg };
+  } catch {
+    return null;
+  }
 }

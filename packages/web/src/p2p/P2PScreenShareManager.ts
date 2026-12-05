@@ -8,6 +8,8 @@ import {
 import { useSpaceStore } from '../stores/spaceStore';
 import { useVoiceStore } from '../stores/voiceStore';
 import { useStreamPointerStore } from '../stores/streamPointerStore';
+import { useRemoteControlStore } from '../stores/remoteControlStore';
+import { remoteControlManager } from './remoteControlManager';
 import { hasPermissionBit, PermissionBits } from '../utils/permissions';
 import { pointerColorForIdentity } from '../utils/streamPointerProtocol';
 import {
@@ -15,6 +17,7 @@ import {
   isRemoteControlInputAllowed,
   parseP2PControlMessage,
   type P2PPointerPingMessage,
+  type P2PScreenControlMessage,
 } from './p2pControlProtocol';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
@@ -403,6 +406,32 @@ export class P2PScreenShareManager {
     return false;
   }
 
+  /**
+   * Sends a Phase B/C control message directly over an open P2P screen control
+   * DataChannel (either outbound host->viewer or inbound viewer->host).
+   */
+  sendControlMessage(peerUserId: string, msg: P2PScreenControlMessage): boolean {
+    const outbound = this.outboundSessions.get(peerUserId);
+    if (outbound?.ctrlChannel && outbound.ctrlChannel.readyState === 'open') {
+      try {
+        outbound.ctrlChannel.send(encodeP2PControlMessage(msg));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    const inbound = this.inboundSessions.get(peerUserId);
+    if (inbound?.ctrlChannel && inbound.ctrlChannel.readyState === 'open') {
+      try {
+        inbound.ctrlChannel.send(encodeP2PControlMessage(msg));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   async handleIncomingSignal(signal: IncomingScreenP2PSignal): Promise<void> {
     if (!signal.roomKey.startsWith('screen:')) return;
     if (!this.myUserId || signal.fromUserId === this.myUserId) return;
@@ -769,6 +798,7 @@ export class P2PScreenShareManager {
       session.metrics = { ...session.metrics, controlChannelReady: true, lastUpdatedAt: Date.now() };
       if (localRole === 'host') {
         useP2PScreenShareStore.getState().upsertOutboundPeer(session.metrics);
+        remoteControlManager.announceHostStatus(peerUserId);
       } else {
         this.publishInboundStore(session as InboundScreenSession);
       }
@@ -788,10 +818,11 @@ export class P2PScreenShareManager {
       const msg = parseP2PControlMessage(event.data);
       if (!msg) return;
 
-      // Phase A safety gate: reject any remote control input frames strictly
+      const rcState = useRemoteControlStore.getState();
       const allowed = isRemoteControlInputAllowed(peerUserId, msg, {
-        allowRemoteControlRequests: useP2PScreenShareStore.getState().allowRemoteControlRequests,
-        activeControllerUserId: null,
+        allowRemoteControlRequests: rcState.allowRequests,
+        activeControllerUserId: rcState.activeController?.userId ?? null,
+        activeSessionToken: rcState.activeController?.sessionToken ?? null,
       });
       if (!allowed) return;
 
@@ -833,6 +864,21 @@ export class P2PScreenShareManager {
             });
           }
         }
+        return;
+      }
+
+      if (
+        msg.type === 'input:status'
+        || msg.type === 'input:request'
+        || msg.type === 'input:grant'
+        || msg.type === 'input:revoke'
+        || msg.type === 'input:mouse'
+        || msg.type === 'input:key'
+      ) {
+        const participants = useVoiceStore.getState().participants;
+        const sender = participants.find((p) => p.userId === peerUserId || p.identity === peerUserId);
+        const senderName = sender?.username || peerUserId;
+        remoteControlManager.handleIncomingControlMessage(peerUserId, senderName, msg);
       }
     };
   }
@@ -984,6 +1030,7 @@ export class P2PScreenShareManager {
     try { session.ctrlChannel?.close(); } catch { /* ignore */ }
     try { session.pc.close(); } catch { /* ignore */ }
     useP2PScreenShareStore.getState().removeOutboundPeer(viewerUserId);
+    remoteControlManager.handlePeerDisconnected(viewerUserId);
   }
 
   private closeInboundSession(sharerUserId: string): void {
@@ -994,5 +1041,6 @@ export class P2PScreenShareManager {
     try { session.ctrlChannel?.close(); } catch { /* ignore */ }
     try { session.pc.close(); } catch { /* ignore */ }
     useP2PScreenShareStore.getState().removeInboundStream(sharerUserId);
+    remoteControlManager.handlePeerDisconnected(sharerUserId);
   }
 }
