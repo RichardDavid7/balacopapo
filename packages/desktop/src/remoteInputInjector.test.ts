@@ -1,0 +1,87 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  computeVirtualDesktopBounds,
+  DOM_CODE_TO_WIN32_VK,
+  domCodeToX11Keysym,
+  mapNormalizedToScreen,
+  RemoteInputInjector,
+} from './remoteInputInjector';
+
+vi.mock('electron', () => ({
+  screen: {
+    getAllDisplays: () => [
+      { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+      { id: 2, bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 },
+    ],
+    getPrimaryDisplay: () => ({ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 }),
+  },
+}));
+
+describe('remoteInputInjector (Phase 8C)', () => {
+  it('maps normalized [0..1] coordinates across multi-monitor virtual desktop accurately', () => {
+    const d1 = { x: 0, y: 0, width: 1920, height: 1080 };
+    const d2 = { x: 1920, y: 0, width: 1920, height: 1080 };
+    const vd = computeVirtualDesktopBounds([d1, d2]);
+    expect(vd).toEqual({ x: 0, y: 0, width: 3840, height: 1080 });
+
+    const topLeft = mapNormalizedToScreen(0, 0, d1, vd);
+    expect(topLeft).toEqual({ pixelX: 0, pixelY: 0, absX: 0, absY: 0 });
+
+    // Center of second monitor (~75% across virtual desktop X, 50% Y)
+    const rightCenter = mapNormalizedToScreen(0.5, 0.5, d2, vd);
+    expect(rightCenter.pixelX).toBe(2880);
+    expect(rightCenter.pixelY).toBe(540);
+    expect(rightCenter.absX).toBeGreaterThan(49000);
+    expect(rightCenter.absX).toBeLessThan(49300);
+    expect(rightCenter.absY).toBeGreaterThan(32700);
+    expect(rightCenter.absY).toBeLessThan(32900);
+  });
+
+  it('maps common DOM key codes to Win32 VK and X11 keysyms', () => {
+    expect(DOM_CODE_TO_WIN32_VK.KeyW).toBe(0x57);
+    expect(DOM_CODE_TO_WIN32_VK.ShiftLeft).toBe(0xa0);
+    expect(DOM_CODE_TO_WIN32_VK.Space).toBe(0x20);
+    expect(DOM_CODE_TO_WIN32_VK.Escape).toBe(0x1b);
+
+    expect(domCodeToX11Keysym('KeyW')).toBe('w');
+    expect(domCodeToX11Keysym('Digit5')).toBe('5');
+    expect(domCodeToX11Keysym('F11')).toBe('F11');
+    expect(domCodeToX11Keysym('Enter')).toBe('Return');
+    expect(domCodeToX11Keysym('ShiftLeft')).toBe('Shift_L');
+  });
+
+  it('strictly blocks all input injection when disarmed and flushes held keys on disarm', () => {
+    const commands: string[] = [];
+    const shutdown = vi.fn();
+    const injector = new RemoteInputInjector({
+      sendCommand: (line) => commands.push(line),
+      shutdown,
+    });
+
+    // Default disarmed: must reject both mouse and keyboard
+    expect(injector.isArmed()).toBe(false);
+    expect(injector.injectMouse({ x: 0.5, y: 0.5, action: 'down', button: 0 })).toBe(false);
+    expect(injector.injectKey({ code: 'KeyW', action: 'down' })).toBe(false);
+    expect(commands).toHaveLength(0);
+
+    // Arm: accepts mouse & key and tracks held keys
+    injector.setArmed(true);
+    expect(injector.injectMouse({ x: 0.5, y: 0.5, action: 'down', button: 0 })).toBe(true);
+    expect(injector.injectKey({ code: 'ShiftLeft', action: 'down' })).toBe(true);
+    expect(injector.injectKey({ code: 'KeyW', action: 'down' })).toBe(true);
+    expect(injector.getHeldKeys()).toEqual(['ShiftLeft', 'KeyW']);
+
+    // Disarm: must flush synthetic key-up for every held key and shut down backend
+    injector.setArmed(false);
+    expect(injector.isArmed()).toBe(false);
+    expect(injector.getHeldKeys()).toEqual([]);
+    expect(commands).toContain(`K ${DOM_CODE_TO_WIN32_VK.ShiftLeft} 0`);
+    expect(commands).toContain(`K ${DOM_CODE_TO_WIN32_VK.KeyW} 0`);
+    expect(shutdown).toHaveBeenCalledOnce();
+
+    // Disarmed again: rejects further input
+    const before = commands.length;
+    expect(injector.injectKey({ code: 'Space', action: 'down' })).toBe(false);
+    expect(commands).toHaveLength(before);
+  });
+});

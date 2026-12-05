@@ -233,4 +233,21 @@ contextBridge.exposeInMainWorld('backspace', {
   stopNativeStreamEngine: (role?: 'host' | 'viewer' | 'all'): Promise<void> => {
     return ipcRenderer.invoke('stream-engine:stop', role ?? 'all');
   },
+
+  // Phase 8C: Native Remote Input Injection (strictly opt-in & gated by main-process armed state)
+  getRemoteInputCapability: (): Promise<{ available: boolean; backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none' }> => {
+    return ipcRenderer.invoke('remote-input:capability');
+  },
+  setRemoteInputArmed: (armed: boolean, displayId?: string | null): void => {
+    ipcRenderer.send('remote-input:arm', armed === true, displayId ?? null);
+  },
+  injectRemoteMouse: (payload: { x: number; y: number; action: 'move' | 'down' | 'up' | 'wheel'; button?: number; deltaY?: number }): void => {
+    ipcRenderer.send('remote-input:mouse', payload);
+  },
+  injectRemoteKey: (payload: { code: string; action: 'down' | 'up' }): void => {
+    ipcRenderer.send('remote-input:key', payload);
+  },
+  releaseRemoteKeys: (codes?: string[]): void => {
+    ipcRenderer.send('remote-input:release-keys', codes);
+  },
 });

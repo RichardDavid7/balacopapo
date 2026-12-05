@@ -240,6 +240,22 @@ interface BackspaceElectronAPI {
   startNativeStreamHost?: (opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }) => Promise<{ ok: boolean; encoder?: string; error?: string }>;
   startNativeStreamViewer?: (opts: { listenPort: number; title?: string }) => Promise<{ ok: boolean; error?: string }>;
   stopNativeStreamEngine?: (role?: 'host' | 'viewer' | 'all') => Promise<void>;
+
+  // Phase 8C: Native Remote Input Injection (strictly opt-in & gated by armed state)
+  getRemoteInputCapability?: () => Promise<{
+    available: boolean;
+    backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+  }>;
+  setRemoteInputArmed?: (armed: boolean, displayId?: string | null) => void;
+  injectRemoteMouse?: (payload: {
+    x: number;
+    y: number;
+    action: 'move' | 'down' | 'up' | 'wheel';
+    button?: number;
+    deltaY?: number;
+  }) => void;
+  injectRemoteKey?: (payload: { code: string; action: 'down' | 'up' }) => void;
+  releaseRemoteKeys?: (codes?: string[]) => void;
 }
 
 interface Window {

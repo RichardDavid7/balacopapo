@@ -1,0 +1,478 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { screen } from 'electron';
+
+export interface RemoteMouseInputEvent {
+  x: number;
+  y: number;
+  action: 'move' | 'down' | 'up' | 'wheel';
+  button?: number;
+  deltaY?: number;
+}
+
+export interface RemoteKeyInputEvent {
+  code: string;
+  action: 'down' | 'up';
+}
+
+export interface RemoteInputCapability {
+  available: boolean;
+  backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+}
+
+export interface DisplayRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function clamp01(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+/**
+ * Maps normalized `[0..1]` video coordinates to absolute desktop pixel coordinates
+ * on `targetDisplay`, and to Windows `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`
+ * `[0..65535]` coordinates across `virtualDesktop`.
+ */
+export function mapNormalizedToScreen(
+  x: number,
+  y: number,
+  targetDisplay: DisplayRect,
+  virtualDesktop: DisplayRect,
+): { pixelX: number; pixelY: number; absX: number; absY: number } {
+  const nx = clamp01(x);
+  const ny = clamp01(y);
+  const pixelX = Math.round(targetDisplay.x + nx * Math.max(1, targetDisplay.width - 1));
+  const pixelY = Math.round(targetDisplay.y + ny * Math.max(1, targetDisplay.height - 1));
+
+  const vdW = Math.max(1, virtualDesktop.width - 1);
+  const vdH = Math.max(1, virtualDesktop.height - 1);
+  const absX = Math.max(0, Math.min(65535, Math.round(((pixelX - virtualDesktop.x) * 65535) / vdW)));
+  const absY = Math.max(0, Math.min(65535, Math.round(((pixelY - virtualDesktop.y) * 65535) / vdH)));
+
+  return { pixelX, pixelY, absX, absY };
+}
+
+export function computeVirtualDesktopBounds(displays: DisplayRect[]): DisplayRect {
+  if (displays.length === 0) return { x: 0, y: 0, width: 1920, height: 1080 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const d of displays) {
+    if (d.x < minX) minX = d.x;
+    if (d.y < minY) minY = d.y;
+    if (d.x + d.width > maxX) maxX = d.x + d.width;
+    if (d.y + d.height > maxY) maxY = d.y + d.height;
+  }
+  return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+}
+
+/** DOM KeyboardEvent.code → Windows Virtual-Key (VK_*) mapping. */
+export const DOM_CODE_TO_WIN32_VK: Record<string, number> = {
+  // Letters A–Z
+  KeyA: 0x41, KeyB: 0x42, KeyC: 0x43, KeyD: 0x44, KeyE: 0x45, KeyF: 0x46, KeyG: 0x47,
+  KeyH: 0x48, KeyI: 0x49, KeyJ: 0x4a, KeyK: 0x4b, KeyL: 0x4c, KeyM: 0x4d, KeyN: 0x4e,
+  KeyO: 0x4f, KeyP: 0x50, KeyQ: 0x51, KeyR: 0x52, KeyS: 0x53, KeyT: 0x54, KeyU: 0x55,
+  KeyV: 0x56, KeyW: 0x57, KeyX: 0x58, KeyY: 0x59, KeyZ: 0x5a,
+  // Digits 0–9
+  Digit0: 0x30, Digit1: 0x31, Digit2: 0x32, Digit3: 0x33, Digit4: 0x34,
+  Digit5: 0x35, Digit6: 0x36, Digit7: 0x37, Digit8: 0x38, Digit9: 0x39,
+  // Function keys
+  F1: 0x70, F2: 0x71, F3: 0x72, F4: 0x73, F5: 0x74, F6: 0x75,
+  F7: 0x76, F8: 0x77, F9: 0x78, F10: 0x79, F11: 0x7a, F12: 0x7b,
+  // Modifiers
+  ShiftLeft: 0xa0, ShiftRight: 0xa1,
+  ControlLeft: 0xa2, ControlRight: 0xa3,
+  AltLeft: 0xa4, AltRight: 0xa5,
+  MetaLeft: 0x5b, MetaRight: 0x5c,
+  // Special / Navigation
+  Backspace: 0x08, Tab: 0x09, Enter: 0x0d, NumpadEnter: 0x0d,
+  CapsLock: 0x14, Escape: 0x1b, Space: 0x20,
+  PageUp: 0x21, PageDown: 0x22, End: 0x23, Home: 0x24,
+  ArrowLeft: 0x25, ArrowUp: 0x26, ArrowRight: 0x27, ArrowDown: 0x28,
+  Insert: 0x2d, Delete: 0x2e,
+  // Punctuation
+  Semicolon: 0xba, Equal: 0xbb, Comma: 0xbc, Minus: 0xbd, Period: 0xbe,
+  Slash: 0xbf, Backquote: 0xc0, BracketLeft: 0xdb, Backslash: 0xdc,
+  BracketRight: 0xdd, Quote: 0xde,
+  // Numpad
+  Numpad0: 0x60, Numpad1: 0x61, Numpad2: 0x62, Numpad3: 0x63, Numpad4: 0x64,
+  Numpad5: 0x65, Numpad6: 0x66, Numpad7: 0x67, Numpad8: 0x68, Numpad9: 0x69,
+  NumpadMultiply: 0x6a, NumpadAdd: 0x6b, NumpadSubtract: 0x6d,
+  NumpadDecimal: 0x6e, NumpadDivide: 0x6f,
+};
+
+/** DOM KeyboardEvent.code → X11 keysym name (for xdotool). */
+export const DOM_CODE_TO_X11_KEYSYM: Record<string, string> = {
+  Backspace: 'BackSpace', Tab: 'Tab', Enter: 'Return', NumpadEnter: 'KP_Enter',
+  Escape: 'Escape', Space: 'space', CapsLock: 'Caps_Lock',
+  ShiftLeft: 'Shift_L', ShiftRight: 'Shift_R',
+  ControlLeft: 'Control_L', ControlRight: 'Control_R',
+  AltLeft: 'Alt_L', AltRight: 'Alt_R',
+  MetaLeft: 'Super_L', MetaRight: 'Super_R',
+  PageUp: 'Prior', PageDown: 'Next', End: 'End', Home: 'Home',
+  ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down',
+  Insert: 'Insert', Delete: 'Delete',
+  Semicolon: 'semicolon', Equal: 'equal', Comma: 'comma', Minus: 'minus', Period: 'period',
+  Slash: 'slash', Backquote: 'grave', BracketLeft: 'bracketleft', Backslash: 'backslash',
+  BracketRight: 'bracketright', Quote: 'apostrophe',
+};
+
+export function domCodeToX11Keysym(code: string): string | null {
+  if (code in DOM_CODE_TO_X11_KEYSYM) return DOM_CODE_TO_X11_KEYSYM[code]!;
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  return null;
+}
+
+const WIN32_HELPER_SCRIPT = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class BpSendInput {
+  [StructLayout(LayoutKind.Sequential)]
+  struct INPUT {
+    public uint type;
+    public InputUnion u;
+  }
+
+  [StructLayout(LayoutKind.Explicit)]
+  struct InputUnion {
+    [FieldOffset(0)] public MOUSEINPUT mi;
+    [FieldOffset(0)] public KEYBDINPUT ki;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct MOUSEINPUT {
+    public int dx;
+    public int dy;
+    public uint mouseData;
+    public uint dwFlags;
+    public uint time;
+    public IntPtr dwExtraInfo;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct KEYBDINPUT {
+    public ushort wVk;
+    public ushort wScan;
+    public uint dwFlags;
+    public uint time;
+    public IntPtr dwExtraInfo;
+  }
+
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+  [DllImport("user32.dll")]
+  static extern uint MapVirtualKey(uint uCode, uint uMapType);
+
+  public static void MouseMove(int absX, int absY) {
+    var inp = new INPUT[1];
+    inp[0].type = 0;
+    inp[0].u.mi.dx = absX;
+    inp[0].u.mi.dy = absY;
+    inp[0].u.mi.dwFlags = 0x0001 | 0x8000 | 0x4000;
+    SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+  }
+
+  public static void MouseButton(int btn, bool down) {
+    uint flag = 0;
+    if (btn == 0) flag = down ? 0x0002u : 0x0004u;
+    else if (btn == 2) flag = down ? 0x0008u : 0x0010u;
+    else if (btn == 1) flag = down ? 0x0020u : 0x0040u;
+    if (flag == 0) return;
+    var inp = new INPUT[1];
+    inp[0].type = 0;
+    inp[0].u.mi.dwFlags = flag;
+    SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+  }
+
+  public static void MouseWheel(int delta) {
+    var inp = new INPUT[1];
+    inp[0].type = 0;
+    inp[0].u.mi.mouseData = unchecked((uint)delta);
+    inp[0].u.mi.dwFlags = 0x0800;
+    SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+  }
+
+  public static void Key(ushort vk, bool down) {
+    var inp = new INPUT[1];
+    inp[0].type = 1;
+    inp[0].u.ki.wVk = vk;
+    inp[0].u.ki.wScan = (ushort)MapVirtualKey(vk, 0);
+    uint flags = down ? 0u : 0x0002u;
+    if (vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24 || vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x2d || vk == 0x2e || vk == 0x5b || vk == 0x5c || vk == 0xa3 || vk == 0xa5) {
+      flags |= 0x0001u;
+    }
+    inp[0].u.ki.dwFlags = flags;
+    SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+  }
+}
+"@
+[Console]::In.ReadLine() | Out-Null
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  $parts = $line.Split(' ')
+  if ($parts.Length -eq 0) { continue }
+  switch ($parts[0]) {
+    'M' { if ($parts.Length -ge 3) { [BpSendInput]::MouseMove([int]$parts[1], [int]$parts[2]) } }
+    'B' { if ($parts.Length -ge 3) { [BpSendInput]::MouseButton([int]$parts[1], $parts[2] -eq '1') } }
+    'W' { if ($parts.Length -ge 2) { [BpSendInput]::MouseWheel([int]$parts[1]) } }
+    'K' { if ($parts.Length -ge 3) { [BpSendInput]::Key([uint16]$parts[1], $parts[2] -eq '1') } }
+    'Q' { break }
+  }
+}
+`;
+
+export interface InputDispatchBackend {
+  sendCommand(line: string): void;
+  shutdown(): void;
+}
+
+/**
+ * Phase 8C — Native OS Input Injector (Electron main process).
+ *
+ * Strictly gated by `armed` (OFF by default). Spawns a persistent Win32 `SendInput`
+ * helper ONLY while armed on Windows (0% CPU/RAM when idle), or uses `xdotool` on
+ * Linux X11. Tracks held keys and guarantees synthetic key-up flush on disarm/quit.
+ */
+export class RemoteInputInjector {
+  private armed = false;
+  private targetDisplayId: string | null = null;
+  private heldKeys = new Set<string>();
+  private winHelper: ChildProcess | null = null;
+  private customBackend: InputDispatchBackend | null = null;
+  private linuxTool: 'xdotool' | 'none' | null = null;
+
+  constructor(backend?: InputDispatchBackend) {
+    this.customBackend = backend ?? null;
+  }
+
+  isArmed(): boolean {
+    return this.armed;
+  }
+
+  getHeldKeys(): string[] {
+    return Array.from(this.heldKeys);
+  }
+
+  probeCapability(): RemoteInputCapability {
+    if (this.customBackend) {
+      return { available: true, backend: 'win32_sendinput' };
+    }
+    if (process.platform === 'win32') {
+      return { available: true, backend: 'win32_sendinput' };
+    }
+    if (process.platform === 'linux') {
+      const tool = this.detectLinuxTool();
+      if (tool === 'xdotool') return { available: true, backend: 'linux_xdotool' };
+    }
+    return { available: false, backend: 'none' };
+  }
+
+  setArmed(armed: boolean, displayId?: string | null): void {
+    if (displayId !== undefined) {
+      this.targetDisplayId = displayId && displayId.trim() ? displayId.trim() : null;
+    }
+
+    if (!armed) {
+      this.releaseAllKeys();
+      this.armed = false;
+      this.teardownBackend();
+      return;
+    }
+
+    this.armed = true;
+    this.ensureBackend();
+  }
+
+  injectMouse(event: RemoteMouseInputEvent): boolean {
+    if (!this.armed) return false;
+    const { target, virtualDesktop } = this.resolveDisplayGeometry();
+    const mapped = mapNormalizedToScreen(event.x, event.y, target, virtualDesktop);
+
+    if (this.customBackend) {
+      this.customBackend.sendCommand(`M ${mapped.absX} ${mapped.absY}`);
+      if (event.action === 'down' || event.action === 'up') {
+        this.customBackend.sendCommand(`B ${event.button ?? 0} ${event.action === 'down' ? 1 : 0}`);
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number') {
+        const wheelDelta = event.deltaY > 0 ? -120 : 120;
+        this.customBackend.sendCommand(`W ${wheelDelta}`);
+      }
+      return true;
+    }
+
+    if (process.platform === 'win32') {
+      this.ensureBackend();
+      this.writeWinLine(`M ${mapped.absX} ${mapped.absY}`);
+      if (event.action === 'down' || event.action === 'up') {
+        this.writeWinLine(`B ${event.button ?? 0} ${event.action === 'down' ? 1 : 0}`);
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && event.deltaY !== 0) {
+        const wheelDelta = event.deltaY > 0 ? -120 : 120;
+        this.writeWinLine(`W ${wheelDelta}`);
+      }
+      return true;
+    }
+
+    if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+      const args = ['mousemove', '--sync', String(mapped.pixelX), String(mapped.pixelY)];
+      if (event.action === 'down' || event.action === 'up') {
+        const xBtn = event.button === 2 ? '3' : event.button === 1 ? '2' : '1';
+        args.push(event.action === 'down' ? 'mousedown' : 'mouseup', xBtn);
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && event.deltaY !== 0) {
+        args.push('click', event.deltaY > 0 ? '5' : '4');
+      }
+      spawn('xdotool', args, { stdio: 'ignore' });
+      return true;
+    }
+
+    return false;
+  }
+
+  injectKey(event: RemoteKeyInputEvent): boolean {
+    if (!this.armed) return false;
+    if (!event.code || event.code.length > 64) return false;
+
+    const isDown = event.action === 'down';
+    if (isDown) this.heldKeys.add(event.code);
+    else this.heldKeys.delete(event.code);
+
+    return this.dispatchKeyToOs(event.code, isDown);
+  }
+
+  releaseAllKeys(extraCodes?: string[]): string[] {
+    const toRelease = new Set<string>(this.heldKeys);
+    if (extraCodes) {
+      for (const code of extraCodes) {
+        if (code) toRelease.add(code);
+      }
+    }
+    this.heldKeys.clear();
+    const list = Array.from(toRelease);
+    for (const code of list) {
+      this.dispatchKeyToOs(code, false);
+    }
+    return list;
+  }
+
+  destroy(): void {
+    this.setArmed(false);
+  }
+
+  private dispatchKeyToOs(code: string, down: boolean): boolean {
+    if (this.customBackend) {
+      const vk = DOM_CODE_TO_WIN32_VK[code];
+      if (vk === undefined) return false;
+      this.customBackend.sendCommand(`K ${vk} ${down ? 1 : 0}`);
+      return true;
+    }
+
+    if (process.platform === 'win32') {
+      const vk = DOM_CODE_TO_WIN32_VK[code];
+      if (vk === undefined) return false;
+      this.ensureBackend();
+      this.writeWinLine(`K ${vk} ${down ? 1 : 0}`);
+      return true;
+    }
+
+    if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+      const keysym = domCodeToX11Keysym(code);
+      if (!keysym) return false;
+      spawn('xdotool', [down ? 'keydown' : 'keyup', keysym], { stdio: 'ignore' });
+      return true;
+    }
+
+    return false;
+  }
+
+  private resolveDisplayGeometry(): { target: DisplayRect; virtualDesktop: DisplayRect } {
+    try {
+      const all = screen.getAllDisplays();
+      const rects: DisplayRect[] = all.map((d) => ({
+        x: Math.round(d.bounds.x * (d.scaleFactor || 1)),
+        y: Math.round(d.bounds.y * (d.scaleFactor || 1)),
+        width: Math.round(d.bounds.width * (d.scaleFactor || 1)),
+        height: Math.round(d.bounds.height * (d.scaleFactor || 1)),
+      }));
+      const matchIdx = this.targetDisplayId
+        ? all.findIndex((d) => String(d.id) === this.targetDisplayId)
+        : -1;
+      const primary = screen.getPrimaryDisplay();
+      const primaryRect: DisplayRect = {
+        x: Math.round(primary.bounds.x * (primary.scaleFactor || 1)),
+        y: Math.round(primary.bounds.y * (primary.scaleFactor || 1)),
+        width: Math.round(primary.bounds.width * (primary.scaleFactor || 1)),
+        height: Math.round(primary.bounds.height * (primary.scaleFactor || 1)),
+      };
+      const target = matchIdx >= 0 ? rects[matchIdx]! : primaryRect;
+      const virtualDesktop = computeVirtualDesktopBounds(rects.length > 0 ? rects : [primaryRect]);
+      return { target, virtualDesktop };
+    } catch {
+      const fallback = { x: 0, y: 0, width: 1920, height: 1080 };
+      return { target: fallback, virtualDesktop: fallback };
+    }
+  }
+
+  private detectLinuxTool(): 'xdotool' | 'none' {
+    if (this.linuxTool !== null) return this.linuxTool;
+    try {
+      const res = spawnSync('which', ['xdotool'], { stdio: 'ignore' });
+      this.linuxTool = res.status === 0 ? 'xdotool' : 'none';
+    } catch {
+      this.linuxTool = 'none';
+    }
+    return this.linuxTool;
+  }
+
+  private ensureBackend(): void {
+    if (this.customBackend || process.platform !== 'win32') return;
+    if (this.winHelper && !this.winHelper.killed) return;
+    try {
+      const encoded = Buffer.from(WIN32_HELPER_SCRIPT, 'utf16le').toString('base64');
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+        { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
+      );
+      // Initial handshake line consumed by `[Console]::In.ReadLine()`
+      child.stdin.write('READY\n');
+      child.on('exit', () => {
+        if (this.winHelper === child) this.winHelper = null;
+      });
+      this.winHelper = child;
+    } catch {
+      this.winHelper = null;
+    }
+  }
+
+  private writeWinLine(line: string): void {
+    if (!this.winHelper || this.winHelper.killed || !this.winHelper.stdin?.writable) return;
+    try {
+      this.winHelper.stdin.write(`${line}\n`);
+    } catch {
+      // ignore broken pipe on teardown
+    }
+  }
+
+  private teardownBackend(): void {
+    if (this.customBackend) {
+      this.customBackend.shutdown();
+      return;
+    }
+    if (this.winHelper) {
+      try {
+        this.winHelper.stdin?.write('Q\n');
+        this.winHelper.stdin?.end();
+      } catch { /* ignore */ }
+      try { this.winHelper.kill(); } catch { /* ignore */ }
+      this.winHelper = null;
+    }
+  }
+}

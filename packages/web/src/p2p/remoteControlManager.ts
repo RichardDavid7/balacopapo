@@ -63,22 +63,25 @@ function notifyToast(
 }
 
 /**
- * Phase B — Remote Control Security & Permission Gate Manager.
+ * Phase 8B/8C — Remote Control Security Gate & Native Input Dispatch Manager.
  *
  * Responsibilities:
  *  - Enforces opt-in default OFF (`allowRequests === false`) on startup and after stream stop.
  *  - Coordinates explicit per-session request -> approve/deny -> grant -> revoke lifecycle.
  *  - Guarantees atomic panic kill-switch (`triggerKillSwitch()`) that revokes active access,
- *    forces `allowRequests = false`, clears pending prompts, and releases any tracked held keys.
- *  - Strictly keeps `inputInjectionEnabled = false` in Phase B (OS injection is Phase C).
+ *    forces `allowRequests = false`, clears pending prompts, releases held keys, and disarms
+ *    the native Electron OS input injector.
+ *  - Phase 8C: dispatches validated mouse/keyboard frames to `window.backspace.injectRemoteMouse`
+ *    / `injectRemoteKey` on the host, and sends normalized viewer frames with sessionToken.
  */
 class RemoteControlManager {
-  /** Phase B never injects synthetic OS mouse/keyboard input. */
-  readonly inputInjectionEnabled = false;
+  /** Phase 8C enables native OS input dispatch when Electron IPC is present and session is granted. */
+  readonly inputInjectionEnabled = true;
 
   private transport: ControlTransportSender = defaultTransportSender;
   private keyReleaseHandlers = new Set<KeyReleaseHandler>();
   private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private viewerHeldKeys = new Set<string>();
 
   setTransportForTest(sender: ControlTransportSender | null): void {
     this.transport = sender ?? defaultTransportSender;
@@ -98,6 +101,7 @@ class RemoteControlManager {
   releaseAllHeldKeys(): string[] {
     const released = useRemoteControlStore.getState().clearHeldKeys();
     if (released.length > 0) {
+      window.backspace?.releaseRemoteKeys?.(released);
       for (const handler of this.keyReleaseHandlers) {
         try {
           handler(released);
@@ -107,6 +111,10 @@ class RemoteControlManager {
       }
     }
     return released;
+  }
+
+  private disarmNativeInjector(): void {
+    window.backspace?.setRemoteInputArmed?.(false);
   }
 
   private clearExpiryTimer(requesterUserId: string): void {
@@ -137,6 +145,7 @@ class RemoteControlManager {
       const active = store.activeController;
       if (active) {
         this.releaseAllHeldKeys();
+        this.disarmNativeInjector();
         store.setActiveController(null);
         store.recordRevoke('disabled');
         this.send(active.userId, { type: 'input:revoke', reason: 'disabled' });
@@ -195,9 +204,58 @@ class RemoteControlManager {
     const store = useRemoteControlStore.getState();
     const controlling = store.controllingHost;
     if (!controlling) return;
+    this.releaseViewerHeldKeys();
     store.setControllingHost(null);
     store.recordRevoke('disconnect');
     this.send(controlling.hostUserId, { type: 'input:revoke', reason: 'disconnect' });
+  }
+
+  sendMouseInput(
+    hostUserId: string,
+    event: { x: number; y: number; action: 'move' | 'down' | 'up' | 'wheel'; button?: number; deltaY?: number },
+  ): boolean {
+    const controlling = useRemoteControlStore.getState().controllingHost;
+    if (!controlling || controlling.hostUserId !== hostUserId) return false;
+    this.send(hostUserId, {
+      type: 'input:mouse',
+      x: event.x,
+      y: event.y,
+      action: event.action,
+      button: event.button,
+      deltaY: event.deltaY,
+      sessionToken: controlling.sessionToken,
+    });
+    return true;
+  }
+
+  sendKeyInput(hostUserId: string, event: { code: string; action: 'down' | 'up' }): boolean {
+    const controlling = useRemoteControlStore.getState().controllingHost;
+    if (!controlling || controlling.hostUserId !== hostUserId) return false;
+    if (event.action === 'down') this.viewerHeldKeys.add(event.code);
+    else this.viewerHeldKeys.delete(event.code);
+    this.send(hostUserId, {
+      type: 'input:key',
+      code: event.code,
+      action: event.action,
+      sessionToken: controlling.sessionToken,
+    });
+    return true;
+  }
+
+  releaseViewerHeldKeys(): void {
+    if (this.viewerHeldKeys.size === 0) return;
+    const controlling = useRemoteControlStore.getState().controllingHost;
+    const codes = Array.from(this.viewerHeldKeys);
+    this.viewerHeldKeys.clear();
+    if (!controlling) return;
+    for (const code of codes) {
+      this.send(controlling.hostUserId, {
+        type: 'input:key',
+        code,
+        action: 'up',
+        sessionToken: controlling.sessionToken,
+      });
+    }
   }
 
   approveRequest(requesterUserId: string): boolean {
@@ -224,6 +282,7 @@ class RemoteControlManager {
       grantedAt: Date.now(),
       pressedKeys: [],
     });
+    window.backspace?.setRemoteInputArmed?.(true);
 
     this.send(req.requesterUserId, {
       type: 'input:grant',
@@ -253,6 +312,7 @@ class RemoteControlManager {
     const active = store.activeController;
     if (!active) return;
     this.releaseAllHeldKeys();
+    this.disarmNativeInjector();
     store.setActiveController(null);
     store.recordRevoke(reason);
     this.send(active.userId, { type: 'input:revoke', reason });
@@ -274,6 +334,7 @@ class RemoteControlManager {
 
     if (hadHostSide) {
       this.releaseAllHeldKeys();
+      this.disarmNativeInjector();
       store.setActiveController(null);
       store.setAllowRequests(false);
       useP2PScreenShareStore.getState().setAllowRemoteControlRequests(false);
@@ -296,6 +357,7 @@ class RemoteControlManager {
     }
 
     if (controlling) {
+      this.releaseViewerHeldKeys();
       store.setControllingHost(null);
       store.recordRevoke('kill_switch', true);
       this.send(controlling.hostUserId, { type: 'input:revoke', reason: 'kill_switch' });
@@ -390,6 +452,7 @@ class RemoteControlManager {
       case 'input:revoke': {
         if (store.activeController?.userId === senderUserId) {
           this.releaseAllHeldKeys();
+          this.disarmNativeInjector();
           store.setActiveController(null);
           store.recordRevoke(msg.reason, msg.reason === 'kill_switch');
           this.announceHostStatus();
@@ -439,10 +502,20 @@ class RemoteControlManager {
         // Track held keys so any revoke/disconnect/kill-switch guarantees zero stuck keys.
         if (msg.type === 'input:key') {
           store.trackHeldKey(msg.code, msg.action === 'down');
+          if (this.inputInjectionEnabled) {
+            window.backspace?.injectRemoteKey?.({ code: msg.code, action: msg.action });
+          }
+        } else if (msg.type === 'input:mouse') {
+          if (this.inputInjectionEnabled) {
+            window.backspace?.injectRemoteMouse?.({
+              x: msg.x,
+              y: msg.y,
+              action: msg.action,
+              button: msg.button,
+              deltaY: msg.deltaY,
+            });
+          }
         }
-
-        // Phase B strictly enforces security gates; OS input injection is deferred to Phase C.
-        if (!this.inputInjectionEnabled) return;
       }
     }
   }
@@ -455,6 +528,7 @@ class RemoteControlManager {
 
     if (store.activeController?.userId === peerUserId) {
       this.releaseAllHeldKeys();
+      this.disarmNativeInjector();
       store.setActiveController(null);
       store.recordRevoke('disconnect');
       this.announceHostStatus();
@@ -479,6 +553,7 @@ class RemoteControlManager {
 
     if (active) {
       this.releaseAllHeldKeys();
+      this.disarmNativeInjector();
       store.setActiveController(null);
       store.recordRevoke('disconnect');
       this.send(active.userId, { type: 'input:revoke', reason: 'disconnect' });
@@ -500,8 +575,10 @@ class RemoteControlManager {
     const store = useRemoteControlStore.getState();
     if (store.activeController) {
       this.releaseAllHeldKeys();
+      this.disarmNativeInjector();
       this.send(store.activeController.userId, { type: 'input:revoke', reason: 'disconnect' });
     }
+    this.viewerHeldKeys.clear();
     if (store.controllingHost) {
       this.send(store.controllingHost.hostUserId, { type: 'input:revoke', reason: 'disconnect' });
     }

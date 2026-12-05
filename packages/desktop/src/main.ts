@@ -34,6 +34,7 @@ import {
 } from './richPresenceIpc';
 import { resolveGameIcon } from './gameIcons';
 import { KeybindManager } from './keybindManager';
+import { RemoteInputInjector, type RemoteKeyInputEvent, type RemoteMouseInputEvent } from './remoteInputInjector';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayEvent } from './overlay/types';
 import { deriveStartMinimizedFromArgs, parseExecPathFromDesktopFile, shouldReapplyAppImage } from './autoLaunch';
@@ -135,6 +136,7 @@ app.setName('Balacopapo');
 let mainWindow: BrowserWindow | null = null;
 const keybindManager = new KeybindManager();
 const overlayManager = new OverlayManager();
+const remoteInputInjector = new RemoteInputInjector();
 let tray: Tray | null = null;
 let isQuitting = false;
 let pendingDeepLink: string | null = null;
@@ -552,13 +554,14 @@ function createWindow(forceShow = false): void {
   // download, and the page that keeps running may be sharing. `did-navigate` fires for a
   // committed cross-document main-frame load; `did-fail-load` for the main frame is the error
   // page that replaced it (-3, ERR_ABORTED, is a cancelled navigation that replaced nothing).
-  mainWindow.webContents.on('render-process-gone', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); });
-  mainWindow.webContents.on('did-navigate', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); });
+  mainWindow.webContents.on('render-process-gone', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); remoteInputInjector.destroy(); });
+  mainWindow.webContents.on('did-navigate', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); remoteInputInjector.destroy(); });
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) {
       systemAudio.stop();
       winProcessAudio.stop();
     stopAllNativeStreamEngine();
+      remoteInputInjector.destroy();
     }
   });
 
@@ -566,6 +569,7 @@ function createWindow(forceShow = false): void {
     systemAudio.stop();
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
+    remoteInputInjector.destroy();
     setMainWindow(null);
     mainWindow = null;
     // Clear recovery state so macOS dock-activate (which calls createWindow again)
@@ -1004,6 +1008,30 @@ function registerIpcHandlers(): void {
     if (role === 'host') stopNativeStreamHost();
     else if (role === 'viewer') stopNativeStreamViewer();
     else stopAllNativeStreamEngine();
+  });
+
+  // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow sender)
+  ipcMain.handle('remote-input:capability', (event) => {
+    if (event.sender !== mainWindow?.webContents) return { available: false, backend: 'none' };
+    return remoteInputInjector.probeCapability();
+  });
+  ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    remoteInputInjector.setArmed(armed === true, displayId);
+  });
+  ipcMain.on('remote-input:mouse', (event, payload: RemoteMouseInputEvent) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+    remoteInputInjector.injectMouse(payload);
+  });
+  ipcMain.on('remote-input:key', (event, payload: RemoteKeyInputEvent) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+    remoteInputInjector.injectKey(payload);
+  });
+  ipcMain.on('remote-input:release-keys', (event, codes?: string[]) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    remoteInputInjector.releaseAllKeys(Array.isArray(codes) ? codes : undefined);
   });
   // handle, not on: the renderer awaits this before calling getDisplayMedia(),
   // so the selection is guaranteed to be armed when the display-media handler
@@ -1827,6 +1855,7 @@ if (!gotTheLock) {
     systemAudio.stop();
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
+    remoteInputInjector.destroy();
     overlayManager.destroy();
     isQuitting = true;
     setVoicePowerSaveBlocker(false);

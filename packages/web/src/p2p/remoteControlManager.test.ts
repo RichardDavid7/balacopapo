@@ -35,7 +35,7 @@ describe('RemoteControlManager (Phase 8B security & permissions)', () => {
   });
 
   it('defaults to OFF and rejects incoming control requests until explicitly enabled', () => {
-    expect(remoteControlManager.inputInjectionEnabled).toBe(false);
+    expect(remoteControlManager.inputInjectionEnabled).toBe(true);
     expect(useRemoteControlStore.getState().allowRequests).toBe(false);
     expect(useP2PScreenShareStore.getState().allowRemoteControlRequests).toBe(false);
 
@@ -183,6 +183,95 @@ describe('RemoteControlManager (Phase 8B security & permissions)', () => {
     expect(sent).toContainEqual({
       targetUserId: 'viewer-1',
       msg: { type: 'input:revoke', reason: 'disconnect' },
+    });
+  });
+
+  it('arms/disarms native Electron injector and forwards validated mouse/key frames (Phase 8C)', () => {
+    const setRemoteInputArmed = vi.fn();
+    const injectRemoteMouse = vi.fn();
+    const injectRemoteKey = vi.fn();
+    const releaseRemoteKeys = vi.fn();
+    window.backspace = {
+      setRemoteInputArmed,
+      injectRemoteMouse,
+      injectRemoteKey,
+      releaseRemoteKeys,
+    } as unknown as BackspaceElectronAPI;
+
+    try {
+      remoteControlManager.setAllowRequests(true);
+      remoteControlManager.handleIncomingControlMessage('viewer-1', 'Alice', {
+        type: 'input:request',
+        requesterId: 'viewer-1',
+      });
+      remoteControlManager.approveRequest('viewer-1');
+      expect(setRemoteInputArmed).toHaveBeenLastCalledWith(true);
+
+      const token = useRemoteControlStore.getState().activeController!.sessionToken;
+      remoteControlManager.handleIncomingControlMessage('viewer-1', 'Alice', {
+        type: 'input:mouse',
+        x: 0.4,
+        y: 0.6,
+        action: 'down',
+        button: 0,
+        sessionToken: token,
+      });
+      remoteControlManager.handleIncomingControlMessage('viewer-1', 'Alice', {
+        type: 'input:key',
+        code: 'KeyA',
+        action: 'down',
+        sessionToken: token,
+      });
+      // Bad token must be ignored
+      remoteControlManager.handleIncomingControlMessage('viewer-1', 'Alice', {
+        type: 'input:key',
+        code: 'KeyZ',
+        action: 'down',
+        sessionToken: 'wrong-token',
+      });
+
+      expect(injectRemoteMouse).toHaveBeenCalledWith({
+        x: 0.4,
+        y: 0.6,
+        action: 'down',
+        button: 0,
+        deltaY: undefined,
+      });
+      expect(injectRemoteKey).toHaveBeenCalledTimes(1);
+      expect(injectRemoteKey).toHaveBeenCalledWith({ code: 'KeyA', action: 'down' });
+
+      remoteControlManager.triggerKillSwitch();
+      expect(releaseRemoteKeys).toHaveBeenCalledWith(['KeyA']);
+      expect(setRemoteInputArmed).toHaveBeenLastCalledWith(false);
+    } finally {
+      delete window.backspace;
+    }
+  });
+
+  it('sends viewer mouse/key events with sessionToken and releases held keys on blur', () => {
+    useRemoteControlStore.getState().setControllingHost({
+      hostUserId: 'host-9',
+      hostName: 'Host',
+      sessionToken: 'sess-xyz',
+      grantedAt: Date.now(),
+    });
+
+    expect(remoteControlManager.sendMouseInput('other-host', { x: 0.5, y: 0.5, action: 'move' })).toBe(false);
+    expect(remoteControlManager.sendMouseInput('host-9', { x: 0.25, y: 0.75, action: 'down', button: 2 })).toBe(true);
+    expect(remoteControlManager.sendKeyInput('host-9', { code: 'KeyW', action: 'down' })).toBe(true);
+    remoteControlManager.releaseViewerHeldKeys();
+
+    expect(sent).toContainEqual({
+      targetUserId: 'host-9',
+      msg: { type: 'input:mouse', x: 0.25, y: 0.75, action: 'down', button: 2, deltaY: undefined, sessionToken: 'sess-xyz' },
+    });
+    expect(sent).toContainEqual({
+      targetUserId: 'host-9',
+      msg: { type: 'input:key', code: 'KeyW', action: 'down', sessionToken: 'sess-xyz' },
+    });
+    expect(sent).toContainEqual({
+      targetUserId: 'host-9',
+      msg: { type: 'input:key', code: 'KeyW', action: 'up', sessionToken: 'sess-xyz' },
     });
   });
 });

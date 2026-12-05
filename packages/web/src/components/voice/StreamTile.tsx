@@ -354,6 +354,41 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const rcOutgoingRequest = useRemoteControlStore((s) => s.outgoingRequest);
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcActiveController = useRemoteControlStore((s) => s.activeController);
+  const isControllingThisStream =
+    !isLocal && liveScreenTrack !== null && isWatching && rcControllingHost?.hostUserId === userId;
+  const lastRemoteMoveAtRef = useRef(0);
+
+  // Phase 8C: capture keyboard input while viewer has approved control of this stream.
+  // Never intercepts Ctrl+Alt+Escape (reserved for panic kill-switch).
+  useEffect(() => {
+    if (!isControllingThisStream) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'down' });
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'up' });
+    };
+    const onBlur = () => {
+      remoteControlManager.releaseViewerHeldKeys();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+      remoteControlManager.releaseViewerHeldKeys();
+    };
+  }, [isControllingThisStream, userId]);
   const activePointers = Object.values(allPointers).filter((p) => p.streamIdentity === participant.identity);
   const contentBox = computeVideoContentBox(boxDims.w, boxDims.h, boxDims.vw, boxDims.vh);
 
@@ -475,6 +510,28 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
+      if (isControllingThisStream) {
+        const videoEl = videoRef.current;
+        if (!videoEl) return;
+        const norm = clientPointToNormalizedVideo(
+          e.clientX,
+          e.clientY,
+          videoEl.getBoundingClientRect(),
+          videoEl.videoWidth,
+          videoEl.videoHeight,
+        );
+        if (norm) {
+          e.preventDefault();
+          e.stopPropagation();
+          remoteControlManager.sendMouseInput(userId, {
+            x: norm.x,
+            y: norm.y,
+            action: 'wheel',
+            deltaY: e.deltaY,
+          });
+        }
+        return;
+      }
       if (!large || !liveScreenTrack || !isWatching) return;
       e.preventDefault();
       const el = containerRef.current;
@@ -500,16 +557,40 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return nextZoom;
       });
     },
-    [large, liveScreenTrack, isWatching, clampPan],
+    [isControllingThisStream, userId, large, liveScreenTrack, isWatching, clampPan],
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!liveScreenTrack || !isWatching) return;
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       // Ignore clicks on overlay buttons
       if ((e.target as HTMLElement | null)?.closest('button')) return;
+
+      // Phase 8C: direct remote mouse button press (left/middle/right)
+      if (isControllingThisStream) {
+        const videoEl = videoRef.current;
+        if (!videoEl) return;
+        const norm = clientPointToNormalizedVideo(
+          e.clientX,
+          e.clientY,
+          videoEl.getBoundingClientRect(),
+          videoEl.videoWidth,
+          videoEl.videoHeight,
+        );
+        if (!norm) return;
+        e.preventDefault();
+        e.stopPropagation();
+        remoteControlManager.sendMouseInput(userId, {
+          x: norm.x,
+          y: norm.y,
+          action: 'down',
+          button: e.button,
+        });
+        return;
+      }
+
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       // Desktop Shift+click or active Point Mode: send ping immediately + allow throttled drag (~100 ms)
       if (pointMode || e.shiftKey) {
@@ -536,11 +617,33 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
     },
-    [large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
+    [isControllingThisStream, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isControllingThisStream) {
+        const now = Date.now();
+        if (now - lastRemoteMoveAtRef.current < 16) return;
+        const videoEl = videoRef.current;
+        if (!videoEl) return;
+        const norm = clientPointToNormalizedVideo(
+          e.clientX,
+          e.clientY,
+          videoEl.getBoundingClientRect(),
+          videoEl.videoWidth,
+          videoEl.videoHeight,
+        );
+        if (norm) {
+          lastRemoteMoveAtRef.current = now;
+          remoteControlManager.sendMouseInput(userId, {
+            x: norm.x,
+            y: norm.y,
+            action: 'move',
+          });
+        }
+        return;
+      }
       if (isPointDraggingRef.current && (pointMode || e.shiftKey)) {
         const now = Date.now();
         if (now - lastDragPingAtRef.current < 100) return;
@@ -564,14 +667,39 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       const dy = e.clientY - panStartRef.current.y;
       setPan(clampPan(panStartRef.current.panX + dx, panStartRef.current.panY + dy, zoom));
     },
-    [isPanning, zoom, clampPan, pointMode, sendStreamPointer],
+    [isControllingThisStream, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
   );
 
-  const handlePointerUp = useCallback(() => {
-    isPointDraggingRef.current = false;
-    setIsPanning(false);
-    panStartRef.current = null;
-  }, []);
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isControllingThisStream && !(e.target as HTMLElement | null)?.closest('button')) {
+        const videoEl = videoRef.current;
+        if (videoEl) {
+          const norm = clientPointToNormalizedVideo(
+            e.clientX,
+            e.clientY,
+            videoEl.getBoundingClientRect(),
+            videoEl.videoWidth,
+            videoEl.videoHeight,
+          );
+          if (norm) {
+            e.preventDefault();
+            e.stopPropagation();
+            remoteControlManager.sendMouseInput(userId, {
+              x: norm.x,
+              y: norm.y,
+              action: 'up',
+              button: e.button,
+            });
+          }
+        }
+      }
+      isPointDraggingRef.current = false;
+      setIsPanning(false);
+      panStartRef.current = null;
+    },
+    [isControllingThisStream, userId],
+  );
 
   // Mobile / touch draggable crosshair handle: offset 64px above the finger, fires ping on release
   const updateTouchAimFromClient = useCallback((clientX: number, clientY: number) => {
@@ -712,6 +840,8 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      // While controlling remotely, right-click goes to the remote PC (via pointerdown/up) instead of opening our menu.
+      if (isControllingThisStream) return;
 
       const items: ContextMenuItem[] = [];
 
@@ -828,7 +958,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
-    [isLocal, userId, participant.identity, openContextMenu, t],
+    [isControllingThisStream, isLocal, userId, participant.identity, openContextMenu, t],
   );
 
   const handleWatch = useCallback(() => {
@@ -848,15 +978,21 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       className={`relative overflow-hidden flex items-center justify-center group transition-all duration-200 h-full w-full ${
         edgeToEdge
           ? 'bg-black rounded-none ring-0'
-          : 'bg-surface-base rounded-xl ring-1 ring-white/[0.06] hover:ring-white/10'
+          : isControllingThisStream
+            ? 'bg-surface-base rounded-xl ring-2 ring-accent-mint'
+            : isLocal && rcActiveController
+              ? 'bg-surface-base rounded-xl ring-2 ring-accent-rose'
+              : 'bg-surface-base rounded-xl ring-1 ring-white/[0.06] hover:ring-white/10'
       } ${
-        large && hasVideo && isWatching
-          ? pointMode
-            ? 'cursor-crosshair select-none touch-none'
-            : zoom > 1
-              ? (isPanning ? 'cursor-grabbing select-none' : 'cursor-grab select-none')
-              : ''
-          : ''
+        isControllingThisStream
+          ? 'cursor-default select-none touch-none'
+          : large && hasVideo && isWatching
+            ? pointMode
+              ? 'cursor-crosshair select-none touch-none'
+              : zoom > 1
+                ? (isPanning ? 'cursor-grabbing select-none' : 'cursor-grab select-none')
+                : ''
+            : ''
       }`}
       onContextMenu={handleContextMenu}
       onClick={(e) => {
