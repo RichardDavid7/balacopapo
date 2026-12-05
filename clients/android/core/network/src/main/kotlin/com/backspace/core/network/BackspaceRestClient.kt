@@ -69,6 +69,8 @@ import com.backspace.core.model.PutOverrideResponse
 import com.backspace.core.model.ReattachAccountResponse
 import com.backspace.core.model.ResetPasswordResponse
 import com.backspace.core.model.Role
+import com.backspace.core.model.SearchDmMessagesResponse
+import com.backspace.core.model.SearchMessagesResponse
 import com.backspace.core.model.SoundboardListResponse
 import com.backspace.core.model.SoundboardSound
 import com.backspace.core.model.SoundboardSpaceSettings
@@ -311,9 +313,89 @@ class BackspaceRestClient(
         token: String,
         dmChannelId: String,
         limit: Int = 50,
+        before: String? = null,
     ): List<DmMessage> {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        return executeGet("$base/api/dm/$dmChannelId/messages?limit=$limit", token = token)
+        val beforeParam = before?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            "&before=${URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        return executeGet("$base/api/dm/$dmChannelId/messages?limit=$limit$beforeParam", token = token)
+    }
+
+    suspend fun searchChannelMessages(
+        instanceUrl: String,
+        token: String,
+        channelId: String,
+        q: String? = null,
+        from: String? = null,
+        has: String? = null,
+        before: String? = null,
+        after: String? = null,
+        offset: Int = 0,
+        limit: Int = 25,
+    ): SearchMessagesResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val params = buildSearchQueryString(q, from, has, before, after, offset, limit)
+        return executeGet("$base/api/channels/$channelId/search?$params", token = token)
+    }
+
+    suspend fun searchDmMessages(
+        instanceUrl: String,
+        token: String,
+        dmChannelId: String,
+        q: String? = null,
+        from: String? = null,
+        has: String? = null,
+        before: String? = null,
+        after: String? = null,
+        offset: Int = 0,
+        limit: Int = 25,
+    ): SearchDmMessagesResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val params = buildSearchQueryString(q, from, has, before, after, offset, limit)
+        return executeGet("$base/api/dm/$dmChannelId/search?$params", token = token)
+    }
+
+    private fun buildSearchQueryString(
+        q: String?,
+        from: String?,
+        has: String?,
+        before: String?,
+        after: String?,
+        offset: Int,
+        limit: Int,
+    ): String {
+        val parts = mutableListOf("limit=${limit.coerceIn(1, 50)}", "offset=${offset.coerceAtLeast(0)}")
+        q?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add("q=${URLEncoder.encode(it, "UTF-8")}") }
+        from?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add("from=${URLEncoder.encode(it, "UTF-8")}") }
+        has?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add("has=${URLEncoder.encode(it, "UTF-8")}") }
+        before?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add("before=${URLEncoder.encode(it, "UTF-8")}") }
+        after?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add("after=${URLEncoder.encode(it, "UTF-8")}") }
+        return parts.joinToString("&")
+    }
+
+    suspend fun getMessagesAround(
+        instanceUrl: String,
+        token: String,
+        channelId: String,
+        messageId: String,
+        limit: Int = 50,
+    ): List<Message> {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val encoded = URLEncoder.encode(messageId, "UTF-8")
+        return executeGet("$base/api/channels/$channelId/messages/around?messageId=$encoded&limit=$limit", token = token)
+    }
+
+    suspend fun getDmMessagesAround(
+        instanceUrl: String,
+        token: String,
+        dmChannelId: String,
+        messageId: String,
+        limit: Int = 50,
+    ): List<DmMessage> {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val encoded = URLEncoder.encode(messageId, "UTF-8")
+        return executeGet("$base/api/dm/$dmChannelId/messages/around?messageId=$encoded&limit=$limit", token = token)
     }
 
     suspend fun sendDmMessage(
@@ -483,15 +565,33 @@ class BackspaceRestClient(
         instanceUrl: String,
         token: String,
         name: String,
-        mimeType: String,
+        @Suppress("UNUSED_PARAMETER") mimeType: String,
         bytes: ByteArray,
     ): StickerItem {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        val dataUri = "data:$mimeType;base64,$b64"
         return executePost(
             url = "$base/api/stickers",
-            body = json.encodeToString(UploadStickerRequest.serializer(), UploadStickerRequest(name, dataUri)),
+            body = json.encodeToString(UploadStickerRequest.serializer(), UploadStickerRequest(name, b64)),
+            token = token,
+        )
+    }
+
+    suspend fun collectSticker(
+        instanceUrl: String,
+        token: String,
+        stickerId: String,
+        stickerToken: String,
+        name: String,
+    ): StickerItem {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("token", JsonPrimitive(stickerToken))
+            put("name", JsonPrimitive(name.trim()))
+        }.toString()
+        return executePost(
+            url = "$base/api/stickers/$stickerId/collect",
+            body = payload,
             token = token,
         )
     }
@@ -880,7 +980,8 @@ class BackspaceRestClient(
         }
 
     /**
-     * Faz upload de anexo via protocolo tus (`/api/files`) usado pelo servidor Backspace.
+     * Faz upload de anexo em chunks via protocolo tus (`/api/files`) usado pelo servidor Backspace,
+     * com reporte de progresso e retomada via HEAD em falha transitória de rede.
      */
     suspend fun uploadFileTus(
         instanceUrl: String,
@@ -888,6 +989,7 @@ class BackspaceRestClient(
         originalName: String,
         mimeType: String,
         bytes: ByteArray,
+        onProgress: (Float) -> Unit = {},
     ): MessageAttachment = withContext(Dispatchers.IO) {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val b64Name = Base64.encodeToString(originalName.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
@@ -917,23 +1019,56 @@ class BackspaceRestClient(
             "$base/${uploadLocation.trimStart('/')}"
         }
 
-        // 2. Enviar bytes via PATCH
+        // 2. Enviar chunks de até 512 KB via PATCH com retomada via HEAD
         val offsetMediaType = "application/offset+octet-stream".toMediaType()
-        val patchReq = Request.Builder()
-            .url(patchUrl)
-            .header("Authorization", "Bearer $token")
-            .header("Tus-Resumable", "1.0.0")
-            .header("Upload-Offset", "0")
-            .patch(bytes.toRequestBody(offsetMediaType))
-            .build()
+        val total = bytes.size
+        val chunkSize = 512 * 1024
+        var offset = 0
+        var resumedOnce = false
+        var finalAttachment: MessageAttachment? = null
 
-        okHttpClient.newCall(patchReq).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw BackspaceApiException(resp.code, null, "Upload failed (HTTP ${resp.code})")
+        onProgress(0f)
+        while (true) {
+            val end = if (total == 0) 0 else minOf(offset + chunkSize, total)
+            val chunk = if (total == 0) ByteArray(0) else bytes.copyOfRange(offset, end)
+            val patchReq = Request.Builder()
+                .url(patchUrl)
+                .header("Authorization", "Bearer $token")
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Offset", offset.toString())
+                .patch(chunk.toRequestBody(offsetMediaType))
+                .build()
+
+            try {
+                okHttpClient.newCall(patchReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw BackspaceApiException(resp.code, null, "Upload failed (HTTP ${resp.code})")
+                    }
+                    val serverOffset = resp.header("Upload-Offset")?.toIntOrNull()
+                    offset = serverOffset ?: end
+                    onProgress(if (total <= 0) 1f else (offset.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                    if (offset >= total) {
+                        finalAttachment = json.decodeFromString(MessageAttachment.serializer(), raw)
+                    }
+                }
+                if (finalAttachment != null) break
+            } catch (ioe: IOException) {
+                if (resumedOnce) throw ioe
+                resumedOnce = true
+                val headReq = Request.Builder()
+                    .url(patchUrl)
+                    .header("Authorization", "Bearer $token")
+                    .header("Tus-Resumable", "1.0.0")
+                    .head()
+                    .build()
+                okHttpClient.newCall(headReq).execute().use { headResp ->
+                    if (!headResp.isSuccessful) throw ioe
+                    offset = headResp.header("Upload-Offset")?.toIntOrNull() ?: offset
+                }
             }
-            json.decodeFromString(MessageAttachment.serializer(), raw)
         }
+        finalAttachment ?: throw BackspaceApiException(500, null, "Incomplete tus upload")
     }
 
     suspend fun updateInstanceStreamingLimits(

@@ -32,11 +32,11 @@
 - [x] **Notificações por Grupo/Categoria/Canal** (`inherit`/`all`/`mentions`/`nothing`, silenciar temporariamente, suprimir `@everyone`/cargos) + política local e notificações em background.
 - [x] **Explorar Completo**: Inner Space (com `request-join`), Outer Space (diretório público `/api/directory`), prévia de convite (`/api/spaces/invite/:code/preview`) e novos motivos de denúncia (`Foi paia` / `Trava zap`).
 
-### Fase 4 (`v0.17.0`) — Chat Completo, Busca Server-Side, Player de Vídeo/Áudio & Stickers
-- [ ] Paginação em DMs, fix de auto-scroll ao carregar histórico, agrupamento de mensagens (5 min), divisores de data e não lidas (`UnreadDivider`), botão "Ir para o presente", salto clicável (`/messages/around`), marcar como não lida, tópico no cabeçalho, `MANAGE_MESSAGES`, `channel_poke`, mensagens de sistema de DM.
-- [ ] **Busca Server-Side** com filtros (`from:`, `has:`, `before:`, `after:`).
-- [ ] **Markdown completo** (blocos de código multilinha com copiar, citações, listas, títulos, `:shortcode:`, menções de cargo `<@&roleId>`).
-- [ ] **Player inline de Vídeo e Áudio**, salvar mídia, coletar stickers de mensagens, `EmojiPicker` completo + stickers como reação, uploads `tus` resumíveis com progresso e rascunhos.
+### Fase 4 (`v0.24.0-alpha`) — Chat Completo, Busca Server-Side, Player de Vídeo/Áudio & Stickers
+- [x] Paginação em DMs, fix de auto-scroll ao carregar histórico, agrupamento de mensagens (5 min), divisores de data e não lidas (`UnreadDivider`), botão "Ir para o presente", salto clicável (`/messages/around`), marcar como não lida, tópico no cabeçalho, `MANAGE_MESSAGES`, `channel_poke`, mensagens de sistema de DM.
+- [x] **Busca Server-Side** com filtros (`from:`, `has:`, `before:`, `after:`).
+- [x] **Markdown completo** (blocos de código multilinha com copiar, citações, listas, títulos, `:shortcode:`, menções de cargo `<@&roleId>`).
+- [x] **Player inline de Vídeo e Áudio**, salvar mídia, coletar stickers de mensagens, `EmojiPicker` completo + stickers como reação, uploads `tus` resumíveis com progresso e rascunhos.
 
 ### Fase 5 (`v0.18.0`) — DMs, Grupos de DM, Amigos, Perfis Completos & Chamadas DM
 - [ ] Amigos completo (Online, Todos, Pendentes recebidos/enviados com Cancelar, Adicionar Amigo com busca/descoberta/federado, Atividade).

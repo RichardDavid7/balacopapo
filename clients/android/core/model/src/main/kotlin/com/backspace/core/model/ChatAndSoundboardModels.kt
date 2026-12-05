@@ -1,6 +1,13 @@
 package com.backspace.core.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 data class MessageAttachment(
@@ -22,6 +29,21 @@ data class MessageAttachment(
             displayName.lowercase().let { n ->
                 n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") ||
                     n.endsWith(".webp") || n.endsWith(".gif") || n.endsWith(".avif")
+            }
+
+    val isVideo: Boolean
+        get() = mimetype.startsWith("video/", ignoreCase = true) ||
+            displayName.lowercase().let { n ->
+                n.endsWith(".mp4") || n.endsWith(".webm") || n.endsWith(".mov") ||
+                    n.endsWith(".mkv") || n.endsWith(".m4v")
+            }
+
+    val isAudio: Boolean
+        get() = mimetype.startsWith("audio/", ignoreCase = true) ||
+            displayName.lowercase().let { n ->
+                n.endsWith(".mp3") || n.endsWith(".ogg") || n.endsWith(".wav") ||
+                    n.endsWith(".m4a") || n.endsWith(".flac") || n.endsWith(".opus") ||
+                    n.endsWith(".aac")
             }
 
     fun resolvedFileUrl(instanceUrl: String): String =
@@ -234,4 +256,145 @@ object SoundboardUrlValidator {
     private val safePathRegex = Regex("""^/api/soundboard/files/[a-zA-Z0-9._-]+$""")
 
     fun isSafeFileUrl(fileUrl: String): Boolean = safePathRegex.matches(fileUrl)
+}
+
+@Serializable
+data class SearchMessagesResponse(
+    val results: List<Message> = emptyList(),
+    val totalCount: Int = 0,
+)
+
+@Serializable
+data class SearchDmMessagesResponse(
+    val results: List<DmMessage> = emptyList(),
+    val totalCount: Int = 0,
+)
+
+data class ParsedSearchQuery(
+    val text: String,
+    val from: String? = null,
+    val has: String? = null,
+    val before: String? = null,
+    val after: String? = null,
+)
+
+object SearchQueryParser {
+    private val filterRegex = Regex("""(?i)^(from|has|before|after):(.*)$""")
+
+    fun parse(raw: String): ParsedSearchQuery {
+        var from: String? = null
+        var has: String? = null
+        var before: String? = null
+        var after: String? = null
+        val textParts = mutableListOf<String>()
+
+        raw.trim().split(Regex("""\s+""")).forEach { token ->
+            if (token.isBlank()) return@forEach
+            val m = filterRegex.matchEntire(token)
+            if (m != null) {
+                val key = m.groupValues[1].lowercase()
+                val value = m.groupValues[2].trim().trim('"')
+                if (value.isNotEmpty()) {
+                    when (key) {
+                        "from" -> from = value.removePrefix("@")
+                        "has" -> has = value.lowercase()
+                        "before" -> before = value
+                        "after" -> after = value
+                    }
+                    return@forEach
+                }
+            }
+            textParts.add(token)
+        }
+        return ParsedSearchQuery(
+            text = textParts.joinToString(" "),
+            from = from,
+            has = has,
+            before = before,
+            after = after,
+        )
+    }
+}
+
+data class SpaceInviteCardPayload(
+    val spaceId: String,
+    val inviteCode: String,
+    val spaceName: String,
+    val instanceName: String,
+    val memberCount: Int,
+    val description: String?,
+    val icon: String?,
+)
+
+object SystemMessageFormatter {
+    private val lenientJson = Json { ignoreUnknownKeys = true }
+
+    private fun parseJsonObject(content: String?): JsonObject? {
+        val raw = content?.trim()?.takeIf { it.startsWith("{") } ?: return null
+        return runCatching { lenientJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+    }
+
+    private fun strField(obj: JsonObject, key: String): String? =
+        (obj[key] as? JsonPrimitive)?.contentOrNull
+
+    fun parseSpaceInvite(content: String?): SpaceInviteCardPayload? {
+        val obj = parseJsonObject(content) ?: return null
+        if (strField(obj, "event") != "space_invite") return null
+        val spaceId = strField(obj, "spaceId")?.takeIf { it.isNotBlank() } ?: return null
+        val inviteCode = strField(obj, "inviteCode")?.takeIf { it.isNotBlank() } ?: return null
+        val snap = obj["snapshot"] as? JsonObject ?: return null
+        val spaceName = strField(snap, "spaceName")?.takeIf { it.isNotBlank() } ?: return null
+        val instanceName = strField(snap, "instanceName").orEmpty()
+        val memberCount = (snap["memberCount"] as? JsonPrimitive)?.intOrNull ?: 0
+        val description = strField(snap, "description")?.takeIf { it.isNotBlank() }
+        val icon = strField(snap, "icon")?.takeIf { it.isNotBlank() }
+        return SpaceInviteCardPayload(
+            spaceId = spaceId,
+            inviteCode = inviteCode,
+            spaceName = spaceName,
+            instanceName = instanceName,
+            memberCount = memberCount,
+            description = description,
+            icon = icon,
+        )
+    }
+
+    fun formatSystemText(content: String?, actorName: String): String {
+        val obj = parseJsonObject(content)
+        val actor = actorName.ifBlank { "Alguém" }
+        val ev = obj?.let { strField(it, "event") } ?: return content?.takeIf { it.isNotBlank() } ?: "Evento do sistema"
+        return when (ev) {
+            "channel_poke" -> {
+                val target = strField(obj, "targetDisplayName")?.takeIf { it.isNotBlank() } ?: "alguém"
+                "$actor cutucou $target"
+            }
+            "member_added" -> {
+                val target = strField(obj, "targetDisplayName")?.takeIf { it.isNotBlank() } ?: "alguém"
+                "$actor adicionou $target ao Grupo Direto"
+            }
+            "member_removed" -> {
+                val target = strField(obj, "targetDisplayName")?.takeIf { it.isNotBlank() } ?: "alguém"
+                val reason = strField(obj, "reason")
+                if (reason == "kick") {
+                    "$actor removeu $target do Grupo Direto"
+                } else {
+                    "$target saiu do Grupo Direto"
+                }
+            }
+            "owner_changed" -> {
+                val newOwner = strField(obj, "newOwnerDisplayName")?.takeIf { it.isNotBlank() } ?: "alguém"
+                "$actor transferiu a posse para $newOwner"
+            }
+            "name_changed" -> {
+                val newName = strField(obj, "newName")?.takeIf { it.isNotBlank() }
+                if (newName != null) {
+                    "$actor alterou o nome do Grupo Direto para \"$newName\""
+                } else {
+                    "$actor removeu o nome do Grupo Direto"
+                }
+            }
+            "icon_changed" -> "$actor alterou o ícone do Grupo Direto"
+            else -> "Evento do sistema"
+        }
+    }
 }

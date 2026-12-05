@@ -35,12 +35,18 @@ data class StickerItem(
 
 object StickerTokenParser {
     private const val PREFIX = "sticker:"
+    private val stickerAssetIdRegex = Regex("""/api/stickers/assets/([0-9a-fA-F]{16,128})\.webp""")
 
     fun extractImageUrl(content: String?): String? {
         val trimmed = content?.trim().orEmpty()
         if (!trimmed.startsWith(PREFIX)) return null
         val url = trimmed.removePrefix(PREFIX)
         return if (url.startsWith("http://") || url.startsWith("https://")) url else null
+    }
+
+    fun extractStickerId(content: String?): String? {
+        val url = extractImageUrl(content) ?: return null
+        return stickerAssetIdRegex.find(url)?.groupValues?.getOrNull(1)
     }
 }
 

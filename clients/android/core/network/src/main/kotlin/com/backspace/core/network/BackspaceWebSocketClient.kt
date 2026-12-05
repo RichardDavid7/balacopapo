@@ -90,6 +90,7 @@ data class RealtimeSnapshot(
     val unreadDmCounts: Map<String, Int> = emptyMap(),
     val channelMentionCounts: Map<String, Int> = emptyMap(),
     val channelUnreadCounts: Map<String, Int> = emptyMap(),
+    val unreadMarkerByChannel: Map<String, String> = emptyMap(),
     val spaceLayout: List<SpaceLayoutItem> = emptyList(),
     val spaceFolders: List<SpaceFolder> = emptyList(),
     val notificationSettings: List<NotificationSetting> = emptyList(),
@@ -305,6 +306,13 @@ class BackspaceWebSocketClient(
         }
     }
 
+    fun replaceChannelWindow(channelId: String, messages: List<Message>) {
+        _snapshot.update { current ->
+            val sorted = messages.distinctBy { it.id }.sortedBy { it.createdAt }
+            current.copy(messagesByChannel = current.messagesByChannel + (channelId to sorted))
+        }
+    }
+
     fun appendLocalMessage(channelId: String, message: Message) {
         _snapshot.update { current ->
             val existing = current.messagesByChannel[channelId].orEmpty()
@@ -385,8 +393,32 @@ class BackspaceWebSocketClient(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
                 channelMentionCounts = cur.channelMentionCounts - channelId,
                 channelUnreadCounts = cur.channelUnreadCounts - channelId,
+                unreadMarkerByChannel = cur.unreadMarkerByChannel - channelId,
             )
         }
+    }
+
+    fun sendMarkUnread(channelId: String, messageId: String) {
+        sendJson(
+            buildJsonObject {
+                put("type", "mark_unread")
+                put("channelId", channelId)
+                put("messageId", messageId)
+            },
+        )
+        _snapshot.update { cur ->
+            cur.copy(unreadMarkerByChannel = cur.unreadMarkerByChannel + (channelId to messageId))
+        }
+    }
+
+    fun sendChannelPoke(channelId: String, targetUserId: String) {
+        sendJson(
+            buildJsonObject {
+                put("type", "channel_poke")
+                put("channelId", channelId)
+                put("targetUserId", targetUserId)
+            },
+        )
     }
 
     fun sendTypingStart(channelId: String) {
@@ -656,6 +688,7 @@ class BackspaceWebSocketClient(
             }
             "channel_ack" -> handleChannelAck(obj)
             "channel_unread_count" -> handleChannelUnreadCount(obj)
+            "channel_poke" -> handleChannelPoke(obj)
             "space_layout_updated" -> handleSpaceLayoutUpdated(obj)
             "notification_settings_updated" -> handleNotificationSettingsUpdated(obj)
             "p2p_signal" -> handleP2PSignal(obj)
@@ -669,6 +702,7 @@ class BackspaceWebSocketClient(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
                 channelMentionCounts = cur.channelMentionCounts - channelId,
                 channelUnreadCounts = cur.channelUnreadCounts - channelId,
+                unreadMarkerByChannel = cur.unreadMarkerByChannel - channelId,
             )
         }
     }
@@ -679,6 +713,19 @@ class BackspaceWebSocketClient(
         } ?: return
         _snapshot.update { cur ->
             cur.copy(channelUnreadCounts = (cur.channelUnreadCounts + counts).filterValues { it > 0 })
+        }
+    }
+
+    private fun handleChannelPoke(obj: JsonObject) {
+        val msgElem = obj["message"] ?: return
+        val msg = runCatching { json.decodeFromJsonElement<Message>(msgElem) }.getOrNull() ?: return
+        _snapshot.update { cur ->
+            val existing = cur.messagesByChannel[msg.channelId].orEmpty()
+            if (existing.any { it.id == msg.id }) {
+                cur
+            } else {
+                cur.copy(messagesByChannel = cur.messagesByChannel + (msg.channelId to (existing + msg)))
+            }
         }
     }
 
