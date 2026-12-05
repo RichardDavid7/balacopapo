@@ -6,12 +6,14 @@ on:
     paths:
       - 'clients/pointer-overlay/**'
       - 'clients/wasapi-audio-helper/**'
+      - 'clients/remote-input-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   pull_request:
     paths:
       - 'clients/pointer-overlay/**'
       - 'clients/wasapi-audio-helper/**'
+      - 'clients/remote-input-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   workflow_dispatch:
@@ -56,6 +58,14 @@ jobs:
         working-directory: clients/wasapi-audio-helper
         run: |
           cargo clippy --all-targets -- -D warnings
+          cargo build --release
+
+      - name: Lint, Test & Build Windows Remote Input Helper (Rust)
+        if: matrix.target == 'windows-x64'
+        working-directory: clients/remote-input-helper
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
           cargo build --release
 
       - uses: pnpm/action-setup@v4

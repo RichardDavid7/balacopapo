@@ -220,6 +220,7 @@ interface BackspaceElectronAPI {
     | { kind: 'pointer_ping'; x: number; y: number; senderName: string; color: string }
     | { kind: 'pointer_clear' }
     | { kind: 'speaking_update'; speakers: Array<{ id: string; name: string; avatarColor?: string; muted?: boolean; deafened?: boolean }> }
+    | { kind: 'remote_control_status'; label: string | null }
     | { kind: 'toast'; title: string; subtitle?: string; icon?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'moved' | 'general' }
   ) => void;
   setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
@@ -246,16 +247,20 @@ interface BackspaceElectronAPI {
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
   }>;
-  setRemoteInputArmed?: (armed: boolean, displayId?: string | null) => void;
+  setRemoteInputArmed?: (armed: boolean, displayId?: string | null, sourceId?: string | null) => void;
   injectRemoteMouse?: (payload: {
     x: number;
     y: number;
-    action: 'move' | 'down' | 'up' | 'wheel';
+    action: 'move' | 'move_rel' | 'down' | 'up' | 'wheel';
     button?: number;
     deltaY?: number;
+    dx?: number;
+    dy?: number;
+    relative?: boolean;
   }) => void;
   injectRemoteKey?: (payload: { code: string; action: 'down' | 'up' }) => void;
   releaseRemoteKeys?: (codes?: string[]) => void;
+  heartbeatRemoteInput?: () => void;
 }
 
 interface Window {

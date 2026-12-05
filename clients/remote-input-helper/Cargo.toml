@@ -1,0 +1,25 @@
+[package]
+name = "balacopapo-remote-input"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-low-latency native Win32 SendInput helper (per-window HWND bounds, multi-monitor, and 3D relative mouse) for Balacopapo Remote Control"
+
+[[bin]]
+name = "balacopapo-remote-input"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

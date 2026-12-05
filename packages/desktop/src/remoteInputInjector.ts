@@ -1,12 +1,20 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { screen } from 'electron';
+import { parseHwndFromSourceId } from './winProcessAudio';
+
+export const DEFAULT_KEY_HOLD_WATCHDOG_MS = 3_500;
 
 export interface RemoteMouseInputEvent {
   x: number;
   y: number;
-  action: 'move' | 'down' | 'up' | 'wheel';
+  action: 'move' | 'move_rel' | 'down' | 'up' | 'wheel';
   button?: number;
   deltaY?: number;
+  dx?: number;
+  dy?: number;
+  relative?: boolean;
 }
 
 export interface RemoteKeyInputEvent {
@@ -246,13 +254,18 @@ export interface InputDispatchBackend {
 export class RemoteInputInjector {
   private armed = false;
   private targetDisplayId: string | null = null;
+  private targetWindowHwnd: number | null = null;
   private heldKeys = new Set<string>();
   private winHelper: ChildProcess | null = null;
+  private winHelperSupportsWindowAndRel = false;
   private customBackend: InputDispatchBackend | null = null;
   private linuxTool: 'xdotool' | 'none' | null = null;
+  private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly watchdogMs: number;
 
-  constructor(backend?: InputDispatchBackend) {
+  constructor(backend?: InputDispatchBackend, opts?: { watchdogMs?: number }) {
     this.customBackend = backend ?? null;
+    this.watchdogMs = opts?.watchdogMs ?? DEFAULT_KEY_HOLD_WATCHDOG_MS;
   }
 
   isArmed(): boolean {
@@ -261,6 +274,20 @@ export class RemoteInputInjector {
 
   getHeldKeys(): string[] {
     return Array.from(this.heldKeys);
+  }
+
+  setTargetCaptureSource(displayId?: string | null, sourceId?: string | null): void {
+    if (displayId !== undefined) {
+      this.targetDisplayId = displayId && displayId.trim() ? displayId.trim() : null;
+    }
+    if (sourceId !== undefined) {
+      this.targetWindowHwnd = sourceId ? parseHwndFromSourceId(sourceId) : null;
+    }
+  }
+
+  heartbeat(): void {
+    if (!this.armed) return;
+    this.refreshKeyWatchdog();
   }
 
   probeCapability(): RemoteInputCapability {
@@ -277,12 +304,16 @@ export class RemoteInputInjector {
     return { available: false, backend: 'none' };
   }
 
-  setArmed(armed: boolean, displayId?: string | null): void {
+  setArmed(armed: boolean, displayId?: string | null, sourceId?: string | null): void {
     if (displayId !== undefined) {
       this.targetDisplayId = displayId && displayId.trim() ? displayId.trim() : null;
     }
+    if (sourceId !== undefined) {
+      this.targetWindowHwnd = sourceId ? parseHwndFromSourceId(sourceId) : null;
+    }
 
     if (!armed) {
+      this.clearKeyWatchdog();
       this.releaseAllKeys();
       this.armed = false;
       this.teardownBackend();
@@ -295,6 +326,33 @@ export class RemoteInputInjector {
 
   injectMouse(event: RemoteMouseInputEvent): boolean {
     if (!this.armed) return false;
+    this.refreshKeyWatchdog();
+
+    // Relative mouse delta mode (Pointer Lock for 3D games / FPS cameras)
+    if (event.action === 'move_rel') {
+      const dx = typeof event.dx === 'number' && Number.isFinite(event.dx) ? Math.round(event.dx) : 0;
+      const dy = typeof event.dy === 'number' && Number.isFinite(event.dy) ? Math.round(event.dy) : 0;
+      if (dx === 0 && dy === 0) return true;
+
+      if (this.customBackend) {
+        this.customBackend.sendCommand(`MR ${dx} ${dy}`);
+        return true;
+      }
+      if (process.platform === 'win32') {
+        this.ensureBackend();
+        if (this.winHelperSupportsWindowAndRel) {
+          this.writeWinLine(`MR ${dx} ${dy}`);
+          return true;
+        }
+        return false;
+      }
+      if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+        spawn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
+        return true;
+      }
+      return false;
+    }
+
     if (
       typeof event.x !== 'number'
       || typeof event.y !== 'number'
@@ -311,9 +369,17 @@ export class RemoteInputInjector {
     }
     const { target, virtualDesktop } = this.resolveDisplayGeometry();
     const mapped = mapNormalizedToScreen(event.x, event.y, target, virtualDesktop);
+    const normX65k = Math.round(clamp01(event.x) * 65535);
+    const normY65k = Math.round(clamp01(event.y) * 65535);
 
     if (this.customBackend) {
-      this.customBackend.sendCommand(`M ${mapped.absX} ${mapped.absY}`);
+      if (!event.relative) {
+        if (this.targetWindowHwnd !== null) {
+          this.customBackend.sendCommand(`MW ${this.targetWindowHwnd} ${normX65k} ${normY65k}`);
+        } else {
+          this.customBackend.sendCommand(`M ${mapped.absX} ${mapped.absY}`);
+        }
+      }
       if (event.action === 'down' || event.action === 'up') {
         this.customBackend.sendCommand(`B ${safeButton} ${event.action === 'down' ? 1 : 0}`);
       } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY)) {
@@ -325,7 +391,13 @@ export class RemoteInputInjector {
 
     if (process.platform === 'win32') {
       this.ensureBackend();
-      this.writeWinLine(`M ${mapped.absX} ${mapped.absY}`);
+      if (!event.relative) {
+        if (this.targetWindowHwnd !== null && this.winHelperSupportsWindowAndRel) {
+          this.writeWinLine(`MW ${this.targetWindowHwnd} ${normX65k} ${normY65k}`);
+        } else {
+          this.writeWinLine(`M ${mapped.absX} ${mapped.absY}`);
+        }
+      }
       if (event.action === 'down' || event.action === 'up') {
         this.writeWinLine(`B ${safeButton} ${event.action === 'down' ? 1 : 0}`);
       } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
@@ -358,10 +430,12 @@ export class RemoteInputInjector {
     if (isDown) this.heldKeys.add(event.code);
     else this.heldKeys.delete(event.code);
 
+    this.refreshKeyWatchdog();
     return this.dispatchKeyToOs(event.code, isDown);
   }
 
   releaseAllKeys(extraCodes?: string[]): string[] {
+    this.clearKeyWatchdog();
     const toRelease = new Set<string>(this.heldKeys);
     if (extraCodes) {
       for (const code of extraCodes) {
@@ -374,6 +448,25 @@ export class RemoteInputInjector {
       this.dispatchKeyToOs(code, false);
     }
     return list;
+  }
+
+  private clearKeyWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  private refreshKeyWatchdog(): void {
+    this.clearKeyWatchdog();
+    if (!this.armed || this.heldKeys.size === 0 || this.watchdogMs <= 0) return;
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (this.heldKeys.size > 0) {
+        console.warn('[RemoteInputInjector] Key-hold watchdog expired — releasing held keys');
+        this.releaseAllKeys();
+      }
+    }, this.watchdogMs);
   }
 
   destroy(): void {
@@ -445,10 +538,52 @@ export class RemoteInputInjector {
     return this.linuxTool;
   }
 
+  private findRustInputBinary(): string | null {
+    if (process.platform !== 'win32') return null;
+    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '';
+    const candidates: string[] = [];
+    if (resourcesPath) {
+      candidates.push(path.join(resourcesPath, 'bin', 'balacopapo-remote-input.exe'));
+    }
+    candidates.push(path.resolve(__dirname, '..', 'resources', 'bin', 'balacopapo-remote-input.exe'));
+    candidates.push(
+      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'release', 'balacopapo-remote-input.exe'),
+    );
+    candidates.push(
+      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'debug', 'balacopapo-remote-input.exe'),
+    );
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // ignore fs errors
+      }
+    }
+    return null;
+  }
+
   private ensureBackend(): void {
     if (this.customBackend || process.platform !== 'win32') return;
     if (this.winHelper && !this.winHelper.killed) return;
     try {
+      const rustBin = this.findRustInputBinary();
+      if (rustBin) {
+        const child = spawn(rustBin, [], {
+          windowsHide: true,
+          stdio: ['pipe', 'ignore', 'ignore'],
+        });
+        child.stdin.write('READY\n');
+        child.on('exit', () => {
+          if (this.winHelper === child) {
+            this.winHelper = null;
+            this.winHelperSupportsWindowAndRel = false;
+          }
+        });
+        this.winHelper = child;
+        this.winHelperSupportsWindowAndRel = true;
+        return;
+      }
+
       const encoded = Buffer.from(WIN32_HELPER_SCRIPT, 'utf16le').toString('base64');
       const child = spawn(
         'powershell.exe',
@@ -458,11 +593,16 @@ export class RemoteInputInjector {
       // Initial handshake line consumed by `[Console]::In.ReadLine()`
       child.stdin.write('READY\n');
       child.on('exit', () => {
-        if (this.winHelper === child) this.winHelper = null;
+        if (this.winHelper === child) {
+          this.winHelper = null;
+          this.winHelperSupportsWindowAndRel = false;
+        }
       });
       this.winHelper = child;
+      this.winHelperSupportsWindowAndRel = false;
     } catch {
       this.winHelper = null;
+      this.winHelperSupportsWindowAndRel = false;
     }
   }
 

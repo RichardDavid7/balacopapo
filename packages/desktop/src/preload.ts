@@ -250,10 +250,19 @@ contextBridge.exposeInMainWorld('backspace', {
   getRemoteInputCapability: (): Promise<{ available: boolean; backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none' }> => {
     return ipcRenderer.invoke('remote-input:capability');
   },
-  setRemoteInputArmed: (armed: boolean, displayId?: string | null): void => {
-    ipcRenderer.send('remote-input:arm', armed === true, displayId ?? null);
+  setRemoteInputArmed: (armed: boolean, displayId?: string | null, sourceId?: string | null): void => {
+    ipcRenderer.send('remote-input:arm', armed === true, displayId, sourceId);
   },
-  injectRemoteMouse: (payload: { x: number; y: number; action: 'move' | 'down' | 'up' | 'wheel'; button?: number; deltaY?: number }): void => {
+  injectRemoteMouse: (payload: {
+    x: number;
+    y: number;
+    action: 'move' | 'move_rel' | 'down' | 'up' | 'wheel';
+    button?: number;
+    deltaY?: number;
+    dx?: number;
+    dy?: number;
+    relative?: boolean;
+  }): void => {
     ipcRenderer.send('remote-input:mouse', payload);
   },
   injectRemoteKey: (payload: { code: string; action: 'down' | 'up' }): void => {
@@ -261,5 +270,8 @@ contextBridge.exposeInMainWorld('backspace', {
   },
   releaseRemoteKeys: (codes?: string[]): void => {
     ipcRenderer.send('remote-input:release-keys', codes);
+  },
+  heartbeatRemoteInput: (): void => {
+    ipcRenderer.send('remote-input:heartbeat');
   },
 });

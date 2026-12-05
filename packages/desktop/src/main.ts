@@ -1081,7 +1081,7 @@ function registerIpcHandlers(): void {
     if (!isTrustedMainFrame(event)) return { available: false, backend: 'none' };
     return remoteInputInjector.probeCapability();
   });
-  ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null) => {
+  ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null, sourceId?: string | null) => {
     if (!isTrustedMainFrame(event)) return;
     const enable = armed === true;
     if (!enable) {
@@ -1092,7 +1092,7 @@ function registerIpcHandlers(): void {
     }
 
     const activateArmedState = () => {
-      remoteInputInjector.setArmed(true, displayId);
+      remoteInputInjector.setArmed(true, displayId, sourceId);
       try {
         globalShortcut.register('CommandOrControl+Alt+Escape', () => {
           remoteInputSessionApproved = false;
@@ -1152,6 +1152,10 @@ function registerIpcHandlers(): void {
   ipcMain.on('remote-input:release-keys', (event, codes?: string[]) => {
     if (!isTrustedMainFrame(event)) return;
     remoteInputInjector.releaseAllKeys(Array.isArray(codes) ? codes : undefined);
+  });
+  ipcMain.on('remote-input:heartbeat', (event) => {
+    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    remoteInputInjector.heartbeat();
   });
   // handle, not on: the renderer awaits this before calling getDisplayMedia(),
   // so the selection is guaranteed to be armed when the display-media handler
@@ -1673,6 +1677,7 @@ if (!gotTheLock) {
           const includeLoopbackAudio = pending.shareAudio && request.audioRequested !== false;
           console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', includeLoopbackAudio);
           overlayManager.setTargetDisplayId(selected.display_id || null);
+          remoteInputInjector.setTargetCaptureSource(selected.display_id || null, selected.id);
           callback({ video: selected, ...(includeLoopbackAudio ? { audio: 'loopback' } : {}) });
           return;
         }
@@ -1697,6 +1702,7 @@ if (!gotTheLock) {
           const shareAudio = lastSystemPickerShareAudio ?? false;
           console.log('[Main:ScreenShare] System picker returned one source:', sources[0]!.id, 'audio:', shareAudio);
           overlayManager.setTargetDisplayId(sources[0]!.display_id || null);
+          remoteInputInjector.setTargetCaptureSource(sources[0]!.display_id || null, sources[0]!.id);
           callback({ video: sources[0]!, ...(shareAudio ? { audio: 'loopback' } : {}) });
           return;
         }
@@ -1738,6 +1744,7 @@ if (!gotTheLock) {
         //     Fails on PipeWire-only systems without pulse compat — the
         //     renderer catches that and toasts the user.
         overlayManager.setTargetDisplayId(selected.display_id || null);
+        remoteInputInjector.setTargetCaptureSource(selected.display_id || null, selected.id);
         callback({ video: selected, ...(shareAudio ? { audio: 'loopback' } : {}) });
       } catch (err) {
         console.error('[Main:ScreenShare] Handler error:', err);

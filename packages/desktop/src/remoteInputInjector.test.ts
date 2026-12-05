@@ -84,4 +84,48 @@ describe('remoteInputInjector (Phase 8C)', () => {
     expect(injector.injectKey({ code: 'Space', action: 'down' })).toBe(false);
     expect(commands).toHaveLength(before);
   });
+
+  it('maps window-shared clicks via MW <hwnd> and supports 3D relative mouse deltas (MR)', () => {
+    const commands: string[] = [];
+    const injector = new RemoteInputInjector({
+      sendCommand: (line) => commands.push(line),
+      shutdown: () => {},
+    });
+
+    injector.setArmed(true, '1', 'window:987654:0');
+    expect(injector.injectMouse({ x: 0.5, y: 0.25, action: 'down', button: 0 })).toBe(true);
+    expect(commands[0]).toMatch(/^MW 987654 /);
+    expect(commands[1]).toBe('B 0 1');
+
+    expect(injector.injectMouse({ x: 0, y: 0, action: 'move_rel', dx: 18, dy: -7 })).toBe(true);
+    expect(commands[2]).toBe('MR 18 -7');
+  });
+
+  it('automatically releases held keys via dead-man watchdog if packets stop arriving', () => {
+    vi.useFakeTimers();
+    try {
+      const commands: string[] = [];
+      const injector = new RemoteInputInjector(
+        { sendCommand: (line) => commands.push(line), shutdown: () => {} },
+        { watchdogMs: 1000 },
+      );
+
+      injector.setArmed(true);
+      injector.injectKey({ code: 'KeyW', action: 'down' });
+      expect(injector.getHeldKeys()).toEqual(['KeyW']);
+
+      // Heartbeat keeps key alive
+      vi.advanceTimersByTime(700);
+      injector.heartbeat();
+      vi.advanceTimersByTime(700);
+      expect(injector.getHeldKeys()).toEqual(['KeyW']);
+
+      // Silence beyond watchdogMs releases stuck key automatically
+      vi.advanceTimersByTime(400);
+      expect(injector.getHeldKeys()).toEqual([]);
+      expect(commands).toContain(`K ${DOM_CODE_TO_WIN32_VK.KeyW} 0`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

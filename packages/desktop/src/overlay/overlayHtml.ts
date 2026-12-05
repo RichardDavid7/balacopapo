@@ -142,6 +142,28 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     transition: opacity 280ms ease-out, box-shadow 280ms ease-out;
   }
 
+  .rc-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(190, 18, 60, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11.5px;
+    font-weight: 700;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  }
+  .rc-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 0 6px #ffffff;
+    flex-shrink: 0;
+  }
+
   /* ── Layer 3: Transient Toasts (coupled with speakers corner stack) ── */
   #layer-toasts {
     display: flex;
@@ -176,6 +198,7 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
   <div id="overlay-root">
     <div id="layer-pointers"></div>
     <div id="overlay-corner-stack" data-corner="top-left">
+      <div id="layer-remote-control"></div>
       <div id="layer-speakers"></div>
       <div id="layer-toasts"></div>
     </div>
@@ -222,6 +245,24 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       if (label.textContent) el.appendChild(label);
       container.appendChild(el);
       setTimeout(function() { el.remove(); }, 3300);
+      return;
+    }
+
+    if (ev.kind === 'remote_control_status') {
+      var rcLayer = document.getElementById('layer-remote-control');
+      if (!rcLayer) return;
+      rcLayer.textContent = '';
+      if (ev.label) {
+        var rcPill = document.createElement('div');
+        rcPill.className = 'rc-pill';
+        var rcDot = document.createElement('span');
+        rcDot.className = 'rc-dot';
+        var rcText = document.createElement('span');
+        rcText.textContent = String(ev.label);
+        rcPill.appendChild(rcDot);
+        rcPill.appendChild(rcText);
+        rcLayer.appendChild(rcPill);
+      }
       return;
     }
 

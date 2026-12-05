@@ -36,6 +36,10 @@ extraResources:
     to: bin
     filter:
       - balacopapo-wasapi-audio.exe
+  - from: ../../clients/remote-input-helper/target/release
+    to: bin
+    filter:
+      - balacopapo-remote-input.exe
 npmRebuild: false
 # afterPack also flips Electron security fuses (RunAsNode, EnableNodeCliInspectArguments,
 # OnlyLoadAppFromAsar) via @electron/fuses, not via a top-level `electronFuses:` key here.

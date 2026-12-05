@@ -82,6 +82,7 @@ class RemoteControlManager {
   private keyReleaseHandlers = new Set<KeyReleaseHandler>();
   private expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private viewerHeldKeys = new Set<string>();
+  private viewerKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
 
   setTransportForTest(sender: ControlTransportSender | null): void {
     this.transport = sender ?? defaultTransportSender;
@@ -115,6 +116,29 @@ class RemoteControlManager {
 
   private disarmNativeInjector(): void {
     window.backspace?.setRemoteInputArmed?.(false);
+    window.backspace?.dispatchOverlayEvent?.({ kind: 'remote_control_status', label: null });
+  }
+
+  private syncViewerKeepalive(): void {
+    if (this.viewerHeldKeys.size === 0) {
+      if (this.viewerKeepaliveTimer !== null) {
+        clearInterval(this.viewerKeepaliveTimer);
+        this.viewerKeepaliveTimer = null;
+      }
+      return;
+    }
+    if (this.viewerKeepaliveTimer !== null) return;
+    this.viewerKeepaliveTimer = setInterval(() => {
+      const controlling = useRemoteControlStore.getState().controllingHost;
+      if (!controlling || this.viewerHeldKeys.size === 0) {
+        this.syncViewerKeepalive();
+        return;
+      }
+      this.send(controlling.hostUserId, {
+        type: 'input:keepalive',
+        sessionToken: controlling.sessionToken,
+      });
+    }, 1000);
   }
 
   private clearExpiryTimer(requesterUserId: string): void {
@@ -212,7 +236,16 @@ class RemoteControlManager {
 
   sendMouseInput(
     hostUserId: string,
-    event: { x: number; y: number; action: 'move' | 'down' | 'up' | 'wheel'; button?: number; deltaY?: number },
+    event: {
+      x: number;
+      y: number;
+      action: 'move' | 'move_rel' | 'down' | 'up' | 'wheel';
+      button?: number;
+      deltaY?: number;
+      dx?: number;
+      dy?: number;
+      relative?: boolean;
+    },
   ): boolean {
     const controlling = useRemoteControlStore.getState().controllingHost;
     if (!controlling || controlling.hostUserId !== hostUserId) return false;
@@ -223,6 +256,9 @@ class RemoteControlManager {
       action: event.action,
       button: event.button,
       deltaY: event.deltaY,
+      dx: event.dx,
+      dy: event.dy,
+      relative: event.relative,
       sessionToken: controlling.sessionToken,
     });
     return true;
@@ -233,6 +269,7 @@ class RemoteControlManager {
     if (!controlling || controlling.hostUserId !== hostUserId) return false;
     if (event.action === 'down') this.viewerHeldKeys.add(event.code);
     else this.viewerHeldKeys.delete(event.code);
+    this.syncViewerKeepalive();
     this.send(hostUserId, {
       type: 'input:key',
       code: event.code,
@@ -243,10 +280,15 @@ class RemoteControlManager {
   }
 
   releaseViewerHeldKeys(): void {
-    if (this.viewerHeldKeys.size === 0) return;
+    if (this.viewerHeldKeys.size === 0) {
+      this.syncViewerKeepalive();
+      return;
+    }
     const controlling = useRemoteControlStore.getState().controllingHost;
     const codes = Array.from(this.viewerHeldKeys);
     this.viewerHeldKeys.clear();
+    this.syncViewerKeepalive();
+    this.syncViewerKeepalive();
     if (!controlling) return;
     for (const code of codes) {
       this.send(controlling.hostUserId, {
@@ -283,6 +325,10 @@ class RemoteControlManager {
       pressedKeys: [],
     });
     window.backspace?.setRemoteInputArmed?.(true);
+    window.backspace?.dispatchOverlayEvent?.({
+      kind: 'remote_control_status',
+      label: `${i18n.t('voice:remoteControl.hostControlBadge', { name: req.requesterName })} · Ctrl+Alt+Esc`,
+    });
 
     this.send(req.requesterUserId, {
       type: 'input:grant',
@@ -491,13 +537,21 @@ class RemoteControlManager {
       }
 
       case 'input:mouse':
-      case 'input:key': {
+      case 'input:key':
+      case 'input:keepalive': {
         const allowed = isRemoteControlInputAllowed(senderUserId, msg, {
           allowRemoteControlRequests: store.allowRequests,
           activeControllerUserId: store.activeController?.userId ?? null,
           activeSessionToken: store.activeController?.sessionToken ?? null,
         });
         if (!allowed) return;
+
+        if (msg.type === 'input:keepalive') {
+          if (this.inputInjectionEnabled) {
+            window.backspace?.heartbeatRemoteInput?.();
+          }
+          return;
+        }
 
         // Track held keys so any revoke/disconnect/kill-switch guarantees zero stuck keys.
         if (msg.type === 'input:key') {
@@ -513,6 +567,9 @@ class RemoteControlManager {
               action: msg.action,
               button: msg.button,
               deltaY: msg.deltaY,
+              dx: msg.dx,
+              dy: msg.dy,
+              relative: msg.relative,
             });
           }
         }
@@ -579,6 +636,7 @@ class RemoteControlManager {
       this.send(store.activeController.userId, { type: 'input:revoke', reason: 'disconnect' });
     }
     this.viewerHeldKeys.clear();
+    this.syncViewerKeepalive();
     if (store.controllingHost) {
       this.send(store.controllingHost.hostUserId, { type: 'input:revoke', reason: 'disconnect' });
     }

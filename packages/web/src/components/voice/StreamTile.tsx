@@ -357,6 +357,22 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const isControllingThisStream =
     !isLocal && liveScreenTrack !== null && isWatching && rcControllingHost?.hostUserId === userId;
   const lastRemoteMoveAtRef = useRef(0);
+  const [isPointerLocked, setIsPointerLocked] = useState(false);
+
+  // Sync Pointer Lock state for 3D / FPS relative mouse mode
+  useEffect(() => {
+    const onPointerLockChange = () => {
+      setIsPointerLocked(document.pointerLockElement === containerRef.current && containerRef.current !== null);
+    };
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    return () => document.removeEventListener('pointerlockchange', onPointerLockChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isControllingThisStream && document.pointerLockElement === containerRef.current) {
+      document.exitPointerLock?.();
+    }
+  }, [isControllingThisStream]);
 
   // Phase 8C: capture keyboard input while viewer has approved control of this stream.
   // Never intercepts Ctrl+Alt+Escape (reserved for panic kill-switch).
@@ -511,6 +527,18 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
       if (isControllingThisStream) {
+        if (isPointerLocked) {
+          e.preventDefault();
+          e.stopPropagation();
+          remoteControlManager.sendMouseInput(userId, {
+            x: 0.5,
+            y: 0.5,
+            action: 'wheel',
+            deltaY: e.deltaY,
+            relative: true,
+          });
+          return;
+        }
         const videoEl = videoRef.current;
         if (!videoEl) return;
         const norm = clientPointToNormalizedVideo(
@@ -557,7 +585,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return nextZoom;
       });
     },
-    [isControllingThisStream, userId, large, liveScreenTrack, isWatching, clampPan],
+    [isControllingThisStream, isPointerLocked, userId, large, liveScreenTrack, isWatching, clampPan],
   );
 
   const handlePointerDown = useCallback(
@@ -567,8 +595,20 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       // Ignore clicks on overlay buttons
       if ((e.target as HTMLElement | null)?.closest('button')) return;
 
-      // Phase 8C: direct remote mouse button press (left/middle/right)
+      // Phase 8C/8D: direct remote mouse button press (left/middle/right)
       if (isControllingThisStream) {
+        if (isPointerLocked) {
+          e.preventDefault();
+          e.stopPropagation();
+          remoteControlManager.sendMouseInput(userId, {
+            x: 0.5,
+            y: 0.5,
+            action: 'down',
+            button: e.button,
+            relative: true,
+          });
+          return;
+        }
         const videoEl = videoRef.current;
         if (!videoEl) return;
         const norm = clientPointToNormalizedVideo(
@@ -617,12 +657,29 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
     },
-    [isControllingThisStream, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
+    [isControllingThisStream, isPointerLocked, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (isControllingThisStream) {
+        if (isPointerLocked) {
+          const dx = e.movementX || 0;
+          const dy = e.movementY || 0;
+          if (dx === 0 && dy === 0) return;
+          const now = Date.now();
+          if (now - lastRemoteMoveAtRef.current < 8) return;
+          lastRemoteMoveAtRef.current = now;
+          remoteControlManager.sendMouseInput(userId, {
+            x: 0.5,
+            y: 0.5,
+            action: 'move_rel',
+            dx,
+            dy,
+            relative: true,
+          });
+          return;
+        }
         const now = Date.now();
         if (now - lastRemoteMoveAtRef.current < 16) return;
         const videoEl = videoRef.current;
@@ -667,12 +724,24 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       const dy = e.clientY - panStartRef.current.y;
       setPan(clampPan(panStartRef.current.panX + dx, panStartRef.current.panY + dy, zoom));
     },
-    [isControllingThisStream, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
+    [isControllingThisStream, isPointerLocked, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (isControllingThisStream && !(e.target as HTMLElement | null)?.closest('button')) {
+        if (isPointerLocked) {
+          e.preventDefault();
+          e.stopPropagation();
+          remoteControlManager.sendMouseInput(userId, {
+            x: 0.5,
+            y: 0.5,
+            action: 'up',
+            button: e.button,
+            relative: true,
+          });
+          return;
+        }
         const videoEl = videoRef.current;
         if (videoEl) {
           const norm = clientPointToNormalizedVideo(
@@ -698,7 +767,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(false);
       panStartRef.current = null;
     },
-    [isControllingThisStream, userId],
+    [isControllingThisStream, isPointerLocked, userId],
   );
 
   // Mobile / touch draggable crosshair handle: offset 64px above the finger, fires ping on release
@@ -1201,17 +1270,38 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         )}
         {!isLocal && hasVideo && isWatching && (
           rcControllingHost?.hostUserId === userId ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                remoteControlManager.releaseMyControl();
-              }}
-              title={t('voice:remoteControl.releaseControl')}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
-            >
-              <span>{t('voice:remoteControl.controlActiveBadge')}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (document.pointerLockElement === containerRef.current) {
+                    document.exitPointerLock?.();
+                  } else {
+                    containerRef.current?.requestPointerLock?.();
+                  }
+                }}
+                title={t('voice:remoteControl.relativeMouseHint')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  isPointerLocked
+                    ? 'bg-accent-primary text-white border-white/25'
+                    : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
+                }`}
+              >
+                <span>{isPointerLocked ? t('voice:remoteControl.relativeMouseLocked') : t('voice:remoteControl.relativeMouseToggle')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  remoteControlManager.releaseMyControl();
+                }}
+                title={t('voice:remoteControl.releaseControl')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
+              >
+                <span>{t('voice:remoteControl.controlActiveBadge')}</span>
+              </button>
+            </>
           ) : rcOutgoingRequest?.hostUserId === userId ? (
             <button
               type="button"

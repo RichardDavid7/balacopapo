@@ -24,6 +24,10 @@ export type OverlayEvent =
       speakers: OverlaySpeakerItem[];
     }
   | {
+      kind: 'remote_control_status';
+      label: string | null;
+    }
+  | {
       kind: 'toast';
       title: string;
       subtitle?: string;

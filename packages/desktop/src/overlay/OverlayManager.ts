@@ -29,6 +29,7 @@ export class OverlayManager {
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private speakerHideTimer: ReturnType<typeof setTimeout> | null = null;
   private hasPersistentSpeakers = false;
+  private hasRemoteController = false;
   private hasActiveToast = false;
   private lastBounds: Electron.Rectangle | null = null;
   private readonly nativePointer = new NativePointerOverlay();
@@ -73,16 +74,23 @@ export class OverlayManager {
       return;
     }
 
+    if (sanitized.kind === 'remote_control_status') {
+      this.hasRemoteController = Boolean(sanitized.label);
+      if (!this.hasRemoteController && !this.hasPersistentSpeakers && !this.hasActiveToast && (!this.win || this.win.isDestroyed())) {
+        return;
+      }
+    }
+
     if (sanitized.kind === 'speaking_update') {
       if (this.config.showSpeakers === false) {
         this.hasPersistentSpeakers = false;
-        if (!this.hasActiveToast && this.win && !this.win.isDestroyed()) {
+        if (!this.hasActiveToast && !this.hasRemoteController && this.win && !this.win.isDestroyed()) {
           this.win.hide();
         }
         return;
       }
       this.hasPersistentSpeakers = sanitized.speakers.length > 0;
-      if (!this.hasPersistentSpeakers && !this.hasActiveToast && (!this.win || this.win.isDestroyed())) {
+      if (!this.hasPersistentSpeakers && !this.hasActiveToast && !this.hasRemoteController && (!this.win || this.win.isDestroyed())) {
         return;
       }
     }
@@ -122,6 +130,7 @@ export class OverlayManager {
     this.ready = false;
     this.pendingEvents = [];
     this.hasPersistentSpeakers = false;
+    this.hasRemoteController = false;
     this.hasActiveToast = false;
     this.lastBounds = null;
   }
@@ -233,6 +242,7 @@ export class OverlayManager {
       event.kind === 'pointer_ping'
       || event.kind === 'toast'
       || this.hasPersistentSpeakers
+      || this.hasRemoteController
       || this.hasActiveToast;
 
     if (shouldBeVisible && !this.win.isVisible()) {
@@ -248,6 +258,12 @@ export class OverlayManager {
       this.speakerHideTimer = null;
     }
 
+    if (event.kind === 'remote_control_status' && !this.hasRemoteController) {
+      if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasActiveToast && !this.speakerHideTimer) {
+        this.win.hide();
+      }
+    }
+
     if (event.kind === 'toast' || event.kind === 'pointer_ping') {
       if (this.hideTimer) {
         clearTimeout(this.hideTimer);
@@ -255,7 +271,7 @@ export class OverlayManager {
       this.hideTimer = setTimeout(() => {
         this.hasActiveToast = false;
         this.hideTimer = null;
-        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.speakerHideTimer) {
+        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasRemoteController && !this.speakerHideTimer) {
           this.win.hide();
         }
       }, 3600);
@@ -267,7 +283,7 @@ export class OverlayManager {
       }
       this.speakerHideTimer = setTimeout(() => {
         this.speakerHideTimer = null;
-        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasActiveToast) {
+        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasRemoteController && !this.hasActiveToast) {
           this.win.hide();
         }
       }, 2100);
@@ -300,6 +316,10 @@ export class OverlayManager {
         deafened: Boolean(s.deafened),
       }));
       return { kind: 'speaking_update', speakers };
+    }
+    if (event.kind === 'remote_control_status') {
+      const label = event.label ? String(event.label).slice(0, 96) : null;
+      return { kind: 'remote_control_status', label };
     }
     if (event.kind === 'toast') {
       return {

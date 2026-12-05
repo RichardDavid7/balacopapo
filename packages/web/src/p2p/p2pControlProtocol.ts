@@ -64,9 +64,12 @@ export interface P2PInputMouseMessage {
   type: 'input:mouse';
   x: number;
   y: number;
-  action: 'move' | 'down' | 'up' | 'wheel';
+  action: 'move' | 'move_rel' | 'down' | 'up' | 'wheel';
   button?: number;
   deltaY?: number;
+  dx?: number;
+  dy?: number;
+  relative?: boolean;
   sessionToken?: string;
 }
 
@@ -74,6 +77,11 @@ export interface P2PInputKeyMessage {
   type: 'input:key';
   code: string;
   action: 'down' | 'up';
+  sessionToken?: string;
+}
+
+export interface P2PInputKeepaliveMessage {
+  type: 'input:keepalive';
   sessionToken?: string;
 }
 
@@ -86,7 +94,8 @@ export type P2PScreenControlMessage =
   | P2PInputGrantMessage
   | P2PInputRevokeMessage
   | P2PInputMouseMessage
-  | P2PInputKeyMessage;
+  | P2PInputKeyMessage
+  | P2PInputKeepaliveMessage;
 
 export interface RemoteControlGuardState {
   /** Phase B/C master switch; defaults to false on every startup/share. */
@@ -168,7 +177,15 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
       case 'input:mouse': {
         if (typeof data.x !== 'number' || typeof data.y !== 'number') return null;
         const action = data.action;
-        if (action !== 'move' && action !== 'down' && action !== 'up' && action !== 'wheel') return null;
+        if (
+          action !== 'move'
+          && action !== 'move_rel'
+          && action !== 'down'
+          && action !== 'up'
+          && action !== 'wheel'
+        ) {
+          return null;
+        }
         return {
           type: 'input:mouse',
           x: clamp01(data.x),
@@ -176,6 +193,9 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
           action,
           button: typeof data.button === 'number' ? data.button : undefined,
           deltaY: typeof data.deltaY === 'number' ? data.deltaY : undefined,
+          dx: typeof data.dx === 'number' && Number.isFinite(data.dx) ? Math.max(-8192, Math.min(8192, Math.round(data.dx))) : undefined,
+          dy: typeof data.dy === 'number' && Number.isFinite(data.dy) ? Math.max(-8192, Math.min(8192, Math.round(data.dy))) : undefined,
+          relative: data.relative === true ? true : undefined,
           sessionToken: typeof data.sessionToken === 'string' && data.sessionToken.length <= 128 ? data.sessionToken : undefined,
         };
       }
@@ -186,6 +206,12 @@ export function parseP2PControlMessage(raw: string): P2PScreenControlMessage | n
           type: 'input:key',
           code: data.code,
           action: data.action,
+          sessionToken: typeof data.sessionToken === 'string' && data.sessionToken.length <= 128 ? data.sessionToken : undefined,
+        };
+      }
+      case 'input:keepalive': {
+        return {
+          type: 'input:keepalive',
           sessionToken: typeof data.sessionToken === 'string' && data.sessionToken.length <= 128 ? data.sessionToken : undefined,
         };
       }
@@ -207,7 +233,7 @@ export function isRemoteControlInputAllowed(
   msg: P2PScreenControlMessage,
   guard: RemoteControlGuardState,
 ): boolean {
-  if (msg.type !== 'input:mouse' && msg.type !== 'input:key') return true;
+  if (msg.type !== 'input:mouse' && msg.type !== 'input:key' && msg.type !== 'input:keepalive') return true;
   if (!guard.allowRemoteControlRequests) return false;
   if (!guard.activeControllerUserId) return false;
   if (guard.activeControllerUserId !== senderUserId) return false;
