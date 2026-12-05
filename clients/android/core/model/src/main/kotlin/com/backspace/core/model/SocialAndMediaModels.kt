@@ -146,3 +146,44 @@ object InviteCodeExtractor {
         return if (idx >= 0 && idx < trimmed.lastIndex) trimmed.substring(idx + 1) else trimmed
     }
 }
+
+@Serializable
+data class DiscoverUserItem(
+    val id: String = "",
+    val username: String = "",
+    val displayName: String? = null,
+    val avatar: String? = null,
+    val banner: String? = null,
+    val avatarColor: String? = null,
+    val bio: String? = null,
+    val status: String = "offline",
+    val customStatus: String? = null,
+    val homeInstance: String? = null,
+    val homeUserId: String? = null,
+    val mutualFriendCount: Int = 0,
+    val mutualSpaceCount: Int = 0,
+    val relationship: String = "none", // "none" | "friends" | "outbound_pending" | "inbound_pending"
+    val requestId: String? = null,
+) {
+    val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: username.ifBlank { id }
+
+    fun avatarUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, avatar)
+
+    fun toUser(): User = User(
+        id = id,
+        username = username,
+        displayName = displayName,
+        avatar = avatar,
+        banner = banner,
+        avatarColor = avatarColor,
+        bio = bio,
+        status = status,
+        customStatus = customStatus,
+    )
+}
+
+@Serializable
+data class DiscoverUsersResponse(
+    val users: List<DiscoverUserItem> = emptyList(),
+    val total: Int = 0,
+)

@@ -4,8 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Checkbox
@@ -67,16 +72,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.backspace.core.designsystem.AetherAvatar
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
+import com.backspace.core.model.DiscoverUserItem
 import com.backspace.core.model.DmChannel
 import com.backspace.core.model.FriendItem
 import com.backspace.core.model.FriendRequestItem
 import com.backspace.core.model.LastFmNowPlayingResponse
+import com.backspace.core.model.PollTokenParser
+import com.backspace.core.model.StickerTokenParser
+import com.backspace.core.model.SystemMessageFormatter
 import com.backspace.core.model.User
+import com.backspace.core.model.UserMutualsResponse
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun DmListScreen(
     instanceUrl: String,
@@ -91,6 +101,7 @@ fun DmListScreen(
     emptyText: String,
     groupBadge: String,
     onOpenDm: (DmChannel) -> Unit,
+    onJoinDmCall: ((DmChannel) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = AetherTheme.colors
@@ -113,11 +124,19 @@ fun DmListScreen(
     }
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Conversas, 1 = Amigos
+    var friendsSubTab by remember { mutableIntStateOf(0) } // 0 = Online, 1 = Todos, 2 = Pendentes, 3 = Adicionar, 4 = Atividade
+    var conversationQuery by remember { mutableStateOf("") }
     var friends by remember { mutableStateOf<List<FriendItem>>(emptyList()) }
     var requests by remember { mutableStateOf<List<FriendRequestItem>>(emptyList()) }
+    var discoverQuery by remember { mutableStateOf("") }
+    var discoverUsers by remember { mutableStateOf<List<DiscoverUserItem>>(emptyList()) }
+    var isLoadingDiscover by remember { mutableStateOf(false) }
     var addUsername by remember { mutableStateOf("") }
     var socialFeedback by remember { mutableStateOf<String?>(null) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var actionDmForMenu by remember { mutableStateOf<DmChannel?>(null) }
+    var managingGroupDmId by remember { mutableStateOf<String?>(null) }
+    var expandingDm by remember { mutableStateOf<DmChannel?>(null) }
     var friendPendingRemove by remember { mutableStateOf<FriendItem?>(null) }
     var selectedProfileUser by remember { mutableStateOf<User?>(null) }
     var openingProfileDm by remember { mutableStateOf(false) }
@@ -137,43 +156,181 @@ fun DmListScreen(
         if (selectedTab == 1) reloadSocial()
     }
 
+    LaunchedEffect(selectedTab, friendsSubTab, discoverQuery) {
+        if (selectedTab == 1 && friendsSubTab == 3) {
+            isLoadingDiscover = true
+            runCatching { restClient.discoverUsers(instanceUrl, jwtToken, discoverQuery) }
+                .onSuccess { discoverUsers = it.users }
+            isLoadingDiscover = false
+        }
+    }
+
+    val managingGroupDm = managingGroupDmId?.let { id -> snapshot.dmChannels.firstOrNull { it.id == id } }
+    if (managingGroupDm != null) {
+        GroupDmManageDialog(
+            dm = managingGroupDm,
+            myUserId = myUserId,
+            instanceUrl = instanceUrl,
+            jwtToken = jwtToken,
+            restClient = restClient,
+            wsClient = wsClient,
+            onSelectProfile = { u -> selectedProfileUser = u },
+            onLeftGroup = {
+                managingGroupDmId = null
+                Toast.makeText(context, "Você saiu do Grupo Direto.", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { managingGroupDmId = null },
+        )
+    }
+
+    expandingDm?.let { dmToExpand ->
+        ExpandDmToGroupDialog(
+            dm = dmToExpand,
+            myUserId = myUserId,
+            friends = friends,
+            instanceUrl = instanceUrl,
+            jwtToken = jwtToken,
+            restClient = restClient,
+            wsClient = wsClient,
+            onCreated = { created ->
+                expandingDm = null
+                onOpenDm(created)
+            },
+            onDismiss = { expandingDm = null },
+        )
+    }
+
+    actionDmForMenu?.let { dmAction ->
+        AlertDialog(
+            onDismissRequest = { actionDmForMenu = null },
+            containerColor = colors.bgChannel,
+            title = { Text(dmAction.displayTitle(myUserId), color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (dmAction.isGroup) {
+                        OutlinedButton(
+                            onClick = {
+                                actionDmForMenu = null
+                                managingGroupDmId = dmAction.id
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Gerenciar Grupo Direto")
+                        }
+                        OutlinedButton(
+                            border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.6f)),
+                            onClick = {
+                                val targetId = dmAction.id
+                                actionDmForMenu = null
+                                scope.launch {
+                                    runCatching {
+                                        restClient.leaveGroupDm(instanceUrl, jwtToken, targetId)
+                                        wsClient.removeDmChannelLocal(targetId)
+                                    }.onSuccess {
+                                        Toast.makeText(context, "Você saiu do Grupo Direto.", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Erro ao sair.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Sair do Grupo Direto", color = colors.accentPeach)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                actionDmForMenu = null
+                                if (friends.isEmpty()) reloadSocial()
+                                expandingDm = dmAction
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Expandir para Grupo Direto")
+                        }
+                        OutlinedButton(
+                            border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.6f)),
+                            onClick = {
+                                val targetId = dmAction.id
+                                actionDmForMenu = null
+                                scope.launch {
+                                    runCatching {
+                                        restClient.closeDm(instanceUrl, jwtToken, targetId)
+                                        wsClient.removeDmChannelLocal(targetId)
+                                    }.onSuccess {
+                                        Toast.makeText(context, "Conversa fechada.", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Erro ao fechar conversa.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Fechar conversa", color = colors.accentPeach)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionDmForMenu = null }) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
     if (showCreateGroupDialog) {
         val selectedIds = remember { mutableStateOf(setOf<String>()) }
+        var groupNameInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateGroupDialog = false },
             containerColor = colors.bgChannel,
             title = { Text("Criar Grupo Direto", color = colors.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = groupNameInput,
+                        onValueChange = { groupNameInput = it },
+                        label = { Text("Nome do Grupo Direto (opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (friends.isEmpty()) {
                         Text("Adicione amigos primeiro para criar um grupo.", color = colors.textSecondary)
                     } else {
-                        friends.forEach { fr ->
-                            val resolved = fr.resolvedUser
-                            val checked = selectedIds.value.contains(fr.targetUserId)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedIds.value = if (checked) {
-                                            selectedIds.value - fr.targetUserId
-                                        } else {
-                                            selectedIds.value + fr.targetUserId
-                                        }
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { isChecked ->
-                                        selectedIds.value = if (isChecked) {
-                                            selectedIds.value + fr.targetUserId
-                                        } else {
-                                            selectedIds.value - fr.targetUserId
-                                        }
-                                    },
-                                )
-                                Text(resolved.label, color = colors.textPrimary)
+                        Column(
+                            modifier = Modifier
+                                .height(220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            friends.forEach { fr ->
+                                val resolved = fr.resolvedUser
+                                val checked = selectedIds.value.contains(fr.targetUserId)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedIds.value = if (checked) {
+                                                selectedIds.value - fr.targetUserId
+                                            } else {
+                                                selectedIds.value + fr.targetUserId
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            selectedIds.value = if (isChecked) {
+                                                selectedIds.value + fr.targetUserId
+                                            } else {
+                                                selectedIds.value - fr.targetUserId
+                                            }
+                                        },
+                                    )
+                                    Text(resolved.label, color = colors.textPrimary)
+                                }
                             }
                         }
                     }
@@ -184,10 +341,11 @@ fun DmListScreen(
                     enabled = selectedIds.value.size >= 2,
                     onClick = {
                         val ids = selectedIds.value.toList()
+                        val chosenName = groupNameInput
                         showCreateGroupDialog = false
                         scope.launch {
                             runCatching {
-                                val dm = restClient.createGroupDm(instanceUrl, jwtToken, ids)
+                                val dm = restClient.createGroupDm(instanceUrl, jwtToken, ids, name = chosenName)
                                 wsClient.addOrUpdateDmChannel(dm)
                                 dm
                             }.onSuccess { onOpenDm(it) }
@@ -247,6 +405,8 @@ fun DmListScreen(
                 ?: colors.accentPrimary.copy(alpha = 0.35f)
         }
         var lastFm by remember(profileUser.id) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+        var mutuals by remember(profileUser.id) { mutableStateOf<UserMutualsResponse?>(null) }
+        var profileTab by remember(profileUser.id) { mutableIntStateOf(0) } // 0 = Sobre, 1 = Amigos, 2 = Grupos
         var copiedLinkLabel by remember(profileUser.id) { mutableStateOf<String?>(null) }
 
         LaunchedEffect(profileUser.id, profileUser.lastfmUsername, profileUser.lastfmShowNowPlaying) {
@@ -254,6 +414,10 @@ fun DmListScreen(
             if (!profileUser.lastfmUsername.isNullOrBlank() && profileUser.lastfmShowNowPlaying) {
                 runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, profileUser.id) }
                     .onSuccess { lastFm = it }
+            }
+            if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                runCatching { restClient.getUserMutuals(instanceUrl, jwtToken, profileUser.id) }
+                    .onSuccess { mutuals = it }
             }
         }
 
@@ -311,6 +475,84 @@ fun DmListScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                        val mutualFriendsCount = mutuals?.mutualFriends?.size ?: 0
+                        val mutualSpacesCount = mutuals?.mutualSpaces?.size ?: 0
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = profileTab == 0,
+                                    onClick = { profileTab = 0 },
+                                    label = { Text("Sobre") },
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = profileTab == 1,
+                                    onClick = { profileTab = 1 },
+                                    label = { Text("Amigos ($mutualFriendsCount)") },
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = profileTab == 2,
+                                    onClick = { profileTab = 2 },
+                                    label = { Text("Grupos ($mutualSpacesCount)") },
+                                )
+                            }
+                        }
+                    }
+
+                    if (profileTab == 1) {
+                        val mFriends = mutuals?.mutualFriends.orEmpty()
+                        if (mFriends.isEmpty()) {
+                            Text("Nenhum amigo em comum.", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                        } else {
+                            mFriends.forEach { mf ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedProfileUser = mf }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = mf.avatarUrl(instanceUrl),
+                                        fallbackLabel = mf.label,
+                                        size = 30.dp,
+                                        status = mf.status,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(mf.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("@${mf.username}", color = colors.textTertiary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (profileTab == 2) {
+                        val mSpaces = mutuals?.mutualSpaces.orEmpty()
+                        if (mSpaces.isEmpty()) {
+                            Text("Nenhum Grupo em comum.", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                        } else {
+                            mSpaces.forEach { ms ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = ms.iconUrl(instanceUrl),
+                                        fallbackLabel = ms.name,
+                                        size = 30.dp,
+                                    )
+                                    Text(ms.name, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    } else {
                     if (!customStatus.isNullOrBlank()) {
                         Surface(
                             color = colors.bgElevated,
@@ -472,6 +714,7 @@ fun DmListScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Denunciar usuário", color = colors.accentAmber)
                         }
+                    }
                     }
                 }
             },
@@ -658,17 +901,47 @@ fun DmListScreen(
         Spacer(Modifier.height(10.dp))
 
         if (selectedTab == 0) {
-            if (sortedDms.isEmpty()) {
+            OutlinedTextField(
+                value = conversationQuery,
+                onValueChange = { conversationQuery = it },
+                placeholder = { Text("Buscar conversas...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textTertiary) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val filteredDms = remember(sortedDms, conversationQuery, myUserId) {
+                val q = conversationQuery.trim().lowercase()
+                if (q.isEmpty()) {
+                    sortedDms
+                } else {
+                    sortedDms.filter { dm ->
+                        dm.displayTitle(myUserId).lowercase().contains(q) ||
+                            dm.members.any { it.label.lowercase().contains(q) || it.username.lowercase().contains(q) } ||
+                            (dm.lastMessage?.content?.lowercase()?.contains(q) == true)
+                    }
+                }
+            }
+
+            if (filteredDms.isEmpty()) {
                 AetherSurfaceCard {
-                    Text(text = emptyText, color = colors.textSecondary)
+                    Text(
+                        text = if (conversationQuery.isNotBlank()) "Nenhuma conversa encontrada." else emptyText,
+                        color = colors.textSecondary,
+                    )
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(sortedDms, key = { it.id }) { dm ->
+                    items(filteredDms, key = { it.id }) { dm ->
                         val other = dm.members.firstOrNull { it.id != myUserId }
                         val unreadCount = snapshot.unreadDmCounts[dm.id] ?: 0
+                        val hasActiveCall = dm.id in snapshot.activeDmCallIds
                         AetherSurfaceCard(
-                            modifier = Modifier.clickable { onOpenDm(dm) },
+                            modifier = Modifier.combinedClickable(
+                                onClick = { onOpenDm(dm) },
+                                onLongClick = { actionDmForMenu = dm },
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -709,7 +982,16 @@ fun DmListScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                        val lastMsgPreview = dm.lastMessage?.content?.trim()?.takeIf { it.isNotBlank() }
+                                        val lastMsg = dm.lastMessage
+                                        val lastMsgPreview = when {
+                                            lastMsg == null -> null
+                                            lastMsg.type == "system" -> SystemMessageFormatter.formatSystemText(lastMsg.content, lastMsg.authorLabel)
+                                            StickerTokenParser.extractImageUrl(lastMsg.safeContent) != null -> "🖼️ Figurinha"
+                                            PollTokenParser.extractPollId(lastMsg.safeContent) != null -> "📊 Enquete"
+                                            lastMsg.safeContent.isNotBlank() -> lastMsg.safeContent
+                                            lastMsg.attachments.isNotEmpty() -> "📎 Anexo"
+                                            else -> null
+                                        }
                                         val sub = lastMsgPreview ?: if (dm.isGroup) {
                                             "$groupBadge · ${dm.members.size}"
                                         } else {
@@ -724,9 +1006,37 @@ fun DmListScreen(
                                         )
                                     }
                                 }
-                                if (unreadCount > 0) {
-                                    Badge(containerColor = colors.accentPeach) {
-                                        Text("$unreadCount")
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (hasActiveCall) {
+                                        Surface(
+                                            color = colors.accentMint.copy(alpha = 0.2f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, colors.accentMint),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable {
+                                                    if (onJoinDmCall != null) onJoinDmCall(dm) else onOpenDm(dm)
+                                                },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Call,
+                                                    contentDescription = "Entrar na chamada",
+                                                    tint = colors.accentMint,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Text("Entrar", style = MaterialTheme.typography.labelSmall, color = colors.accentMint)
+                                            }
+                                        }
+                                    }
+                                    if (unreadCount > 0) {
+                                        Badge(containerColor = colors.accentPeach) {
+                                            Text("$unreadCount")
+                                        }
                                     }
                                 }
                             }
@@ -735,38 +1045,59 @@ fun DmListScreen(
                 }
             }
         } else {
-            // ── ABA AMIGOS ──
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = addUsername,
-                    onValueChange = { addUsername = it },
-                    placeholder = { Text(addFriendPlaceholder) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
-                IconButton(
-                    enabled = addUsername.isNotBlank(),
-                    onClick = {
-                        val target = addUsername.trim()
-                        scope.launch {
-                            socialFeedback = null
-                            runCatching {
-                                restClient.sendFriendRequest(instanceUrl, jwtToken, target)
-                            }.onSuccess {
-                                addUsername = ""
-                                socialFeedback = "OK"
-                                reloadSocial()
-                            }.onFailure { err ->
-                                socialFeedback = err.message
-                            }
-                        }
-                    },
-                ) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = "Add friend", tint = colors.accentPrimary)
+            // ── ABA AMIGOS (Online, Todos, Pendentes, Adicionar/Descobrir, Atividade) ──
+            val myId = snapshot.currentUser?.id.orEmpty()
+            val incomingRequests = requests.filter {
+                (it.toId == myId || it.toUserId == myId) ||
+                    (it.fromId != myId && it.fromUserId != myId && it.direction == "incoming")
+            }
+            val outgoingRequests = requests.filter {
+                it.fromId == myId || it.fromUserId == myId
+            }
+            val onlineFriends = remember(friends) { friends.filter { it.resolvedUser.status != "offline" } }
+            val activeFriends = remember(friends) {
+                friends.filter {
+                    val u = it.resolvedUser
+                    u.status != "offline" && (!u.customStatus.isNullOrBlank() || (!u.lastfmUsername.isNullOrBlank() && u.lastfmShowNowPlaying))
+                }
+            }
+            val pendingTotal = incomingRequests.size + outgoingRequests.size
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = friendsSubTab == 0,
+                        onClick = { friendsSubTab = 0 },
+                        label = { Text("Online (${onlineFriends.size})") },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = friendsSubTab == 1,
+                        onClick = { friendsSubTab = 1 },
+                        label = { Text("Todos (${friends.size})") },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = friendsSubTab == 2,
+                        onClick = { friendsSubTab = 2 },
+                        label = { Text(if (pendingTotal > 0) "Pendentes ($pendingTotal)" else "Pendentes") },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = friendsSubTab == 3,
+                        onClick = { friendsSubTab = 3 },
+                        label = { Text("Adicionar") },
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = friendsSubTab == 4,
+                        onClick = { friendsSubTab = 4 },
+                        label = { Text("Atividade (${activeFriends.size})") },
+                    )
                 }
             }
 
@@ -776,88 +1107,148 @@ fun DmListScreen(
                 Text(feedbackText, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            val myId = snapshot.currentUser?.id.orEmpty()
-            val incomingRequests = requests.filter {
-                (it.toId == myId || it.toUserId == myId) ||
-                    (it.fromId != myId && it.fromUserId != myId && it.direction == "incoming")
-            }
-            val outgoingRequests = requests.filter {
-                it.fromId == myId || it.fromUserId == myId
-            }
-
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (incomingRequests.isNotEmpty()) {
-                    item(key = "header:incoming") {
-                        Text(
-                            text = "Pedidos recebidos (${incomingRequests.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.accentAmber,
-                        )
-                    }
-                    items(incomingRequests, key = { "req:in:${it.id}" }) { req ->
-                        val reqUser = req.user
+            when (friendsSubTab) {
+                2 -> {
+                    if (incomingRequests.isEmpty() && outgoingRequests.isEmpty()) {
                         AetherSurfaceCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    AetherAvatar(
-                                        imageUrl = reqUser?.avatarUrl(instanceUrl),
-                                        fallbackLabel = req.label,
-                                        size = 34.dp,
-                                        modifier = if (reqUser != null) {
-                                            Modifier.clickable { selectedProfileUser = reqUser }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    Spacer(Modifier.width(10.dp))
+                            Text("Nenhum pedido de amizade pendente.", color = colors.textSecondary)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (incomingRequests.isNotEmpty()) {
+                                item(key = "header:incoming") {
                                     Text(
-                                        text = req.label,
-                                        color = colors.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = "Pedidos recebidos (${incomingRequests.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.accentAmber,
                                     )
                                 }
-                                Row {
-                                    IconButton(
-                                        onClick = {
-                                            scope.launch {
-                                                socialFeedback = null
-                                                runCatching {
-                                                    restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, true)
-                                                }.onSuccess {
-                                                    reloadSocial()
-                                                }.onFailure { err ->
-                                                    socialFeedback = err.message ?: "Erro ao aceitar pedido."
+                                items(incomingRequests, key = { "req:in:${it.id}" }) { req ->
+                                    val reqUser = req.user
+                                    AetherSurfaceCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                AetherAvatar(
+                                                    imageUrl = reqUser?.avatarUrl(instanceUrl),
+                                                    fallbackLabel = req.label,
+                                                    size = 34.dp,
+                                                    modifier = if (reqUser != null) {
+                                                        Modifier.clickable { selectedProfileUser = reqUser }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = req.label,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Row {
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            socialFeedback = null
+                                                            runCatching {
+                                                                restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, true)
+                                                            }.onSuccess {
+                                                                reloadSocial()
+                                                            }.onFailure { err ->
+                                                                socialFeedback = err.message ?: "Erro ao aceitar pedido."
+                                                            }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = colors.accentMint)
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            socialFeedback = null
+                                                            runCatching {
+                                                                restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, false)
+                                                            }.onSuccess {
+                                                                reloadSocial()
+                                                            }.onFailure { err ->
+                                                                socialFeedback = err.message ?: "Erro ao recusar pedido."
+                                                            }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Recusar", tint = colors.accentPeach)
                                                 }
                                             }
-                                        },
-                                    ) {
-                                        Icon(Icons.Default.Check, contentDescription = "Aceitar", tint = colors.accentMint)
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            scope.launch {
-                                                socialFeedback = null
-                                                runCatching {
-                                                    restClient.respondFriendRequest(instanceUrl, jwtToken, req.id, false)
-                                                }.onSuccess {
-                                                    reloadSocial()
-                                                }.onFailure { err ->
-                                                    socialFeedback = err.message ?: "Erro ao recusar pedido."
-                                                }
+                                }
+                            }
+
+                            if (outgoingRequests.isNotEmpty()) {
+                                item(key = "header:outgoing") {
+                                    Text(
+                                        text = "Pedidos enviados (${outgoingRequests.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.accentSky,
+                                    )
+                                }
+                                items(outgoingRequests, key = { "req:out:${it.id}" }) { req ->
+                                    val reqUser = req.user
+                                    AetherSurfaceCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                AetherAvatar(
+                                                    imageUrl = reqUser?.avatarUrl(instanceUrl),
+                                                    fallbackLabel = req.label,
+                                                    size = 34.dp,
+                                                    modifier = if (reqUser != null) {
+                                                        Modifier.clickable { selectedProfileUser = reqUser }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = req.label,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
-                                        },
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Recusar", tint = colors.accentPeach)
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        socialFeedback = null
+                                                        runCatching {
+                                                            restClient.cancelFriendRequest(instanceUrl, jwtToken, req.id)
+                                                        }.onSuccess {
+                                                            reloadSocial()
+                                                        }.onFailure { err ->
+                                                            socialFeedback = err.message ?: "Erro ao cancelar pedido."
+                                                        }
+                                                    }
+                                                },
+                                            ) {
+                                                Text("Cancelar", color = colors.accentPeach)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -865,116 +1256,218 @@ fun DmListScreen(
                     }
                 }
 
-                if (outgoingRequests.isNotEmpty()) {
-                    item(key = "header:outgoing") {
-                        Text(
-                            text = "Pedidos enviados (${outgoingRequests.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.accentSky,
+                3 -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = addUsername,
+                            onValueChange = { addUsername = it },
+                            placeholder = { Text("usuario ou usuario@instancia.com") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
                         )
-                    }
-                    items(outgoingRequests, key = { "req:out:${it.id}" }) { req ->
-                        val reqUser = req.user
-                        AetherSurfaceCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    AetherAvatar(
-                                        imageUrl = reqUser?.avatarUrl(instanceUrl),
-                                        fallbackLabel = req.label,
-                                        size = 34.dp,
-                                        modifier = if (reqUser != null) {
-                                            Modifier.clickable { selectedProfileUser = reqUser }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = req.label,
-                                        color = colors.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(
+                            enabled = addUsername.isNotBlank(),
+                            onClick = {
+                                val target = addUsername.trim()
+                                scope.launch {
+                                    socialFeedback = null
+                                    runCatching {
+                                        restClient.sendFriendRequest(instanceUrl, jwtToken, target)
+                                    }.onSuccess {
+                                        addUsername = ""
+                                        socialFeedback = "Pedido de amizade enviado para $target!"
+                                        reloadSocial()
+                                    }.onFailure { err ->
+                                        socialFeedback = err.message
+                                    }
                                 }
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            socialFeedback = null
-                                            runCatching {
-                                                restClient.cancelFriendRequest(instanceUrl, jwtToken, req.id)
-                                            }.onSuccess {
-                                                reloadSocial()
-                                            }.onFailure { err ->
-                                                socialFeedback = err.message ?: "Erro ao cancelar pedido."
+                            },
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = "Add friend", tint = colors.accentPrimary)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = discoverQuery,
+                        onValueChange = { discoverQuery = it },
+                        placeholder = { Text("Descobrir pessoas na instância...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textTertiary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (isLoadingDiscover && discoverUsers.isEmpty()) {
+                        Text("Buscando pessoas...", color = colors.textTertiary, style = MaterialTheme.typography.bodySmall)
+                    } else if (discoverUsers.isEmpty()) {
+                        AetherSurfaceCard {
+                            Text("Nenhuma pessoa descoberta com esse filtro.", color = colors.textSecondary)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(discoverUsers, key = { "disc:${it.id}" }) { du ->
+                                AetherSurfaceCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { selectedProfileUser = du.toUser() },
+                                        ) {
+                                            AetherAvatar(
+                                                imageUrl = du.avatarUrl(instanceUrl),
+                                                fallbackLabel = du.label,
+                                                size = 38.dp,
+                                                status = du.status,
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(du.label, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                val mutualInfo = buildList {
+                                                    if (du.mutualFriendCount > 0) add("${du.mutualFriendCount} amigo(s)")
+                                                    if (du.mutualSpaceCount > 0) add("${du.mutualSpaceCount} grupo(s)")
+                                                }.joinToString(" · ")
+                                                Text(
+                                                    text = mutualInfo.ifBlank { "@${du.username}" },
+                                                    color = colors.textSecondary,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
                                             }
+                                        }
+                                        when (du.relationship) {
+                                            "friends" -> Text("Amigo", color = colors.accentMint, style = MaterialTheme.typography.labelSmall)
+                                            "outbound_pending" -> Text("Enviado", color = colors.accentAmber, style = MaterialTheme.typography.labelSmall)
+                                            "inbound_pending" -> {
+                                                val reqId = du.requestId
+                                                if (!reqId.isNullOrBlank()) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching { restClient.respondFriendRequest(instanceUrl, jwtToken, reqId, true) }
+                                                                    .onSuccess {
+                                                                        reloadSocial()
+                                                                        discoverUsers = discoverUsers.map {
+                                                                            if (it.id == du.id) it.copy(relationship = "friends") else it
+                                                                        }
+                                                                    }
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text("Aceitar", color = colors.accentMint)
+                                                    }
+                                                }
+                                            }
+                                            else -> {
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            runCatching { restClient.sendFriendRequest(instanceUrl, jwtToken, du.username) }
+                                                                .onSuccess {
+                                                                    discoverUsers = discoverUsers.map {
+                                                                        if (it.id == du.id) it.copy(relationship = "outbound_pending") else it
+                                                                    }
+                                                                    reloadSocial()
+                                                                }
+                                                                .onFailure { err -> socialFeedback = err.message }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Icon(Icons.Default.PersonAdd, contentDescription = "Adicionar", tint = colors.accentPrimary)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    val displayedFriends = when (friendsSubTab) {
+                        0 -> onlineFriends
+                        4 -> activeFriends
+                        else -> friends
+                    }
+                    if (displayedFriends.isEmpty()) {
+                        AetherSurfaceCard {
+                            val emptyMsg = when (friendsSubTab) {
+                                0 -> "Nenhum amigo online no momento."
+                                4 -> "Nenhum amigo com atividade recente."
+                                else -> "Você ainda não tem amigos adicionados."
+                            }
+                            Text(emptyMsg, color = colors.textSecondary)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(displayedFriends, key = { "fr:${it.targetUserId}" }) { friend ->
+                                val resolved = friend.resolvedUser
+                                AetherSurfaceCard(
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            runCatching {
+                                                val dm = restClient.createOrOpenDm(instanceUrl, jwtToken, friend.targetUserId)
+                                                wsClient.addOrUpdateDmChannel(dm)
+                                                dm
+                                            }.onSuccess { onOpenDm(it) }
                                         }
                                     },
                                 ) {
-                                    Text("Cancelar", color = colors.accentPeach)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            AetherAvatar(
+                                                imageUrl = resolved.avatarUrl(instanceUrl),
+                                                fallbackLabel = resolved.label,
+                                                size = 38.dp,
+                                                status = resolved.status,
+                                                modifier = Modifier.clickable {
+                                                    selectedProfileUser = resolved
+                                                },
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = resolved.label,
+                                                    color = colors.textPrimary,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val customStatusText = resolved.customStatus?.takeIf { it.isNotBlank() }
+                                                val lfmLabel = if (friendsSubTab == 4 && !resolved.lastfmUsername.isNullOrBlank() && resolved.lastfmShowNowPlaying) {
+                                                    "🎧 Last.fm ativo"
+                                                } else {
+                                                    null
+                                                }
+                                                Text(
+                                                    text = customStatusText ?: lfmLabel ?: "@${resolved.username}",
+                                                    color = colors.textSecondary,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { friendPendingRemove = friend },
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Remove friend", tint = colors.accentPeach)
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                items(friends, key = { "fr:${it.targetUserId}" }) { friend ->
-                    val resolved = friend.resolvedUser
-                    AetherSurfaceCard(
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                runCatching {
-                                    val dm = restClient.createOrOpenDm(instanceUrl, jwtToken, friend.targetUserId)
-                                    wsClient.addOrUpdateDmChannel(dm)
-                                    dm
-                                }.onSuccess { onOpenDm(it) }
-                            }
-                        },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                AetherAvatar(
-                                    imageUrl = resolved.avatarUrl(instanceUrl),
-                                    fallbackLabel = resolved.label,
-                                    size = 38.dp,
-                                    status = resolved.status,
-                                    modifier = Modifier.clickable {
-                                        selectedProfileUser = resolved
-                                    },
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = resolved.label,
-                                        color = colors.textPrimary,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val customStatusText = resolved.customStatus?.takeIf { it.isNotBlank() }
-                                    Text(
-                                        text = customStatusText ?: "@${resolved.username}",
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { friendPendingRemove = friend },
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove friend", tint = colors.accentPeach)
                             }
                         }
                     }

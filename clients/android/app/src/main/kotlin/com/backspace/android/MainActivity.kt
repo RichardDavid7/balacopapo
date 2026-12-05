@@ -463,6 +463,16 @@ private fun BackspaceRootApp(
                             val encoded = Uri.encode(dm.displayTitle(myId))
                             navController.navigate("dm/${dm.id}/$encoded")
                         },
+                        onJoinDmCall = { dm ->
+                            container.voiceEngine.joinDmCall(
+                                instanceUrl = active.instanceUrl,
+                                jwtToken = active.token,
+                                dmChannelId = dm.id,
+                                dmTitle = dm.displayTitle(myId),
+                                isOutgoing = false,
+                            )
+                            navController.navigate("voice")
+                        },
                         modifier = tabModifier,
                     )
 

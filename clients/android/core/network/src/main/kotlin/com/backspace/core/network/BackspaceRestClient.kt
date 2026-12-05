@@ -25,6 +25,7 @@ import com.backspace.core.model.Channel
 import com.backspace.core.model.ChannelCategory
 import com.backspace.core.model.ChannelLayoutItem
 import com.backspace.core.model.DirectorySpacesResponse
+import com.backspace.core.model.DiscoverUsersResponse
 import com.backspace.core.model.DmChannel
 import com.backspace.core.model.DmMessage
 import com.backspace.core.model.ExploreSpaceItem
@@ -863,16 +864,159 @@ class BackspaceRestClient(
         instanceUrl: String,
         token: String,
         userIds: List<String>,
+        name: String? = null,
+        fromDmChannelId: String? = null,
     ): DmChannel {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        return executePost(
+        val payload = buildJsonObject {
+            put(
+                "users",
+                buildJsonArray {
+                    userIds.forEach { uid ->
+                        add(buildJsonObject { put("id", JsonPrimitive(uid)) })
+                    }
+                },
+            )
+            if (!fromDmChannelId.isNullOrBlank()) {
+                put("fromDmChannelId", JsonPrimitive(fromDmChannelId))
+            }
+        }.toString()
+        val created: DmChannel = executePost(
             url = "$base/api/dm/group",
-            body = json.encodeToString(
-                CreateGroupDmRequest.serializer(),
-                CreateGroupDmRequest(users = userIds.map { CreateGroupDmUser(it) }),
-            ),
+            body = payload,
             token = token,
         )
+        val trimmedName = name?.trim()?.takeIf { it.isNotBlank() }
+        return if (trimmedName != null) {
+            runCatching {
+                updateGroupDm(
+                    instanceUrl = instanceUrl,
+                    token = token,
+                    dmId = created.id,
+                    name = trimmedName,
+                    includeName = true,
+                )
+            }.getOrDefault(created)
+        } else {
+            created
+        }
+    }
+
+    suspend fun updateGroupDm(
+        instanceUrl: String,
+        token: String,
+        dmId: String,
+        name: String? = null,
+        includeName: Boolean = false,
+        icon: String? = null,
+        includeIcon: Boolean = false,
+    ): DmChannel {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            if (includeName) {
+                if (name != null) put("name", JsonPrimitive(name)) else put("name", JsonNull)
+            }
+            if (includeIcon) {
+                if (icon != null) put("icon", JsonPrimitive(icon)) else put("icon", JsonNull)
+            }
+        }.toString()
+        return executePatch(
+            url = "$base/api/dm/$dmId",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun closeDm(instanceUrl: String, token: String, dmId: String) =
+        withContext(Dispatchers.IO) {
+            val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+            val req = Request.Builder()
+                .url("$base/api/dm/$dmId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw BackspaceApiException(resp.code, null, "HTTP ${resp.code}")
+            }
+        }
+
+    suspend fun addGroupDmMember(
+        instanceUrl: String,
+        token: String,
+        dmId: String,
+        userId: String,
+    ): DmChannel {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("userId", JsonPrimitive(userId))
+        }.toString()
+        return executePost(
+            url = "$base/api/dm/$dmId/members",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun leaveGroupDm(instanceUrl: String, token: String, dmId: String) =
+        withContext(Dispatchers.IO) {
+            val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+            val req = Request.Builder()
+                .url("$base/api/dm/$dmId/members")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw BackspaceApiException(resp.code, null, "HTTP ${resp.code}")
+            }
+        }
+
+    suspend fun kickGroupDmMember(instanceUrl: String, token: String, dmId: String, targetUserId: String) =
+        withContext(Dispatchers.IO) {
+            val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+            val req = Request.Builder()
+                .url("$base/api/dm/$dmId/members/$targetUserId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw BackspaceApiException(resp.code, null, "HTTP ${resp.code}")
+            }
+        }
+
+    suspend fun transferGroupDmOwner(instanceUrl: String, token: String, dmId: String, newOwnerId: String) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("newOwnerId", JsonPrimitive(newOwnerId))
+        }.toString()
+        executePostVoid(
+            url = "$base/api/dm/$dmId/transfer",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun discoverUsers(
+        instanceUrl: String,
+        token: String,
+        query: String = "",
+        limit: Int = 24,
+        offset: Int = 0,
+    ): DiscoverUsersResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val qParam = query.trim().takeIf { it.isNotEmpty() }?.let {
+            "&q=${URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        return executeGet("$base/api/social/discover?limit=$limit&offset=$offset$qParam", token = token)
+    }
+
+    suspend fun searchUsersToAdd(
+        instanceUrl: String,
+        token: String,
+        query: String,
+    ): List<User> {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        return executeGet("$base/api/social/search?q=$q", token = token)
     }
 
     suspend fun removeFriend(instanceUrl: String, token: String, friendUserId: String) =

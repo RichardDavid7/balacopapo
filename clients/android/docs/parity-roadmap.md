@@ -38,11 +38,11 @@
 - [x] **Markdown completo** (blocos de código multilinha com copiar, citações, listas, títulos, `:shortcode:`, menções de cargo `<@&roleId>`).
 - [x] **Player inline de Vídeo e Áudio**, salvar mídia, coletar stickers de mensagens, `EmojiPicker` completo + stickers como reação, uploads `tus` resumíveis com progresso e rascunhos.
 
-### Fase 5 (`v0.18.0`) — DMs, Grupos de DM, Amigos, Perfis Completos & Chamadas DM
-- [ ] Amigos completo (Online, Todos, Pendentes recebidos/enviados com Cancelar, Adicionar Amigo com busca/descoberta/federado, Atividade).
-- [ ] Grupos de DM completo (criar com nome, expandir DM 1:1, renomear, ícone, adicionar/expulsar membros, transferir posse, sair, fechar DM 1:1, busca e preview).
-- [ ] **Perfis Completos** (3 abas: Sobre, Amigos em Comum, Espaços em Comum) clicável em qualquer tela.
-- [ ] **Chamadas DM completas** (`dm_call_start`/`dm_call_end`, tela de chamada de saída, entrar em chamada de grupo ativa).
+### Fase 5 (`v0.25.0-alpha`) — DMs, Grupos Diretos, Amigos, Perfis Completos & Chamadas DM
+- [x] Amigos completo (Online, Todos, Pendentes recebidos/enviados com Cancelar, Adicionar Amigo com busca/descoberta/federado, Atividade).
+- [x] Grupos Diretos completo (criar com nome, expandir DM 1:1, renomear, ícone, adicionar/expulsar membros, transferir posse, sair, fechar DM 1:1, busca e preview).
+- [x] **Perfis Completos** (3 abas: Sobre, Amigos em Comum, Grupos em Comum) clicável em DMs, Chat e Grupos.
+- [x] **Chamadas DM completas** (`dm_call_start`/`dm_call_end`, tela de chamada de saída, banner e chip para entrar em chamada de Grupo Direto ativa).
 
 ### Fase 6 (`v0.19.0`) — Voz WebRTC Real, Múltiplos Streams, Chat da Call & Soundboard
 - [ ] **Mensagens / Chat do Canal de Voz** acessível logo abaixo/ao lado do nome do canal (sem precisar entrar na call) + sheet de entrada (`MobileVoiceJoinSheet`) com prévia de participantes e chat.

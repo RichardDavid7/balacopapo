@@ -102,6 +102,7 @@ import com.backspace.core.model.SpaceFolder
 import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.SpaceTreeItem
 import com.backspace.core.model.StatusRevertDuration
+import com.backspace.core.model.UserMutualsResponse
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import com.backspace.core.network.UpdateSpaceAdminRequest
@@ -1247,6 +1248,8 @@ private fun UserProfileDialog(
     } ?: colors.textPrimary
 
     var lastFm by remember(member.userId) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+    var mutuals by remember(member.userId) { mutableStateOf<UserMutualsResponse?>(null) }
+    var profileTab by remember(member.userId) { mutableIntStateOf(0) } // 0 = Sobre, 1 = Amigos, 2 = Grupos
     var copiedLinkLabel by remember(member.userId) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(member.userId, user?.lastfmUsername, user?.lastfmShowNowPlaying) {
@@ -1257,6 +1260,10 @@ private fun UserProfileDialog(
         if (!lfmUser.isNullOrBlank() && showNowPlaying && targetId.isNotBlank()) {
             runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, targetId) }
                 .onSuccess { lastFm = it }
+        }
+        if (!isMe && targetId.isNotBlank()) {
+            runCatching { restClient.getUserMutuals(instanceUrl, jwtToken, targetId) }
+                .onSuccess { mutuals = it }
         }
     }
 
@@ -1289,6 +1296,57 @@ private fun UserProfileDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (!isMe) {
+                    val mFriendsCount = mutuals?.mutualFriends?.size ?: 0
+                    val mSpacesCount = mutuals?.mutualSpaces?.size ?: 0
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item { FilterChip(selected = profileTab == 0, onClick = { profileTab = 0 }, label = { Text("Sobre") }) }
+                        item { FilterChip(selected = profileTab == 1, onClick = { profileTab = 1 }, label = { Text("Amigos ($mFriendsCount)") }) }
+                        item { FilterChip(selected = profileTab == 2, onClick = { profileTab = 2 }, label = { Text("Grupos ($mSpacesCount)") }) }
+                    }
+                }
+                if (profileTab == 1) {
+                    val mFriends = mutuals?.mutualFriends.orEmpty()
+                    if (mFriends.isEmpty()) {
+                        Text("Nenhum amigo em comum.", color = colors.textTertiary, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        mFriends.forEach { mf ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AetherAvatar(
+                                    imageUrl = mf.avatarUrl(instanceUrl),
+                                    fallbackLabel = mf.label,
+                                    size = 28.dp,
+                                    status = mf.status,
+                                )
+                                Text(mf.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else if (profileTab == 2) {
+                    val mSpaces = mutuals?.mutualSpaces.orEmpty()
+                    if (mSpaces.isEmpty()) {
+                        Text("Nenhum Grupo em comum.", color = colors.textTertiary, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        mSpaces.forEach { ms ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AetherAvatar(
+                                    imageUrl = ms.iconUrl(instanceUrl),
+                                    fallbackLabel = ms.name,
+                                    size = 28.dp,
+                                )
+                                Text(ms.name, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else {
                 if (!customStatus.isNullOrBlank()) {
                     Text(text = customStatus, color = colors.accentMint, style = MaterialTheme.typography.bodySmall)
                 }
@@ -1407,6 +1465,7 @@ private fun UserProfileDialog(
                             )
                         }
                     }
+                }
                 }
                 if (!isMe) {
                     Spacer(Modifier.height(4.dp))

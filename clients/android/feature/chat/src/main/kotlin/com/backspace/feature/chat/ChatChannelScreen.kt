@@ -76,9 +76,12 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -103,6 +106,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -137,6 +141,7 @@ import coil.request.ImageRequest
 import com.backspace.core.designsystem.AetherAvatar
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
+import com.backspace.core.model.FriendItem
 import com.backspace.core.model.GifItem
 import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.Message
@@ -151,6 +156,7 @@ import com.backspace.core.model.StickerTokenParser
 import com.backspace.core.model.SystemMessageFormatter
 import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.model.User
+import com.backspace.core.model.UserMutualsResponse
 import com.backspace.core.network.BackspaceApiException
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
@@ -868,22 +874,77 @@ fun ChatChannelScreen(
 
     if (showGroupDmMembersDialog && isGroupDm && currentDm != null) {
         val groupMembers = currentDm.members
+        val isDmOwner = !myUserId.isNullOrBlank() && currentDm.ownerId == myUserId
+        var editGroupName by remember(currentDm.id, currentDm.name) { mutableStateOf(currentDm.name.orEmpty()) }
+        var friendsForGroup by remember(currentDm.id) { mutableStateOf<List<FriendItem>>(emptyList()) }
+        var groupBusy by remember { mutableStateOf(false) }
+
+        LaunchedEffect(currentDm.id) {
+            runCatching { restClient.getFriends(instanceUrl, jwtToken) }
+                .onSuccess { friendsForGroup = it }
+        }
+        val memberIdSet = remember(groupMembers) { groupMembers.map { it.id }.toSet() }
+        val addableFriends = remember(friendsForGroup, memberIdSet) {
+            friendsForGroup.filter { it.targetUserId !in memberIdSet }
+        }
+
         AlertDialog(
-            onDismissRequest = { showGroupDmMembersDialog = false },
+            onDismissRequest = { if (!groupBusy) showGroupDmMembersDialog = false },
             containerColor = colors.bgChannel,
             title = {
                 Text(
-                    text = "Participantes (${groupMembers.size})",
+                    text = "Grupo Direto (${groupMembers.size})",
                     color = colors.textPrimary,
                     style = MaterialTheme.typography.titleMedium,
                 )
             },
             text = {
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 320.dp),
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(groupMembers, key = { it.id }) { member ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = editGroupName,
+                            onValueChange = { editGroupName = it },
+                            label = { Text("Nome do Grupo Direto") },
+                            singleLine = true,
+                            enabled = !groupBusy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = !groupBusy,
+                            onClick = {
+                                scope.launch {
+                                    groupBusy = true
+                                    runCatching {
+                                        val updated = restClient.updateGroupDm(
+                                            instanceUrl = instanceUrl,
+                                            token = jwtToken,
+                                            dmId = currentDm.id,
+                                            name = editGroupName.trim().ifBlank { null },
+                                            includeName = true,
+                                        )
+                                        wsClient.addOrUpdateDmChannel(updated)
+                                    }.onSuccess {
+                                        Toast.makeText(context, "Nome atualizado!", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err -> errorText = err.message }
+                                    groupBusy = false
+                                }
+                            },
+                        ) {
+                            Text("Salvar", color = colors.accentPrimary)
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.borderSoft)
+                    groupMembers.forEach { member ->
+                        val memberIsOwner = member.id == currentDm.ownerId
                         Surface(
                             color = colors.bgElevated,
                             shape = RoundedCornerShape(10.dp),
@@ -898,37 +959,137 @@ fun ChatChannelScreen(
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                AetherAvatar(
-                                    imageUrl = member.avatarUrl(instanceUrl),
-                                    fallbackLabel = member.label,
-                                    size = 36.dp,
-                                    status = member.status,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = member.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = colors.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = member.avatarUrl(instanceUrl),
+                                        fallbackLabel = member.label,
+                                        size = 34.dp,
+                                        status = member.status,
                                     )
-                                    Text(
-                                        text = "@${member.username}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (memberIsOwner) "${member.label} ★" else member.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (memberIsOwner) "Dono · @${member.username}" else "@${member.username}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (isDmOwner && member.id != myUserId) {
+                                    Row {
+                                        IconButton(
+                                            enabled = !groupBusy,
+                                            onClick = {
+                                                scope.launch {
+                                                    groupBusy = true
+                                                    runCatching {
+                                                        restClient.transferGroupDmOwner(instanceUrl, jwtToken, currentDm.id, member.id)
+                                                        wsClient.addOrUpdateDmChannel(currentDm.copy(ownerId = member.id))
+                                                    }.onSuccess {
+                                                        Toast.makeText(context, "Posse transferida para ${member.label}.", Toast.LENGTH_SHORT).show()
+                                                    }.onFailure { err -> errorText = err.message }
+                                                    groupBusy = false
+                                                }
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.SwapHoriz, contentDescription = "Transferir posse", tint = colors.accentAmber, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(
+                                            enabled = !groupBusy,
+                                            onClick = {
+                                                scope.launch {
+                                                    groupBusy = true
+                                                    runCatching {
+                                                        restClient.kickGroupDmMember(instanceUrl, jwtToken, currentDm.id, member.id)
+                                                        wsClient.addOrUpdateDmChannel(
+                                                            currentDm.copy(members = currentDm.members.filterNot { it.id == member.id }),
+                                                        )
+                                                    }.onSuccess {
+                                                        Toast.makeText(context, "${member.label} removido.", Toast.LENGTH_SHORT).show()
+                                                    }.onFailure { err -> errorText = err.message }
+                                                    groupBusy = false
+                                                }
+                                            },
+                                        ) {
+                                            Icon(Icons.Default.PersonRemove, contentDescription = "Expulsar", tint = colors.accentPeach, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    if (addableFriends.isNotEmpty() && groupMembers.size < 10) {
+                        HorizontalDivider(color = colors.borderSoft)
+                        Text("ADICIONAR AMIGOS", style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+                        addableFriends.take(6).forEach { fr ->
+                            val u = fr.resolvedUser
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(u.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                IconButton(
+                                    enabled = !groupBusy,
+                                    onClick = {
+                                        scope.launch {
+                                            groupBusy = true
+                                            runCatching {
+                                                val updated = restClient.addGroupDmMember(instanceUrl, jwtToken, currentDm.id, fr.targetUserId)
+                                                wsClient.addOrUpdateDmChannel(updated)
+                                            }.onSuccess {
+                                                Toast.makeText(context, "${u.label} adicionado!", Toast.LENGTH_SHORT).show()
+                                            }.onFailure { err -> errorText = err.message }
+                                            groupBusy = false
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Default.PersonAdd, contentDescription = "Adicionar", tint = colors.accentMint, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.borderSoft)
+                    OutlinedButton(
+                        enabled = !groupBusy,
+                        border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            scope.launch {
+                                groupBusy = true
+                                runCatching {
+                                    restClient.leaveGroupDm(instanceUrl, jwtToken, currentDm.id)
+                                    wsClient.removeDmChannelLocal(currentDm.id)
+                                }.onSuccess {
+                                    showGroupDmMembersDialog = false
+                                    onBack()
+                                }.onFailure { err -> errorText = err.message }
+                                groupBusy = false
+                            }
+                        },
+                    ) {
+                        Text("Sair do Grupo Direto", color = colors.accentPeach)
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showGroupDmMembersDialog = false }) {
+                TextButton(enabled = !groupBusy, onClick = { showGroupDmMembersDialog = false }) {
                     Text("Fechar", color = colors.textSecondary)
                 }
             },
@@ -989,6 +1150,8 @@ fun ChatChannelScreen(
             !isCurrentOneToOneDm
 
         var lastFm by remember(profileUser.id) { mutableStateOf<LastFmNowPlayingResponse?>(null) }
+        var mutuals by remember(profileUser.id) { mutableStateOf<UserMutualsResponse?>(null) }
+        var profileTab by remember(profileUser.id) { mutableIntStateOf(0) }
         var copiedLinkLabel by remember(profileUser.id) { mutableStateOf<String?>(null) }
 
         LaunchedEffect(profileUser.id, profileUser.lastfmUsername, profileUser.lastfmShowNowPlaying) {
@@ -996,6 +1159,10 @@ fun ChatChannelScreen(
             if (!profileUser.lastfmUsername.isNullOrBlank() && profileUser.lastfmShowNowPlaying) {
                 runCatching { restClient.getUserLastFm(instanceUrl, jwtToken, profileUser.id) }
                     .onSuccess { lastFm = it }
+            }
+            if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                runCatching { restClient.getUserMutuals(instanceUrl, jwtToken, profileUser.id) }
+                    .onSuccess { mutuals = it }
             }
         }
 
@@ -1070,6 +1237,63 @@ fun ChatChannelScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (profileUser.id.isNotBlank() && profileUser.id != myUserId) {
+                        val mFriendsCount = mutuals?.mutualFriends?.size ?: 0
+                        val mSpacesCount = mutuals?.mutualSpaces?.size ?: 0
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item { FilterChip(selected = profileTab == 0, onClick = { profileTab = 0 }, label = { Text("Sobre") }) }
+                            item { FilterChip(selected = profileTab == 1, onClick = { profileTab = 1 }, label = { Text("Amigos ($mFriendsCount)") }) }
+                            item { FilterChip(selected = profileTab == 2, onClick = { profileTab = 2 }, label = { Text("Grupos ($mSpacesCount)") }) }
+                        }
+                    }
+
+                    if (profileTab == 1) {
+                        val mFriends = mutuals?.mutualFriends.orEmpty()
+                        if (mFriends.isEmpty()) {
+                            Text("Nenhum amigo em comum.", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                        } else {
+                            mFriends.forEach { mf ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedProfileTarget = ChatProfileTarget(user = mf) }
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = mf.avatarUrl(instanceUrl),
+                                        fallbackLabel = mf.label,
+                                        size = 28.dp,
+                                        status = mf.status,
+                                    )
+                                    Text(mf.label, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    } else if (profileTab == 2) {
+                        val mSpaces = mutuals?.mutualSpaces.orEmpty()
+                        if (mSpaces.isEmpty()) {
+                            Text("Nenhum Grupo em comum.", style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                        } else {
+                            mSpaces.forEach { ms ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AetherAvatar(
+                                        imageUrl = ms.iconUrl(instanceUrl),
+                                        fallbackLabel = ms.name,
+                                        size = 28.dp,
+                                    )
+                                    Text(ms.name, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    } else {
                     if (!customStatus.isNullOrBlank()) {
                         Surface(
                             color = colors.bgElevated,
@@ -1252,6 +1476,7 @@ fun ChatChannelScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textTertiary,
                         )
+                    }
                     }
                     if (!isDm && profileUser.id.isNotBlank() && profileUser.id != myUserId) {
                         Surface(
@@ -2076,6 +2301,45 @@ fun ChatChannelScreen(
                             tint = colors.accentMint,
                         )
                     }
+                }
+            }
+        }
+
+        if (isDm && onStartCall != null && channelId in snapshot.activeDmCallIds) {
+            Surface(
+                color = colors.accentMint.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, colors.accentMint.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onStartCall() },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Call,
+                            contentDescription = null,
+                            tint = colors.accentMint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Chamada ativa nesta conversa",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.accentMint,
+                        )
+                    }
+                    Text(
+                        text = "Entrar",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accentMint,
+                    )
                 }
             }
         }

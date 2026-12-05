@@ -96,6 +96,7 @@ data class RealtimeSnapshot(
     val notificationSettings: List<NotificationSetting> = emptyList(),
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
+    val activeDmCallIds: Set<String> = emptySet(),
     val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
     val pollsById: Map<String, PollSummary> = emptyMap(),
     val lastError: String? = null,
@@ -713,8 +714,32 @@ class BackspaceWebSocketClient(
             "poll_updated" -> handlePollUpdated(obj)
             "user_updated" -> handleUserUpdated(obj)
             "dm_call_incoming" -> handleDmCallIncoming(obj)
-            "dm_call_accepted", "dm_call_rejected", "dm_call_ended" -> {
-                _snapshot.update { it.copy(incomingCall = null) }
+            "dm_call_accepted" -> {
+                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                _snapshot.update { cur ->
+                    cur.copy(
+                        incomingCall = null,
+                        activeDmCallIds = if (!cid.isNullOrBlank()) cur.activeDmCallIds + cid else cur.activeDmCallIds,
+                    )
+                }
+            }
+            "dm_call_rejected", "dm_call_ended" -> {
+                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                _snapshot.update { cur ->
+                    cur.copy(
+                        incomingCall = null,
+                        activeDmCallIds = if (!cid.isNullOrBlank()) cur.activeDmCallIds - cid else cur.activeDmCallIds,
+                    )
+                }
+            }
+            "dm_channel_updated" -> {
+                val dmElem = obj["dmChannel"] ?: obj["channel"]
+                val dm = dmElem?.let { runCatching { json.decodeFromJsonElement<DmChannel>(it) }.getOrNull() }
+                if (dm != null) addOrUpdateDmChannel(dm)
+            }
+            "dm_channel_closed" -> {
+                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                if (!cid.isNullOrBlank()) removeDmChannelLocal(cid)
             }
             "channel_ack" -> handleChannelAck(obj)
             "channel_unread_count" -> handleChannelUnreadCount(obj)
@@ -842,6 +867,7 @@ class BackspaceWebSocketClient(
                 put("dmChannelId", dmChannelId)
             },
         )
+        _snapshot.update { it.copy(activeDmCallIds = it.activeDmCallIds + dmChannelId) }
     }
 
     fun sendDmCallEnd(dmChannelId: String) {
@@ -851,6 +877,7 @@ class BackspaceWebSocketClient(
                 put("dmChannelId", dmChannelId)
             },
         )
+        _snapshot.update { it.copy(activeDmCallIds = it.activeDmCallIds - dmChannelId) }
     }
 
     fun sendDmCallAccept(dmChannelId: String?, federatedCallId: String? = null) {
@@ -892,6 +919,7 @@ class BackspaceWebSocketClient(
                     callerId = callerId,
                     callerName = callerName,
                 ),
+                activeDmCallIds = if (!dmChannelId.isNullOrBlank()) it.activeDmCallIds + dmChannelId else it.activeDmCallIds,
             )
         }
         _notifications.tryEmit(
@@ -1246,6 +1274,16 @@ class BackspaceWebSocketClient(
                 listOf(dm) + cur.dmChannels
             }
             cur.copy(dmChannels = updated)
+        }
+    }
+
+    fun removeDmChannelLocal(dmId: String) {
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.filterNot { it.id == dmId },
+                unreadDmCounts = cur.unreadDmCounts - dmId,
+                activeDmCallIds = cur.activeDmCallIds - dmId,
+            )
         }
     }
 
