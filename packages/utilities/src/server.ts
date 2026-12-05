@@ -4,6 +4,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { MusicBotCommandType } from '@backspace/shared';
 import type { Controller } from './controller.js';
+import {
+  getNavidromePlaylistSongs,
+  listNavidromePlaylists,
+  pingNavidrome,
+  searchNavidrome,
+} from './navidrome.js';
 import { loadSettings, normalizeSettings, saveSettings } from './settings.js';
 import { UI_HTML } from './ui.js';
 
@@ -49,14 +55,16 @@ export function startUiServer(controller: Controller, home: string | undefined, 
 
   const server = http.createServer(async (req, res) => {
     try {
-      if (!isLocalHost(req.headers.host, port)) return send(res, 403, { error: 'host inválido' });
+      const addr = server.address();
+      const activePort = typeof addr === 'object' && addr ? addr.port : port;
+      if (!isLocalHost(req.headers.host, activePort)) return send(res, 403, { error: 'host inválido' });
       if (req.method === 'POST') {
         const origin = req.headers.origin;
-        if (origin && !isLocalHost(origin.replace(/^https?:\/\//, ''), port)) {
+        if (origin && !isLocalHost(origin.replace(/^https?:\/\//, ''), activePort)) {
           return send(res, 403, { error: 'origem inválida' });
         }
       }
-      const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
+      const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`);
       const url = parsedUrl.pathname;
 
       if (req.method === 'GET' && url === '/') return send(res, 200, UI_HTML, 'text/html');
@@ -82,13 +90,59 @@ export function startUiServer(controller: Controller, home: string | undefined, 
           cacheMaxMb: s.cacheMaxMb,
           idleLeaveSec: s.idleLeaveSec,
           hasApiKey: !!s.apiKey,
+          navidromeUrl: s.navidromeUrl,
+          navidromeUser: s.navidromeUser,
+          navidromePasswordSet: !!s.navidromePassword,
         });
       }
       if (req.method === 'POST' && url === '/api/settings') {
         const current = await loadSettings(home);
         const next = normalizeSettings((await readJson(req)) as never, current);
         await saveSettings(next, home);
+        controller.updateNavidromeSettings(next);
         return send(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url === '/api/navidrome/test') {
+        const current = await loadSettings(home);
+        const merged = normalizeSettings((await readJson(req)) as never, current);
+        const info = await pingNavidrome(merged);
+        return send(res, 200, info);
+      }
+      if (req.method === 'GET' && url === '/api/navidrome/search') {
+        const s = await loadSettings(home);
+        const q = parsedUrl.searchParams.get('q') ?? '';
+        const rawLimit = Number(parsedUrl.searchParams.get('limit'));
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 20;
+        const songs = await searchNavidrome(s, q, limit);
+        return send(res, 200, { songs });
+      }
+      if (req.method === 'GET' && url === '/api/navidrome/playlists') {
+        const s = await loadSettings(home);
+        const playlists = await listNavidromePlaylists(s);
+        return send(res, 200, { playlists });
+      }
+      const navPlaylistSongsMatch = req.method === 'GET' && url.match(/^\/api\/navidrome\/playlists\/([^/]+)(?:\/songs)?$/);
+      if (navPlaylistSongsMatch && navPlaylistSongsMatch[1]) {
+        const s = await loadSettings(home);
+        const songs = await getNavidromePlaylistSongs(s, decodeURIComponent(navPlaylistSongsMatch[1]));
+        return send(res, 200, { songs });
+      }
+      const navPlaylistEnqueueMatch = req.method === 'POST' && url.match(/^\/api\/navidrome\/playlists\/([^/]+)\/enqueue$/);
+      if (navPlaylistEnqueueMatch && navPlaylistEnqueueMatch[1]) {
+        const body = await readJson(req);
+        const channelId = (typeof body.channelId === 'string' && body.channelId.trim()) || controller.defaultActiveChannelId() || '';
+        if (!channelId) return send(res, 400, { error: 'Nenhum canal de voz ativo no bot' });
+        const s = await loadSettings(home);
+        const songs = await getNavidromePlaylistSongs(s, decodeURIComponent(navPlaylistEnqueueMatch[1]));
+        const batch = songs.slice(0, 100);
+        for (const song of batch) {
+          await controller.enqueue(channelId, song.uri, song.title, {
+            artist: song.artist,
+            durationSec: song.durationSec,
+            source: 'navidrome',
+          });
+        }
+        return send(res, 200, { ok: true, queued: batch.length, truncated: songs.length > batch.length });
       }
       if (req.method === 'POST' && url === '/api/test') {
         const current = await loadSettings(home);
@@ -166,6 +220,10 @@ export function startUiServer(controller: Controller, home: string | undefined, 
           decodeURIComponent(enqueueMatch[1]),
           typeof body.url === 'string' ? body.url : '',
           typeof body.title === 'string' ? body.title : undefined,
+          {
+            artist: typeof body.artist === 'string' ? body.artist : undefined,
+            durationSec: typeof body.durationSec === 'number' && Number.isFinite(body.durationSec) ? body.durationSec : undefined,
+          },
         );
         return send(res, 200, { ok: true });
       }

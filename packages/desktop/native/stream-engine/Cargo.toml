@@ -2,6 +2,7 @@
 name = "balacopapo-stream-engine"
 version = "0.1.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "Native GPU screen-capture, hardware low-latency encoding (DXGI/NVENC/AMF/QSV/VAAPI), and direct UDP P2P transport sidecar for Balacopapo (outside Electron)."
 
 [profile.release]

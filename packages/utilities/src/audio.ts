@@ -4,6 +4,10 @@ import type http from 'node:http';
 export const SAMPLE_RATE = 48_000;
 export const CHANNELS = 2;
 
+export function redactSensitiveUrlParams(text: string): string {
+  return text.replace(/([?&](?:t|s|p|password|token)=)[^&\s'"]+/gi, '$1[redacted]');
+}
+
 /**
  * Decodifica qualquer entrada (arquivo local, cache yt-dlp ou URL/rádio) em
  * stream WAV PCM 48 kHz estéreo 16-bit direto para a resposta HTTP da WebView.
@@ -40,12 +44,13 @@ export function streamWav(
   };
   res.on('close', cleanup);
   child.on('error', (err) => {
-    onError?.(`ffmpeg erro: ${err.message}`);
+    onError?.(`ffmpeg erro: ${redactSensitiveUrlParams(err.message)}`);
     if (!res.writableEnded) res.end();
   });
   child.on('close', (code) => {
     if (code && code !== 0 && !child.killed) {
-      onError?.(`ffmpeg saiu com código ${code}: ${stderr.trim().split('\n').pop() ?? ''}`);
+      const detail = redactSensitiveUrlParams(stderr.trim().split('\n').pop() ?? '');
+      onError?.(`ffmpeg saiu com código ${code}: ${detail}`);
     }
     if (!res.writableEnded) res.end();
   });

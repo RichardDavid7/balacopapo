@@ -38,6 +38,7 @@ export type OverlayEvent =
 
 export interface OverlayConfig {
   enabled: boolean;
+  compactMode?: boolean;
   showSpeakers?: boolean;
   showJoinLeave?: boolean;
   showStreamJoinLeave?: boolean;

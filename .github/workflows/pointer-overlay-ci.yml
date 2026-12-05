@@ -7,6 +7,7 @@ on:
       - 'clients/pointer-overlay/**'
       - 'clients/wasapi-audio-helper/**'
       - 'clients/remote-input-helper/**'
+      - 'clients/camera-uvc-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'clients/pointer-overlay/**'
       - 'clients/wasapi-audio-helper/**'
       - 'clients/remote-input-helper/**'
+      - 'clients/camera-uvc-helper/**'
       - 'packages/desktop/**'
       - '.github/workflows/pointer-overlay-ci.yml'
   workflow_dispatch:
@@ -43,8 +45,20 @@ jobs:
           components: clippy
 
       - uses: swatinem/rust-cache@v2
+        if: matrix.target == 'windows-x64'
         with:
-          workspaces: clients/pointer-overlay
+          workspaces: |
+            clients/pointer-overlay
+            clients/wasapi-audio-helper
+            clients/remote-input-helper
+            clients/camera-uvc-helper
+
+      - uses: swatinem/rust-cache@v2
+        if: matrix.target == 'linux-x64'
+        with:
+          workspaces: |
+            clients/pointer-overlay
+            clients/camera-uvc-helper
 
       - name: Lint, Test & Build Native Pointer Overlay (Rust)
         working-directory: clients/pointer-overlay
@@ -68,6 +82,13 @@ jobs:
           cargo test
           cargo build --release
 
+      - name: Lint, Test & Build Native Camera UVC Helper (Rust)
+        working-directory: clients/camera-uvc-helper
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo build --release
+
       - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -78,7 +99,7 @@ jobs:
       - name: Install Workspace Dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test & Package Electron Desktop with Bundled Pointer Overlay
+      - name: Test & Package Electron Desktop with Bundled Native Helpers
         working-directory: packages/desktop
         shell: bash
         env:

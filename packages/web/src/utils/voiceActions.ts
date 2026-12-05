@@ -6,7 +6,13 @@ import { wsSend } from '../hooks/useWebSocket';
 import { getChannelOrigin, getMyUserIdForOrigin, useSpaceStore } from '../stores/spaceStore';
 import { broadcastVoiceStatus, broadcastDeafenViaLiveKit, preArmMicrophone } from './voice';
 import { dmCallOrigin, dmCallRoomKey, sendDmCallEnd } from './dmCall';
-import { applyCameraFlickerConstraint, getCameraCaptureSpec, stopScreenShare } from './screenShare';
+import {
+  applyCameraFlickerConstraint,
+  clearCameraOverdriveTimers,
+  getCameraCaptureSpec,
+  scheduleCameraOverdrive,
+  stopScreenShare,
+} from './screenShare';
 import { openScreenShareSetup } from '../stores/screenShareSetupStore';
 
 /**
@@ -108,35 +114,58 @@ export async function handleCameraAction(): Promise<void> {
   try {
     const willEnable = !isCameraOn;
     if (willEnable) {
-      const { cameraDeviceId, cameraQuality, cameraFlickerFrequency } = useVoiceStore.getState();
+      const {
+        cameraDeviceId,
+        cameraQuality,
+        cameraFlickerFrequency,
+        cameraLowLightCompensation,
+      } = useVoiceStore.getState();
       const spec = getCameraCaptureSpec(cameraQuality, cameraFlickerFrequency);
       const captureOpts: VideoCaptureOptions = {
         resolution: spec.resolution,
         frameRate: spec.encoding.maxFramerate,
       };
       if (cameraDeviceId) captureOpts.deviceId = cameraDeviceId;
+      // Publish single full-resolution layer (`simulcast: false`) with
+      // `maintain-resolution` so LiveKit adaptiveStream/dynacast never downgrades
+      // camera tiles to blurry 180p/360p simulcast sub-layers.
       const publishOpts = {
         videoCodec: spec.codec,
         videoEncoding: spec.encoding,
-        simulcast: true,
+        simulcast: false,
+        degradationPreference: 'maintain-resolution' as const,
       };
       try {
         await room.localParticipant.setCameraEnabled(true, captureOpts, publishOpts);
       } catch (firstErr) {
-        // Fallback for finicky webcams that reject exact 1080p/60fps constraints
-        console.warn('[voiceActions] Camera preset failed, retrying with relaxed constraints:', firstErr);
-        const relaxed: VideoCaptureOptions = cameraDeviceId ? { deviceId: cameraDeviceId } : {};
+        // Step down gradually to 720p30 before falling back to unconstrained VGA
+        console.warn('[voiceActions] Camera preset failed, retrying with 720p30 fallback:', firstErr);
+        const fallback720: VideoCaptureOptions = {
+          resolution: { width: 1280, height: 720 },
+          frameRate: 30,
+          ...(cameraDeviceId ? { deviceId: cameraDeviceId } : {}),
+        };
         try {
-          await room.localParticipant.setCameraEnabled(true, relaxed, publishOpts);
+          await room.localParticipant.setCameraEnabled(true, fallback720, publishOpts);
         } catch {
-          await room.localParticipant.setCameraEnabled(true, {}, publishOpts);
+          const relaxed: VideoCaptureOptions = cameraDeviceId ? { deviceId: cameraDeviceId } : {};
+          try {
+            await room.localParticipant.setCameraEnabled(true, relaxed, publishOpts);
+          } catch {
+            await room.localParticipant.setCameraEnabled(true, {}, publishOpts);
+          }
         }
       }
-      // Best-effort hardware anti-flicker constraint (50Hz / 60Hz)
       const camPub = room.localParticipant.getTrackPublicationByName('camera')
         ?? Array.from(room.localParticipant.videoTrackPublications.values()).find((p) => p.source === 'camera');
-      void applyCameraFlickerConstraint(camPub?.track?.mediaStreamTrack, cameraFlickerFrequency);
+      const mst = camPub?.track?.mediaStreamTrack;
+      void applyCameraFlickerConstraint(mst, cameraFlickerFrequency, {
+        lowLightCompensation: cameraLowLightCompensation,
+        deviceLabel: mst?.label ?? null,
+      });
+      scheduleCameraOverdrive(room, spec);
     } else {
+      clearCameraOverdriveTimers();
       // Mark this disable as intentional so the track-`ended` handler skips
       // its unplug/permission-revoke probe + toast.
       markIntentionalCameraOff();

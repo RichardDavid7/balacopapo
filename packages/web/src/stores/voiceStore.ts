@@ -133,8 +133,9 @@ export interface VoiceState {
   outputDeviceId: string;
   cameraDeviceId: string | null; // null = auto-select on next camera enable
   mirrorLocalCamera: boolean;
-  cameraQuality: '720p30' | '1080p30' | '720p60';
-  cameraFlickerFrequency: 'auto' | '50hz' | '60hz';
+  cameraQuality: '720p30' | '1080p30' | '720p60' | '1080p60';
+  cameraFlickerFrequency: 'auto' | '50hz' | '60hz' | 'off';
+  cameraLowLightCompensation: boolean;
   cameraPreviewOpen: boolean;
   focusedParticipantId: string | null;
   screenShareConfig: ScreenShareConfig;
@@ -240,8 +241,9 @@ export interface VoiceState {
   setOutputDevice: (deviceId: string) => void;
   setCameraDeviceId: (deviceId: string | null) => void;
   setMirrorLocalCamera: (mirror: boolean) => void;
-  setCameraQuality: (quality: '720p30' | '1080p30' | '720p60') => void;
-  setCameraFlickerFrequency: (freq: 'auto' | '50hz' | '60hz') => void;
+  setCameraQuality: (quality: '720p30' | '1080p30' | '720p60' | '1080p60') => void;
+  setCameraFlickerFrequency: (freq: 'auto' | '50hz' | '60hz' | 'off') => void;
+  setCameraLowLightCompensation: (enabled: boolean) => void;
   setCameraPreviewOpen: (open: boolean) => void;
   pruneStaleDevices: () => Promise<void>;
   pttActive: boolean;
@@ -363,8 +365,9 @@ export const useVoiceStore = create<VoiceState>()(
       outputDeviceId: 'default',
       cameraDeviceId: null,
       mirrorLocalCamera: true,
-      cameraQuality: '720p30',
+      cameraQuality: '1080p30',
       cameraFlickerFrequency: '60hz',
+      cameraLowLightCompensation: false,
       cameraPreviewOpen: false,
       focusedParticipantId: null,
       screenShareConfig: { height: 720, fps: 60, mode: 'gaming', customBitrateKbps: null, shareAudio: !isElectron(), codec: 'auto' },
@@ -707,6 +710,7 @@ export const useVoiceStore = create<VoiceState>()(
       setMirrorLocalCamera: (mirror) => set({ mirrorLocalCamera: mirror }),
       setCameraQuality: (quality) => set({ cameraQuality: quality }),
       setCameraFlickerFrequency: (freq) => set({ cameraFlickerFrequency: freq }),
+      setCameraLowLightCompensation: (enabled) => set({ cameraLowLightCompensation: enabled }),
       setCameraPreviewOpen: (open) => set({ cameraPreviewOpen: open }),
 
       pruneStaleDevices: async () => {
@@ -1012,8 +1016,9 @@ export const useVoiceStore = create<VoiceState>()(
         outputDeviceId: 'default',
         cameraDeviceId: null,
       mirrorLocalCamera: true,
-      cameraQuality: '720p30',
+      cameraQuality: '1080p30',
       cameraFlickerFrequency: '60hz',
+      cameraLowLightCompensation: false,
       cameraPreviewOpen: false,
         focusedParticipantId: null,
         participantVolumes: new Map(),
@@ -1038,7 +1043,7 @@ export const useVoiceStore = create<VoiceState>()(
     }),
     {
       name: 'backspace-voice-settings',
-      version: 15,
+      version: 16,
       migrate: (persistedState: any, version: number) => {
         if (version === 0) {
           persistedState.streamAttenuationEnabled = false;
@@ -1112,51 +1117,17 @@ export const useVoiceStore = create<VoiceState>()(
             persistedState.screenShareConfig.codec = 'auto';
           }
         }
+        if (version < 16) {
+          if (!persistedState.cameraQuality || persistedState.cameraQuality === '720p30') {
+            persistedState.cameraQuality = '1080p30';
+          }
+          if (typeof persistedState.cameraLowLightCompensation !== 'boolean') {
+            persistedState.cameraLowLightCompensation = false;
+          }
+        }
         return persistedState;
       },
-      storage: createJSONStorage(() => {
-        let pendingKey: string | null = null;
-        let pendingValue: string | null = null;
-        let writeTimer: ReturnType<typeof setTimeout> | null = null;
-        const flush = () => {
-          if (writeTimer !== null) {
-            clearTimeout(writeTimer);
-            writeTimer = null;
-          }
-          if (pendingKey !== null && pendingValue !== null) {
-            try {
-              localStorage.setItem(pendingKey, pendingValue);
-            } catch {
-              // Ignore storage quota errors
-            }
-            pendingKey = null;
-            pendingValue = null;
-          }
-        };
-        if (typeof window !== 'undefined') {
-          window.addEventListener('pagehide', flush);
-        }
-        return {
-          getItem: (name: string) => (pendingKey === name && pendingValue !== null ? pendingValue : localStorage.getItem(name)),
-          setItem: (name: string, value: string) => {
-            pendingKey = name;
-            pendingValue = value;
-            if (writeTimer !== null) clearTimeout(writeTimer);
-            writeTimer = setTimeout(flush, 250);
-          },
-          removeItem: (name: string) => {
-            if (pendingKey === name) {
-              pendingKey = null;
-              pendingValue = null;
-              if (writeTimer !== null) {
-                clearTimeout(writeTimer);
-                writeTimer = null;
-              }
-            }
-            localStorage.removeItem(name);
-          },
-        };
-      }),
+      storage: createJSONStorage(() => localStorage),
       // Only persist these keys. Maps and Sets are complex to serialize.
       // noiseSuppression is intentionally excluded — always true internally,
       // managed automatically by AudioManager based on RNNoise state.
@@ -1171,6 +1142,7 @@ export const useVoiceStore = create<VoiceState>()(
         mirrorLocalCamera: state.mirrorLocalCamera,
         cameraQuality: state.cameraQuality,
         cameraFlickerFrequency: state.cameraFlickerFrequency,
+        cameraLowLightCompensation: state.cameraLowLightCompensation,
         screenShareConfig: state.screenShareConfig,
         lastScreenShareSourceId: state.lastScreenShareSourceId,
         echoCancellation: state.echoCancellation,

@@ -278,4 +278,12 @@ contextBridge.exposeInMainWorld('backspace', {
   heartbeatRemoteInput: (): void => {
     ipcRenderer.send('remote-input:heartbeat');
   },
+
+  // Native UVC hardware camera controller (DirectShow Kernel Streaming / V4L2)
+  probeCameraUvc: (): Promise<import('./cameraUvc').CameraUvcProbeResult> => {
+    return ipcRenderer.invoke('camera-uvc:probe');
+  },
+  applyCameraUvc: (opts: import('./cameraUvc').CameraUvcApplyOptions): Promise<import('./cameraUvc').CameraUvcApplyResult> => {
+    return ipcRenderer.invoke('camera-uvc:apply', opts);
+  },
 });

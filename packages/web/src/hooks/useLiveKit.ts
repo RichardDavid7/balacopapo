@@ -11,6 +11,7 @@ import {
   ConnectionState,
   ConnectionQuality,
   LocalAudioTrack,
+  LocalVideoTrack,
   LocalTrackPublication,
   DisconnectReason,
   TrackEvent,
@@ -39,9 +40,12 @@ import { parseLiveKitRemoteControl } from '../p2p/p2pControlProtocol';
 import { remoteControlManager } from '../p2p/remoteControlManager';
 import { resolveAudioPolicyHierarchy } from '../utils/audioPolicy';
 import {
-  CAMERA_OVERDRIVE,
+  applyCameraFlickerConstraint,
   buildScreenShareOptions,
   applyOverdrive,
+  clearCameraOverdriveTimers,
+  getCameraCaptureSpec,
+  scheduleCameraOverdrive,
   scheduleScreenShareOverdrive,
   republishScreenShare,
   getRequestedPublishedScreenShareCodec,
@@ -297,7 +301,11 @@ export function setCameraSubscription(room: Room | null, targetIdentity: string,
   if (!rp) return;
   rp.trackPublications.forEach((pub) => {
     if (pub.source === Track.Source.Camera) {
-      (pub as RemoteTrackPublication).setSubscribed(subscribed);
+      const remotePub = pub as RemoteTrackPublication;
+      remotePub.setSubscribed(subscribed);
+      if (subscribed) {
+        remotePub.setVideoQuality?.(VideoQuality.HIGH);
+      }
     }
   });
 }
@@ -673,6 +681,9 @@ export function useLiveKit() {
   const inputVolume = useVoiceStore((s) => s.inputVolume);
   const inputDeviceId = useVoiceStore((s) => s.inputDeviceId);
   const cameraDeviceId = useVoiceStore((s) => s.cameraDeviceId);
+  const cameraQuality = useVoiceStore((s) => s.cameraQuality);
+  const cameraFlickerFrequency = useVoiceStore((s) => s.cameraFlickerFrequency);
+  const cameraLowLightCompensation = useVoiceStore((s) => s.cameraLowLightCompensation);
   const micPermissionDenied = useVoiceStore((s) => s.micPermissionDenied);
   const echoCancellation = useVoiceStore((s) => s.echoCancellation);
   const noiseSuppression = useVoiceStore((s) => s.noiseSuppression);
@@ -1287,7 +1298,24 @@ export function useLiveKit() {
     (async () => {
       const prev = currentDeviceId ?? null;
       try {
-        await r.switchActiveDevice('videoinput', target);
+        const vs = useVoiceStore.getState();
+        const spec = getCameraCaptureSpec(vs.cameraQuality, vs.cameraFlickerFrequency);
+        const videoTrack = camPub.track as LocalVideoTrack;
+        if (typeof videoTrack.restartTrack === 'function') {
+          await videoTrack.restartTrack({
+            deviceId: target,
+            resolution: spec.resolution,
+            frameRate: spec.encoding.maxFramerate,
+          });
+        } else {
+          await r.switchActiveDevice('videoinput', target);
+        }
+        const mst = camPub.track?.mediaStreamTrack;
+        void applyCameraFlickerConstraint(mst, vs.cameraFlickerFrequency, {
+          lowLightCompensation: vs.cameraLowLightCompensation,
+          deviceLabel: mst?.label ?? null,
+        });
+        scheduleCameraOverdrive(r, spec);
       } catch (err) {
         console.error('[LiveKit] Camera hot-swap failed:', err);
         // A newer device-switch attempt has superseded ours. Don't write stale
@@ -1317,6 +1345,54 @@ export function useLiveKit() {
       }
     })();
   }, [cameraDeviceId, isCameraOn, isConnected]);
+
+  // Live-apply hardware UVC anti-flicker (50/60 Hz) and low-light constant-FPS lock
+  // without restarting or interrupting the camera stream.
+  useEffect(() => {
+    const r = roomRef.current;
+    if (!r || !isConnected || !isCameraOn) return;
+    const camPub = r.localParticipant.getTrackPublications()
+      .find(p => p.source === Track.Source.Camera);
+    const mst = camPub?.track?.mediaStreamTrack;
+    if (!mst || mst.readyState !== 'live') return;
+    void applyCameraFlickerConstraint(mst, cameraFlickerFrequency, {
+      lowLightCompensation: cameraLowLightCompensation,
+      deviceLabel: mst.label || null,
+    });
+  }, [cameraFlickerFrequency, cameraLowLightCompensation, isCameraOn, isConnected]);
+
+  // Live-upgrade camera resolution/framerate/bitrate when cameraQuality changes mid-call.
+  const prevCameraQualityRef = useRef(cameraQuality);
+  useEffect(() => {
+    const prevQuality = prevCameraQualityRef.current;
+    prevCameraQualityRef.current = cameraQuality;
+    const r = roomRef.current;
+    if (!r || !isConnected || !isCameraOn || prevQuality === cameraQuality) return;
+    const camPub = r.localParticipant.getTrackPublications()
+      .find(p => p.source === Track.Source.Camera);
+    const videoTrack = camPub?.track as LocalVideoTrack | undefined;
+    if (!videoTrack || typeof videoTrack.restartTrack !== 'function') return;
+
+    const vs = useVoiceStore.getState();
+    const spec = getCameraCaptureSpec(cameraQuality, vs.cameraFlickerFrequency);
+    void (async () => {
+      try {
+        await videoTrack.restartTrack({
+          ...(vs.cameraDeviceId ? { deviceId: vs.cameraDeviceId } : {}),
+          resolution: spec.resolution,
+          frameRate: spec.encoding.maxFramerate,
+        });
+        const mst = videoTrack.mediaStreamTrack;
+        void applyCameraFlickerConstraint(mst, vs.cameraFlickerFrequency, {
+          lowLightCompensation: vs.cameraLowLightCompensation,
+          deviceLabel: mst?.label || null,
+        });
+        scheduleCameraOverdrive(r, spec);
+      } catch (err) {
+        console.warn('[LiveKit] Failed to live-update camera quality:', err);
+      }
+    })();
+  }, [cameraQuality, isCameraOn, isConnected]);
 
   const connect = useCallback(async (channelId: string, isDm?: boolean) => {
     const storedId = isDm ? `dm-${channelId}` : channelId;
@@ -1554,6 +1630,8 @@ export function useLiveKit() {
         } else if (track.kind === Track.Kind.Video && publication.source === Track.Source.ScreenShare) {
           publication.setVideoQuality?.(VideoQuality.HIGH);
           applyReceiverJitterBuffer(track as RemoteTrack, useVoiceStore.getState().streamBufferMs);
+        } else if (track.kind === Track.Kind.Video && publication.source === Track.Source.Camera) {
+          publication.setVideoQuality?.(VideoQuality.HIGH);
         }
         guardedUpdate();
       });
@@ -1622,6 +1700,9 @@ export function useLiveKit() {
         guardedUpdate();
       });
       newRoom.on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
+        if (publication.source === Track.Source.Camera) {
+          clearCameraOverdriveTimers();
+        }
         if (publication.source === Track.Source.ScreenShare) {
           // screenShare decides whether the share is over: a stop (ours, the
           // OS stop bar, the source ending) or a republish of the same share
@@ -1803,6 +1884,7 @@ export function useLiveKit() {
         }
         useStreamPointerStore.getState().reset();
         SpeakingDetector.getInstance().clear();
+        clearCameraOverdriveTimers();
         setConnectionState(ConnectionState.Disconnected);
         setIsConnecting(false);
         setConnectedChannelId(null);
@@ -1888,6 +1970,7 @@ export function useLiveKit() {
     releasePendingAudioLease();
     releaseRoomAudioLease(roomRef.current || _activeRoom);
     SpeakingDetector.getInstance().clear();
+    clearCameraOverdriveTimers();
     deactivateHwOverdrive();
     connectedChannelRef.current = null;
     setConnectedChannelId(null);
@@ -1960,11 +2043,18 @@ export function useLiveKit() {
           await applyOverdrive(room, Track.Source.ScreenShare, opts.overdrive);
         }
       }
-      if (isCameraOn) { await applyOverdrive(room, Track.Source.Camera, CAMERA_OVERDRIVE); }
+      if (isCameraOn) {
+        const camSpec = getCameraCaptureSpec(cameraQuality, cameraFlickerFrequency);
+        await applyOverdrive(room, Track.Source.Camera, {
+          maxBitrate: camSpec.encoding.maxBitrate,
+          maxFramerate: camSpec.encoding.maxFramerate,
+          degradationPreference: 'maintain-resolution',
+        });
+      }
     };
     _activeTrackUpdate = _activeTrackUpdate.then(updateActiveTracks).catch(() => {});
     return () => { superseded = true; };
-  }, [room, screenShareConfig, effectiveAutoCodec, streamHostLimits, isScreenSharing, isCameraOn]);
+  }, [room, screenShareConfig, effectiveAutoCodec, streamHostLimits, isScreenSharing, isCameraOn, cameraQuality, cameraFlickerFrequency]);
 
   // Eagerly probe local hardware codec capabilities on mount so the Auto badge
   // and first screen-share publish already reflect NVENC/NVDEC (e.g. H.265).
@@ -1983,6 +2073,7 @@ export function useLiveKit() {
     return () => {
       _connectGeneration++;
       SpeakingDetector.getInstance().clear();
+      clearCameraOverdriveTimers();
       deactivateHwOverdrive();
       AudioManager.getInstance().releaseInputStream();
     useStreamPointerStore.getState().reset();

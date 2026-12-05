@@ -34,15 +34,15 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
 - [x] **Indicador de voz ao vivo:**
   - Lista compacta flutuante com avatar e destaque visual de quem está falando no momento.
 - [x] **Avisos discretos (Toasts no Overlay):**
-  - Notificação rápida quando alguém entra ou sai da call atual, ou quando você é movido para outra call (mostrando destino e participantes).
-- [ ] **Configurações do Overlay:**
-  - Posição nos 4 cantos da tela, opacidade, escala/tamanho, modo compacto (mostrar só quem está falando) e atalho global para ocultar/mostrar o overlay.
+  - Notificação rápida quando alguém entra ou sai da call atual, quando espectadores entram ou saem da sua transmissão de tela, ou quando você é movido para outra call (mostrando destino e participantes).
+- [x] **Configurações do Overlay:**
+  - Posição nos 4 cantos da tela, opacidade, filtros por categoria, **modo compacto** (pílula enxuta só com quem está falando) e **atalho global** (`Ctrl+Shift+Alt+O` / item na bandeja) para ocultar/mostrar o overlay.
 
 ---
 
 ## Fase D3 — Presença de Jogo e Atividade Nativa
-- [ ] **Detecção automática de jogos e apps em execução** (Windows/Linux/macOS) com baixo custo de CPU/memória, integrada ao sistema de presença do servidor (alinhado ao PR upstream `TheZwiss/backspace#482`).
-- [ ] **Controles de privacidade:**
+- [x] **Detecção automática de jogos e apps em execução** (Windows/Linux/macOS via Steam, GOG, Flatpak, Wine, launchers e Discord Rich Presence IPC) com baixo custo de CPU/memória, integrada ao sistema de presença do servidor (alinhado ao PR upstream `TheZwiss/backspace#482`).
+- [x] **Controles de privacidade:**
   - Ativar/desativar exibição global de atividade.
   - Lista de aplicativos ignorados e opção de definir/sobrescrever o jogo manualmente.
 
@@ -51,24 +51,26 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
 ## Fase D4 — Controle Remoto Seguro (Controlar Outro PC)
 > *Objetivo:* permitir ajudar um amigo ou controlar outro PC durante uma transmissão de tela, com segurança rígida.
 
-- [ ] **Protocolo de sessão sobre DataChannel:**
-  - Fluxo de solicitação → **consentimento explícito do dono da tela** antes de aceitar qualquer evento de mouse ou teclado.
-  - Mapeamento preciso de coordenadas normalizadas `[0..1]` para a janela ou monitor compartilhado.
-- [ ] **Injeção nativa de entrada:**
-  - Windows (`SendInput`), Linux (`xdg-desktop-portal` RemoteDesktop / `uinput`) e macOS (`CGEvent`).
-- [ ] **Proteções obrigatórias:**
-  - Borda visual destacada na tela controlada indicando quem está no controle.
-  - **Botão e atalho de pânico local** (ex.: `Ctrl + Alt + Esc`) que revoga o controle instantaneamente a qualquer momento, mesmo se o mouse remoto estiver se movendo.
+- [x] **Protocolo de sessão sobre DataChannel:**
+  - Fluxo de solicitação → **consentimento explícito do dono da tela** (diálogo nativo do SO + aprovação por sessão) antes de aceitar qualquer evento de mouse ou teclado.
+  - Mapeamento preciso de coordenadas normalizadas `[0..1]` para a janela (HWND) ou monitor compartilhado, além de modo mouse relativo 3D.
+- [x] **Injeção nativa de entrada:**
+  - Windows (`clients/remote-input-helper` via `SendInput` nativo) e Linux (`xdotool` / `ydotool`); suporte macOS (`CGEvent`) previsto como evolução futura.
+- [x] **Proteções obrigatórias:**
+  - Indicador visual destacado no overlay indicando quem está no controle.
+  - **Botão e atalho de pânico local** (`Ctrl + Alt + Esc`) que revoga o controle instantaneamente a qualquer momento, mesmo se o mouse remoto estiver se movendo.
 
 ---
 
 ## Fase D5 — Polimento Nativo, Instaladores e Performance
-- [ ] **Empacotamento e auto-update via GitHub Releases:**
-  - Builds automatizados para Windows (`NSIS` / portátil), Linux (`AppImage`, `.deb`, `Flatpak`) e macOS (`.dmg`), com registro automático do protocolo `balacopapo://`.
+- [x] **Empacotamento e auto-update via GitHub Releases:**
+  - Builds automatizados para Windows (`NSIS`), Linux (`AppImage`, `.deb`) e macOS (`.dmg`), com registro automático do protocolo `balacopapo://`, verificação silenciosa em segundo plano e seletor de **Canal de Atualização (Estável vs Alpha)**.
 - [ ] **Menu rápido na bandeja (System Tray):**
-  - Alternar *Mutar*, *Ensurdecer*, *Desconectar da call*, mudar *Status* e opção *Iniciar minimizado com o sistema*.
+  - Alternar *Mutar*, *Ensurdecer*, *Desconectar da call*, mudar *Status* e opção *Iniciar minimizado com o sistema* (mostrar/ocultar, alternar overlay/ponteiros, atualizações e iniciar minimizado já implementados).
 - [x] **Economia de recursos (CPU e RAM):**
   - Modo **Economia de CPU e RAM** nas configurações de Aparência (desativa blur/glass, animações contínuas e ativa throttling de recursos em segundo plano).
+- [x] **Controle UVC Nativo de Câmera (`clients/camera-uvc-helper`):**
+  - Binário nativo Rust (DirectShow Kernel Streaming no Windows / V4L2 no Linux) para anti-flicker (50/60 Hz), trava de FPS constante no escuro (desativação da compensação automática de baixa luminosidade) e controle de autofoco sem travar o stream exclusivo da webcam.
 
 ---
 

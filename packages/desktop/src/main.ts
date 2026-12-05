@@ -57,6 +57,11 @@ import {
   stopNativeStreamViewer,
   stopAllNativeStreamEngine,
 } from './streamEngine';
+import {
+  applyCameraUvc,
+  probeCameraUvc,
+  type CameraUvcApplyOptions,
+} from './cameraUvc';
 import { loadDismissedVersion, setDismissedVersion } from './updateDismissal';
 import { isUpdateChannel, loadUpdateChannel, saveUpdateChannel, type UpdateChannel } from './updateChannel';
 import { purgeUpdaterCache } from './updaterCache';
@@ -140,6 +145,7 @@ const keybindManager = new KeybindManager();
 const overlayManager = new OverlayManager();
 const remoteInputInjector = new RemoteInputInjector();
 let tray: Tray | null = null;
+let refreshTrayMenus: (() => void) | null = null;
 let isQuitting = false;
 let pendingDeepLink: string | null = null;
 let voicePowerSaveBlockerId: number | null = null;
@@ -1848,6 +1854,15 @@ if (!gotTheLock) {
         const overlayItems: Electron.MenuItemConstructorOptions[] = [
           { type: 'separator' },
           {
+            label: translateDesktop(language, 'tray.toggleOverlay'),
+            type: 'checkbox',
+            checked: overlayManager.isEnabled(),
+            click: () => {
+              overlayManager.toggleEnabled();
+              applyMenusForState(recoveryStore.get());
+            },
+          },
+          {
             label: 'Testar Overlay de Apontar',
             click: () => {
               overlayManager.dispatch({
@@ -1879,8 +1894,26 @@ if (!gotTheLock) {
       }
     };
 
+    refreshTrayMenus = () => applyMenusForState(recoveryStore.get());
     recoveryStore.subscribe(applyMenusForState);
     applyMenusForState(recoveryStore.get());  // initial fire — subscribers don't auto-fire on subscribe
+
+    try {
+      globalShortcut.register('CommandOrControl+Shift+Alt+O', () => {
+        overlayManager.toggleEnabled();
+        applyMenusForState(recoveryStore.get());
+      });
+    } catch {
+      // ignore if shortcut is already taken by another app
+    }
+
+    try {
+      globalShortcut.register('CommandOrControl+Shift+Alt+X', () => {
+        overlayManager.dispatch({ kind: 'pointer_clear' });
+      });
+    } catch {
+      // ignore if shortcut is already taken by another app
+    }
 
     // The renderer owns the language choice (settings → Language). Remember
     // it so the tray is right from the first paint next launch, and relabel
@@ -1991,17 +2024,23 @@ if (!gotTheLock) {
     }
   });
 
-  ipcMain.on('overlay:dispatch', (_event, payload: OverlayEvent) => {
+  ipcMain.on('overlay:dispatch', (event, payload: OverlayEvent) => {
+    if (!isTrustedMainFrame(event)) return;
     if (!payload || typeof payload !== 'object') return;
     overlayManager.dispatch(payload);
   });
 
-  ipcMain.on('overlay:set-config', (_event, partial: Partial<OverlayConfig>) => {
+  ipcMain.on('overlay:set-config', (event, partial: Partial<OverlayConfig>) => {
+    if (!isTrustedMainFrame(event)) return;
     if (!partial || typeof partial !== 'object') return;
     overlayManager.setConfig(partial);
+    if (partial.enabled !== undefined) {
+      refreshTrayMenus?.();
+    }
   });
 
   ipcMain.on('app:set-low-power', (event, enabled: boolean) => {
+    if (!isTrustedMainFrame(event)) return;
     const lowPower = Boolean(enabled);
     try {
       event.sender.setBackgroundThrottling(lowPower);
@@ -2010,18 +2049,34 @@ if (!gotTheLock) {
     }
   });
 
-  try {
-    globalShortcut.register('CommandOrControl+Shift+Alt+X', () => {
-      overlayManager.dispatch({ kind: 'pointer_clear' });
-    });
-  } catch {
-    // ignore if shortcut is already taken by another app
-  }
-
   // Legacy alias kept for backwards compatibility with older web clients
-  ipcMain.on('stream-pointer-overlay', (_event, payload: { x: number; y: number; senderName: string; color: string }) => {
+  ipcMain.on('stream-pointer-overlay', (event, payload: { x: number; y: number; senderName: string; color: string }) => {
+    if (!isTrustedMainFrame(event)) return;
     if (!payload || typeof payload !== 'object') return;
     overlayManager.dispatch({ kind: 'pointer_ping', ...payload });
+  });
+
+  ipcMain.handle('camera-uvc:probe', async (event) => {
+    if (!isTrustedMainFrame(event)) {
+      return { available: false, supported: false, platform: process.platform, devices: [] };
+    }
+    return probeCameraUvc();
+  });
+
+  ipcMain.handle('camera-uvc:apply', async (event, opts: CameraUvcApplyOptions) => {
+    if (!isTrustedMainFrame(event) || !opts || typeof opts !== 'object') {
+      return {
+        ok: false,
+        available: false,
+        supported: false,
+        matched: 0,
+        appliedPowerLine: false,
+        appliedLowLightComp: false,
+        appliedAutoFocus: false,
+        devices: [],
+      };
+    }
+    return applyCameraUvc(opts);
   });
 
   app.on('before-quit', () => {

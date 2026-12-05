@@ -524,15 +524,22 @@
     "qualities": {
       "720p30": "720p · 30 fps",
       "1080p30": "1080p · 30 fps",
-      "720p60": "720p · 60 fps"
+      "720p60": "720p · 60 fps",
+      "1080p60": "1080p · 60 fps"
     },
     "mirrorLabel": "Espelhar minha visão",
     "mirrorHint": "Inverte apenas como você se vê — os outros participantes veem normal.",
     "confirm": "Ligar câmera",
     "flickerLabel": "Anticintilação (frequência da rede)",
     "flicker": {
-      "auto": "Automático"
-    }
+      "auto": "Automático",
+      "50hz": "50 Hz",
+      "60hz": "60 Hz",
+      "off": "Desl."
+    },
+    "uvcActiveBadge": "UVC Nativo",
+    "constantFpsLabel": "Manter FPS constante no escuro",
+    "constantFpsHint": "Impede que o driver UVC derrube a câmera para 15 fps arrastados em pouca luz."
   },
   "callStatus": {
     "placeholder": "Definir mensagem da call...",

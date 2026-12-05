@@ -49,77 +49,143 @@ export interface ScreenShareBuildResult {
 }
 
 // ---------------------------------------------------------------------------
-// Camera preset (fixed 720p30 H264, decoupled from screen share)
+// Camera presets & native UVC hardware control (decoupled from screen share)
 // ---------------------------------------------------------------------------
 
-export type CameraQualityPreset = '720p30' | '1080p30' | '720p60';
-export type CameraFlickerFrequency = 'auto' | '50hz' | '60hz';
+export type CameraQualityPreset = '720p30' | '1080p30' | '720p60' | '1080p60';
+export type CameraFlickerFrequency = 'auto' | '50hz' | '60hz' | 'off';
 
 export const CAMERA_PRESET = {
-  resolution: { width: 1280, height: 720 },
-  encoding: { maxBitrate: 3_500_000, maxFramerate: 30 },
+  resolution: { width: 1920, height: 1080 },
+  encoding: { maxBitrate: 6_500_000, maxFramerate: 30 },
   codec: 'h264' as const,
 } as const;
 
 export function getCameraCaptureSpec(
-  quality: CameraQualityPreset = '720p30',
+  quality: CameraQualityPreset = '1080p30',
   flicker: CameraFlickerFrequency = 'auto',
 ) {
-  const base =
-    quality === '1080p30'
-      ? {
-          resolution: { width: 1920, height: 1080 },
-          encoding: { maxBitrate: 4_500_000, maxFramerate: 30 },
-          codec: 'h264' as const,
-        }
-      : quality === '720p60'
-        ? {
-            resolution: { width: 1280, height: 720 },
-            encoding: { maxBitrate: 4_500_000, maxFramerate: 60 },
-            codec: 'h264' as const,
-          }
-        : {
-            resolution: { ...CAMERA_PRESET.resolution },
-            encoding: { ...CAMERA_PRESET.encoding },
-            codec: CAMERA_PRESET.codec,
-          };
-
-  // Match power-line frequency to avoid fluorescent/LED banding flicker:
-  // 50Hz mains -> 25/50fps; 60Hz mains -> 30/60fps.
-  if (flicker === '50hz') {
-    base.encoding.maxFramerate = base.encoding.maxFramerate >= 60 ? 50 : 25;
-  } else if (flicker === '60hz') {
-    base.encoding.maxFramerate = base.encoding.maxFramerate >= 60 ? 60 : 30;
+  void flicker; // Sensor shutter frequency is controlled at the UVC register layer, keeping full 30/60 fps output.
+  if (quality === '1080p60') {
+    return {
+      resolution: { width: 1920, height: 1080 },
+      encoding: { maxBitrate: 9_000_000, maxFramerate: 60 },
+      codec: 'h264' as const,
+    };
   }
+  if (quality === '1080p30') {
+    return {
+      resolution: { width: 1920, height: 1080 },
+      encoding: { maxBitrate: 6_500_000, maxFramerate: 30 },
+      codec: 'h264' as const,
+    };
+  }
+  if (quality === '720p60') {
+    return {
+      resolution: { width: 1280, height: 720 },
+      encoding: { maxBitrate: 6_000_000, maxFramerate: 60 },
+      codec: 'h264' as const,
+    };
+  }
+  return {
+    resolution: { width: 1280, height: 720 },
+    encoding: { maxBitrate: 4_000_000, maxFramerate: 30 },
+    codec: 'h264' as const,
+  };
+}
 
-  return base;
+export interface CameraHardwareControlResult {
+  nativeAvailable: boolean;
+  appliedPowerLine: boolean;
+  appliedLowLightComp: boolean;
 }
 
 /**
- * Best-effort hardware anti-flicker constraint (`powerLineFrequency`) for UVC
- * webcams in Chromium/Electron. Silently ignored on browsers/drivers that do
- * not expose the constraint.
+ * Applies hardware anti-flicker (`PowerLineFrequency`: 50/60 Hz / Auto / Off)
+ * and constant-FPS low-light lock (`AutoExposurePriority`) directly to the UVC
+ * webcam driver via the native Desktop helper (`balacopapo-camera-uvc`) when
+ * running in Electron, falling back to W3C `applyConstraints` in browsers.
  */
 export async function applyCameraFlickerConstraint(
   track: MediaStreamTrack | null | undefined,
   flicker: CameraFlickerFrequency,
-): Promise<void> {
-  if (!track || typeof track.applyConstraints !== 'function') return;
-  if (flicker === 'auto') return;
-  const hz = flicker === '50hz' ? 50 : 60;
-  try {
-    await track.applyConstraints({
-      advanced: [{ powerLineFrequency: hz } as MediaTrackConstraintSet],
-    });
-  } catch {
-    // Hardware/browser does not support powerLineFrequency — frameRate matching still applies.
+  opts?: { lowLightCompensation?: boolean; deviceLabel?: string | null },
+): Promise<CameraHardwareControlResult> {
+  const result: CameraHardwareControlResult = {
+    nativeAvailable: false,
+    appliedPowerLine: false,
+    appliedLowLightComp: false,
+  };
+
+  const electronApi = getElectronAPI();
+  const resolvedLabel = (opts?.deviceLabel ?? track?.label ?? '').trim() || null;
+
+  if (electronApi?.applyCameraUvc) {
+    try {
+      const nativeRes = await electronApi.applyCameraUvc({
+        deviceLabel: resolvedLabel,
+        flicker,
+        ...(typeof opts?.lowLightCompensation === 'boolean'
+          ? { lowLightCompensation: opts.lowLightCompensation }
+          : {}),
+      });
+      result.nativeAvailable = nativeRes.available && nativeRes.supported;
+      result.appliedPowerLine = nativeRes.appliedPowerLine;
+      result.appliedLowLightComp = nativeRes.appliedLowLightComp;
+    } catch {
+      // Fall through to best-effort browser constraint
+    }
+  }
+
+  if (!result.appliedPowerLine && track && typeof track.applyConstraints === 'function' && flicker !== 'auto') {
+    const hz = flicker === 'off' ? 0 : flicker === '50hz' ? 50 : 60;
+    try {
+      await track.applyConstraints({
+        advanced: [{ powerLineFrequency: hz } as MediaTrackConstraintSet],
+      });
+      result.appliedPowerLine = true;
+    } catch {
+      // Browser/driver does not expose W3C powerLineFrequency
+    }
+  }
+
+  return result;
+}
+
+let _cameraOverdriveTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+export function clearCameraOverdriveTimers(): void {
+  for (const t of _cameraOverdriveTimers) clearTimeout(t);
+  _cameraOverdriveTimers = [];
+}
+
+/**
+ * Enforces full-resolution (`scaleResolutionDownBy = 1.0`), high network priority,
+ * target bitrate, and `maintain-resolution` degradation preference on the camera
+ * `RTCRtpSender` across LiveKit's initial SDP negotiation passes.
+ */
+export function scheduleCameraOverdrive(
+  room: Room,
+  spec: { encoding: { maxBitrate: number; maxFramerate: number } },
+): void {
+  clearCameraOverdriveTimers();
+  const overdrive: OverdriveOptions = {
+    maxBitrate: spec.encoding.maxBitrate,
+    maxFramerate: spec.encoding.maxFramerate,
+    degradationPreference: 'maintain-resolution',
+  };
+  for (const delayMs of [0, 250, 900, 2200]) {
+    const timer = setTimeout(() => {
+      void applyOverdrive(room, Track.Source.Camera, overdrive);
+    }, delayMs);
+    _cameraOverdriveTimers.push(timer);
   }
 }
 
 export const CAMERA_OVERDRIVE: OverdriveOptions = {
-  maxBitrate: 3_500_000,
+  maxBitrate: 6_500_000,
   maxFramerate: 30,
-  degradationPreference: 'balanced',
+  degradationPreference: 'maintain-resolution',
 };
 
 // ---------------------------------------------------------------------------

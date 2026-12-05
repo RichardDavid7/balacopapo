@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { MusicTrack } from '@backspace/shared';
 import type { AudioCache } from './cache.js';
 import type { UtilitiesConfig } from './config.js';
+import { buildNavidromeStreamUrl, parseNavidromeUri } from './navidrome.js';
 
 export interface ResolvedAudio {
   /** Caminho local (cache) ou URL direta para o ffmpeg. */
@@ -47,7 +48,19 @@ export function parseYtdlpMeta(json: string): ResolvedAudio['meta'] {
   }
 }
 
-function assertSafeRemoteUrl(raw: string): string {
+function configuredNavidromeOrigin(navidromeUrl: string | undefined): string | null {
+  const trimmed = navidromeUrl?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function assertSafeRemoteUrl(raw: string, allowedOrigin?: string | null): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.startsWith('-')) {
     throw new Error('URL inválida');
@@ -56,7 +69,10 @@ function assertSafeRemoteUrl(raw: string): string {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('Apenas URLs http(s) são permitidas');
   }
-  const host = parsed.hostname.toLowerCase();
+  if (allowedOrigin && parsed.origin === allowedOrigin && !parsed.username && !parsed.password) {
+    return trimmed;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     host === 'localhost'
     || host === '0.0.0.0'
@@ -67,6 +83,7 @@ function assertSafeRemoteUrl(raw: string): string {
     || host.startsWith('192.168.')
     || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
     || host.endsWith('.local')
+    || (host.includes(':') && (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')))
   ) {
     throw new Error('Host interno bloqueado');
   }
@@ -81,14 +98,26 @@ export class TrackResolver {
     private readonly cache: AudioCache,
   ) {}
 
-  resolve(track: MusicTrack, signal?: AbortSignal): Promise<ResolvedAudio> {
+  async resolve(track: MusicTrack, signal?: AbortSignal): Promise<ResolvedAudio> {
+    const rawUrl = track.url.trim();
+    const allowedOrigin = configuredNavidromeOrigin(this.cfg.navidromeUrl);
+
+    if (/^navidrome:\/\//i.test(rawUrl)) {
+      const songId = parseNavidromeUri(rawUrl);
+      if (!songId) {
+        throw new Error('URI navidrome:// inválida');
+      }
+      const streamUrl = buildNavidromeStreamUrl(this.cfg, songId);
+      return { input: assertSafeRemoteUrl(streamUrl, allowedOrigin) };
+    }
+
     if (track.source !== 'youtube') {
       const resolvedPath = path.resolve(track.url);
       const cacheRoot = path.resolve(this.cache.dir);
       if (resolvedPath.startsWith(`${cacheRoot}${path.sep}`)) {
-        return Promise.resolve({ input: resolvedPath });
+        return { input: resolvedPath };
       }
-      return Promise.resolve({ input: assertSafeRemoteUrl(track.url) });
+      return { input: assertSafeRemoteUrl(track.url, allowedOrigin) };
     }
 
     const safeUrl = assertSafeRemoteUrl(track.url);

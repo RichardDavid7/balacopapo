@@ -1,10 +1,18 @@
 import { BrowserWindow, screen } from 'electron';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import { NativePointerOverlay, toPhysicalDisplayBounds } from './NativePointerOverlay';
-import type { OverlayConfig, OverlayEvent } from './types';
+import type { OverlayConfig, OverlayCorner, OverlayEvent } from './types';
+
+const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+]);
 
 const DEFAULT_CONFIG: OverlayConfig = {
   enabled: true,
+  compactMode: false,
   showSpeakers: true,
   showJoinLeave: true,
   showStreamJoinLeave: true,
@@ -35,8 +43,34 @@ export class OverlayManager {
   private lastBounds: Electron.Rectangle | null = null;
   private readonly nativePointer = new NativePointerOverlay();
 
+  isEnabled(): boolean {
+    return this.config.enabled;
+  }
+
+  toggleEnabled(): boolean {
+    const next = !this.config.enabled;
+    this.setConfig({ enabled: next });
+    return next;
+  }
+
   setConfig(partial: Partial<OverlayConfig>): void {
-    this.config = { ...this.config, ...partial };
+    const next: OverlayConfig = { ...this.config };
+    if (typeof partial.enabled === 'boolean') next.enabled = partial.enabled;
+    if (typeof partial.compactMode === 'boolean') next.compactMode = partial.compactMode;
+    if (typeof partial.showSpeakers === 'boolean') next.showSpeakers = partial.showSpeakers;
+    if (typeof partial.showJoinLeave === 'boolean') next.showJoinLeave = partial.showJoinLeave;
+    if (typeof partial.showStreamJoinLeave === 'boolean') next.showStreamJoinLeave = partial.showStreamJoinLeave;
+    if (typeof partial.showMoved === 'boolean') next.showMoved = partial.showMoved;
+    if (partial.displayId === null || typeof partial.displayId === 'string') {
+      next.displayId = partial.displayId && partial.displayId.trim() ? partial.displayId.trim() : null;
+    }
+    if (partial.corner && VALID_CORNERS.has(partial.corner)) {
+      next.corner = partial.corner;
+    }
+    if (typeof partial.opacity === 'number' && Number.isFinite(partial.opacity)) {
+      next.opacity = Math.max(0.2, Math.min(1, partial.opacity));
+    }
+    this.config = next;
     this.syncNativePointerState();
     if (!this.config.enabled) {
       if (this.win && !this.win.isDestroyed()) {
@@ -46,6 +80,10 @@ export class OverlayManager {
     }
     if (this.win && !this.win.isDestroyed() && this.ready) {
       this.applyConfigToWindow();
+      if ((this.hasPersistentSpeakers || this.hasRemoteController || this.hasActiveToast) && !this.win.isVisible()) {
+        this.win.showInactive();
+        this.win.setAlwaysOnTop(true, 'pop-up-menu');
+      }
     }
   }
 
@@ -97,6 +135,9 @@ export class OverlayManager {
     }
 
     if (sanitized.kind === 'toast') {
+      if (this.config.compactMode) {
+        return;
+      }
       if (sanitized.category === 'join_leave' && this.config.showJoinLeave === false) {
         return;
       }
@@ -231,6 +272,7 @@ export class OverlayManager {
     const js = `window.__overlaySetConfig && window.__overlaySetConfig(${JSON.stringify({
       corner: this.config.corner,
       opacity: this.config.opacity,
+      compactMode: Boolean(this.config.compactMode),
     })});`;
     void this.win.webContents.executeJavaScript(js).catch(() => {});
   }
@@ -280,17 +322,18 @@ export class OverlayManager {
         }
       }, 3600);
     } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers) {
-      // Keep the overlay window visible long enough for the hold + slow fade-out
-      // animation (1100ms hold + 750ms fade-out) to finish cleanly.
+      // Keep the overlay window visible long enough for the hold + fade-out
+      // animation to finish cleanly (compact mode skips the lingering hold).
       if (this.speakerHideTimer) {
         clearTimeout(this.speakerHideTimer);
       }
+      const hideDelayMs = this.config.compactMode ? 350 : 2100;
       this.speakerHideTimer = setTimeout(() => {
         this.speakerHideTimer = null;
         if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasRemoteController && !this.hasActiveToast) {
           this.win.hide();
         }
-      }, 2100);
+      }, hideDelayMs);
     }
   }
 

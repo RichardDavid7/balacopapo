@@ -264,6 +264,39 @@ interface BackspaceElectronAPI {
   injectRemoteKey?: (payload: { code: string; action: 'down' | 'up' }) => void;
   releaseRemoteKeys?: (codes?: string[]) => void;
   heartbeatRemoteInput?: () => void;
+
+  // Native UVC hardware camera controller (DirectShow Kernel Streaming / V4L2)
+  probeCameraUvc?: () => Promise<{
+    available: boolean;
+    supported: boolean;
+    platform: string;
+    devices: Array<{
+      index: number;
+      name: string;
+      vidPid: string | null;
+      supportsPowerLine: boolean;
+      powerLineValue: number | null;
+      supportsLowLightComp: boolean;
+      lowLightComp: boolean | null;
+      supportsAutoFocus: boolean;
+      autoFocus: boolean | null;
+    }>;
+  }>;
+  applyCameraUvc?: (opts: {
+    deviceLabel?: string | null;
+    flicker?: 'auto' | '50hz' | '60hz' | 'off';
+    lowLightCompensation?: boolean;
+    autoFocus?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    available: boolean;
+    supported: boolean;
+    matched: number;
+    appliedPowerLine: boolean;
+    appliedLowLightComp: boolean;
+    appliedAutoFocus: boolean;
+    devices: string[];
+  }>;
 }
 
 interface Window {

@@ -2,7 +2,7 @@
 /**
  * Guardião de Paridade para IA — Balacopapo Desktop Nativo
  *
- * Compara automaticamente os 23 PermissionBits oficiais de
+ * Compara automaticamente todos os PermissionBits oficiais de
  * `packages/shared/src/permissions.ts` com `clients/desktop/src/core/permissions.rs`
  * para alertar imediatamente quando o servidor ganha permissões novas.
  */
@@ -20,12 +20,12 @@ const tsSrc = fs.readFileSync(tsPath, 'utf8');
 const rsSrc = fs.readFileSync(rsPath, 'utf8');
 
 const tsBits = new Map();
-for (const m of tsSrc.matchAll(/([A-Z_]+):\s*1n\s*<<\s*(\d+)n/g)) {
+for (const m of tsSrc.matchAll(/([A-Z][A-Z0-9_]*):\s*1n\s*<<\s*(\d+)n/g)) {
   tsBits.set(m[1], Number(m[2]));
 }
 
 const rsBits = new Map();
-for (const m of rsSrc.matchAll(/pub const ([A-Z_]+):\s*u64\s*=\s*1\s*<<\s*(\d+)/g)) {
+for (const m of rsSrc.matchAll(/pub const ([A-Z][A-Z0-9_]*):\s*u64\s*=\s*1\s*<<\s*(\d+)/g)) {
   rsBits.set(m[1], Number(m[2]));
 }
 

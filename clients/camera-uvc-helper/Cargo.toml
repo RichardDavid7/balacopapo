@@ -1,0 +1,19 @@
+[package]
+name = "balacopapo-camera-uvc"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Native hardware UVC camera controller (DirectShow Kernel Streaming / V4L2) for anti-flicker (50/60 Hz), constant-FPS low-light lock, and focus control without exclusive stream lock"
+
+[[bin]]
+name = "balacopapo-camera-uvc"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

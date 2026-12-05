@@ -170,9 +170,9 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
         </div>
 
         <div class="card">
-          <label for="addUrl">Adicionar música (YouTube, URL direta ou arquivo local MP3 / FLAC / WAV / OGG)</label>
+          <label for="addUrl">Adicionar música (YouTube, Navidrome, URL direta ou arquivo local MP3 / FLAC / WAV / OGG)</label>
           <div class="row" style="margin-top:6px">
-            <input type="text" id="addUrl" placeholder="https://www.youtube.com/watch?v=... ou C:\Musicas\faixa.flac" style="flex:1">
+            <input type="text" id="addUrl" placeholder="https://www.youtube.com/watch?v=... ou C:\\Musicas\\faixa.flac" style="flex:1">
             <button id="btnAdd">Adicionar à fila</button>
             <button class="sec" id="btnPickFile" title="Selecionar arquivos MP3, FLAC, WAV, OGG, OPUS, M4A">📁 Arquivo</button>
             <input type="file" id="fileInput" accept=".mp3,.flac,.wav,.ogg,.opus,.m4a,.aac,audio/*" multiple style="display:none">
@@ -260,8 +260,8 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
           <span class="pill ok">Ativo</span>
         </div>
         <div class="source-card">
-          <div><b>Navidrome (Subsonic / OpenSubsonic)</b><div class="muted">Navegue e toque músicas e playlists direto do seu servidor Navidrome.</div></div>
-          <span class="pill">Em breve</span>
+          <div><b>Navidrome (Subsonic / OpenSubsonic)</b><div class="muted">Navegue e toque músicas e playlists direto da sua biblioteca Navidrome.</div></div>
+          <span id="navidromeSourceBadge" class="pill">Não configurado</span>
         </div>
         <div class="source-card">
           <div><b>DLNA / UPnP (Rede Local)</b><div class="muted">Descobrir e tocar bibliotecas de mídia da rede local.</div></div>
@@ -271,6 +271,49 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
           <div><b>Ponte de Voz Balacopapo ↔ Discord</b><div class="muted">Conecta um canal de voz do Balacopapo a um canal do Discord em tempo real.</div></div>
           <span class="pill">Em breve</span>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <b>Configuração do Navidrome</b>
+          <span class="muted">API Subsonic / OpenSubsonic</span>
+        </div>
+        <label for="navidromeUrl">URL do Navidrome (LAN ou HTTPS)</label>
+        <input type="text" id="navidromeUrl" placeholder="http://192.168.1.50:4533 ou https://musica.exemplo.com">
+
+        <div class="grid-2" style="margin-top:4px">
+          <div>
+            <label for="navidromeUser">Usuário</label>
+            <input type="text" id="navidromeUser" placeholder="seu-usuario" autocomplete="off">
+          </div>
+          <div>
+            <label for="navidromePassword">Senha <span id="navidromePassBadge" class="pill ok" style="display:none;margin-left:6px">✓ Senha salva</span></label>
+            <input type="password" id="navidromePassword" placeholder="Digite a senha" autocomplete="new-password">
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:14px">
+          <button class="sec" id="btnTestNavidrome">Testar Navidrome</button>
+          <button id="btnSaveNavidrome">Salvar Navidrome</button>
+        </div>
+
+        <div id="navidromeErr" class="err-box"></div>
+        <div id="navidromeOk" class="ok-box"></div>
+      </div>
+
+      <div class="card" id="navidromeBrowserCard" style="display:none">
+        <div class="row-between" style="margin-bottom:8px">
+          <b>Biblioteca Navidrome</b>
+          <span id="navidromeTargetInfo" class="muted"></span>
+        </div>
+        <div class="row">
+          <input type="text" id="navidromeQuery" placeholder="Buscar músicas por título, artista ou álbum..." style="flex:1">
+          <button id="btnNavidromeSearch">Buscar</button>
+          <button class="sec" id="btnNavidromePlaylists">Playlists</button>
+        </div>
+        <div id="navidromeBrowseErr" class="err-box"></div>
+        <div id="navidromeBrowseOk" class="ok-box"></div>
+        <div id="navidromeResults" class="muted" style="margin-top:10px">Busque uma música ou carregue suas playlists.</div>
       </div>
     </section>
 
@@ -301,6 +344,7 @@ let selectedChannelIdsConfig = [];
 let availableChannels = [];
 let volDebounce = null;
 let draggingVol = false;
+let navidromeConfigured = false;
 
 // ─── WebVoiceEngine: publica áudio 48 kHz ESTÉREO real via livekit-client (forceStereo + TF_STEREO) ───
 const engines = new Map();
@@ -528,6 +572,17 @@ async function loadSettings() {
   $('cacheMaxMb').value = s.cacheMaxMb || 2048;
   $('apiKey').placeholder = s.hasApiKey ? '•••••••••••••••• (salva — digite só se quiser trocar)' : 'bp_...';
   $('keySavedBadge').style.display = s.hasApiKey ? 'inline-flex' : 'none';
+  $('navidromeUrl').value = s.navidromeUrl || '';
+  $('navidromeUser').value = s.navidromeUser || '';
+  $('navidromePassword').value = '';
+  $('navidromePassword').placeholder = s.navidromePasswordSet
+    ? '•••••••••••••••• (salva — digite só se quiser trocar)'
+    : 'Digite a senha';
+  $('navidromePassBadge').style.display = s.navidromePasswordSet ? 'inline-flex' : 'none';
+  navidromeConfigured = Boolean(s.navidromeUrl && s.navidromeUser && s.navidromePasswordSet);
+  $('navidromeSourceBadge').textContent = navidromeConfigured ? 'Ativo' : 'Não configurado';
+  $('navidromeSourceBadge').className = 'pill ' + (navidromeConfigured ? 'ok' : '');
+  $('navidromeBrowserCard').style.display = navidromeConfigured ? 'block' : 'none';
   selectedChannelIdsConfig = s.channelIds || [];
   if (!s.baseUrl || !s.hasApiKey) switchTab('connect');
 }
@@ -574,6 +629,9 @@ function renderStatus(s) {
   else if (activeChs[0]) { selectedChannelId = activeChs[0].id; sel.value = selectedChannelId; }
 
   const ch = activeChannelObj();
+  $('navidromeTargetInfo').textContent = ch
+    ? ('Canal ativo: ' + ch.name)
+    : 'Conecte o bot a um Espaço para enfileirar';
   const p = ch?.player;
   if (p) {
     $('voiceBadge').textContent = p.connected ? (p.status === 'paused' ? 'Pausado na call' : 'Conectado na call') : 'Ocioso';
@@ -588,7 +646,7 @@ function renderStatus(s) {
     $('trackArtist').textContent = p.artist || (p.title ? (p.currentTrack?.requestedByName || '') : 'Cole um link abaixo ou adicione pelo mini-player no Balacopapo');
     const coverEl = $('cover');
     coverEl.textContent = '';
-    if (p.thumbnailUrl && /^https?:\/\//i.test(String(p.thumbnailUrl).trim())) {
+    if (p.thumbnailUrl && /^https?:\\/\\//i.test(String(p.thumbnailUrl).trim())) {
       const coverImg = document.createElement('img');
       coverImg.src = String(p.thumbnailUrl).trim();
       coverImg.alt = '';
@@ -797,6 +855,147 @@ $('quickToggle').onclick = async () => {
 $('btnClearCache').onclick = async () => { await api('/api/cache/clear', { method: 'POST' }); loadCache(); };
 $('btnClearLogs').onclick = async () => { await api('/api/logs/clear', { method: 'POST' }); refresh(); };
 $('btnCopyLogs').onclick = () => navigator.clipboard?.writeText($('logsBox').textContent || '');
+
+function readNavidromeForm() {
+  return {
+    navidromeUrl: $('navidromeUrl').value,
+    navidromeUser: $('navidromeUser').value,
+    navidromePassword: $('navidromePassword').value,
+  };
+}
+
+$('btnTestNavidrome').onclick = async () => {
+  showBox('navidromeErr', ''); showBox('navidromeOk', '');
+  try {
+    const info = await api('/api/navidrome/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(readNavidromeForm()),
+    });
+    const extra = info.serverVersion ? (' · ' + (info.type || 'Navidrome') + ' ' + info.serverVersion) : '';
+    showBox('navidromeOk', 'Conexão Navidrome OK (Subsonic v' + (info.version || '1.16.1') + extra + ').');
+  } catch (e) { showBox('navidromeErr', e.message); }
+};
+
+$('btnSaveNavidrome').onclick = async () => {
+  showBox('navidromeErr', ''); showBox('navidromeOk', '');
+  try {
+    await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(readNavidromeForm()),
+    });
+    $('navidromePassword').value = '';
+    await loadSettings();
+    showBox('navidromeOk', 'Configurações do Navidrome salvas.');
+  } catch (e) { showBox('navidromeErr', e.message); }
+};
+
+function renderNavidromeSongs(songs) {
+  const box = $('navidromeResults');
+  if (!songs.length) {
+    box.innerHTML = '<span class="muted">Nenhuma música encontrada.</span>';
+    return;
+  }
+  box.innerHTML = songs.map((song, i) =>
+    '<div class="queue-item">' +
+      '<div class="queue-num">' + (i + 1) + '</div>' +
+      '<div class="queue-meta"><div class="queue-title">' + esc(song.title) + '</div>' +
+      '<div class="queue-sub">' + esc(song.artist || 'Desconhecido') + (song.album ? ' · ' + esc(song.album) : '') + (song.durationSec ? ' · ' + fmt(song.durationSec) : '') + '</div></div>' +
+      '<button class="sec" style="padding:4px 10px;font-size:12px" data-nav-song="' + i + '">+ Fila</button>' +
+    '</div>'
+  ).join('');
+  box.querySelectorAll('[data-nav-song]').forEach(btn => {
+    btn.onclick = async () => {
+      showBox('navidromeBrowseErr', ''); showBox('navidromeBrowseOk', '');
+      const ch = activeChannelObj();
+      if (!ch) { showBox('navidromeBrowseErr', 'Conecte o bot a um Espaço antes de adicionar à fila.'); return; }
+      const song = songs[Number(btn.getAttribute('data-nav-song'))];
+      if (!song) return;
+      try {
+        await api('/api/channels/' + encodeURIComponent(ch.id) + '/enqueue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: song.uri,
+            title: song.title,
+            artist: song.artist || undefined,
+            durationSec: song.durationSec || undefined,
+          }),
+        });
+        showBox('navidromeBrowseOk', 'Adicionada à fila: ' + song.title);
+        refresh();
+      } catch (e) { showBox('navidromeBrowseErr', e.message); }
+    };
+  });
+}
+
+function renderNavidromePlaylists(playlists) {
+  const box = $('navidromeResults');
+  if (!playlists.length) {
+    box.innerHTML = '<span class="muted">Nenhuma playlist encontrada.</span>';
+    return;
+  }
+  box.innerHTML = playlists.map((pl, i) =>
+    '<div class="queue-item">' +
+      '<div class="queue-num">' + (i + 1) + '</div>' +
+      '<div class="queue-meta"><div class="queue-title">' + esc(pl.name) + '</div>' +
+      '<div class="queue-sub">' + pl.songCount + ' faixa(s)' + (pl.durationSec ? ' · ' + fmt(pl.durationSec) : '') + '</div></div>' +
+      '<div class="row">' +
+        '<button class="sec" style="padding:4px 10px;font-size:12px" data-nav-pl-open="' + i + '">Abrir</button>' +
+        '<button style="padding:4px 10px;font-size:12px" data-nav-pl-enqueue="' + i + '">+ Fila</button>' +
+      '</div>' +
+    '</div>'
+  ).join('');
+  box.querySelectorAll('[data-nav-pl-open]').forEach(btn => {
+    btn.onclick = async () => {
+      showBox('navidromeBrowseErr', ''); showBox('navidromeBrowseOk', '');
+      const pl = playlists[Number(btn.getAttribute('data-nav-pl-open'))];
+      if (!pl) return;
+      try {
+        const data = await api('/api/navidrome/playlists/' + encodeURIComponent(pl.id) + '/songs');
+        renderNavidromeSongs(data.songs || []);
+      } catch (e) { showBox('navidromeBrowseErr', e.message); }
+    };
+  });
+  box.querySelectorAll('[data-nav-pl-enqueue]').forEach(btn => {
+    btn.onclick = async () => {
+      showBox('navidromeBrowseErr', ''); showBox('navidromeBrowseOk', '');
+      const ch = activeChannelObj();
+      if (!ch) { showBox('navidromeBrowseErr', 'Conecte o bot a um Espaço antes de adicionar à fila.'); return; }
+      const pl = playlists[Number(btn.getAttribute('data-nav-pl-enqueue'))];
+      if (!pl) return;
+      try {
+        const res = await api('/api/navidrome/playlists/' + encodeURIComponent(pl.id) + '/enqueue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channelId: ch.id }),
+        });
+        showBox('navidromeBrowseOk', 'Playlist "' + pl.name + '" adicionada (' + (res.queued || 0) + ' faixa(s)).');
+        refresh();
+      } catch (e) { showBox('navidromeBrowseErr', e.message); }
+    };
+  });
+}
+
+async function runNavidromeSearch() {
+  showBox('navidromeBrowseErr', ''); showBox('navidromeBrowseOk', '');
+  try {
+    const q = $('navidromeQuery').value.trim();
+    const data = await api('/api/navidrome/search?q=' + encodeURIComponent(q));
+    renderNavidromeSongs(data.songs || []);
+  } catch (e) { showBox('navidromeBrowseErr', e.message); }
+}
+
+$('btnNavidromeSearch').onclick = runNavidromeSearch;
+$('navidromeQuery').onkeydown = e => { if (e.key === 'Enter') runNavidromeSearch(); };
+$('btnNavidromePlaylists').onclick = async () => {
+  showBox('navidromeBrowseErr', ''); showBox('navidromeBrowseOk', '');
+  try {
+    const data = await api('/api/navidrome/playlists');
+    renderNavidromePlaylists(data.playlists || []);
+  } catch (e) { showBox('navidromeBrowseErr', e.message); }
+};
 
 loadSettings().then(() => { refresh(); loadCache(); });
 setInterval(refresh, 1500);

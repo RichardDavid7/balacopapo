@@ -520,15 +520,22 @@
     "qualities": {
       "720p30": "720p · 30 fps",
       "1080p30": "1080p · 30 fps",
-      "720p60": "720p · 60 fps"
+      "720p60": "720p · 60 fps",
+      "1080p60": "1080p · 60 fps"
     },
     "mirrorLabel": "镜像预览自己",
     "mirrorHint": "仅翻转您自己的画面，其他成员看到的仍是正常画面。",
     "confirm": "开启摄像头",
     "flickerLabel": "防闪烁（电源频率）",
     "flicker": {
-      "auto": "自动"
-    }
+      "auto": "自动",
+      "50hz": "50 Hz",
+      "60hz": "60 Hz",
+      "off": "关闭"
+    },
+    "uvcActiveBadge": "原生 UVC",
+    "constantFpsLabel": "弱光下锁定恒定帧率",
+    "constantFpsHint": "防止 UVC 摄像头在暗光环境下掉帧至模糊的 15 fps。"
   },
   "callStatus": {
     "placeholder": "设置通话状态...",

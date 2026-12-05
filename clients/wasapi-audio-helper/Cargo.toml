@@ -2,6 +2,7 @@
 name = "balacopapo-wasapi-audio"
 version = "0.1.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "Windows 10/11 WASAPI Process Loopback per-app & multichannel (2.0/5.1/7.1) audio capture helper for Balacopapo"
 
 [dependencies]

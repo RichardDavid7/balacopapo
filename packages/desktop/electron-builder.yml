@@ -32,14 +32,11 @@ extraResources:
     filter:
       - balacopapo-pointer-overlay.exe
       - balacopapo-pointer-overlay
-  - from: ../../clients/wasapi-audio-helper/target/release
+  - from: ../../clients/camera-uvc-helper/target/release
     to: bin
     filter:
-      - balacopapo-wasapi-audio.exe
-  - from: ../../clients/remote-input-helper/target/release
-    to: bin
-    filter:
-      - balacopapo-remote-input.exe
+      - balacopapo-camera-uvc.exe
+      - balacopapo-camera-uvc
 npmRebuild: false
 # afterPack also flips Electron security fuses (RunAsNode, EnableNodeCliInspectArguments,
 # OnlyLoadAppFromAsar) via @electron/fuses, not via a top-level `electronFuses:` key here.
@@ -74,6 +71,15 @@ win:
   icon: ./build/icon.ico
   target:
     - nsis
+  extraResources:
+    - from: ../../clients/wasapi-audio-helper/target/release
+      to: bin
+      filter:
+        - balacopapo-wasapi-audio.exe
+    - from: ../../clients/remote-input-helper/target/release
+      to: bin
+      filter:
+        - balacopapo-remote-input.exe
 linux:
   # electron-builder derives the Linux executable name from package.json `name`
   # when this key is unset (LinuxPackager: `appInfo.sanitizedName.toLowerCase()`),

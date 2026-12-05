@@ -522,15 +522,22 @@
     "qualities": {
       "720p30": "720p · 30 fps",
       "1080p30": "1080p · 30 fps",
-      "720p60": "720p · 60 fps"
+      "720p60": "720p · 60 fps",
+      "1080p60": "1080p · 60 fps"
     },
     "mirrorLabel": "Mirror my preview",
     "mirrorHint": "Flips only your own view — everyone else sees you normally.",
     "confirm": "Turn on camera",
     "flickerLabel": "Anti-flicker (power line frequency)",
     "flicker": {
-      "auto": "Auto"
-    }
+      "auto": "Auto",
+      "50hz": "50 Hz",
+      "60hz": "60 Hz",
+      "off": "Off"
+    },
+    "uvcActiveBadge": "Native UVC",
+    "constantFpsLabel": "Lock constant FPS in low light",
+    "constantFpsHint": "Prevents UVC webcams from dropping to blurry 15 fps in dark rooms."
   },
   "callStatus": {
     "placeholder": "Set a call status...",

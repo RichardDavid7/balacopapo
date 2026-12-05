@@ -11,6 +11,9 @@ export interface Settings {
   botAvatarUrl: string;
   cacheMaxMb: number;
   idleLeaveSec: number;
+  navidromeUrl: string;
+  navidromeUser: string;
+  navidromePassword: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -21,7 +24,17 @@ export const DEFAULT_SETTINGS: Settings = {
   botAvatarUrl: '',
   cacheMaxMb: 2048,
   idleLeaveSec: 300,
+  navidromeUrl: '',
+  navidromeUser: '',
+  navidromePassword: '',
 };
+
+const MASKED_SECRET_RE = /^[•*\u2022]+$/;
+
+export function isMaskedSecret(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length === 0 || MASKED_SECRET_RE.test(trimmed);
+}
 
 export function normalizeSettings(input: Partial<Settings>, base: Settings = DEFAULT_SETTINGS): Settings {
   const num = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : def);
@@ -34,8 +47,32 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
       throw new Error('URL da instância inválida');
     }
   }
+  let navidromeUrl =
+    typeof input.navidromeUrl === 'string' ? input.navidromeUrl.trim().replace(/\/+$/, '') : base.navidromeUrl;
+  if (navidromeUrl) {
+    if (!/^https?:\/\//i.test(navidromeUrl)) {
+      throw new Error('A URL do Navidrome deve começar com http:// ou https://');
+    }
+    try {
+      const parsed = new URL(navidromeUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('A URL do Navidrome deve começar com http:// ou https://');
+      }
+      const cleanPath = parsed.pathname.replace(/\/+$/, '');
+      navidromeUrl = `${parsed.origin}${cleanPath}`;
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('A URL do Navidrome')) throw err;
+      throw new Error('URL do Navidrome inválida');
+    }
+  }
   const rawAvatar = typeof input.botAvatarUrl === 'string' ? input.botAvatarUrl.trim() : base.botAvatarUrl;
   if (rawAvatar && !/^https?:\/\//i.test(rawAvatar)) throw new Error('A URL da foto do bot deve começar com http:// ou https://');
+  const navidromeUser =
+    typeof input.navidromeUser === 'string' ? input.navidromeUser.trim().slice(0, 128) : base.navidromeUser;
+  const navidromePassword =
+    typeof input.navidromePassword === 'string' && !isMaskedSecret(input.navidromePassword)
+      ? input.navidromePassword.slice(0, 256)
+      : base.navidromePassword;
   return {
     baseUrl,
     apiKey: typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : base.apiKey,
@@ -46,6 +83,9 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
     botAvatarUrl: rawAvatar.slice(0, 500),
     cacheMaxMb: num(input.cacheMaxMb, base.cacheMaxMb),
     idleLeaveSec: num(input.idleLeaveSec, base.idleLeaveSec),
+    navidromeUrl,
+    navidromeUser,
+    navidromePassword,
   };
 }
 
@@ -59,6 +99,15 @@ export async function loadSettings(home = appDataDir(), env: NodeJS.ProcessEnv =
   // Variáveis de ambiente (modo headless) preenchem o que faltar.
   if (!s.baseUrl && env.BALACOPAPO_URL) s = { ...s, baseUrl: env.BALACOPAPO_URL.trim().replace(/\/+$/, '') };
   if (!s.apiKey && env.BALACOPAPO_API_KEY) s = { ...s, apiKey: env.BALACOPAPO_API_KEY.trim() };
+  if (!s.navidromeUrl && env.NAVIDROME_URL) {
+    try {
+      s = normalizeSettings({ navidromeUrl: env.NAVIDROME_URL }, s);
+    } catch {
+      /* ignora URL de ambiente inválida */
+    }
+  }
+  if (!s.navidromeUser && env.NAVIDROME_USER) s = { ...s, navidromeUser: env.NAVIDROME_USER.trim().slice(0, 128) };
+  if (!s.navidromePassword && env.NAVIDROME_PASSWORD) s = { ...s, navidromePassword: env.NAVIDROME_PASSWORD.slice(0, 256) };
   return s;
 }
 
@@ -79,6 +128,9 @@ export interface UtilitiesConfig {
   cacheMaxBytes: number;
   pollIntervalMs: number;
   idleLeaveSec: number;
+  navidromeUrl: string;
+  navidromeUser: string;
+  navidromePassword: string;
 }
 
 export function buildConfig(
@@ -100,5 +152,8 @@ export function buildConfig(
     cacheMaxBytes: s.cacheMaxMb * 1024 * 1024,
     pollIntervalMs: 1000,
     idleLeaveSec: s.idleLeaveSec,
+    navidromeUrl: s.navidromeUrl,
+    navidromeUser: s.navidromeUser,
+    navidromePassword: s.navidromePassword,
   };
 }

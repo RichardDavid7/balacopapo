@@ -88,6 +88,32 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
   #overlay-corner-stack[data-corner="top-right"] { top: 0; right: 0; align-items: flex-end; }
   #overlay-corner-stack[data-corner="bottom-left"] { bottom: 0; left: 0; align-items: flex-start; flex-direction: column-reverse; }
   #overlay-corner-stack[data-corner="bottom-right"] { bottom: 0; right: 0; align-items: flex-end; flex-direction: column-reverse; }
+  #overlay-corner-stack[data-compact="true"] {
+    padding: 10px;
+    gap: 4px;
+    max-width: 240px;
+  }
+  #overlay-corner-stack[data-compact="true"] #layer-speakers {
+    gap: 4px;
+  }
+  #overlay-corner-stack[data-compact="true"] .speaker-pill {
+    gap: 5px;
+    padding: 2px 8px 2px 6px;
+    font-size: 11px;
+    line-height: 1.3;
+    background: rgba(15, 17, 23, 0.78);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+  #overlay-corner-stack[data-compact="true"] .speaker-dot {
+    width: 7px;
+    height: 7px;
+  }
+  #overlay-corner-stack[data-compact="true"] .speaker-pill.fading-out {
+    transition: opacity 220ms ease-out;
+  }
+  #overlay-corner-stack[data-compact="true"] #layer-toasts {
+    display: none;
+  }
 
   #layer-speakers {
     display: flex;
@@ -197,14 +223,18 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
 <body>
   <div id="overlay-root">
     <div id="layer-pointers"></div>
-    <div id="overlay-corner-stack" data-corner="top-left">
+    <div id="overlay-corner-stack" data-corner="top-left" data-compact="false">
       <div id="layer-remote-control"></div>
       <div id="layer-speakers"></div>
       <div id="layer-toasts"></div>
     </div>
   </div>
 <script>
+  var speakerEntries = {};
+  var compactMode = false;
+
   window.__overlaySetConfig = function(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
     var root = document.getElementById('overlay-root');
     if (root && typeof cfg.opacity === 'number') {
       root.style.opacity = String(Math.max(0.2, Math.min(1, cfg.opacity)));
@@ -213,13 +243,35 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     if (stack && cfg.corner) {
       stack.setAttribute('data-corner', String(cfg.corner));
     }
+    if (stack && typeof cfg.compactMode === 'boolean') {
+      compactMode = cfg.compactMode;
+      stack.setAttribute('data-compact', compactMode ? 'true' : 'false');
+      if (compactMode) {
+        var existingKeys = Object.keys(speakerEntries);
+        for (var j = 0; j < existingKeys.length; j++) {
+          var existingKey = existingKeys[j];
+          var existingEntry = speakerEntries[existingKey];
+          if (existingEntry && existingEntry.holdTimer) {
+            clearTimeout(existingEntry.holdTimer);
+            existingEntry.holdTimer = null;
+            existingEntry.el.classList.remove('lingering', 'visible');
+            existingEntry.el.classList.add('fading-out');
+            (function(targetKey, targetEntry) {
+              targetEntry.removeTimer = setTimeout(function() {
+                targetEntry.removeTimer = null;
+                targetEntry.el.remove();
+                delete speakerEntries[targetKey];
+              }, 240);
+            })(existingKey, existingEntry);
+          }
+        }
+      }
+    }
     var speakers = document.getElementById('layer-speakers');
     if (speakers && cfg.corner) {
       speakers.setAttribute('data-corner', String(cfg.corner));
     }
   };
-
-  var speakerEntries = {};
 
   window.__overlayDispatch = function(ev) {
     if (!ev || typeof ev !== 'object') return;
@@ -311,20 +363,32 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
         if (!activeIds[key]) {
           var entry = speakerEntries[key];
           if (entry && !entry.holdTimer && !entry.removeTimer) {
-            entry.el.classList.remove('visible');
-            entry.el.classList.add('lingering');
-            (function(targetKey, targetEntry) {
-              targetEntry.holdTimer = setTimeout(function() {
-                targetEntry.holdTimer = null;
-                targetEntry.el.classList.remove('lingering');
-                targetEntry.el.classList.add('fading-out');
+            if (compactMode) {
+              entry.el.classList.remove('visible', 'lingering');
+              entry.el.classList.add('fading-out');
+              (function(targetKey, targetEntry) {
                 targetEntry.removeTimer = setTimeout(function() {
                   targetEntry.removeTimer = null;
                   targetEntry.el.remove();
                   delete speakerEntries[targetKey];
-                }, 780);
-              }, 1100);
-            })(key, entry);
+                }, 240);
+              })(key, entry);
+            } else {
+              entry.el.classList.remove('visible');
+              entry.el.classList.add('lingering');
+              (function(targetKey, targetEntry) {
+                targetEntry.holdTimer = setTimeout(function() {
+                  targetEntry.holdTimer = null;
+                  targetEntry.el.classList.remove('lingering');
+                  targetEntry.el.classList.add('fading-out');
+                  targetEntry.removeTimer = setTimeout(function() {
+                    targetEntry.removeTimer = null;
+                    targetEntry.el.remove();
+                    delete speakerEntries[targetKey];
+                  }, 780);
+                }, 1100);
+              })(key, entry);
+            }
           }
         }
       }

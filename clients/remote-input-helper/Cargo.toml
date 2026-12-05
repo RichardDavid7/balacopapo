@@ -2,6 +2,7 @@
 name = "balacopapo-remote-input"
 version = "0.1.0"
 edition = "2021"
+license = "AGPL-3.0-only"
 description = "Ultra-low-latency native Win32 SendInput helper (per-window HWND bounds, multi-monitor, and 3D relative mouse) for Balacopapo Remote Control"
 
 [[bin]]

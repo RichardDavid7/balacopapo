@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { MusicBotCommandType, MusicSourceKind, MusicTrack } from '@backspace/shared';
 import { BalacopapoApi, RateLimitError, type BotInfo, type LivekitCredentials } from './api.js';
 import { AudioCache } from './cache.js';
+import { parseNavidromeUri } from './navidrome.js';
 import { ChannelPlayer } from './player.js';
 import { TrackResolver } from './resolver.js';
 import { appDataDir, cacheDir } from './paths.js';
@@ -15,6 +16,9 @@ import { ensureTools, type ToolPaths } from './tools.js';
 export type RunState = 'stopped' | 'starting' | 'running' | 'error';
 
 function inferSource(url: string): MusicSourceKind {
+  if (/^navidrome:\/\//i.test(url.trim())) {
+    return 'navidrome';
+  }
   try {
     const parsed = new URL(url);
     const protocol = parsed.protocol.toLowerCase();
@@ -22,7 +26,7 @@ function inferSource(url: string): MusicSourceKind {
     if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
       return 'youtube';
     }
-    if (host === 'navidrome' || host.endsWith('.navidrome') || parsed.pathname.toLowerCase().includes('/rest/stream')) {
+    if (protocol === 'navidrome:' || host === 'navidrome' || host.endsWith('.navidrome') || parsed.pathname.toLowerCase().includes('/rest/stream')) {
       return 'navidrome';
     }
     if (protocol === 'dlna:' || parsed.port === '8200') {
@@ -42,6 +46,7 @@ export class Controller {
   tools: ToolPaths | null = null;
   readonly logs: string[] = [];
   private players = new Map<string, ChannelPlayer>();
+  private currentCfg: ReturnType<typeof buildConfig> | null = null;
   private cache: AudioCache;
   private loopToken = 0;
 
@@ -100,6 +105,7 @@ export class Controller {
     try {
       this.tools = await ensureTools(this.home, this.log);
       const cfg = buildConfig(settings, this.tools, this.home);
+      this.currentCfg = cfg;
       const api = new BalacopapoApi(cfg);
       this.cache = new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes);
       await this.cache.init();
@@ -127,34 +133,61 @@ export class Controller {
 
   async stop(): Promise<void> {
     this.loopToken++;
+    this.currentCfg = null;
     const players = [...this.players.values()];
     this.players = new Map();
     await Promise.allSettled(players.map((p) => p.leave()));
     this.state = 'stopped';
   }
 
-  /** Adiciona uma faixa (URL ou caminho de arquivo local MP3/FLAC/WAV/OGG) pela interface do app. */
-  async enqueue(channelId: string, rawUrl: string, title?: string): Promise<void> {
+  updateNavidromeSettings(s: Pick<Settings, 'navidromeUrl' | 'navidromeUser' | 'navidromePassword'>): void {
+    if (!this.currentCfg) return;
+    this.currentCfg.navidromeUrl = s.navidromeUrl;
+    this.currentCfg.navidromeUser = s.navidromeUser;
+    this.currentCfg.navidromePassword = s.navidromePassword;
+  }
+
+  defaultActiveChannelId(): string | null {
+    const first = this.players.keys().next();
+    return first.done ? null : first.value;
+  }
+
+  /** Adiciona uma faixa (URL, navidrome:// ou caminho de arquivo local MP3/FLAC/WAV/OGG) pela interface do app. */
+  async enqueue(
+    channelId: string,
+    rawUrl: string,
+    title?: string,
+    meta?: { artist?: string | null; durationSec?: number | null; source?: MusicSourceKind },
+  ): Promise<void> {
     const player = this.players.get(channelId);
     if (!player) throw new Error('Canal não está ativo no bot');
     const input = rawUrl.trim().replace(/^"(.*)"$/, '$1');
     if (!input) throw new Error('Informe uma URL ou caminho de arquivo');
 
     const isHttp = /^https?:\/\//i.test(input);
+    const isNavidrome = /^navidrome:\/\//i.test(input);
     let resolvedTitle = title?.trim();
-    if (!isHttp) {
+    if (isNavidrome) {
+      if (!parseNavidromeUri(input)) throw new Error('URI navidrome:// inválida');
+    } else if (!isHttp) {
       const st = await fs.stat(input).catch(() => null);
       if (!st?.isFile()) throw new Error('URL inválida ou arquivo local não encontrado');
       resolvedTitle ||= path.basename(input, path.extname(input));
     }
 
+    const source: MusicSourceKind = isNavidrome
+      ? 'navidrome'
+      : isHttp
+        ? (meta?.source ?? inferSource(input))
+        : 'url';
+
     const track: MusicTrack = {
       id: crypto.randomBytes(8).toString('hex'),
       title: (resolvedTitle || input).slice(0, 140),
-      artist: isHttp ? null : 'Arquivo local',
-      source: isHttp ? inferSource(input) : 'url',
+      artist: meta?.artist ?? (isHttp || isNavidrome ? null : 'Arquivo local'),
+      source,
       url: input,
-      durationSec: null,
+      durationSec: meta?.durationSec ?? null,
       thumbnailUrl: null,
       requestedByUserId: 'local-app',
       requestedByName: 'Balacopapo Utilidades',

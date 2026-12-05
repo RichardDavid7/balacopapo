@@ -1,7 +1,7 @@
 # Roadmap — Balacopapo
 
 > **Origem:** Fork/evolução própria em cima do Backspace (`TheZwiss/backspace` v1.11.0 / `2885a7d3`), mantendo compatibilidade para puxar correções de segurança do upstream quando houver.
-> **Atualizado em:** 02/12/2026
+> **Atualizado em:** 05/12/2026
 
 ---
 
@@ -64,22 +64,24 @@ Itens já identificados durante os testes e uso real:
   - A **instância autoriza ou revoga quais grupos têm permissão** na aba Armazenamento (`StoragePanel` → `GET/PATCH /api/admin/spaces/:spaceId/retention`).
   - Apenas nos grupos autorizados pela instância, o grupo pode ativar **Retenção de Arquivos no Chat** (`OverviewPanel`), protegendo os anexos do grupo em `cleanupOldMedia()`.
 
-### Fase 4 — Interação em Call, Presença e Acessibilidade
+### Fase 4 — Interação em Call, Presença e Acessibilidade *(Concluída)*
 - [x] **Clicar e apontar na stream** — marcação visual temporária (coordenadas normalizadas X/Y via LiveKit DataChannel em `streamPointerProtocol.ts` + `streamPointerStore.ts` + `StreamTile.tsx`) com `Shift+clique` (ou modo Apontar) no desktop e **botão de mira arrastável deslocada 64px acima do dedo no mobile** (dispara ao soltar), acompanhando zoom/pan e `object-contain`.
 - [x] **Integração com Last.fm (Ouvindo Agora no perfil)** — migração `0044_lastfm_integration.sql`, API key configurável nas Configurações da Instância (`LastFmPanel` ou `LASTFM_API_KEY` no `.env`), vínculo de usuário + toggle de privacidade em Configurações → Conexões (`LastFmUserSection`), serviço backend isolado com cache de 25s e tratamento gracioso do erro 17 (`services/lastfm.ts` + `routes/lastfm.ts`), e card `LastFmStatus.tsx` no Popout e Modal de perfil.
-- [x] **Prévia de câmera, espelho local e ajuste de qualidade da webcam:**
+- [x] **Prévia de câmera, espelho local, 1080p60 e controle UVC nativo da webcam:**
   - **Prévia ao clicar no botão da câmera:** `CameraPreviewModal.tsx` com seletor de dispositivo, anticintilação 50/60 Hz e confirmação antes de transmitir.
   - **Espelho local (self-view):** opção de se enxergar espelhado (`scaleX(-1)`) localmente enquanto os demais veem a imagem normal.
-  - **Refinamento de qualidade da câmera:** resolução, framerate, anticintilação 50/60 Hz e controle de bitrate em `screenShare.ts`.
+  - **Controle UVC Nativo + 1080p60 + Trava de FPS no escuro:** helper nativo Rust `balacopapo-camera-uvc` (`clients/camera-uvc-helper` + `packages/desktop/src/cameraUvc.ts`) via DirectShow Kernel Streaming (Windows) e V4L2 (Linux) sem travar o stream, aplicando anticintilação 50/60 Hz em hardware, trava de FPS constante em baixa luminosidade (`lowLightCompensation`) e perfis de câmera até **1080p60** com controle de bitrate em `screenShare.ts` e `VideoSection.tsx`.
 - [x] **Indicar qual jogo está jogando** — status manual (*Jogando / Querendo jogar / Assistindo / Ouvindo*) + filtro de jogos ocultos (`hiddenGameNames` em `manualPresenceStore.ts` e `RichPresenceCard.tsx`).
-- [ ] **Modo leigo / acessível no Android (mobile)** — layout simplificado com botões grandes, alto contraste e fluxo direto pensado para idosos e usuários iniciantes.
+- [x] **Modo leigo / acessível no Android (mobile)** — `EasyModeDmCallScreen` (`easyModeEnabled` em Configurações de Voz & Vídeo no Android), com botões grandes, alto contraste e fluxo simplificado pensado para idosos e usuários iniciantes em chamadas diretas.
 
-### Fase 5 — Desktop Nativo: Sobreposição (Overlay) e Áudio da Janela
+### Fase 5 — Desktop Nativo: Sobreposição (Overlay), Updater e Áudio da Janela *(Concluída)*
 - [x] **Sobreposição (Overlay in-game):**
-  - **Ícone quando alguém fala** (indicador flutuante sobre o jogo mostrando quem está falando no momento em `OverlayManager.ts`).
+  - **Ícone quando alguém fala** (indicador flutuante sobre o jogo mostrando quem está falando no momento em `OverlayManager.ts`, com modo compacto e atalho global `Ctrl+Shift+Alt+O`).
   - **Aviso quando alguém entra/sai ou quando você é movido de call** (notificação discreta no overlay com nome da nova call e participantes).
-- [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback nativo em `packages/desktop/native/wasapi-loopback`) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
-- [x] **Atalhos globais de teclado no Desktop** — *Mute*, *Deafen*, *Push-to-Talk*, silenciar Soundboard e atalhos rápidos individuais para qualquer som do Soundboard (`keybindStore.ts` + `useKeybinds.ts` + `soundboardPlay.ts` + `KeybindsPanel.tsx`) funcionando dentro de jogos sem precisar dar Alt+Tab.
+  - **Alertas de espectadores na transmissão no Overlay** (notificações em tempo real quando alguém começa ou deixa de assistir à sua transmissão de tela em `OverlayManager.ts` + `App.tsx`).
+- [x] **Canal Estável vs Alpha no Updater** — seletor explícito de canal de atualizações (`updateChannel.ts` + `DesktopPanel.tsx` no Electron, `clients/desktop/src/os/updater.rs` no nativo e `GitHubReleaseUpdater.kt` + `PrivacyAndAppSubScreens.kt` no Android) para escolher entre releases estáveis ou pré-releases Alpha.
+- [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback nativo em `clients/wasapi-audio-helper` e `packages/desktop/native/wasapi-loopback`) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
+- [x] **Atalhos globais de teclado no Desktop** — *Mute*, *Deafen*, *Push-to-Talk*, alternar Overlay, silenciar Soundboard e atalhos rápidos individuais para qualquer som do Soundboard (`keybindStore.ts` + `useKeybinds.ts` + `soundboardPlay.ts` + `KeybindsPanel.tsx`) funcionando dentro de jogos sem precisar dar Alt+Tab.
 
 ### Fase 6 — Balacopapo Utilidades: Ponte de Voz com Discord (Ponto A ↔ Ponto B)
 - [x] **App / serviço companheiro "Balacopapo Utilidades"** (`packages/utilities` + wrapper Tauri v2, rodando no Windows/Linux/Docker com chaves `bp_...` por grupo).
@@ -101,7 +103,7 @@ Itens já identificados durante os testes e uso real:
     - Endpoints de usuário (JWT normal): `GET /api/channels/:channelId/music`, `POST .../queue`, `POST .../vote-skip`, `POST .../control`, `PATCH .../settings`.
 - [x] **App companheiro "Balacopapo Utilidades" (Worker de Áudio — YouTube + Cache):**
   - [x] **Links do YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar).
-  - [ ] **Integração com Navidrome** (API Subsonic/OpenSubsonic para puxar sua biblioteca e playlists direto do servidor).
+  - [x] **Integração com Navidrome** (`packages/utilities/src/navidrome.ts` — API Subsonic/OpenSubsonic com autenticação salt+MD5, busca, playlists, esquema `navidrome://<songId>` com proteção SSRF e configuração na UI do Balacopapo Utilidades).
   - [ ] **Suporte a DLNA / UPnP** (descobrir e tocar faixas de servidores de mídia na rede local).
 
 ### Fase 8 — Transmissão P2P de Alta Nitidez, Controle Remoto Opt-in, Personalização e Idiomas *(último)*

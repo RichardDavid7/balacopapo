@@ -16,8 +16,8 @@ interface CameraPreviewModalProps {
   onClose?: () => void;
 }
 
-const QUALITY_OPTIONS: readonly CameraQualityPreset[] = ['720p30', '1080p30', '720p60'];
-const FLICKER_OPTIONS: readonly CameraFlickerFrequency[] = ['auto', '50hz', '60hz'];
+const QUALITY_OPTIONS: readonly CameraQualityPreset[] = ['720p30', '1080p30', '720p60', '1080p60'];
+const FLICKER_OPTIONS: readonly CameraFlickerFrequency[] = ['auto', '50hz', '60hz', 'off'];
 
 export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: CameraPreviewModalProps = {}) {
   const { t } = useTranslation(['voice', 'common']);
@@ -33,14 +33,18 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
   const setCameraQuality = useVoiceStore((s) => s.setCameraQuality);
   const cameraFlickerFrequency = useVoiceStore((s) => s.cameraFlickerFrequency);
   const setCameraFlickerFrequency = useVoiceStore((s) => s.setCameraFlickerFrequency);
+  const cameraLowLightCompensation = useVoiceStore((s) => s.cameraLowLightCompensation);
+  const setCameraLowLightCompensation = useVoiceStore((s) => s.setCameraLowLightCompensation);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
-  const [actualCaps, setActualCaps] = useState<{ maxHeight: number | null; width: number | null; height: number | null; fps: number | null }>({
+  const [nativeUvcActive, setNativeUvcActive] = useState(false);
+  const [actualCaps, setActualCaps] = useState<{ maxHeight: number | null; maxFps: number | null; width: number | null; height: number | null; fps: number | null }>({
     maxHeight: null,
+    maxFps: null,
     width: null,
     height: null,
     fps: null,
@@ -99,12 +103,21 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
 
       streamRef.current = stream;
       const vTrack = stream.getVideoTracks()[0];
-      void applyCameraFlickerConstraint(vTrack, cameraFlickerFrequency);
+      const uvcState = useVoiceStore.getState();
+      void applyCameraFlickerConstraint(vTrack, uvcState.cameraFlickerFrequency, {
+        lowLightCompensation: uvcState.cameraLowLightCompensation,
+        deviceLabel: vTrack?.label ?? null,
+      }).then((res) => {
+        if (!cancelled) {
+          setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+        }
+      });
       if (vTrack && !cancelled) {
         const caps = typeof vTrack.getCapabilities === 'function' ? vTrack.getCapabilities() : null;
         const st = typeof vTrack.getSettings === 'function' ? vTrack.getSettings() : null;
         setActualCaps({
           maxHeight: typeof caps?.height?.max === 'number' ? caps.height.max : null,
+          maxFps: typeof caps?.frameRate?.max === 'number' ? caps.frameRate.max : null,
           width: typeof st?.width === 'number' ? Math.round(st.width) : null,
           height: typeof st?.height === 'number' ? Math.round(st.height) : null,
           fps: typeof st?.frameRate === 'number' ? Math.round(st.frameRate) : null,
@@ -129,7 +142,28 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
       cancelled = true;
       stopPreviewStream();
     };
-  }, [open, cameraDeviceId, cameraQuality, cameraFlickerFrequency, t]);
+    // Hardware UVC flicker & low-light lock are applied live in the effect below
+    // without tearing down and reopening getUserMedia.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, cameraDeviceId, cameraQuality, t]);
+
+  useEffect(() => {
+    if (!open) return;
+    const vTrack = streamRef.current?.getVideoTracks()[0];
+    if (!vTrack || vTrack.readyState !== 'live') return;
+    let cancelled = false;
+    void applyCameraFlickerConstraint(vTrack, cameraFlickerFrequency, {
+      lowLightCompensation: cameraLowLightCompensation,
+      deviceLabel: vTrack.label || null,
+    }).then((res) => {
+      if (!cancelled) {
+        setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, cameraFlickerFrequency, cameraLowLightCompensation]);
 
   if (!open) return null;
 
@@ -214,10 +248,14 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
               </span>
             )}
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {QUALITY_OPTIONS.map((q) => {
-              const reqHeight = getCameraCaptureSpec(q, cameraFlickerFrequency).resolution.height;
-              const unsupported = actualCaps.maxHeight !== null && reqHeight > actualCaps.maxHeight + 16;
+              const qSpec = getCameraCaptureSpec(q, cameraFlickerFrequency);
+              const reqHeight = qSpec.resolution.height;
+              const reqFps = qSpec.encoding.maxFramerate;
+              const unsupported =
+                (actualCaps.maxHeight !== null && reqHeight > actualCaps.maxHeight + 16)
+                || (actualCaps.maxFps !== null && reqFps > actualCaps.maxFps + 2);
               return (
                 <button
                   key={q}
@@ -239,8 +277,15 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
 
         {/* Anti-flicker (power-line frequency) */}
         <div className="space-y-1">
-          <div className="text-[11px] font-medium text-txt-secondary">{t('voice:cameraPreview.flickerLabel')}</div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-medium text-txt-secondary">{t('voice:cameraPreview.flickerLabel')}</div>
+            {nativeUvcActive && (
+              <span className="px-1.5 py-0.5 rounded bg-accent-mint/15 text-accent-mint text-[10px] font-semibold">
+                {t('voice:cameraPreview.uvcActiveBadge')}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
             {FLICKER_OPTIONS.map((freq) => (
               <button
                 key={freq}
@@ -252,11 +297,23 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
                     : 'bg-surface-base text-txt-secondary border-border-soft hover:text-txt-primary'
                 }`}
               >
-                {/* i18n-check: allow-literal "50 Hz" and "60 Hz" are SI frequency units */}
-                {freq === 'auto' ? t('voice:cameraPreview.flicker.auto') : freq === '50hz' ? '50 Hz' : '60 Hz'}
+                {t(`voice:cameraPreview.flicker.${freq}`)}
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Constant FPS in low light (UVC AutoExposurePriority lock) */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-txt-primary">{t('voice:cameraPreview.constantFpsLabel')}</div>
+            <div className="text-[11px] text-txt-tertiary">{t('voice:cameraPreview.constantFpsHint')}</div>
+          </div>
+          <Toggle
+            enabled={!cameraLowLightCompensation}
+            onChange={(keepConstantFps) => setCameraLowLightCompensation(!keepConstantFps)}
+            ariaLabel={t('voice:cameraPreview.constantFpsLabel')}
+          />
         </div>
 
         {/* Local mirror toggle */}

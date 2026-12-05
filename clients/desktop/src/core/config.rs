@@ -28,6 +28,10 @@ pub struct AppConfig {
     pub desktop_notifications: bool,
     #[serde(default)]
     pub include_alpha_updates: bool,
+    #[serde(default = "default_camera_flicker")]
+    pub camera_flicker_frequency: String,
+    #[serde(default)]
+    pub camera_low_light_compensation: bool,
 }
 
 fn default_language() -> String {
@@ -46,6 +50,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_camera_flicker() -> String {
+    "60hz".to_string()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -57,6 +65,8 @@ impl Default for AppConfig {
             low_interrupt_mode: true,
             desktop_notifications: true,
             include_alpha_updates: env!("CARGO_PKG_VERSION").contains('-'),
+            camera_flicker_frequency: default_camera_flicker(),
+            camera_low_light_compensation: false,
         }
     }
 }
