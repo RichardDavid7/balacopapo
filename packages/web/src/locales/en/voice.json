@@ -541,6 +541,8 @@
   "overlay": {
     "userJoined": "{{name}} joined the call",
     "userLeft": "{{name}} left the call",
+    "viewerJoinedStream": "{{name}} joined the stream",
+    "viewerLeftStream": "{{name}} left the stream",
     "movedToChannel": "Moved to {{channel}}",
     "movedWithPeers": "With: {{names}}",
     "movedAlone": "Empty room right now"

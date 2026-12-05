@@ -50,9 +50,9 @@ npmRebuild: false
 # See scripts/afterPack.js and docs/systems/desktop-security.md.
 afterPack: ./scripts/afterPack.js
 publish:
-  - provider: generic
-    url: https://github.com/RichardDavid7/balacopapo/releases/download/desktop-electron-edge
-    channel: latest
+  - provider: github
+    owner: RichardDavid7
+    repo: balacopapo
 protocols:
   - name: Balacopapo
     schemes:

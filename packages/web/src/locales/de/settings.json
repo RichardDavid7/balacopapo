@@ -586,6 +586,13 @@
       "external": "Updates werden über deine Flatpak-Softwareverwaltung installiert",
       "download": "Herunterladen",
       "restart": "Neu starten",
+      "channel": {
+        "label": "Update-Kanal",
+        "stable": "Stabil (Finale Versionen)",
+        "alpha": "Alpha (Früher Zugriff)",
+        "stableDescription": "Erhält nur getestete finale Versionen.",
+        "alphaDescription": "Beinhaltet Alpha- und Vorabversionen mit neuen Funktionen."
+      },
       "manualNote": "Diese Version kann Updates nicht selbst installieren. Neue Versionen lädst du von GitHub herunter und ersetzt die App damit von Hand. Die Schritte für deine Plattform stehen in den Versionshinweisen.",
       "externalNote": "Flatpak wendet Updates atomar außerhalb der App an. Nutze deine Softwareverwaltung oder den Befehl <code>flatpak update</code>, um Balacopapo zu aktualisieren."
     },
@@ -617,6 +624,10 @@
       "joinLeave": {
         "label": "Beitritts- und Verlassenshinweise",
         "description": "Benachrichtigt im Overlay, wenn jemand deinem Sprachanruf beitritt oder ihn verlässt."
+      },
+      "streamJoinLeave": {
+        "label": "Stream-Zuschauer ein- und ausblenden",
+        "description": "Benachrichtigt im Overlay, wenn jemand deinem Stream beitritt oder ihn verlässt."
       },
       "moved": {
         "label": "Hinweis beim Verschieben in einen Kanal",

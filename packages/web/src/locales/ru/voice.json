@@ -545,6 +545,8 @@
   "overlay": {
     "userJoined": "{{name}} присоединился к звонку",
     "userLeft": "{{name}} вышел из звонка",
+    "viewerJoinedStream": "{{name}} подключился к трансляции",
+    "viewerLeftStream": "{{name}} покинул трансляцию",
     "movedToChannel": "Перемещён в {{channel}}",
     "movedWithPeers": "В комнате: {{names}}",
     "movedAlone": "Комната сейчас пуста"

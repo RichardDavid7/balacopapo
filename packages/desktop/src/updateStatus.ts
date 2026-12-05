@@ -1,4 +1,5 @@
 import type { UpdateCapability } from './updateCapability';
+import type { UpdateChannel } from './updateChannel';
 import { isVersionDismissed } from './updateDismissal';
 
 /**
@@ -6,7 +7,12 @@ import { isVersionDismissed } from './updateDismissal';
  * Shared by the main process notification, the recovery surface, and the
  * renderer toast so the three cannot drift apart.
  */
-export const RELEASES_URL = 'https://github.com/RichardDavid7/balacopapo/releases/tag/desktop-electron-edge';
+export const RELEASES_URL = 'https://github.com/RichardDavid7/balacopapo/releases/latest';
+export const ALL_RELEASES_URL = 'https://github.com/RichardDavid7/balacopapo/releases';
+
+export function releasesUrlForChannel(channel?: UpdateChannel): string {
+  return channel === 'alpha' ? ALL_RELEASES_URL : RELEASES_URL;
+}
 
 /**
  * Where the updater currently is.
@@ -39,6 +45,7 @@ export type UpdateStatus =
 export interface UpdateSnapshot {
   capability: UpdateCapability;
   dismissedVersion: string | null;
+  channel?: UpdateChannel;
   status: UpdateStatus;
 }
 
@@ -101,10 +108,11 @@ export class UpdateStatusStore {
   private snapshot: UpdateSnapshot;
   private listeners = new Set<(s: UpdateSnapshot) => void>();
 
-  constructor(capability: UpdateCapability, dismissedVersion: string | null) {
+  constructor(capability: UpdateCapability, dismissedVersion: string | null, channel?: UpdateChannel) {
     this.snapshot = Object.freeze({
       capability,
       dismissedVersion,
+      ...(channel !== undefined ? { channel } : {}),
       status: INITIAL_STATUS,
     });
   }
@@ -120,6 +128,10 @@ export class UpdateStatusStore {
 
   setDismissedVersion(version: string | null): void {
     this.commit({ ...this.snapshot, dismissedVersion: version });
+  }
+
+  setChannel(channel: UpdateChannel): void {
+    this.commit({ ...this.snapshot, channel });
   }
 
   subscribe(cb: (s: UpdateSnapshot) => void): () => void {

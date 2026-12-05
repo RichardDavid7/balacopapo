@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::core::config::{DEFAULT_RELEASES_API, DEFAULT_RELEASES_PAGE};
+use crate::core::config::{AppConfig, DEFAULT_RELEASES_API, DEFAULT_RELEASES_PAGE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateCheckState {
@@ -52,6 +52,8 @@ struct GithubRelease {
     tag_name: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    prerelease: bool,
     html_url: Option<String>,
     #[serde(default)]
     assets: Vec<GithubAsset>,
@@ -339,8 +341,18 @@ pub async fn check_and_stage_update() -> UpdateCheckState {
         Err(e) => return UpdateCheckState::Failed(format!("Resposta inválida: {e}")),
     };
 
-    // Encontra a release mais recente que tenha artefato do Balacopapo Desktop (estável v* ou desktop-edge).
+    let include_alpha = AppConfig::load().include_alpha_updates;
+
+    // Encontra a release mais recente que tenha artefato do Balacopapo Desktop (respeitando canal estável vs alpha).
     let candidate = releases.into_iter().find_map(|rel| {
+        let is_pre = rel.prerelease
+            || rel.tag_name == "desktop-edge"
+            || rel.tag_name.contains("-alpha")
+            || rel.tag_name.contains("-beta")
+            || rel.tag_name.contains("-rc");
+        if is_pre && !include_alpha {
+            return None;
+        }
         let has_desktop_asset = select_platform_asset(&rel.assets).is_some()
             || rel.tag_name == "desktop-edge"
             || rel.tag_name.starts_with('v');

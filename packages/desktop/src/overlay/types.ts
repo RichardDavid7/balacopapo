@@ -33,13 +33,14 @@ export type OverlayEvent =
       subtitle?: string;
       icon?: string;
       tone?: 'info' | 'join' | 'leave';
-      category?: 'join_leave' | 'moved' | 'general';
+      category?: 'join_leave' | 'stream_join_leave' | 'moved' | 'general';
     };
 
 export interface OverlayConfig {
   enabled: boolean;
   showSpeakers?: boolean;
   showJoinLeave?: boolean;
+  showStreamJoinLeave?: boolean;
   showMoved?: boolean;
   displayId: string | null;
   corner: OverlayCorner;

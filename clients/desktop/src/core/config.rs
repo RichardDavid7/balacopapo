@@ -26,6 +26,8 @@ pub struct AppConfig {
     pub low_interrupt_mode: bool,
     #[serde(default = "default_true")]
     pub desktop_notifications: bool,
+    #[serde(default)]
+    pub include_alpha_updates: bool,
 }
 
 fn default_language() -> String {
@@ -54,6 +56,7 @@ impl Default for AppConfig {
             clock_format: default_clock_format(),
             low_interrupt_mode: true,
             desktop_notifications: true,
+            include_alpha_updates: env!("CARGO_PKG_VERSION").contains('-'),
         }
     }
 }

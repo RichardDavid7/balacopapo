@@ -47,10 +47,11 @@ class GitHubReleaseUpdater(
     suspend fun checkLatestRelease(
         repoSlug: String,
         currentVersion: String,
+        includePrerelease: Boolean = true,
     ): UpdateCheckResult? = withContext(Dispatchers.IO) {
         if (repoSlug.isBlank()) return@withContext null
         val listRequest = Request.Builder()
-            .url("https://api.github.com/repos/$repoSlug/releases?per_page=20")
+            .url("https://api.github.com/repos/$repoSlug/releases?per_page=25")
             .header("Accept", "application/vnd.github+json")
             .get()
             .build()
@@ -63,9 +64,12 @@ class GitHubReleaseUpdater(
                     ListSerializer(GitHubReleaseDto.serializer()),
                     raw,
                 )
-                val target = releases.firstOrNull { rel ->
-                    !rel.draft && rel.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
-                } ?: releases.firstOrNull { !it.draft } ?: return@use null
+                val eligible = releases.filter { rel ->
+                    !rel.draft && (includePrerelease || (!rel.prerelease && !isPrereleaseTag(rel.tagName)))
+                }
+                val target = eligible.firstOrNull { rel ->
+                    rel.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+                } ?: eligible.firstOrNull() ?: return@use null
 
                 val apkAsset = target.assets.firstOrNull {
                     it.name.endsWith("-android.apk", ignoreCase = true)
@@ -183,6 +187,12 @@ class GitHubReleaseUpdater(
             return SemVer(major, minor, patch, preIdentifiers)
         }
 
+        fun isPrereleaseTag(raw: String): Boolean {
+            val parsed = parseSemVer(raw)
+            if (parsed != null) return parsed.preRelease.isNotEmpty()
+            return Regex("-(alpha|beta|rc|edge)", RegexOption.IGNORE_CASE).containsMatchIn(raw)
+        }
+
         /**
          * Compara versões SemVer reais (removendo prefixo `v`, comparando `major.minor.patch`
          * numericamente e tratando pre-releases `-alpha`, `-beta`, `-rc`).
@@ -204,10 +214,11 @@ class GitHubReleaseUpdater(
             repoSlug: String = "RichardDavid7/balacopapo",
             appId: String = "com.balacopapo.android",
             appName: String = "Balacopapo",
+            includePrereleases: Boolean = true,
         ): String {
             val cleanSlug = repoSlug.trim().ifBlank { "RichardDavid7/balacopapo" }
             val author = cleanSlug.substringBefore('/', "RichardDavid7")
-            val additional = """{"includePrereleases":true,"fallbackToOlderReleases":true,"verifyLatestTag":false,"sortMethodChoice":"date","apkFilterRegEx":"Balacopapo-.*-android\\.apk$","invertAPKFilter":false,"autoApkFilterByArch":false,"appName":"$appName","appAuthor":"$author"}"""
+            val additional = """{"includePrereleases":$includePrereleases,"fallbackToOlderReleases":true,"verifyLatestTag":false,"sortMethodChoice":"date","apkFilterRegEx":"Balacopapo-.*-android\\.apk$","invertAPKFilter":false,"autoApkFilterByArch":false,"appName":"$appName","appAuthor":"$author"}"""
             val escapedAdditional = additional.replace("\\", "\\\\").replace("\"", "\\\"")
             val configJson = """{"id":"$appId","url":"https://github.com/$cleanSlug","author":"$author","name":"$appName","additionalSettings":"$escapedAdditional"}"""
             val encoded = URLEncoder.encode(configJson, "UTF-8").replace("+", "%20")

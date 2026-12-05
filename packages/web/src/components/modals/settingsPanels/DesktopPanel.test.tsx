@@ -5,14 +5,16 @@ import { DesktopPanel } from './DesktopPanel';
 const store = vi.hoisted(() => ({
   initialize: vi.fn(),
   snapshot: {
-    capability: 'external' as const,
-    dismissedVersion: null,
+    capability: 'external' as 'auto' | 'manual' | 'external',
+    dismissedVersion: null as string | null,
+    channel: 'stable' as 'stable' | 'alpha' | undefined,
     status: { phase: 'idle' as const },
   },
   currentVersion: '1.0.5',
   checkNow: vi.fn(),
   install: vi.fn(),
   openDownloadPage: vi.fn(),
+  setChannel: vi.fn(),
 }));
 
 vi.mock('../../../stores/updateStore', () => ({
@@ -62,5 +64,31 @@ describe('DesktopPanel auto-launch capability', () => {
 
     expect(await screen.findByText('Start at boot')).toBeInTheDocument();
     expect(host.getAutoLaunchSettings).toHaveBeenCalledOnce();
+  });
+
+  it('switches between stable and alpha update channels and shows stream join/leave overlay option', async () => {
+    store.snapshot = {
+      capability: 'auto',
+      dismissedVersion: null,
+      channel: 'stable',
+      status: { phase: 'idle' },
+    };
+    const host = installHost(false);
+    (window.backspace as unknown as Record<string, unknown>).setUpdateChannel = vi.fn();
+
+    render(<DesktopPanel />);
+    await waitFor(() => expect(host.isSandboxed).toHaveBeenCalledOnce());
+
+    expect(screen.getByText('Show stream viewer join & leave')).toBeInTheDocument();
+    const alphaBtn = screen.getByRole('button', { name: 'Alpha (Early access)' });
+    alphaBtn.click();
+    expect(store.setChannel).toHaveBeenCalledWith('alpha');
+
+    store.snapshot = {
+      capability: 'external',
+      dismissedVersion: null,
+      channel: 'stable',
+      status: { phase: 'idle' },
+    };
   });
 });

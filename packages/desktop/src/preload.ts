@@ -76,6 +76,10 @@ contextBridge.exposeInMainWorld('backspace', {
     ipcRenderer.send('open-release-page');
   },
 
+  setUpdateChannel: (channel: 'stable' | 'alpha'): void => {
+    ipcRenderer.send('set-update-channel', { channel });
+  },
+
   // Window focus
   onWindowFocusChange: (callback: (focused: boolean) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, focused: boolean) => callback(focused);

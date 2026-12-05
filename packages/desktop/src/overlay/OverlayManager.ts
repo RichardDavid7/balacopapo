@@ -7,6 +7,7 @@ const DEFAULT_CONFIG: OverlayConfig = {
   enabled: true,
   showSpeakers: true,
   showJoinLeave: true,
+  showStreamJoinLeave: true,
   showMoved: true,
   displayId: null,
   corner: 'top-left',
@@ -97,6 +98,9 @@ export class OverlayManager {
 
     if (sanitized.kind === 'toast') {
       if (sanitized.category === 'join_leave' && this.config.showJoinLeave === false) {
+        return;
+      }
+      if (sanitized.category === 'stream_join_leave' && this.config.showStreamJoinLeave === false) {
         return;
       }
       if (sanitized.category === 'moved' && this.config.showMoved === false) {

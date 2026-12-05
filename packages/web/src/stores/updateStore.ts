@@ -38,6 +38,7 @@ export interface UpdateStoreState {
   install: () => void;
   openDownloadPage: () => void;
   checkNow: () => void;
+  setChannel?: (channel: DesktopUpdateChannel) => void;
 }
 
 /**
@@ -60,7 +61,15 @@ export function coerceSnapshot(value: unknown): DesktopUpdateSnapshot | null {
   const status = coerceStatus(raw.status);
   if (status === null) return null;
 
-  return { capability, dismissedVersion, status };
+  const channel: DesktopUpdateChannel | undefined =
+    raw.channel === 'stable' || raw.channel === 'alpha' ? raw.channel : undefined;
+
+  return {
+    capability,
+    dismissedVersion,
+    ...(channel !== undefined ? { channel } : {}),
+    status,
+  };
 }
 
 function coerceStatus(value: unknown): DesktopUpdateStatus | null {
@@ -214,6 +223,10 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
 
   checkNow: () => {
     window.backspace?.checkForUpdates();
+  },
+
+  setChannel: (channel) => {
+    window.backspace?.setUpdateChannel?.(channel);
   },
 }));
 

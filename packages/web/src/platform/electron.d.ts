@@ -71,10 +71,12 @@ type DesktopUpdateStatus =
  * macOS builds. The renderer never reasons about code signing; it reads this.
  */
 type DesktopUpdateCapability = 'auto' | 'manual' | 'external';
+type DesktopUpdateChannel = 'stable' | 'alpha';
 
 interface DesktopUpdateSnapshot {
   capability: DesktopUpdateCapability;
   dismissedVersion: string | null;
+  channel?: DesktopUpdateChannel;
   status: DesktopUpdateStatus;
 }
 
@@ -112,6 +114,7 @@ interface BackspaceElectronAPI {
   onUpdateStatusChanged?: (callback: (snapshot: unknown) => void) => (() => void);
   dismissUpdate?: (version: string) => void;
   openReleasePage?: () => void;
+  setUpdateChannel?: (channel: DesktopUpdateChannel) => void;
 
   // Window focus (Task 2.2)
   onWindowFocusChange: (callback: (focused: boolean) => void) => void;
@@ -221,9 +224,9 @@ interface BackspaceElectronAPI {
     | { kind: 'pointer_clear' }
     | { kind: 'speaking_update'; speakers: Array<{ id: string; name: string; avatarColor?: string; muted?: boolean; deafened?: boolean }> }
     | { kind: 'remote_control_status'; label: string | null }
-    | { kind: 'toast'; title: string; subtitle?: string; icon?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'moved' | 'general' }
+    | { kind: 'toast'; title: string; subtitle?: string; icon?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'stream_join_leave' | 'moved' | 'general' }
   ) => void;
-  setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
+  setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showStreamJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
   setLowPowerMode?: (enabled: boolean) => void;
   showStreamPointerOverlay?: (payload: { x: number; y: number; senderName: string; color: string }) => void;
 

@@ -12,6 +12,8 @@ import { ScreenShareSetup } from './components/voice/ScreenShareSetup';
 import { useAuthStore } from './stores/authStore';
 import { useSpaceStore } from './stores/spaceStore';
 import { useVoiceStore } from './stores/voiceStore';
+import { useP2PScreenShareStore } from './stores/p2pScreenShareStore';
+import i18n from './i18n';
 import { api } from './api/client';
 import { isElectron } from './platform/platform';
 import { parseDeepLinkUrl } from './platform/deepLink';
@@ -184,6 +186,124 @@ export function App() {
 
     pushSpeakers();
     return useVoiceStore.subscribe(pushSpeakers);
+  }, []);
+
+  // Notify on the in-game overlay when viewers join or leave our active screen share
+  // (deduplicated across LiveKit stream_watch and P2P outbound sessions).
+  useEffect(() => {
+    const dispatch = window.backspace?.dispatchOverlayEvent;
+    if (typeof dispatch !== 'function') return;
+
+    const knownViewers = new Map<string, string>();
+    const pendingLeaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const clearAllSilent = () => {
+      for (const timer of pendingLeaveTimers.values()) clearTimeout(timer);
+      pendingLeaveTimers.clear();
+      knownViewers.clear();
+    };
+
+    const resolveViewerName = (userId: string): string => {
+      const spaceState = useSpaceStore.getState();
+      const member = spaceState.members.find((m) => m.userId === userId);
+      if (member) {
+        return member.nickname || member.user.displayName || member.user.username;
+      }
+      const voiceParticipant = useVoiceStore.getState().participants.find((p) => p.userId === userId);
+      if (voiceParticipant) {
+        return (
+          voiceParticipant.cachedUser?.displayName
+          || voiceParticipant.cachedUser?.username
+          || voiceParticipant.username
+        );
+      }
+      for (const dm of spaceState.dmChannels) {
+        const u = dm.members?.find((m) => m.id === userId);
+        if (u) return u.displayName || u.username;
+      }
+      return userId;
+    };
+
+    const syncStreamViewers = () => {
+      const voice = useVoiceStore.getState();
+      const localParticipant = voice.participants.find((p) => p.isLocal);
+      if (!voice.isScreenSharing || !localParticipant) {
+        if (knownViewers.size > 0 || pendingLeaveTimers.size > 0) {
+          clearAllSilent();
+        }
+        return;
+      }
+
+      const currentViewerIds = new Set<string>();
+      const lkWatchers = voice.streamWatchers.get(localParticipant.identity);
+      if (lkWatchers) {
+        for (const wid of lkWatchers) {
+          if (wid.startsWith('bot-music-')) continue;
+          const colonIdx = wid.indexOf(':');
+          const uid = colonIdx >= 0 ? wid.slice(0, colonIdx) : wid;
+          if (uid && uid !== localParticipant.userId) {
+            currentViewerIds.add(uid);
+          }
+        }
+      }
+
+      const p2pState = useP2PScreenShareStore.getState();
+      for (const [uid, peer] of Object.entries(p2pState.outboundPeers)) {
+        if (peer.state === 'connected' && uid !== localParticipant.userId) {
+          currentViewerIds.add(uid);
+        }
+      }
+
+      for (const uid of currentViewerIds) {
+        const pendingTimer = pendingLeaveTimers.get(uid);
+        if (pendingTimer) {
+          clearTimeout(pendingTimer);
+          pendingLeaveTimers.delete(uid);
+          continue;
+        }
+        if (!knownViewers.has(uid)) {
+          const name = resolveViewerName(uid);
+          knownViewers.set(uid, name);
+          dispatch({
+            kind: 'toast',
+            icon: '🖥️',
+            title: i18n.t('voice:overlay.viewerJoinedStream', { name }),
+            tone: 'join',
+            category: 'stream_join_leave',
+          });
+        }
+      }
+
+      for (const [uid, cachedName] of knownViewers.entries()) {
+        if (!currentViewerIds.has(uid) && !pendingLeaveTimers.has(uid)) {
+          const timer = setTimeout(() => {
+            pendingLeaveTimers.delete(uid);
+            const stillSharing = useVoiceStore.getState().isScreenSharing;
+            if (!stillSharing) {
+              knownViewers.delete(uid);
+              return;
+            }
+            knownViewers.delete(uid);
+            dispatch({
+              kind: 'toast',
+              icon: '🖥️',
+              title: i18n.t('voice:overlay.viewerLeftStream', { name: cachedName }),
+              tone: 'leave',
+              category: 'stream_join_leave',
+            });
+          }, 450);
+          pendingLeaveTimers.set(uid, timer);
+        }
+      }
+    };
+
+    const unsubVoice = useVoiceStore.subscribe(syncStreamViewers);
+    const unsubP2p = useP2PScreenShareStore.subscribe(syncStreamViewers);
+    return () => {
+      unsubVoice();
+      unsubP2p();
+      clearAllSilent();
+    };
   }, []);
 
   const showTitleBar = isElectron();

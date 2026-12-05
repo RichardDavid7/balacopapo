@@ -586,6 +586,13 @@
       "external": "Updates are installed through your Flatpak software manager",
       "download": "Download",
       "restart": "Restart",
+      "channel": {
+        "label": "Update channel",
+        "stable": "Stable (Final releases)",
+        "alpha": "Alpha (Early access)",
+        "stableDescription": "Only receives tested final releases.",
+        "alphaDescription": "Includes alpha and pre-release builds with early features."
+      },
       "manualNote": "This build cannot install updates itself, so new versions are downloaded from GitHub and replace the app by hand. See the release notes for the steps on your platform.",
       "externalNote": "Flatpak applies updates atomically outside the app. Use your software manager or the <code>flatpak update</code> command to update Balacopapo."
     },
@@ -617,6 +624,10 @@
       "joinLeave": {
         "label": "Show join & leave alerts",
         "description": "Notify on the overlay whenever someone joins or leaves your voice call."
+      },
+      "streamJoinLeave": {
+        "label": "Show stream viewer join & leave",
+        "description": "Notify on the overlay whenever someone starts or stops watching your stream."
       },
       "moved": {
         "label": "Show channel move alerts",

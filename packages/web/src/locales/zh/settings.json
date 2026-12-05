@@ -585,6 +585,13 @@
       "external": "更新通过您的 Flatpak 软件管理器进行安装",
       "download": "下载",
       "restart": "重启",
+      "channel": {
+        "label": "更新通道",
+        "stable": "稳定版（正式发布）",
+        "alpha": "Alpha 版（抢先体验）",
+        "stableDescription": "仅接收经过验证的正式稳定版本。",
+        "alphaDescription": "包含带有抢先体验功能的 Alpha 与预览构建。"
+      },
       "manualNote": "当前构建版本无法自动安装更新，因此需要从 GitHub 下载新版本并手动替换应用。请查阅发布说明以获取适用于您平台的步骤。",
       "externalNote": "Flatpak 在应用外部以原子方式应用更新。请使用您的软件管理器或运行 <code>flatpak update</code> 命令来更新 Balacopapo。"
     },
@@ -616,6 +623,10 @@
       "joinLeave": {
         "label": "显示加入与离开提示",
         "description": "有人加入或离开你的语音通话时在叠加层显示通知。"
+      },
+      "streamJoinLeave": {
+        "label": "显示直播观众加入与离开",
+        "description": "有人开始或停止观看你的直播时在叠加层显示通知。"
       },
       "moved": {
         "label": "显示频道移动提示",

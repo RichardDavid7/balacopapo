@@ -541,6 +541,8 @@
   "overlay": {
     "userJoined": "{{name}} ist dem Anruf beigetreten",
     "userLeft": "{{name}} hat den Anruf verlassen",
+    "viewerJoinedStream": "{{name}} schaut dem Stream zu",
+    "viewerLeftStream": "{{name}} hat den Stream verlassen",
     "movedToChannel": "Verschoben nach {{channel}}",
     "movedWithPeers": "Mit: {{names}}",
     "movedAlone": "Raum ist derzeit leer"

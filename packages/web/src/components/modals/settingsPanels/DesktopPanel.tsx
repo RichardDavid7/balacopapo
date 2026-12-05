@@ -13,6 +13,7 @@ interface PersistedOverlaySettings {
   enabled: boolean;
   showSpeakers: boolean;
   showJoinLeave: boolean;
+  showStreamJoinLeave: boolean;
   showMoved: boolean;
   corner: OverlayCorner;
   opacity: number;
@@ -23,6 +24,7 @@ const DEFAULT_OVERLAY_SETTINGS: PersistedOverlaySettings = {
   enabled: true,
   showSpeakers: true,
   showJoinLeave: true,
+  showStreamJoinLeave: true,
   showMoved: true,
   corner: 'top-left',
   opacity: 0.95,
@@ -37,6 +39,7 @@ function loadOverlaySettings(): PersistedOverlaySettings {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       showSpeakers: typeof parsed.showSpeakers === 'boolean' ? parsed.showSpeakers : true,
       showJoinLeave: typeof parsed.showJoinLeave === 'boolean' ? parsed.showJoinLeave : true,
+      showStreamJoinLeave: typeof parsed.showStreamJoinLeave === 'boolean' ? parsed.showStreamJoinLeave : true,
       showMoved: typeof parsed.showMoved === 'boolean' ? parsed.showMoved : true,
       corner:
         parsed.corner === 'top-left'
@@ -159,6 +162,20 @@ function OverlaySettings() {
         <Toggle
           enabled={cfg.showJoinLeave}
           onChange={(showJoinLeave) => updateCfg({ showJoinLeave })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.streamJoinLeave.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.streamJoinLeave.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.showStreamJoinLeave}
+          onChange={(showStreamJoinLeave) => updateCfg({ showStreamJoinLeave })}
           disabled={!cfg.enabled}
         />
       </div>
@@ -342,11 +359,14 @@ function UpdateSettings() {
   const checkNow = useUpdateStore((s) => s.checkNow);
   const install = useUpdateStore((s) => s.install);
   const openDownloadPage = useUpdateStore((s) => s.openDownloadPage);
+  const setChannel = useUpdateStore((s) => s.setChannel);
 
   useEffect(() => initialize(), [initialize]);
 
   const status = snapshot?.status ?? { phase: 'idle' as const };
   const capability = snapshot?.capability ?? 'auto';
+  const activeChannel = snapshot?.channel ?? (currentVersion && /-(alpha|beta|rc)/i.test(currentVersion) ? 'alpha' : 'stable');
+  const canChooseChannel = capability !== 'external' && typeof window.backspace?.setUpdateChannel === 'function';
   const busy = status.phase === 'checking' || status.phase === 'downloading';
 
   let detail: string;
@@ -441,6 +461,41 @@ function UpdateSettings() {
             className="h-full bg-accent-primary transition-[width] duration-300"
             style={{ width: `${status.percent}%` }}
           />
+        </div>
+      )}
+
+      {canChooseChannel && (
+        <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3 space-y-2">
+          <div>
+            <div className="text-sm text-txt-primary">{t('desktop.updates.channel.label')}</div>
+            <div className="text-xs text-txt-tertiary mt-0.5">
+              {activeChannel === 'alpha'
+                ? t('desktop.updates.channel.alphaDescription')
+                : t('desktop.updates.channel.stableDescription')}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(['stable', 'alpha'] as const).map((ch) => {
+              const selected = activeChannel === ch;
+              return (
+                <button
+                  key={ch}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setChannel?.(ch)}
+                  className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-40 ${
+                    selected
+                      ? 'bg-accent-primary/20 border-accent-primary text-txt-primary font-medium'
+                      : 'bg-white/[0.03] border-white/[0.06] text-txt-secondary hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {ch === 'stable'
+                    ? t('desktop.updates.channel.stable')
+                    : t('desktop.updates.channel.alpha')}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

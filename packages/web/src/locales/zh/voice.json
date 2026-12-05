@@ -539,6 +539,8 @@
   "overlay": {
     "userJoined": "{{name}} 加入了通话",
     "userLeft": "{{name}} 离开了通话",
+    "viewerJoinedStream": "{{name}} 加入了直播",
+    "viewerLeftStream": "{{name}} 离开了直播",
     "movedToChannel": "已移动到 {{channel}}",
     "movedWithPeers": "成员：{{names}}",
     "movedAlone": "当前房间为空"

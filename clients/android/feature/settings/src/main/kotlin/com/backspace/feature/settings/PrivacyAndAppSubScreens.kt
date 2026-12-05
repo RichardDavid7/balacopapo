@@ -301,6 +301,14 @@ fun AppAboutSettingsSubScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val updaterPrefs = remember(context) {
+        context.getSharedPreferences("balacopapo_updater_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var includeAlphaUpdates by remember {
+        mutableStateOf(
+            updaterPrefs.getBoolean("include_prerelease", appVersion.contains('-')),
+        )
+    }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -345,6 +353,24 @@ fun AppAboutSettingsSubScreen(
             )
 
             Spacer(Modifier.height(12.dp))
+            PrivacyToggleRow(
+                title = "Receber versões Alpha (Pré-lançamento)",
+                description = if (includeAlphaUpdates) {
+                    "Inclui compilações Alpha e de teste antecipado além das versões finais."
+                } else {
+                    "Verifica apenas releases finais estáveis."
+                },
+                checked = includeAlphaUpdates,
+                enabled = !isCheckingUpdate,
+                onCheckedChange = { checked ->
+                    includeAlphaUpdates = checked
+                    updaterPrefs.edit().putBoolean("include_prerelease", checked).apply()
+                    updateResult = null
+                    updateStatusMessage = null
+                },
+            )
+
+            Spacer(Modifier.height(12.dp))
             AetherPrimaryButton(
                 text = if (isCheckingUpdate) "Verificando..." else "Verificar Atualizações",
                 enabled = !isCheckingUpdate,
@@ -359,6 +385,7 @@ fun AppAboutSettingsSubScreen(
                             val result = updater.checkLatestRelease(
                                 repoSlug = repoSlug,
                                 currentVersion = appVersion,
+                                includePrerelease = includeAlphaUpdates,
                             )
                             if (result == null) {
                                 updateStatusMessage = "Não foi possível consultar atualizações agora."
@@ -407,6 +434,7 @@ fun AppAboutSettingsSubScreen(
                 onClick = {
                     val obtainiumUrl = GitHubReleaseUpdater.buildObtainiumAddUrl(
                         repoSlug = repoSlug.ifBlank { "RichardDavid7/balacopapo" },
+                        includePrereleases = includeAlphaUpdates,
                     )
                     val opened = runCatching {
                         context.startActivity(

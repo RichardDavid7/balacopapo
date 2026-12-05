@@ -58,10 +58,11 @@ import {
   stopAllNativeStreamEngine,
 } from './streamEngine';
 import { loadDismissedVersion, setDismissedVersion } from './updateDismissal';
+import { isUpdateChannel, loadUpdateChannel, saveUpdateChannel, type UpdateChannel } from './updateChannel';
 import { purgeUpdaterCache } from './updaterCache';
 import {
   UpdateStatusStore,
-  RELEASES_URL,
+  releasesUrlForChannel,
   shouldPromptForUpdate,
   statusVersion,
   type UpdateSnapshot,
@@ -900,12 +901,12 @@ function registerIpcHandlers(): void {
     // doing anything, which is the defect this whole path exists to remove.
     if (snapshot.capability === 'external') return;
     if (snapshot.capability === 'manual') {
-      void shell.openExternal(RELEASES_URL);
+      void shell.openExternal(releasesUrlForChannel(snapshot.channel));
       return;
     }
 
     try {
-      const { autoUpdater } = require('electron-updater');
+      const autoUpdater = loadElectronUpdater();
       // Silent NSIS install + auto-relaunch so clicking the update button needs zero wizard clicks.
       autoUpdater.quitAndInstall(true, true);
     } catch {
@@ -934,8 +935,7 @@ function registerIpcHandlers(): void {
   ipcMain.on('check-for-updates', () => {
     if (getUpdateCapability() === 'external') return;
     try {
-      const { autoUpdater } = require('electron-updater');
-      autoUpdater.checkForUpdates().catch(() => {});
+      loadElectronUpdater().checkForUpdates().catch(() => {});
     } catch {
       // Auto-updater not available
     }
@@ -958,7 +958,26 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.on('open-release-page', () => {
-    void shell.openExternal(RELEASES_URL);
+    void shell.openExternal(releasesUrlForChannel(getUpdateStore().get().channel));
+  });
+
+  ipcMain.on('set-update-channel', (event, payload: { channel?: unknown }) => {
+    if (!isTrustedMainFrame(event)) return;
+    if (!isUpdateChannel(payload?.channel)) return;
+    const channel = payload.channel;
+    saveUpdateChannel(channel);
+    const persisted = loadUpdateChannel();
+    const store = getUpdateStore();
+    store.setChannel(persisted);
+    if (store.get().capability === 'external') return;
+    try {
+      const autoUpdater = loadElectronUpdater();
+      applyUpdaterChannel(autoUpdater, persisted);
+      store.setStatus({ phase: 'idle' });
+      autoUpdater.checkForUpdates().catch(() => {});
+    } catch {
+      // Auto-updater not available in dev builds
+    }
   });
 
   ipcMain.handle('get-app-version', () => app.getVersion());
@@ -1313,14 +1332,38 @@ let updateStore: UpdateStatusStore | null = null;
  * getter means the IPC handlers (registered before the updater starts) and the
  * updater itself share one instance without ordering constraints.
  */
+function loadElectronUpdater() {
+  // Optional lazy load so dev/unpackaged tests do not pull electron-updater at module import.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
+  return autoUpdater;
+}
+
 function getUpdateStore(): UpdateStatusStore {
   if (updateStore === null) {
-    updateStore = new UpdateStatusStore(getUpdateCapability(), loadDismissedVersion());
+    updateStore = new UpdateStatusStore(getUpdateCapability(), loadDismissedVersion(), loadUpdateChannel());
     updateStore.subscribe((snapshot) => {
       mainWindow?.webContents.send('update-status-changed', snapshot);
     });
   }
   return updateStore;
+}
+
+function applyUpdaterChannel(
+  autoUpdater: import('electron-updater').AppUpdater,
+  channel: UpdateChannel,
+): void {
+  autoUpdater.channel = 'latest';
+  autoUpdater.allowPrerelease = channel === 'alpha';
+  try {
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'RichardDavid7',
+      repo: 'balacopapo',
+    });
+  } catch {
+    // Keep packaged app-update.yml feed if custom feed override fails
+  }
 }
 
 /**
@@ -1356,7 +1399,7 @@ function notifyAboutUpdate(
   showNotification(
     `Backspace ${version} is available`,
     'Click to open the download page.',
-    () => { void shell.openExternal(RELEASES_URL); },
+    () => { void shell.openExternal(releasesUrlForChannel(snapshot.channel)); },
   );
 }
 
@@ -1371,7 +1414,7 @@ function initAutoUpdater(): void {
   }
 
   try {
-    const { autoUpdater } = require('electron-updater');
+    const autoUpdater = loadElectronUpdater();
 
     // A build that cannot install its own updates must not download them.
     //
@@ -1382,8 +1425,7 @@ function initAutoUpdater(): void {
     // on a real machine, since it is stored twice) and the whole cycle repeats
     // on the next check. Turning the download off removes the wasted transfer,
     // the wasted disk, and the spurious install error all at once.
-    autoUpdater.channel = 'latest';
-    autoUpdater.allowPrerelease = true;
+    applyUpdaterChannel(autoUpdater, store.get().channel ?? loadUpdateChannel());
     autoUpdater.allowDowngrade = false;
     autoUpdater.autoDownload = capability === 'auto';
     autoUpdater.autoInstallOnAppQuit = capability === 'auto';
@@ -1489,7 +1531,10 @@ function initAutoUpdater(): void {
       if (updateConfirmed) {
         // An update was actually being applied. This is news.
         store.setStatus({ phase: 'failed', version: pendingVersion, message });
-        mainWindow?.webContents.send('update-error', { message, releaseUrl: RELEASES_URL });
+        mainWindow?.webContents.send('update-error', {
+          message,
+          releaseUrl: releasesUrlForChannel(store.get().channel),
+        });
         notifyAboutUpdate(store.get(), autoUpdater);
         return;
       }
