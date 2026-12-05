@@ -48,6 +48,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const [loading, setLoading] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [blockMode, setBlockMode] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
   const fetchSounds = useCallback(async () => {
@@ -77,7 +78,10 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   }, [origin, spaceId, addToast, t]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setBlockMode(false);
+      return;
+    }
     void fetchSounds();
   }, [isOpen, fetchSounds]);
 
@@ -187,20 +191,30 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
       {items.map((sound) => {
         const isPlaying = activeSoundboardClips.has(sound.id);
         const isPreviewing = previewingId === sound.id;
-        const isBlocked = !isPlaying && atConcurrencyLimit;
+        const isBlocked = !blockMode && !isPlaying && atConcurrencyLimit;
         const isMutedLocally = soundboardMutedSoundIds.has(sound.id);
         return (
-          <div key={sound.id} className="relative group/sb flex items-stretch">
-            <button
-              type="button"
-              disabled={isPlaying || isBlocked}
-              onClick={() => void handlePlay(sound)}
-              // On touch devices, ContextMenuRenderer's useGlobalLongPress synthesizes
-              // `contextmenu` after 500ms with a 10px movement tolerance, so delegating
-              // to onContextMenu avoids double-firing and 1px touch-move cancellations.
-              onContextMenu={(e) => handlePreviewOnly(e, sound)}
-              className={`w-full flex items-center gap-2 pl-2.5 pr-7 py-2 rounded-lg border text-left transition-colors ${
-                isPlaying
+          <button
+            key={sound.id}
+            type="button"
+            disabled={!blockMode && (isPlaying || isBlocked)}
+            onClick={() => {
+              if (blockMode) {
+                setSoundboardSoundMuted(sound.id, !isMutedLocally);
+              } else {
+                void handlePlay(sound);
+              }
+            }}
+            // On touch devices, ContextMenuRenderer's useGlobalLongPress synthesizes
+            // `contextmenu` after 500ms with a 10px movement tolerance, so delegating
+            // to onContextMenu avoids double-firing and 1px touch-move cancellations.
+            onContextMenu={(e) => handlePreviewOnly(e, sound)}
+            className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors ${
+              blockMode
+                ? isMutedLocally
+                  ? 'bg-accent-rose/15 border-accent-rose/50 text-txt-danger hover:bg-accent-rose/20 cursor-pointer'
+                  : 'bg-surface-channel border-white/[0.08] hover:border-accent-rose/40 hover:bg-accent-rose/10 text-txt-primary cursor-pointer'
+                : isPlaying
                   ? 'bg-accent-primary/20 border-accent-primary/60 text-txt-primary cursor-default'
                   : isPreviewing
                     ? 'bg-surface-elevated border-white/25 text-txt-primary cursor-pointer'
@@ -209,39 +223,24 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
                       : isMutedLocally
                         ? 'bg-surface-channel/60 border-accent-rose/30 text-txt-tertiary hover:bg-interactive-hover cursor-pointer'
                         : 'bg-surface-channel border-white/[0.06] hover:bg-interactive-hover hover:border-white/10 text-txt-primary cursor-pointer'
-              }`}
-              title={sound.name}
-            >
-              <span className={`text-base shrink-0 leading-none ${isMutedLocally ? 'opacity-50' : ''}`}>{sound.emoji}</span>
-              <span className={`text-xs font-medium truncate flex-1 ${isMutedLocally ? 'line-through text-txt-tertiary' : 'text-txt-primary'}`}>
-                {sound.name}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSoundboardSoundMuted(sound.id, !isMutedLocally);
-              }}
-              aria-label={isMutedLocally ? t('soundboard.unmuteSound') : t('soundboard.muteSound')}
-              title={isMutedLocally ? t('soundboard.unmuteSound') : t('soundboard.muteSound')}
-              className={`absolute right-1 top-1/2 -translate-y-1/2 p-1 rounded transition-opacity cursor-pointer ${
-                isMutedLocally
-                  ? 'text-txt-danger opacity-100 hover:bg-accent-rose/15'
-                  : 'text-txt-tertiary opacity-0 group-hover/sb:opacity-100 focus:opacity-100 hover:text-txt-primary hover:bg-white/10'
-              }`}
-            >
-              {isMutedLocally ? (
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
-                </svg>
-              ) : (
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07" />
-                </svg>
-              )}
-            </button>
-          </div>
+            }`}
+            title={
+              blockMode
+                ? (isMutedLocally ? t('soundboard.unmuteSound') : t('soundboard.muteSound'))
+                : sound.name
+            }
+          >
+            <span className={`text-base shrink-0 leading-none ${isMutedLocally ? 'opacity-50' : ''}`}>{sound.emoji}</span>
+            <span className={`text-xs font-medium truncate flex-1 ${isMutedLocally ? 'line-through text-txt-tertiary' : 'text-txt-primary'}`}>
+              {sound.name}
+            </span>
+            {blockMode && isMutedLocally && (
+              <svg className="w-3.5 h-3.5 shrink-0 text-txt-danger" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
+              </svg>
+            )}
+          </button>
         );
       })}
     </div>
@@ -337,16 +336,35 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           </svg>
           <span className="text-sm font-semibold text-txt-primary">{t('soundboard.title')}</span>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1 rounded-md text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors cursor-pointer"
-          aria-label={t('soundboard.close')}
-        >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M18 6L6 18M6 6l12 12" />
-          </svg>
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setBlockMode((v) => !v)}
+            aria-pressed={blockMode}
+            aria-label={blockMode ? t('soundboard.exitBlockMode') : t('soundboard.enterBlockMode')}
+            title={blockMode ? t('soundboard.exitBlockMode') : t('soundboard.enterBlockMode')}
+            className={`p-1 rounded-md border transition-colors cursor-pointer ${
+              blockMode
+                ? 'text-txt-danger bg-accent-rose/15 border-accent-rose/35'
+                : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover border-transparent'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors cursor-pointer"
+            aria-label={t('soundboard.close')}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {/* Volume & Global Mute Bar */}
@@ -367,14 +385,12 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           title={soundboardMuted ? t('soundboard.unmuteAll') : t('soundboard.muteAll')}
         >
           {soundboardMuted ? (
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" />
             </svg>
           ) : (
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" opacity="0.55" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
             </svg>
           )}
         </button>
@@ -407,6 +423,20 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           {t('soundboard.volumePercent', { value: soundboardMuted ? 0 : Math.min(100, soundboardVolume) })}
         </span>
       </div>
+
+      {/* Block Mode Banner */}
+      {blockMode && (
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-accent-rose/10 border border-accent-rose/25 text-[11px] text-txt-danger">
+          <span>{t('soundboard.blockModeHint')}</span>
+          <button
+            type="button"
+            onClick={() => setBlockMode(false)}
+            className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
+          >
+            {t('soundboard.blockModeDone')}
+          </button>
+        </div>
+      )}
 
       {/* Quick Search (shown when 5+ sounds exist) */}
       {totalSoundCount >= 5 && (

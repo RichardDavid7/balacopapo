@@ -447,7 +447,11 @@
     "resetOverride": "Reset",
     "decibels": "{{value}} dB",
     "muteSound": "Mute this sound for me",
-    "unmuteSound": "Unmute this sound"
+    "unmuteSound": "Unmute this sound",
+    "enterBlockMode": "Block mode (mute individual sounds)",
+    "exitBlockMode": "Exit block mode",
+    "blockModeHint": "Block mode: click sounds to mute or unmute them",
+    "blockModeDone": "Done"
   },
   "p2p": {
     "openMeshTitle": "Open P2P mesh latency map",

@@ -449,7 +449,11 @@
     "resetOverride": "Redefinir",
     "decibels": "{{value}} dB",
     "muteSound": "Silenciar este som para mim",
-    "unmuteSound": "Reativar este som"
+    "unmuteSound": "Reativar este som",
+    "enterBlockMode": "Modo bloqueio (silenciar sons individuais)",
+    "exitBlockMode": "Sair do modo bloqueio",
+    "blockModeHint": "Modo bloqueio: clique nos sons para bloquear ou desbloquear",
+    "blockModeDone": "Concluir"
   },
   "p2p": {
     "openMeshTitle": "Abrir mapa da malha P2P",

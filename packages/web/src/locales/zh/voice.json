@@ -445,7 +445,11 @@
     "resetOverride": "重置",
     "decibels": "{{value}} dB",
     "muteSound": "仅为我静音此音效",
-    "unmuteSound": "取消静音此音效"
+    "unmuteSound": "取消静音此音效",
+    "enterBlockMode": "屏蔽模式（单独静音音效）",
+    "exitBlockMode": "退出屏蔽模式",
+    "blockModeHint": "屏蔽模式：点击音效即可静音或取消静音",
+    "blockModeDone": "完成"
   },
   "p2p": {
     "openMeshTitle": "打开 P2P 网格延迟地图",

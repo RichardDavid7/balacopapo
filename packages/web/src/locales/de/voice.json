@@ -447,7 +447,11 @@
     "resetOverride": "Zurücksetzen",
     "decibels": "{{value}} dB",
     "muteSound": "Diesen Sound für mich stummschalten",
-    "unmuteSound": "Stummschaltung für diesen Sound aufheben"
+    "unmuteSound": "Stummschaltung für diesen Sound aufheben",
+    "enterBlockMode": "Sperrmodus (einzelne Sounds stummschalten)",
+    "exitBlockMode": "Sperrmodus beenden",
+    "blockModeHint": "Sperrmodus: Klicke auf Sounds zum Stumm- oder Lautschalten",
+    "blockModeDone": "Fertig"
   },
   "p2p": {
     "openMeshTitle": "P2P-Mesh-Latenzkarte öffnen",
