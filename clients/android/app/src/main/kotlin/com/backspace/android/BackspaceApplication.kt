@@ -3,6 +3,8 @@ package com.backspace.android
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import com.backspace.core.network.SecureSessionStorage
@@ -10,11 +12,11 @@ import com.backspace.core.updater.GitHubReleaseUpdater
 import com.backspace.core.voice.BackspaceVoiceEngine
 
 class AppContainer(application: Application) {
-    val sessionStorage = SecureSessionStorage(application)
-    val restClient = BackspaceRestClient()
-    val wsClient = BackspaceWebSocketClient(restClient)
-    val voiceEngine = BackspaceVoiceEngine(application, restClient, wsClient)
-    val releaseUpdater = GitHubReleaseUpdater(restClient.okHttpClient)
+    val sessionStorage: SecureSessionStorage by lazy { SecureSessionStorage(application) }
+    val restClient: BackspaceRestClient by lazy { BackspaceRestClient() }
+    val wsClient: BackspaceWebSocketClient by lazy { BackspaceWebSocketClient(restClient) }
+    val voiceEngine: BackspaceVoiceEngine by lazy { BackspaceVoiceEngine(application, restClient, wsClient) }
+    val releaseUpdater: GitHubReleaseUpdater by lazy { GitHubReleaseUpdater(restClient.okHttpClient) }
 }
 
 class BackspaceApplication : Application(), ImageLoaderFactory {
@@ -29,6 +31,17 @@ class BackspaceApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .okHttpClient(container.restClient.okHttpClient)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.20)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(100L * 1024L * 1024L)
+                    .build()
+            }
             .crossfade(true)
             .build()
 }

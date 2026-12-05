@@ -55,6 +55,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.designsystem.BackspaceAetherTheme
+import com.backspace.core.model.InvitePreviewResponse
 import com.backspace.core.model.PermissionBits
 import com.backspace.core.model.PttHardwareKey
 import com.backspace.core.model.TransmissionMode
@@ -152,6 +153,9 @@ private fun BackspaceRootApp(
     var session by remember { mutableStateOf(container.sessionStorage.load()) }
     var homeTab by rememberSaveable { mutableIntStateOf(2) } // 0 = Configurações, 1 = Grupos, 2 = Mensagens (home)
     var pendingOidcTicket by remember { mutableStateOf<String?>(null) }
+    var pendingDeepLinkInviteCode by remember { mutableStateOf<String?>(null) }
+    var pendingDeepLinkPreview by remember { mutableStateOf<InvitePreviewResponse?>(null) }
+    var isJoiningDeepLinkInvite by remember { mutableStateOf(false) }
     val notificationManager = remember(context) { BalacopapoNotificationManager(context) }
 
     LaunchedEffect(notificationManager) {
@@ -199,22 +203,11 @@ private fun BackspaceRootApp(
                 onConsumeDeepLink()
                 if (code.isBlank()) return@LaunchedEffect
                 if (active != null) {
-                    runCatching {
-                        container.restClient.joinSpaceByInvite(active.instanceUrl, active.token, code)
-                    }.onSuccess { joinedSpace ->
-                        homeTab = 1
-                        Toast.makeText(
-                            context,
-                            "Você entrou no grupo ${joinedSpace.name}",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }.onFailure { err ->
-                        Toast.makeText(
-                            context,
-                            err.message ?: "Não foi possível entrar no grupo",
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
+                    val preview = runCatching {
+                        container.restClient.getInvitePreview(active.instanceUrl, code)
+                    }.getOrNull()
+                    pendingDeepLinkPreview = preview
+                    pendingDeepLinkInviteCode = code
                 } else {
                     Toast.makeText(
                         context,
@@ -270,6 +263,97 @@ private fun BackspaceRootApp(
     val startDestination = if (session != null) "home" else "auth"
     val rootSnapshot by container.wsClient.snapshot.collectAsStateWithLifecycle()
     val incomingCall = rootSnapshot.incomingCall
+
+    val inviteCodeToConfirm = pendingDeepLinkInviteCode
+    val activeSessionForInvite = session
+    if (inviteCodeToConfirm != null && activeSessionForInvite != null) {
+        val colors = AetherTheme.colors
+        val preview = pendingDeepLinkPreview
+        AlertDialog(
+            onDismissRequest = {
+                if (!isJoiningDeepLinkInvite) {
+                    pendingDeepLinkInviteCode = null
+                    pendingDeepLinkPreview = null
+                }
+            },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = preview?.spaceName?.takeIf { it.isNotBlank() }?.let { "Entrar em $it?" }
+                        ?: "Aceitar convite de Grupo?",
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Column {
+                    if (preview != null) {
+                        val instLabel = preview.instanceName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                        Text(
+                            text = "${preview.memberCount} membros$instLabel",
+                            color = colors.textSecondary,
+                        )
+                        val desc = preview.description?.trim()
+                        if (!desc.isNullOrBlank()) {
+                            Text(text = desc, color = colors.textTertiary)
+                        }
+                    } else {
+                        Text(
+                            text = "Código do convite: $inviteCodeToConfirm",
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isJoiningDeepLinkInvite,
+                    onClick = {
+                        isJoiningDeepLinkInvite = true
+                        scope.launch {
+                            runCatching {
+                                val joined = container.restClient.joinSpaceByInvite(
+                                    activeSessionForInvite.instanceUrl,
+                                    activeSessionForInvite.token,
+                                    inviteCodeToConfirm,
+                                )
+                                container.wsClient.refreshSpaceDetail(joined.id)
+                                joined
+                            }.onSuccess { joinedSpace ->
+                                homeTab = 1
+                                Toast.makeText(
+                                    context,
+                                    "Você entrou no grupo ${joinedSpace.name}",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Não foi possível entrar no grupo",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                            isJoiningDeepLinkInvite = false
+                            pendingDeepLinkInviteCode = null
+                            pendingDeepLinkPreview = null
+                        }
+                    },
+                ) {
+                    Text(if (isJoiningDeepLinkInvite) "Entrando..." else "Entrar no Grupo", color = colors.accentMint)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isJoiningDeepLinkInvite,
+                    onClick = {
+                        pendingDeepLinkInviteCode = null
+                        pendingDeepLinkPreview = null
+                    },
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
     NavHost(navController = navController, startDestination = startDestination) {

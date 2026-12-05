@@ -15,8 +15,8 @@ android {
         applicationId = "com.balacopapo.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = (findProperty("versionCode") as? String)?.toIntOrNull() ?: 29
-        versionName = (findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.24.0-alpha"
+        versionCode = (findProperty("versionCode") as? String)?.toIntOrNull() ?: 30
+        versionName = (findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.24.1-alpha"
     }
 
     signingConfigs {
@@ -32,7 +32,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

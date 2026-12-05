@@ -139,7 +139,7 @@ class BackspaceVoiceEngine(
     private val audioRouter = VoiceAudioRouter(appContext)
     private val prefsStorage = AudioPreferencesStorage(appContext)
     private val uiSounds = VoiceUiSoundPlayer(appContext)
-    private val soundboardPlayer = SoundboardAudioPlayer()
+    private val soundboardPlayer = SoundboardAudioPlayer(appContext)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val _state = MutableStateFlow(
@@ -1089,7 +1089,7 @@ class BackspaceVoiceEngine(
 
     private fun startTelemetryLoop() {
         telemetryJob?.cancel()
-        telemetryJob = scope.launch {
+        telemetryJob = scope.launch(Dispatchers.Default) {
             var lastRttCheckMs = 0L
             var rttInFlight = false
             while (isActive) {
@@ -1097,7 +1097,9 @@ class BackspaceVoiceEngine(
                 val lkRoom = room ?: continue
                 // Se o LiveKit desconectou enquanto a tela estava apagada (ex: entrou pelo PC), limpa imediatamente
                 if (lkRoom.state == Room.State.DISCONNECTED && _state.value.status == VoiceConnectionStatus.CONNECTED) {
-                    leaveChannel()
+                    withContext(Dispatchers.Main.immediate) {
+                        leaveChannel()
+                    }
                     break
                 }
                 val nowMs = System.currentTimeMillis()
@@ -1105,10 +1107,10 @@ class BackspaceVoiceEngine(
                 if (instUrl != null && !rttInFlight && (nowMs - lastRttCheckMs >= 8_000L)) {
                     lastRttCheckMs = nowMs
                     rttInFlight = true
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
                         try {
                             val rtt = restClient.measureInstanceHealthRttMs(instUrl)
-                            if (_state.value.status == VoiceConnectionStatus.CONNECTED) {
+                            if (_state.value.status == VoiceConnectionStatus.CONNECTED && _state.value.instanceRttMs != rtt) {
                                 _state.update { it.copy(instanceRttMs = rtt) }
                             }
                         } finally {
@@ -1116,30 +1118,47 @@ class BackspaceVoiceEngine(
                         }
                     }
                 }
-                val effective = _state.value.effectiveAudio
+                val cur = _state.value
+                val effective = cur.effectiveAudio
                 val channelsMode = if (effective.stereo) AudioChannelsMode.STEREO else AudioChannelsMode.MONO
-                val localLevel = if (computeDesiredMicEnabled(_state.value)) {
+                val rawLevel = if (computeDesiredMicEnabled(cur)) {
                     lkRoom.localParticipant.audioLevel.coerceIn(0f, 1f)
                 } else {
                     0f
                 }
+                val localLevel = if (kotlin.math.abs(rawLevel - cur.micInputLevel) >= 0.03f || (rawLevel == 0f && cur.micInputLevel != 0f)) {
+                    rawLevel
+                } else {
+                    cur.micInputLevel
+                }
                 val quality = lkRoom.localParticipant.connectionQuality.name
                 val peerLastSeen = wsClient.snapshot.value.p2pPeerLastSeenMs
-                _state.update {
-                    it.copy(
-                        micInputLevel = localLevel,
-                        connectionQuality = quality,
-                        p2pPeerLastSeenMs = peerLastSeen,
-                        telemetry = it.telemetry.copy(
-                            sendBitrateKbps = if (it.isMuted || it.isIdleSuspended) 0 else effective.bitrateKbps,
-                            codec = "opus",
-                            channelsMode = channelsMode,
-                            opusMode = effective.mode,
-                        ),
-                    )
+                val nextBitrate = if (cur.isMuted || cur.isIdleSuspended) 0 else effective.bitrateKbps
+                val changed = localLevel != cur.micInputLevel ||
+                    quality != cur.connectionQuality ||
+                    peerLastSeen != cur.p2pPeerLastSeenMs ||
+                    nextBitrate != cur.telemetry.sendBitrateKbps ||
+                    channelsMode != cur.telemetry.channelsMode ||
+                    effective.mode != cur.telemetry.opusMode
+                if (changed) {
+                    _state.update {
+                        it.copy(
+                            micInputLevel = localLevel,
+                            connectionQuality = quality,
+                            p2pPeerLastSeenMs = peerLastSeen,
+                            telemetry = it.telemetry.copy(
+                                sendBitrateKbps = nextBitrate,
+                                codec = "opus",
+                                channelsMode = channelsMode,
+                                opusMode = effective.mode,
+                            ),
+                        )
+                    }
                 }
-                if (_state.value.userPrefs.audioDuckingEnabled) {
-                    applyRemoteAudioVolume(lkRoom, muted = _state.value.isDeafened)
+                if (cur.userPrefs.audioDuckingEnabled) {
+                    withContext(Dispatchers.Main.immediate) {
+                        applyRemoteAudioVolume(lkRoom, muted = _state.value.isDeafened)
+                    }
                 }
             }
         }

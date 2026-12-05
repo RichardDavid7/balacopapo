@@ -78,6 +78,7 @@ import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.Message
 import com.backspace.core.model.SearchQueryParser
+import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.network.BackspaceRestClient
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,6 +89,7 @@ import kotlinx.coroutines.launch
 fun saveMediaToDownloads(
     context: Context,
     url: String,
+    instanceUrl: String,
     jwtToken: String,
     fileName: String,
     mimeType: String? = null,
@@ -102,7 +104,7 @@ fun saveMediaToDownloads(
             .setDescription("Baixando pelo Balacopapo")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
-        if (jwtToken.isNotBlank()) {
+        if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(cleanUrl, instanceUrl)) {
             req.addRequestHeader("Authorization", "Bearer $jwtToken")
         }
         if (!mimeType.isNullOrBlank()) {
@@ -125,9 +127,81 @@ private fun formatDurationMs(ms: Int): String {
     return "%d:%02d".format(min, sec)
 }
 
+/**
+ * Gerenciador singleton de reprodução inline de áudio no chat:
+ * garante no máximo 1 `MediaPlayer` ativo por vez e libera imediatamente ao concluir,
+ * trocar de faixa ou sair da tela (evitando exaustão de codecs nativos).
+ */
+private object ChatAudioPlaybackManager {
+    private var activePlayer: MediaPlayer? = null
+    private var activeUrl: String? = null
+    private var activeStopCallback: (() -> Unit)? = null
+
+    fun stopCurrent(notifyPrevious: Boolean = true) {
+        val prevCallback = activeStopCallback
+        activeStopCallback = null
+        activeUrl = null
+        val mp = activePlayer
+        activePlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+        if (notifyPrevious) {
+            prevCallback?.invoke()
+        }
+    }
+
+    fun isCurrentUrl(url: String): Boolean = activeUrl == url
+
+    fun currentPlayerFor(url: String): MediaPlayer? = if (activeUrl == url) activePlayer else null
+
+    fun startNew(
+        context: Context,
+        url: String,
+        headers: Map<String, String>,
+        onPrepared: (Int) -> Unit,
+        onCompleted: () -> Unit,
+        onError: (String) -> Unit,
+        onStoppedExternally: () -> Unit,
+    ) {
+        stopCurrent(notifyPrevious = true)
+        val mp = MediaPlayer()
+        activePlayer = mp
+        activeUrl = url
+        activeStopCallback = onStoppedExternally
+        runCatching {
+            mp.setDataSource(context, Uri.parse(url), headers)
+            mp.setOnPreparedListener { ready ->
+                if (activePlayer !== ready) {
+                    runCatching { ready.release() }
+                    return@setOnPreparedListener
+                }
+                val dur = ready.duration.coerceAtLeast(0)
+                ready.start()
+                onPrepared(dur)
+            }
+            mp.setOnCompletionListener {
+                stopCurrent(notifyPrevious = false)
+                onCompleted()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stopCurrent(notifyPrevious = false)
+                onError("Não foi possível reproduzir áudio.")
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure { err ->
+            stopCurrent(notifyPrevious = false)
+            onError(err.message ?: "Erro ao abrir áudio.")
+        }
+    }
+}
+
 @Composable
 fun InlineAudioPlayerCard(
     url: String,
+    instanceUrl: String,
     jwtToken: String,
     fileName: String,
     durationSec: Double?,
@@ -136,8 +210,6 @@ fun InlineAudioPlayerCard(
 ) {
     val colors = AetherTheme.colors
     val context = LocalContext.current
-    var mediaPlayer by remember(url) { mutableStateOf<MediaPlayer?>(null) }
-    var isPrepared by remember(url) { mutableStateOf(false) }
     var isPreparing by remember(url) { mutableStateOf(false) }
     var isPlaying by remember(url) { mutableStateOf(false) }
     var positionMs by remember(url) { mutableIntStateOf(0) }
@@ -148,20 +220,22 @@ fun InlineAudioPlayerCard(
 
     DisposableEffect(url) {
         onDispose {
-            runCatching { mediaPlayer?.stop() }
-            runCatching { mediaPlayer?.release() }
-            mediaPlayer = null
+            if (ChatAudioPlaybackManager.isCurrentUrl(url)) {
+                ChatAudioPlaybackManager.stopCurrent(notifyPrevious = false)
+            }
         }
     }
 
-    LaunchedEffect(isPlaying, mediaPlayer) {
+    LaunchedEffect(isPlaying, url) {
         while (isPlaying) {
-            val mp = mediaPlayer
+            val mp = ChatAudioPlaybackManager.currentPlayerFor(url)
             if (mp != null) {
                 runCatching {
                     positionMs = mp.currentPosition
                     if (mp.duration > 0) durationMs = mp.duration
                 }
+            } else {
+                isPlaying = false
             }
             delay(250L)
         }
@@ -186,8 +260,8 @@ fun InlineAudioPlayerCard(
                     IconButton(
                         enabled = !isPreparing,
                         onClick = {
-                            val existing = mediaPlayer
-                            if (existing != null && isPrepared) {
+                            val existing = ChatAudioPlaybackManager.currentPlayerFor(url)
+                            if (existing != null) {
                                 if (isPlaying) {
                                     runCatching { existing.pause() }
                                     isPlaying = false
@@ -198,39 +272,36 @@ fun InlineAudioPlayerCard(
                             } else {
                                 errorMsg = null
                                 isPreparing = true
-                                val mp = MediaPlayer()
-                                runCatching {
-                                    val headers = if (jwtToken.isNotBlank()) {
-                                        mapOf("Authorization" to "Bearer $jwtToken")
-                                    } else {
-                                        emptyMap()
-                                    }
-                                    mp.setDataSource(context, Uri.parse(url), headers)
-                                    mp.setOnPreparedListener { ready ->
+                                val headers = if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(url, instanceUrl)) {
+                                    mapOf("Authorization" to "Bearer $jwtToken")
+                                } else {
+                                    emptyMap()
+                                }
+                                ChatAudioPlaybackManager.startNew(
+                                    context = context,
+                                    url = url,
+                                    headers = headers,
+                                    onPrepared = { dur ->
                                         isPreparing = false
-                                        isPrepared = true
-                                        if (ready.duration > 0) durationMs = ready.duration
-                                        ready.start()
+                                        if (dur > 0) durationMs = dur
                                         isPlaying = true
-                                    }
-                                    mp.setOnCompletionListener {
+                                    },
+                                    onCompleted = {
+                                        isPreparing = false
                                         isPlaying = false
                                         positionMs = 0
-                                        runCatching { it.seekTo(0) }
-                                    }
-                                    mp.setOnErrorListener { _, _, _ ->
+                                    },
+                                    onError = { msg ->
                                         isPreparing = false
                                         isPlaying = false
-                                        errorMsg = "Não foi possível reproduzir áudio."
-                                        true
-                                    }
-                                    mp.prepareAsync()
-                                    mediaPlayer = mp
-                                }.onFailure { err ->
-                                    isPreparing = false
-                                    runCatching { mp.release() }
-                                    errorMsg = err.message ?: "Erro ao abrir áudio."
-                                }
+                                        errorMsg = msg
+                                    },
+                                    onStoppedExternally = {
+                                        isPreparing = false
+                                        isPlaying = false
+                                        positionMs = 0
+                                    },
+                                )
                             }
                         },
                     ) {
@@ -302,6 +373,7 @@ fun InlineAudioPlayerCard(
 @Composable
 fun InlineVideoPlayerCard(
     thumbnailUrl: String?,
+    instanceUrl: String,
     jwtToken: String,
     fileName: String,
     durationSec: Double?,
@@ -328,11 +400,13 @@ fun InlineVideoPlayerCard(
             ) {
                 val thumb = thumbnailUrl?.takeIf { it.isNotBlank() }
                 if (thumb != null) {
-                    val req = remember(thumb, jwtToken) {
+                    val req = remember(thumb, jwtToken, instanceUrl) {
                         ImageRequest.Builder(context)
                             .data(thumb)
                             .apply {
-                                if (jwtToken.isNotBlank()) addHeader("Authorization", "Bearer $jwtToken")
+                                if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(thumb, instanceUrl)) {
+                                    addHeader("Authorization", "Bearer $jwtToken")
+                                }
                             }
                             .crossfade(true)
                             .build()
@@ -406,6 +480,7 @@ fun InlineVideoPlayerCard(
 @Composable
 fun FullscreenVideoDialog(
     url: String,
+    instanceUrl: String,
     jwtToken: String,
     fileName: String,
     onDownload: () -> Unit,
@@ -428,7 +503,7 @@ fun FullscreenVideoDialog(
                         val controller = MediaController(ctx)
                         controller.setAnchorView(this)
                         setMediaController(controller)
-                        val headers = if (jwtToken.isNotBlank()) {
+                        val headers = if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(url, instanceUrl)) {
                             mapOf("Authorization" to "Bearer $jwtToken")
                         } else {
                             emptyMap()

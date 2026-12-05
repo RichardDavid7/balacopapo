@@ -114,6 +114,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -148,6 +149,7 @@ import com.backspace.core.model.Role
 import com.backspace.core.model.StickerItem
 import com.backspace.core.model.StickerTokenParser
 import com.backspace.core.model.SystemMessageFormatter
+import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.model.User
 import com.backspace.core.network.BackspaceApiException
 import com.backspace.core.network.BackspaceRestClient
@@ -577,14 +579,16 @@ fun ChatChannelScreen(
         if (uris.isEmpty()) return
         scope.launch {
             uris.forEach { uri ->
-                runCatching { readUriPayload(context, uri) }
-                    .onSuccess { (fileName, mimeType, bytes) ->
+                runCatching { readUriMetadata(context, uri) }
+                    .onSuccess { (fileName, mimeType, sizeBytes) ->
                         pendingAttachments.add(
                             PendingAttachmentPayload(
                                 id = UUID.randomUUID().toString(),
                                 fileName = fileName,
                                 mimeType = mimeType,
-                                bytes = bytes,
+                                bytes = ByteArray(0),
+                                localUri = uri.toString(),
+                                sizeBytes = sizeBytes,
                             ),
                         )
                     }
@@ -712,7 +716,11 @@ fun ChatChannelScreen(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(imgUrl)
-                        .addHeader("Authorization", "Bearer $jwtToken")
+                        .apply {
+                            if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(imgUrl, instanceUrl)) {
+                                addHeader("Authorization", "Bearer $jwtToken")
+                            }
+                        }
                         .crossfade(true)
                         .build(),
                     contentDescription = null,
@@ -736,7 +744,7 @@ fun ChatChannelScreen(
                         onClick = {
                             val inferredName = Uri.parse(imgUrl).lastPathSegment?.takeIf { it.isNotBlank() }
                                 ?: "imagem_${System.currentTimeMillis()}.png"
-                            saveMediaToDownloads(context, imgUrl, jwtToken, inferredName, "image/*")
+                            saveMediaToDownloads(context, imgUrl, instanceUrl, jwtToken, inferredName, "image/*")
                         },
                         modifier = Modifier
                             .clip(CircleShape)
@@ -773,10 +781,11 @@ fun ChatChannelScreen(
         if (videoUrl.isNotBlank()) {
             FullscreenVideoDialog(
                 url = videoUrl,
+                instanceUrl = instanceUrl,
                 jwtToken = jwtToken,
                 fileName = videoAtt.displayName,
                 onDownload = {
-                    saveMediaToDownloads(context, videoUrl, jwtToken, videoAtt.displayName, videoAtt.mimetype)
+                    saveMediaToDownloads(context, videoUrl, instanceUrl, jwtToken, videoAtt.displayName, videoAtt.mimetype)
                 },
                 onDismiss = { fullscreenVideoAttachment = null },
             )
@@ -1008,7 +1017,11 @@ fun ChatChannelScreen(
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(bannerUrl)
-                                    .addHeader("Authorization", "Bearer $jwtToken")
+                                    .apply {
+                                        if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(bannerUrl, instanceUrl)) {
+                                            addHeader("Authorization", "Bearer $jwtToken")
+                                        }
+                                    }
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = null,
@@ -2498,7 +2511,11 @@ fun ChatChannelScreen(
                                                     AsyncImage(
                                                         model = ImageRequest.Builder(context)
                                                             .data(stickerImgUrl)
-                                                            .addHeader("Authorization", "Bearer $jwtToken")
+                                                            .apply {
+                                                                if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(stickerImgUrl, instanceUrl)) {
+                                                                    addHeader("Authorization", "Bearer $jwtToken")
+                                                                }
+                                                            }
                                                             .crossfade(true)
                                                             .build(),
                                                         contentDescription = "Sticker",
@@ -2614,10 +2631,14 @@ fun ChatChannelScreen(
                                                                     var activeUrl by remember(att.id) {
                                                                         mutableStateOf(att.resolvedThumbnailUrl(instanceUrl))
                                                                     }
-                                                                    val req = remember(activeUrl) {
+                                                                    val req = remember(activeUrl, instanceUrl) {
                                                                         ImageRequest.Builder(context)
                                                                             .data(activeUrl)
-                                                                            .addHeader("Authorization", "Bearer $jwtToken")
+                                                                            .apply {
+                                                                                if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(activeUrl, instanceUrl)) {
+                                                                                    addHeader("Authorization", "Bearer $jwtToken")
+                                                                                }
+                                                                            }
                                                                             .crossfade(true)
                                                                             .build()
                                                                     }
@@ -2641,23 +2662,25 @@ fun ChatChannelScreen(
                                                                 att.isVideo && fullUrl.isNotBlank() -> {
                                                                     InlineVideoPlayerCard(
                                                                         thumbnailUrl = att.resolvedThumbnailUrl(instanceUrl).takeIf { it != fullUrl },
+                                                                        instanceUrl = instanceUrl,
                                                                         jwtToken = jwtToken,
                                                                         fileName = att.displayName,
                                                                         durationSec = att.duration,
                                                                         onPlayFullscreen = { fullscreenVideoAttachment = att },
                                                                         onDownload = {
-                                                                            saveMediaToDownloads(context, fullUrl, jwtToken, att.displayName, att.mimetype)
+                                                                            saveMediaToDownloads(context, fullUrl, instanceUrl, jwtToken, att.displayName, att.mimetype)
                                                                         },
                                                                     )
                                                                 }
                                                                 att.isAudio && fullUrl.isNotBlank() -> {
                                                                     InlineAudioPlayerCard(
                                                                         url = fullUrl,
+                                                                        instanceUrl = instanceUrl,
                                                                         jwtToken = jwtToken,
                                                                         fileName = att.displayName,
                                                                         durationSec = att.duration,
                                                                         onDownload = {
-                                                                            saveMediaToDownloads(context, fullUrl, jwtToken, att.displayName, att.mimetype)
+                                                                            saveMediaToDownloads(context, fullUrl, instanceUrl, jwtToken, att.displayName, att.mimetype)
                                                                         },
                                                                     )
                                                                 }
@@ -2704,7 +2727,7 @@ fun ChatChannelScreen(
                                                                             if (fullUrl.isNotBlank()) {
                                                                                 IconButton(
                                                                                     onClick = {
-                                                                                        saveMediaToDownloads(context, fullUrl, jwtToken, att.displayName, att.mimetype)
+                                                                                        saveMediaToDownloads(context, fullUrl, instanceUrl, jwtToken, att.displayName, att.mimetype)
                                                                                     },
                                                                                     modifier = Modifier.size(32.dp),
                                                                                 ) {
@@ -2754,7 +2777,11 @@ fun ChatChannelScreen(
                                                                         AsyncImage(
                                                                             model = ImageRequest.Builder(context)
                                                                                 .data(stickerReactionUrl)
-                                                                                .addHeader("Authorization", "Bearer $jwtToken")
+                                                                                .apply {
+                                                                                    if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(stickerReactionUrl, instanceUrl)) {
+                                                                                        addHeader("Authorization", "Bearer $jwtToken")
+                                                                                    }
+                                                                                }
                                                                                 .crossfade(true)
                                                                                 .build(),
                                                                             contentDescription = "Figurinha",
@@ -3227,14 +3254,31 @@ fun ChatChannelScreen(
                                 attsToSend.forEachIndexed { idx, att ->
                                     uploadProgressText = "Enviando ${att.fileName} (${idx + 1}/${attsToSend.size})..."
                                     uploadProgressFraction = 0f
-                                    val uploaded = restClient.uploadFileTus(
-                                        instanceUrl = instanceUrl,
-                                        token = jwtToken,
-                                        originalName = att.fileName,
-                                        mimeType = att.mimeType,
-                                        bytes = att.bytes,
-                                        onProgress = { p -> uploadProgressFraction = p },
-                                    )
+                                    val localUriStr = att.localUri
+                                    val uploaded = if (!localUriStr.isNullOrBlank() && att.bytes.isEmpty()) {
+                                        val parsedUri = Uri.parse(localUriStr)
+                                        restClient.uploadFileTusFromStream(
+                                            instanceUrl = instanceUrl,
+                                            token = jwtToken,
+                                            originalName = att.fileName,
+                                            mimeType = att.mimeType,
+                                            totalSize = att.sizeBytes,
+                                            openStream = {
+                                                context.contentResolver.openInputStream(parsedUri)
+                                                    ?: throw IllegalStateException("Não foi possível abrir o arquivo selecionado")
+                                            },
+                                            onProgress = { p -> uploadProgressFraction = p },
+                                        )
+                                    } else {
+                                        restClient.uploadFileTus(
+                                            instanceUrl = instanceUrl,
+                                            token = jwtToken,
+                                            originalName = att.fileName,
+                                            mimeType = att.mimeType,
+                                            bytes = att.bytes,
+                                            onProgress = { p -> uploadProgressFraction = p },
+                                        )
+                                    }
                                     uploadedIds.add(uploaded.id)
                                 }
                                 val sentMsg = if (isDm) {
@@ -3689,13 +3733,16 @@ private fun PendingAttachmentChip(
     onRemove: () -> Unit,
 ) {
     val colors = AetherTheme.colors
-    val previewBitmap = remember(attachment.id) {
-        if (attachment.isImage) {
-            runCatching {
-                BitmapFactory.decodeByteArray(attachment.bytes, 0, attachment.bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } else {
-            null
+    val context = LocalContext.current
+    var previewBitmap by remember(attachment.id) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(attachment.id, attachment.localUri, attachment.bytes.size) {
+        if (!attachment.isImage) {
+            previewBitmap = null
+            return@LaunchedEffect
+        }
+        previewBitmap = withContext(Dispatchers.Default) {
+            decodeThumbnailBitmap(context, attachment, maxDimPx = 144)
         }
     }
 
@@ -3914,7 +3961,11 @@ private fun MediaPickerDialog(
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
                                                     .data(stUrl)
-                                                    .addHeader("Authorization", "Bearer $jwtToken")
+                                                    .apply {
+                                                        if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(stUrl, instanceUrl)) {
+                                                            addHeader("Authorization", "Bearer $jwtToken")
+                                                        }
+                                                    }
                                                     .crossfade(true)
                                                     .build(),
                                                 contentDescription = st.name,
@@ -4134,7 +4185,11 @@ private fun ReactionEmojiPickerSheet(
                                         AsyncImage(
                                             model = ImageRequest.Builder(context)
                                                 .data(stUrl)
-                                                .addHeader("Authorization", "Bearer $jwtToken")
+                                                .apply {
+                                                    if (jwtToken.isNotBlank() && UploadUrlResolver.isSameOriginAsInstance(stUrl, instanceUrl)) {
+                                                        addHeader("Authorization", "Bearer $jwtToken")
+                                                    }
+                                                }
                                                 .crossfade(true)
                                                 .build(),
                                             contentDescription = st.name,
@@ -4193,6 +4248,79 @@ private fun ReactionEmojiPickerSheet(
             }
         }
     }
+}
+
+private suspend fun readUriMetadata(
+    context: Context,
+    uri: Uri,
+): Triple<String, String, Long> = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    var fileName = "attachment"
+    var sizeBytes = -1L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+        }
+    }
+    if (sizeBytes < 0L) {
+        sizeBytes = runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        }.getOrDefault(-1L)
+    }
+    if (sizeBytes < 0L) {
+        // Fallback: conta bytes em streaming sem reter na memória
+        var counted = 0L
+        val buf = ByteArray(16 * 1024)
+        resolver.openInputStream(uri)?.use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                counted += n
+            }
+        } ?: throw IllegalStateException("Cannot read selected file")
+        sizeBytes = counted
+    }
+    val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+    Triple(fileName, mimeType, sizeBytes)
+}
+
+private fun decodeThumbnailBitmap(
+    context: Context,
+    attachment: PendingAttachmentPayload,
+    maxDimPx: Int,
+): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    val uriStr = attachment.localUri
+    if (!uriStr.isNullOrBlank() && attachment.bytes.isEmpty()) {
+        val uri = Uri.parse(uriStr)
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+        }
+    } else if (attachment.bytes.isNotEmpty()) {
+        BitmapFactory.decodeByteArray(attachment.bytes, 0, attachment.bytes.size, bounds)
+        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(attachment.bytes, 0, attachment.bytes.size, opts)?.asImageBitmap()
+    } else {
+        null
+    }
+}.getOrNull()
+
+private fun computeInSampleSize(width: Int, height: Int, maxDimPx: Int): Int {
+    if (width <= 0 || height <= 0) return 1
+    var inSample = 1
+    while ((width / inSample) > maxDimPx * 2 || (height / inSample) > maxDimPx * 2) {
+        inSample *= 2
+    }
+    return inSample
 }
 
 private suspend fun readUriPayload(

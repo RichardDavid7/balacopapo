@@ -296,20 +296,50 @@ class BackspaceWebSocketClient(
         }
     }
 
+    private fun trimMessagesCache(map: Map<String, List<Message>>): Map<String, List<Message>> {
+        val activeId = activeOpenChannelId
+        val maxChannels = 30
+        val cappedChannels = if (map.size <= maxChannels) {
+            map
+        } else {
+            val keepKeys = LinkedHashSet<String>()
+            if (activeId != null && map.containsKey(activeId)) {
+                keepKeys.add(activeId)
+            }
+            val orderedKeys = map.keys.toList().asReversed()
+            for (k in orderedKeys) {
+                if (keepKeys.size >= maxChannels) break
+                keepKeys.add(k)
+            }
+            map.filterKeys { it in keepKeys }
+        }
+        return cappedChannels.mapValues { (cid, list) ->
+            val limit = if (cid == activeId) 400 else 200
+            if (list.size > limit) list.takeLast(limit) else list
+        }
+    }
+
+    private fun trimPollsCache(map: Map<String, PollSummary>): Map<String, PollSummary> {
+        val maxPolls = 150
+        if (map.size <= maxPolls) return map
+        val keepKeys = map.keys.toList().takeLast(maxPolls).toSet()
+        return map.filterKeys { it in keepKeys }
+    }
+
     fun mergeChannelHistory(channelId: String, history: List<Message>) {
         _snapshot.update { current ->
             val existing = current.messagesByChannel[channelId].orEmpty()
             val merged = (history + existing)
                 .distinctBy { it.id }
                 .sortedBy { it.createdAt }
-            current.copy(messagesByChannel = current.messagesByChannel + (channelId to merged))
+            current.copy(messagesByChannel = trimMessagesCache(current.messagesByChannel + (channelId to merged)))
         }
     }
 
     fun replaceChannelWindow(channelId: String, messages: List<Message>) {
         _snapshot.update { current ->
             val sorted = messages.distinctBy { it.id }.sortedBy { it.createdAt }
-            current.copy(messagesByChannel = current.messagesByChannel + (channelId to sorted))
+            current.copy(messagesByChannel = trimMessagesCache(current.messagesByChannel + (channelId to sorted)))
         }
     }
 
@@ -319,7 +349,7 @@ class BackspaceWebSocketClient(
             val nextMessages = if (existing.any { it.id == message.id }) {
                 current.messagesByChannel
             } else {
-                current.messagesByChannel + (channelId to (existing + message))
+                trimMessagesCache(current.messagesByChannel + (channelId to (existing + message)))
             }
             val dmTs = if (message.createdAt > 0L) message.createdAt else System.currentTimeMillis()
             val hasDm = current.dmChannels.any { it.id == channelId }
@@ -724,7 +754,7 @@ class BackspaceWebSocketClient(
             if (existing.any { it.id == msg.id }) {
                 cur
             } else {
-                cur.copy(messagesByChannel = cur.messagesByChannel + (msg.channelId to (existing + msg)))
+                cur.copy(messagesByChannel = trimMessagesCache(cur.messagesByChannel + (msg.channelId to (existing + msg))))
             }
         }
     }
@@ -1232,7 +1262,7 @@ class BackspaceWebSocketClient(
             } else {
                 poll
             }
-            current.copy(pollsById = current.pollsById + (merged.id to merged))
+            current.copy(pollsById = trimPollsCache(current.pollsById + (merged.id to merged)))
         }
     }
 

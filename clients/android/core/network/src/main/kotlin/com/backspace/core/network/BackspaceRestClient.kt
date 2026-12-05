@@ -86,6 +86,7 @@ import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.StickerItem
 import com.backspace.core.model.StorageCleanupResult
 import com.backspace.core.model.StorageStatsResponse
+import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.model.User
 import com.backspace.core.model.UserMutualsResponse
 import com.backspace.core.model.UserSocialConnection
@@ -103,6 +104,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -1018,6 +1020,9 @@ class BackspaceRestClient(
         } else {
             "$base/${uploadLocation.trimStart('/')}"
         }
+        if (!UploadUrlResolver.isSameOriginAsInstance(patchUrl, base)) {
+            throw BackspaceApiException(400, null, "Upload redirect to untrusted origin")
+        }
 
         // 2. Enviar chunks de até 512 KB via PATCH com retomada via HEAD
         val offsetMediaType = "application/offset+octet-stream".toMediaType()
@@ -1065,6 +1070,138 @@ class BackspaceRestClient(
                 okHttpClient.newCall(headReq).execute().use { headResp ->
                     if (!headResp.isSuccessful) throw ioe
                     offset = headResp.header("Upload-Offset")?.toIntOrNull() ?: offset
+                }
+            }
+        }
+        finalAttachment ?: throw BackspaceApiException(500, null, "Incomplete tus upload")
+    }
+
+    /**
+     * Faz upload de anexo via protocolo tus (`/api/files`) em streaming por chunks de 512 KB
+     * diretamente de um `InputStream` (evitando carregar arquivos grandes inteiros em RAM).
+     */
+    suspend fun uploadFileTusFromStream(
+        instanceUrl: String,
+        token: String,
+        originalName: String,
+        mimeType: String,
+        totalSize: Long,
+        openStream: () -> InputStream,
+        onProgress: (Float) -> Unit = {},
+    ): MessageAttachment = withContext(Dispatchers.IO) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val b64Name = Base64.encodeToString(originalName.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val b64Type = Base64.encodeToString(mimeType.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
+        val createReq = Request.Builder()
+            .url("$base/api/files")
+            .header("Authorization", "Bearer $token")
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", totalSize.coerceAtLeast(0L).toString())
+            .header("Upload-Metadata", "filename $b64Name,filetype $b64Type")
+            .post(ByteArray(0).toRequestBody(null))
+            .build()
+
+        val uploadLocation = okHttpClient.newCall(createReq).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw BackspaceApiException(resp.code, null, "Upload init failed (HTTP ${resp.code})")
+            }
+            resp.header("Location")
+                ?: throw BackspaceApiException(500, null, "Missing tus Location header")
+        }
+
+        val patchUrl = if (uploadLocation.startsWith("http://") || uploadLocation.startsWith("https://")) {
+            uploadLocation
+        } else {
+            "$base/${uploadLocation.trimStart('/')}"
+        }
+        if (!UploadUrlResolver.isSameOriginAsInstance(patchUrl, base)) {
+            throw BackspaceApiException(400, null, "Upload redirect to untrusted origin")
+        }
+
+        val offsetMediaType = "application/offset+octet-stream".toMediaType()
+        val chunkSize = 512 * 1024
+        val buffer = ByteArray(chunkSize)
+        var offset = 0L
+        var resumedOnce = false
+        var finalAttachment: MessageAttachment? = null
+
+        onProgress(0f)
+        if (totalSize <= 0L) {
+            val patchReq = Request.Builder()
+                .url(patchUrl)
+                .header("Authorization", "Bearer $token")
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Offset", "0")
+                .patch(ByteArray(0).toRequestBody(offsetMediaType))
+                .build()
+            okHttpClient.newCall(patchReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw BackspaceApiException(resp.code, null, "Upload failed (HTTP ${resp.code})")
+                }
+                onProgress(1f)
+                finalAttachment = json.decodeFromString(MessageAttachment.serializer(), raw)
+            }
+            return@withContext finalAttachment ?: throw BackspaceApiException(500, null, "Incomplete tus upload")
+        }
+
+        while (offset < totalSize && finalAttachment == null) {
+            try {
+                openStream().use { stream ->
+                    var toSkip = offset
+                    while (toSkip > 0L) {
+                        val skipped = stream.skip(toSkip)
+                        if (skipped <= 0L) {
+                            if (stream.read() < 0) break
+                            toSkip -= 1L
+                        } else {
+                            toSkip -= skipped
+                        }
+                    }
+                    while (offset < totalSize) {
+                        val maxToRead = minOf(chunkSize.toLong(), totalSize - offset).toInt()
+                        var filled = 0
+                        while (filled < maxToRead) {
+                            val r = stream.read(buffer, filled, maxToRead - filled)
+                            if (r <= 0) break
+                            filled += r
+                        }
+                        if (filled <= 0) break
+                        val chunk = if (filled == buffer.size) buffer else buffer.copyOf(filled)
+                        val patchReq = Request.Builder()
+                            .url(patchUrl)
+                            .header("Authorization", "Bearer $token")
+                            .header("Tus-Resumable", "1.0.0")
+                            .header("Upload-Offset", offset.toString())
+                            .patch(chunk.toRequestBody(offsetMediaType))
+                            .build()
+                        okHttpClient.newCall(patchReq).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            if (!resp.isSuccessful) {
+                                throw BackspaceApiException(resp.code, null, "Upload failed (HTTP ${resp.code})")
+                            }
+                            val serverOffset = resp.header("Upload-Offset")?.toLongOrNull()
+                            offset = serverOffset ?: (offset + filled)
+                            onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 1f))
+                            if (offset >= totalSize) {
+                                finalAttachment = json.decodeFromString(MessageAttachment.serializer(), raw)
+                            }
+                        }
+                    }
+                }
+            } catch (ioe: IOException) {
+                if (resumedOnce) throw ioe
+                resumedOnce = true
+                val headReq = Request.Builder()
+                    .url(patchUrl)
+                    .header("Authorization", "Bearer $token")
+                    .header("Tus-Resumable", "1.0.0")
+                    .head()
+                    .build()
+                okHttpClient.newCall(headReq).execute().use { headResp ->
+                    if (!headResp.isSuccessful) throw ioe
+                    offset = headResp.header("Upload-Offset")?.toLongOrNull() ?: offset
                 }
             }
         }

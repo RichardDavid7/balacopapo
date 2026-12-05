@@ -105,7 +105,9 @@ data class PendingAttachmentPayload(
     val id: String,
     val fileName: String,
     val mimeType: String,
-    val bytes: ByteArray,
+    val bytes: ByteArray = ByteArray(0),
+    val localUri: String? = null,
+    val sizeBytes: Long = bytes.size.toLong(),
 ) {
     val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)
 }

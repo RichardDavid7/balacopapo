@@ -30,6 +30,29 @@ object UploadUrlResolver {
             else -> "$base/api/uploads/$trimmed"
         }
     }
+
+    /**
+     * Verifica estritamente se `targetUrl` pertence à mesma origem (`scheme`, `host`, `port`)
+     * da instância autenticada antes de anexar o header `Authorization: Bearer`.
+     */
+    fun isSameOriginAsInstance(targetUrl: String?, instanceUrl: String?): Boolean {
+        val target = targetUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val inst = instanceUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return runCatching {
+            val tUri = java.net.URI(target)
+            val iUri = java.net.URI(inst)
+            val tScheme = tUri.scheme?.lowercase() ?: return false
+            val iScheme = iUri.scheme?.lowercase() ?: return false
+            if (tScheme != "http" && tScheme != "https") return false
+            if (tScheme != iScheme) return false
+            val tHost = tUri.host?.lowercase() ?: return false
+            val iHost = iUri.host?.lowercase() ?: return false
+            if (tHost != iHost) return false
+            val tPort = if (tUri.port != -1) tUri.port else if (tScheme == "https") 443 else 80
+            val iPort = if (iUri.port != -1) iUri.port else if (iScheme == "https") 443 else 80
+            tPort == iPort
+        }.getOrDefault(false)
+    }
 }
 
 @Serializable
