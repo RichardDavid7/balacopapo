@@ -34,14 +34,20 @@ contextBridge.exposeInMainWorld('backspace', {
   // it connects to version independently: a newer app can be pointed at an older
   // instance that still serves a client calling these. Removing them would make
   // that client throw inside a useEffect and take the whole renderer down.
-  onUpdateAvailable: (callback: (info: { version: string }) => void) => {
-    ipcRenderer.on('update-available', (_event, info) => callback(info));
+  onUpdateAvailable: (callback: (info: { version: string }) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, info: { version: string }) => callback(info);
+    ipcRenderer.on('update-available', handler);
+    return () => { ipcRenderer.removeListener('update-available', handler); };
   },
-  onUpdateDownloaded: (callback: (info: { version: string }) => void) => {
-    ipcRenderer.on('update-downloaded', (_event, info) => callback(info));
+  onUpdateDownloaded: (callback: (info: { version: string }) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, info: { version: string }) => callback(info);
+    ipcRenderer.on('update-downloaded', handler);
+    return () => { ipcRenderer.removeListener('update-downloaded', handler); };
   },
-  onUpdateError: (callback: (error: { message: string; releaseUrl: string }) => void) => {
-    ipcRenderer.on('update-error', (_event, error) => callback(error));
+  onUpdateError: (callback: (error: { message: string; releaseUrl: string }) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, error: { message: string; releaseUrl: string }) => callback(error);
+    ipcRenderer.on('update-error', handler);
+    return () => { ipcRenderer.removeListener('update-error', handler); };
   },
   installUpdate: () => {
     ipcRenderer.send('install-update');
@@ -71,13 +77,17 @@ contextBridge.exposeInMainWorld('backspace', {
   },
 
   // Window focus
-  onWindowFocusChange: (callback: (focused: boolean) => void) => {
-    ipcRenderer.on('window-focus-changed', (_event, focused) => callback(focused));
+  onWindowFocusChange: (callback: (focused: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, focused: boolean) => callback(focused);
+    ipcRenderer.on('window-focus-changed', handler);
+    return () => { ipcRenderer.removeListener('window-focus-changed', handler); };
   },
 
   // Deep linking
-  onDeepLink: (callback: (url: string) => void) => {
-    ipcRenderer.on('deep-link', (_event, url) => callback(url));
+  onDeepLink: (callback: (url: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, url: string) => callback(url);
+    ipcRenderer.on('deep-link', handler);
+    return () => { ipcRenderer.removeListener('deep-link', handler); };
   },
 
   // Instance-origin-aware URL routing
@@ -97,8 +107,10 @@ contextBridge.exposeInMainWorld('backspace', {
   },
 
   // Screen share picker coordination
-  onScreenShareSources: (callback: (sources: unknown[]) => void) => {
-    ipcRenderer.on('screen-share-sources', (_event, sources) => callback(sources));
+  onScreenShareSources: (callback: (sources: unknown[]) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sources: unknown[]) => callback(sources);
+    ipcRenderer.on('screen-share-sources', handler);
+    return () => { ipcRenderer.removeListener('screen-share-sources', handler); };
   },
   selectScreenSource: (sourceId: string | null, shareAudio?: boolean) => {
     ipcRenderer.send('screen-share-selected', sourceId, shareAudio ?? true);

@@ -1,4 +1,4 @@
-import { eq, lte, isNotNull } from 'drizzle-orm';
+import { eq, like, lte, isNotNull } from 'drizzle-orm';
 import { isIP } from 'node:net';
 import { getDb, schema } from '../db/index.js';
 import { generateSnowflake } from './snowflake.js';
@@ -8,6 +8,92 @@ const DEFAULT_EVASION_BAN_DAYS = Math.max(
   1,
   Number.parseInt(process.env.IP_BAN_DEFAULT_DAYS || '7', 10) || 7,
 );
+
+function ipv4ToBigInt(ip: string): bigint | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let value = 0n;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const octet = Number(part);
+    if (octet < 0 || octet > 255) return null;
+    value = (value << 8n) | BigInt(octet);
+  }
+  return value;
+}
+
+function ipv6ToBigInt(ip: string): bigint | null {
+  let normalized = ip.toLowerCase();
+  const zoneIdx = normalized.indexOf('%');
+  if (zoneIdx !== -1) normalized = normalized.slice(0, zoneIdx);
+
+  // Convert trailing IPv4 dotted quad if present (e.g. ::ffff:192.0.2.1)
+  const lastColon = normalized.lastIndexOf(':');
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes('.')) {
+    const v4Val = ipv4ToBigInt(normalized.slice(lastColon + 1));
+    if (v4Val === null) return null;
+    const hi = Number((v4Val >> 16n) & 0xffffn).toString(16);
+    const lo = Number(v4Val & 0xffffn).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = normalized.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  let groups: string[];
+  if (doubleColonParts.length === 2) {
+    const left = doubleColonParts[0] ? doubleColonParts[0].split(':') : [];
+    const right = doubleColonParts[1] ? doubleColonParts[1].split(':') : [];
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...Array<string>(missing).fill('0'), ...right];
+  } else {
+    groups = normalized.split(':');
+    if (groups.length !== 8) return null;
+  }
+
+  let value = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    value = (value << 16n) | BigInt(Number.parseInt(g, 16));
+  }
+  return value;
+}
+
+export function ipMatchesCidr(rawIp: string, rawCidr: string): boolean {
+  const ip = normalizeClientIp(rawIp);
+  const cidr = normalizeClientIp(rawCidr);
+  if (!ip || !cidr) return false;
+  const slashIdx = cidr.indexOf('/');
+  if (slashIdx === -1) return ip === cidr;
+
+  const netAddr = cidr.slice(0, slashIdx);
+  const prefixStr = cidr.slice(slashIdx + 1);
+  if (!/^\d{1,3}$/.test(prefixStr)) return false;
+  const prefix = Number(prefixStr);
+
+  const ipFamily = isIP(ip);
+  const netFamily = isIP(netAddr);
+  if (ipFamily === 0 || ipFamily !== netFamily) return false;
+
+  if (ipFamily === 4) {
+    if (prefix < 0 || prefix > 32) return false;
+    if (prefix === 0) return true;
+    const ipVal = ipv4ToBigInt(ip);
+    const netVal = ipv4ToBigInt(netAddr);
+    if (ipVal === null || netVal === null) return false;
+    const shift = BigInt(32 - prefix);
+    return (ipVal >> shift) === (netVal >> shift);
+  }
+
+  if (prefix < 0 || prefix > 128) return false;
+  if (prefix === 0) return true;
+  const ipVal = ipv6ToBigInt(ip);
+  const netVal = ipv6ToBigInt(netAddr);
+  if (ipVal === null || netVal === null) return false;
+  const shift = BigInt(128 - prefix);
+  return (ipVal >> shift) === (netVal >> shift);
+}
 
 export interface ActiveIpBan {
   id: string;
@@ -68,14 +154,28 @@ export function isIpBanned(rawIp: string): { banned: boolean; reason: string | n
   const ip = normalizeClientIp(rawIp);
   if (!ip) return { banned: false, reason: null, expiresAt: null };
   const db = getDb();
-  const row = db.select().from(schema.ipBans).where(eq(schema.ipBans.ip, ip)).get();
-  if (!row) return { banned: false, reason: null, expiresAt: null };
   const now = Date.now();
-  if (row.expiresAt !== null && row.expiresAt <= now) {
-    db.delete(schema.ipBans).where(eq(schema.ipBans.id, row.id)).run();
-    return { banned: false, reason: null, expiresAt: null };
+  const row = db.select().from(schema.ipBans).where(eq(schema.ipBans.ip, ip)).get();
+  if (row) {
+    if (row.expiresAt !== null && row.expiresAt <= now) {
+      db.delete(schema.ipBans).where(eq(schema.ipBans.id, row.id)).run();
+    } else {
+      return { banned: true, reason: row.reason ?? null, expiresAt: row.expiresAt ?? null };
+    }
   }
-  return { banned: true, reason: row.reason ?? null, expiresAt: row.expiresAt ?? null };
+
+  // Evaluate CIDR subnet bans (`ip/prefix`) when exact match misses
+  const cidrRows = db.select().from(schema.ipBans).where(like(schema.ipBans.ip, '%/%')).all();
+  for (const cidrRow of cidrRows) {
+    if (cidrRow.expiresAt !== null && cidrRow.expiresAt <= now) {
+      db.delete(schema.ipBans).where(eq(schema.ipBans.id, cidrRow.id)).run();
+      continue;
+    }
+    if (ipMatchesCidr(ip, cidrRow.ip)) {
+      return { banned: true, reason: cidrRow.reason ?? null, expiresAt: cidrRow.expiresAt ?? null };
+    }
+  }
+  return { banned: false, reason: null, expiresAt: null };
 }
 
 export function banIp(params: {

@@ -79,6 +79,7 @@ module.exports = tseslint.config(
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-electron/**',
+      '**/target/**',
       // electron-builder's resource directory, which holds only the app icons
       // it packs. Named rather than globbed as `**/build/**`: that pattern
       // also matched packages/web/src/build, the dev Content-Security-Policy

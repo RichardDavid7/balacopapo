@@ -12,7 +12,15 @@ import { expireOutboxQueues } from './federationOutboxQueue.js';
 import { sweepAppliedEvents } from './federationAppliedEvents.js';
 import { sweepSubjectClocks } from './federationSubjectClock.js';
 import { cleanupUnusedStickerAssets } from './stickerAssets.js';
+import { AUDIT_LOG_RETENTION_DAYS } from './auditLog.js';
 import type { StorageStats, StorageBreakdown, OrphanedFile, CleanupResult } from '@backspace/shared';
+
+const AUDIT_SNAPSHOT_PREFIX = 'audit-prev-';
+const AUDIT_SNAPSHOT_RETENTION_MS = AUDIT_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+function isProtectedAuditSnapshot(filename: string, modifiedAt: number): boolean {
+  return filename.startsWith(AUDIT_SNAPSHOT_PREFIX) && modifiedAt >= Date.now() - AUDIT_SNAPSHOT_RETENTION_MS;
+}
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.ico', '.bmp', '.avif']);
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.avi', '.mkv']);
@@ -119,6 +127,14 @@ function getProfileReferencedFilenames(): Set<string> {
     }
   }
 
+  // Soundboard clips
+  const soundRows = db.select({ fileName: schema.soundboardSounds.fileName })
+    .from(schema.soundboardSounds)
+    .all();
+  for (const row of soundRows) {
+    if (row.fileName) referenced.add(path.basename(row.fileName));
+  }
+
   return referenced;
 }
 
@@ -158,20 +174,15 @@ function getUnlinkedAttachments(): { id: string; filename: string; thumbnailFile
     filename: schema.attachments.filename,
     thumbnailFilename: schema.attachments.thumbnailFilename,
     size: schema.attachments.size,
-    messageId: schema.attachments.messageId,
-    dmMessageId: schema.attachments.dmMessageId,
-    createdAt: schema.attachments.createdAt,
-  }).from(schema.attachments).all();
+  }).from(schema.attachments)
+    .where(and(
+      isNull(schema.attachments.messageId),
+      isNull(schema.attachments.dmMessageId),
+      lt(schema.attachments.createdAt, cutoff),
+    ))
+    .all();
 
-  return rows.filter(r =>
-    r.messageId === null && r.dmMessageId === null && r.createdAt < cutoff
-    && !profileReferenced.has(path.basename(r.filename))
-  ).map(r => ({
-    id: r.id,
-    filename: r.filename,
-    thumbnailFilename: r.thumbnailFilename,
-    size: r.size,
-  }));
+  return rows.filter(r => !profileReferenced.has(path.basename(r.filename)));
 }
 
 /** Attachment records whose message_id or dm_message_id references a deleted message. */
@@ -239,7 +250,7 @@ export function getStorageStats(): StorageStats {
     if (danglingFilenames.has(file.filename)) {
       // File is on disk but its attachment record points to a deleted message
       danglingFilesOnDisk++;
-    } else if (referenced.has(file.filename)) {
+    } else if (referenced.has(file.filename) || isProtectedAuditSnapshot(file.filename, file.modifiedAt)) {
       referencedSize += file.size;
     } else {
       orphanedFiles++;
@@ -281,7 +292,7 @@ export function getOrphanedFiles(): OrphanedFile[] {
 
   const orphans: OrphanedFile[] = [];
   for (const file of diskFiles) {
-    if (!referenced.has(file.filename)) {
+    if (!referenced.has(file.filename) && !isProtectedAuditSnapshot(file.filename, file.modifiedAt)) {
       orphans.push({
         filename: file.filename,
         size: file.size,
@@ -322,6 +333,7 @@ export function cleanupStorage(dryRun: boolean): CleanupResult {
   // Files referenced by user/space profiles (avatars, banners, icons) are
   // preserved on disk — only the orphaned attachment DB record is removed.
   // Thumbnails are always deleted since profile images don't need them.
+  const unlinkedIdsToDelete: string[] = [];
   for (const att of unlinked) {
     const fileInUseByProfile = profileReferenced.has(path.basename(att.filename));
     if (!dryRun) {
@@ -335,9 +347,7 @@ export function cleanupStorage(dryRun: boolean): CleanupResult {
           const thumbPath = path.join(config.uploadDir, path.basename(att.thumbnailFilename));
           try { fs.unlinkSync(thumbPath); } catch { /* may not exist */ }
         }
-        db.delete(schema.attachments)
-          .where(eq(schema.attachments.id, att.id))
-          .run();
+        unlinkedIdsToDelete.push(att.id);
       } catch (err: any) {
         errors.push(`Failed to clean up attachment ${att.id}: ${err.message}`);
         continue;
@@ -352,13 +362,12 @@ export function cleanupStorage(dryRun: boolean): CleanupResult {
   // Phase 3: Delete dangling attachment records (message_id / dm_message_id
   // points to a message that no longer exists) and their files from disk.
   const dangling = getDanglingAttachments();
+  const danglingIdsToDelete: string[] = [];
   for (const att of dangling) {
     if (!dryRun) {
       try {
         deleteUploadFile(att.filename);
-        db.delete(schema.attachments)
-          .where(eq(schema.attachments.id, att.id))
-          .run();
+        danglingIdsToDelete.push(att.id);
       } catch (err: any) {
         errors.push(`Failed to clean up dangling attachment ${att.id}: ${err.message}`);
         continue;
@@ -367,6 +376,17 @@ export function cleanupStorage(dryRun: boolean): CleanupResult {
     deletedFiles++;
     freedBytes += att.size;
     deletedAttachmentRecords++;
+  }
+
+  if (!dryRun && (unlinkedIdsToDelete.length > 0 || danglingIdsToDelete.length > 0)) {
+    const allIds = [...unlinkedIdsToDelete, ...danglingIdsToDelete];
+    db.transaction((tx) => {
+      for (let i = 0; i < allIds.length; i += 500) {
+        tx.delete(schema.attachments)
+          .where(inArray(schema.attachments.id, allIds.slice(i, i + 500)))
+          .run();
+      }
+    });
   }
 
   // Phase 4: Sticker assets no collection, message or reaction on this
@@ -411,6 +431,7 @@ export function cleanupOldMedia(maxAgeDays: number, dryRun: boolean): CleanupRes
       )
   `).all(cutoff) as { id: string; filename: string; size: number }[];
 
+  const oldMediaIdsToDelete: string[] = [];
   for (const att of oldMedia) {
     // Never delete files currently used as profile images
     if (profileReferenced.has(path.basename(att.filename))) continue;
@@ -418,9 +439,7 @@ export function cleanupOldMedia(maxAgeDays: number, dryRun: boolean): CleanupRes
     if (!dryRun) {
       try {
         deleteUploadFile(att.filename);
-        db.delete(schema.attachments)
-          .where(eq(schema.attachments.id, att.id))
-          .run();
+        oldMediaIdsToDelete.push(att.id);
       } catch (err: any) {
         errors.push(`Failed to delete old media ${att.id}: ${err.message}`);
         continue;
@@ -429,6 +448,15 @@ export function cleanupOldMedia(maxAgeDays: number, dryRun: boolean): CleanupRes
     deletedFiles++;
     freedBytes += att.size;
     deletedAttachmentRecords++;
+  }
+  if (!dryRun && oldMediaIdsToDelete.length > 0) {
+    db.transaction((tx) => {
+      for (let i = 0; i < oldMediaIdsToDelete.length; i += 500) {
+        tx.delete(schema.attachments)
+          .where(inArray(schema.attachments.id, oldMediaIdsToDelete.slice(i, i + 500)))
+          .run();
+      }
+    });
   }
 
   return { dryRun, deletedFiles, freedBytes, deletedAttachmentRecords, errors };

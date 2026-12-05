@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Embed } from '@backspace/shared';
+import { sanitizeHttpUrl } from '../../../utils/safeExternalUrl';
 
 interface GenericEmbedProps {
   embed: Embed;
@@ -14,9 +15,11 @@ function hostnameFromUrl(url: string): string | null {
 }
 
 export function GenericEmbed({ embed }: GenericEmbedProps) {
-  if (!embed.title) return null;
+  const safeUrl = sanitizeHttpUrl(embed.url);
+  if (!embed.title || !safeUrl) return null;
 
-  const providerName = embed.provider ?? hostnameFromUrl(embed.url);
+  const safeImageUrl = sanitizeHttpUrl(embed.image);
+  const providerName = embed.provider ?? hostnameFromUrl(safeUrl);
 
   return (
     <div className="mt-2 max-w-[400px] bg-surface-channel rounded-[4px] border-l-4 border-border-hard flex overflow-hidden">
@@ -27,7 +30,7 @@ export function GenericEmbed({ embed }: GenericEmbedProps) {
           </div>
         )}
         <a
-          href={embed.url}
+          href={safeUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="text-[16px] text-sky-400 font-semibold hover:underline block mb-2 truncate"
@@ -40,10 +43,10 @@ export function GenericEmbed({ embed }: GenericEmbedProps) {
           </div>
         )}
       </div>
-      {embed.image && (
+      {safeImageUrl && (
         <div data-embed-thumbnail className="w-[80px] h-[80px] m-3 flex-shrink-0">
           <img
-            src={embed.image}
+            src={safeImageUrl}
             alt=""
             className="w-full h-full object-cover rounded-[4px]"
             referrerPolicy="no-referrer"

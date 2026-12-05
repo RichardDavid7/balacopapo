@@ -518,35 +518,98 @@ export async function syncOidcAvatar(opts: {
     // changes their profile picture. Always bypass HTTP caches and deduplicate by SHA-256
     // hash of the processed WebP bytes.
     try {
+      let issuerOrigin: string | null = null;
+      if (issuerUrl) {
+        try {
+          issuerOrigin = new URL(issuerUrl).origin;
+        } catch {
+          issuerOrigin = null;
+        }
+      }
+
+      const isAllowedAvatarTarget = (target: URL): boolean => {
+        if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
+        if (issuerOrigin && target.origin === issuerOrigin) return true;
+        const host = target.hostname.toLowerCase();
+        if (
+          host === 'localhost'
+          || host === '0.0.0.0'
+          || host === '::1'
+          || host === '[::1]'
+          || host.startsWith('127.')
+          || host.startsWith('10.')
+          || host.startsWith('169.254.')
+          || host.startsWith('192.168.')
+          || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+          || host.startsWith('fc')
+          || host.startsWith('fd')
+          || host.startsWith('fe80:')
+          || host.endsWith('.local')
+          || host.endsWith('.internal')
+        ) {
+          return false;
+        }
+        return true;
+      };
+
+      if (!isAllowedAvatarTarget(parsedUrl)) {
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      }
+
+      const fetchAvatarWithSafeRedirects = async (
+        initialUrl: URL,
+        headers: Record<string, string>,
+      ): Promise<Response | null> => {
+        let current = initialUrl;
+        for (let hop = 0; hop < 4; hop++) {
+          if (!isAllowedAvatarTarget(current)) return null;
+          const response = await fetch(current.toString(), {
+            headers,
+            signal: AbortSignal.timeout(8000),
+            redirect: 'manual',
+          });
+          if (response.status >= 300 && response.status < 400) {
+            const loc = response.headers.get('location');
+            if (!loc) return null;
+            let nextUrl: URL;
+            try {
+              nextUrl = new URL(loc, current);
+            } catch {
+              return null;
+            }
+            // Strip Authorization header on cross-origin redirect
+            if (headers.Authorization && nextUrl.origin !== current.origin) {
+              const { Authorization: _drop, ...rest } = headers;
+              void _drop;
+              headers = rest;
+            }
+            current = nextUrl;
+            continue;
+          }
+          return response;
+        }
+        return null;
+      };
+
       const baseHeaders: Record<string, string> = {
         Accept: 'image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8',
         'Cache-Control': 'no-cache, no-store',
         Pragma: 'no-cache',
       };
-      let res = await fetch(parsedUrl.toString(), {
-        headers: baseHeaders,
-        signal: AbortSignal.timeout(8000),
-        redirect: 'follow',
-      });
+      let res = await fetchAvatarWithSafeRedirects(parsedUrl, baseHeaders);
 
       // If the provider protects the picture endpoint on the same origin, retry with the OIDC access_token.
-      if ((res.status === 401 || res.status === 403) && accessToken && issuerUrl) {
-        try {
-          const issuerOrigin = new URL(issuerUrl).origin;
-          if (parsedUrl.origin === issuerOrigin) {
-            res = await fetch(parsedUrl.toString(), {
-              headers: { ...baseHeaders, Authorization: `Bearer ${accessToken}` },
-              signal: AbortSignal.timeout(8000),
-              redirect: 'follow',
-            });
-          }
-        } catch {
-          // Ignore malformed issuerUrl
-        }
+      if (res && (res.status === 401 || res.status === 403) && accessToken && issuerOrigin && parsedUrl.origin === issuerOrigin) {
+        res = await fetchAvatarWithSafeRedirects(parsedUrl, {
+          ...baseHeaders,
+          Authorization: `Bearer ${accessToken}`,
+        });
       }
 
-      if (!res.ok) {
-        console.warn(`[OIDC] Avatar download returned HTTP ${res.status} from ${parsedUrl.origin}${parsedUrl.pathname}`);
+      if (!res || !res.ok) {
+        if (res) {
+          console.warn('[OIDC] Avatar download returned HTTP status:', res.status);
+        }
         return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
       }
 

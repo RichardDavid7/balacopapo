@@ -586,7 +586,17 @@ function renderStatus(s) {
 
     $('trackTitle').textContent = p.title || 'Nenhuma faixa tocando';
     $('trackArtist').textContent = p.artist || (p.title ? (p.currentTrack?.requestedByName || '') : 'Cole um link abaixo ou adicione pelo mini-player no Balacopapo');
-    $('cover').innerHTML = p.thumbnailUrl ? ('<img src="' + esc(p.thumbnailUrl) + '" alt="">') : '🎵';
+    const coverEl = $('cover');
+    coverEl.textContent = '';
+    if (p.thumbnailUrl && /^https?:\/\//i.test(String(p.thumbnailUrl).trim())) {
+      const coverImg = document.createElement('img');
+      coverImg.src = String(p.thumbnailUrl).trim();
+      coverImg.alt = '';
+      coverImg.referrerPolicy = 'no-referrer';
+      coverEl.appendChild(coverImg);
+    } else {
+      coverEl.textContent = '🎵';
+    }
 
     const pct = p.durationSec ? Math.min(100, (p.positionSec / p.durationSec) * 100) : 0;
     $('progressFill').style.width = pct + '%';

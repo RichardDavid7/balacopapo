@@ -34,7 +34,16 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
 /** UI local (somente 127.0.0.1). Valida Host/Origin contra DNS rebinding e CSRF. */
 export function startUiServer(controller: Controller, home: string | undefined, port: number): Promise<http.Server> {
   const send = (res: http.ServerResponse, code: number, body: unknown, type = 'application/json') => {
-    res.writeHead(code, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store' });
+    const headers: Record<string, string> = {
+      'Content-Type': `${type}; charset=utf-8`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (type === 'text/html') {
+      headers['Content-Security-Policy'] =
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' blob:; connect-src 'self' https: http: wss: ws:;";
+    }
+    res.writeHead(code, headers);
     res.end(type === 'application/json' ? JSON.stringify(body) : String(body));
   };
 
@@ -145,16 +154,8 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       if (uploadMatch && uploadMatch[1]) {
         const rawName = req.headers['x-file-name'];
         const filename = typeof rawName === 'string' && rawName ? decodeURIComponent(rawName) : 'audio.bin';
-        const chunks: Buffer[] = [];
-        let total = 0;
         const maxBytes = 250 * 1024 * 1024;
-        for await (const chunk of req) {
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          total += buf.length;
-          if (total > maxBytes) throw new Error('Arquivo muito grande (máx. 250 MB)');
-          chunks.push(buf);
-        }
-        await controller.enqueueLocalBuffer(decodeURIComponent(uploadMatch[1]), filename, Buffer.concat(chunks));
+        await controller.enqueueLocalStream(decodeURIComponent(uploadMatch[1]), filename, req, maxBytes);
         return send(res, 200, { ok: true });
       }
 

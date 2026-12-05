@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Embed } from '@backspace/shared';
+import { sanitizeHttpUrl, sanitizeIframeEmbedUrl } from '../../../utils/safeExternalUrl';
 
 interface VideoEmbedProps {
   embed: Embed;
@@ -10,15 +11,20 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
   const { t } = useTranslation('chat');
   const [isPlaying, setIsPlaying] = useState(false);
 
+  const safeUrl = sanitizeHttpUrl(embed.url);
+  const safeImageUrl = sanitizeHttpUrl(embed.image);
+  const safeIframeBaseUrl = sanitizeIframeEmbedUrl(embed.embedUrl);
+
   // Direct video URL — no provider, no embedUrl
   if (!embed.provider && !embed.embedUrl) {
+    if (!safeUrl) return null;
     return (
       <div
         className="mt-2 max-w-[400px] rounded-lg overflow-hidden bg-surface-input"
         style={{ aspectRatio: '16/9' }}
       >
         <video
-          src={embed.url}
+          src={safeUrl}
           controls
           preload="none"
           className="w-full h-full rounded-lg"
@@ -26,6 +32,16 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
       </div>
     );
   }
+
+  if (!safeIframeBaseUrl) return null;
+  const iframeSrc = (() => {
+    const u = new URL(safeIframeBaseUrl);
+    u.searchParams.set('autoplay', '1');
+    if (typeof window !== 'undefined') {
+      u.searchParams.set('origin', window.location.origin);
+    }
+    return u.toString();
+  })();
 
   // Provider iframe (YouTube / Vimeo)
   const providerLabel = embed.provider
@@ -36,12 +52,14 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
     <div className="mt-2 max-w-[400px] rounded-lg overflow-hidden bg-surface-channel border border-white/[0.06]">
       {/* 16:9 video area */}
       <div className="relative w-full" style={{ paddingBottom: '56.25%' }}>
-        {isPlaying && embed.embedUrl ? (
+        {isPlaying ? (
           <iframe
             className="absolute inset-0 w-full h-full"
-            src={`${embed.embedUrl}?autoplay=1&origin=${encodeURIComponent(window.location.origin)}`}
+            src={iframeSrc}
             title={embed.title ?? t('embed.videoTitle')}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+            referrerPolicy="no-referrer"
             allowFullScreen
           />
         ) : (
@@ -52,9 +70,9 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
             className="absolute inset-0 w-full h-full flex items-center justify-center group focus:outline-none"
             aria-label={embed.title ? t('embed.playNamed', { title: embed.title }) : t('embed.playUnnamed')}
           >
-            {embed.image ? (
+            {safeImageUrl ? (
               <img
-                src={embed.image}
+                src={safeImageUrl}
                 alt=""
                 className="absolute inset-0 w-full h-full object-cover"
                 referrerPolicy="no-referrer"
@@ -84,9 +102,9 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
               {providerLabel}
             </div>
           )}
-          {embed.title && (
+          {embed.title && safeUrl && (
             <a
-              href={embed.url}
+              href={safeUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-[14px] text-sky-400 font-semibold hover:underline line-clamp-2"

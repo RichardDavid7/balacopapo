@@ -67,6 +67,17 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/livekit-client/')) return 'vendor-livekit';
+          if (id.includes('node_modules/prism-react-renderer/')) return 'vendor-prism';
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

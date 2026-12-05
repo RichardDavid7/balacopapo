@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   Tray,
   Menu,
   Notification,
@@ -24,7 +25,7 @@ import {
   getCurrentActivity,
   getCurrentActivities,
   applyIpcActivity,
-  listRunningPrograms,
+  listRunningProgramsAsync,
   getUnknownWinePrograms,
   setManualBindings,
 } from './activityDetector';
@@ -554,10 +555,19 @@ function createWindow(forceShow = false): void {
   // download, and the page that keeps running may be sharing. `did-navigate` fires for a
   // committed cross-document main-frame load; `did-fail-load` for the main frame is the error
   // page that replaced it (-3, ERR_ABORTED, is a cancelled navigation that replaced nothing).
-  mainWindow.webContents.on('render-process-gone', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); remoteInputInjector.destroy(); });
-  mainWindow.webContents.on('did-navigate', () => { systemAudio.stop(); winProcessAudio.stop(); stopAllNativeStreamEngine(); remoteInputInjector.destroy(); });
+  const resetPrivilegedSession = () => {
+    remoteInputSessionApproved = false;
+    systemAudio.stop();
+    winProcessAudio.stop();
+    stopAllNativeStreamEngine();
+    remoteInputInjector.destroy();
+    try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+  };
+  mainWindow.webContents.on('render-process-gone', resetPrivilegedSession);
+  mainWindow.webContents.on('did-navigate', resetPrivilegedSession);
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
     if (isMainFrame && errorCode !== -3) {
+      resetPrivilegedSession();
       systemAudio.stop();
       winProcessAudio.stop();
     stopAllNativeStreamEngine();
@@ -742,9 +752,19 @@ function takePendingScreenSelection(): PendingScreenSelection | null {
   return isPendingSelectionFresh(pending, Date.now()) ? pending : null;
 }
 
+let remoteInputSessionApproved = false;
+let remoteInputPromptInFlight = false;
+
+function isTrustedMainFrame(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (event.sender !== mainWindow.webContents) return false;
+  if (event.senderFrame && event.senderFrame !== mainWindow.webContents.mainFrame) return false;
+  return true;
+}
+
 function registerIpcHandlers(): void {
   ipcMain.on('show-notification', (event, data: { title: string; body: string; options?: { channelId?: string; spaceId?: string; userId?: string } }) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     const sender = event.sender;
     const origin = new URL(sender.getURL()).origin;
     showNotification(data.title, data.body, () => {
@@ -759,17 +779,20 @@ function registerIpcHandlers(): void {
     });
   });
 
-  ipcMain.on('set-badge-count', (_event, count: number) => {
-    if (app.setBadgeCount) {
-      app.setBadgeCount(count);
+  ipcMain.on('set-badge-count', (event, count: number) => {
+    if (!isTrustedMainFrame(event)) return;
+    if (app.setBadgeCount && typeof count === 'number' && Number.isFinite(count)) {
+      app.setBadgeCount(Math.max(0, Math.floor(count)));
     }
   });
 
-  ipcMain.on('minimize-window', () => {
+  ipcMain.on('minimize-window', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     mainWindow?.minimize();
   });
 
-  ipcMain.on('maximize-window', () => {
+  ipcMain.on('maximize-window', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     if (mainWindow?.isMaximized()) {
       mainWindow.unmaximize();
     } else {
@@ -777,14 +800,15 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.on('close-window', () => {
+  ipcMain.on('close-window', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     mainWindow?.close();
   });
 
   // Connected-origins sync — renderer pushes the current set of instance origins
   // so setWindowOpenHandler can route /join/* URLs in-app synchronously.
   ipcMain.on('set-connected-origins', (evt, origins: unknown) => {
-    if (evt.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(evt)) return;
     if (!Array.isArray(origins)) return;
     knownInstanceOrigins.clear();
     for (const o of origins) {
@@ -801,21 +825,43 @@ function registerIpcHandlers(): void {
   });
 
   // Instance URL management
-  ipcMain.handle('get-instance-url', () => loadInstanceUrl());
+  ipcMain.handle('get-instance-url', (event) => {
+    if (!isTrustedMainFrame(event)) return null;
+    return loadInstanceUrl();
+  });
 
-  ipcMain.handle('set-instance-url', (event, url: string) => {
-    if (event.sender !== mainWindow?.webContents) return;
+  ipcMain.handle('set-instance-url', async (event, url: string) => {
+    if (!isTrustedMainFrame(event)) return;
     if (typeof url !== 'string') return;
+    let parsed: URL;
     let normalizedUrl: string;
     try {
-      const parsed = new URL(url.trim());
+      parsed = new URL(url.trim());
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
       normalizedUrl = parsed.toString().replace(/\/+$/, '');
     } catch {
       return;
     }
+
+    const currentUrl = event.sender.getURL() || '';
+    const isLocalPage = currentUrl.startsWith('file:');
+    const savedUrl = loadInstanceUrl();
+    if (!isLocalPage && normalizedUrl !== savedUrl && mainWindow && !mainWindow.isDestroyed()) {
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        buttons: ['Trocar Instância', 'Cancelar'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: 'Alterar Instância',
+        message: `Conectar o aplicativo à instância ${parsed.origin}?`,
+        detail: normalizedUrl,
+      });
+      if (choice.response !== 0) return;
+    }
+
     saveInstanceUrl(normalizedUrl);
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.loadURL(normalizedUrl);
       // Force Electron to re-evaluate drag regions after navigation
       mainWindow.webContents.once('did-finish-load', () => {
@@ -828,7 +874,8 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('clear-instance-url', () => {
+  ipcMain.handle('clear-instance-url', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     clearInstanceUrl();
     if (mainWindow) {
       mainWindow.loadFile(getPickerPath(), { query: { lang: getDesktopLanguage() } });
@@ -938,7 +985,7 @@ function registerIpcHandlers(): void {
   });
 
   // Screen share picker coordination (used by setDisplayMediaRequestHandler)
-  ipcMain.on('screen-share-selected', (_event, _sourceId: string | null, _shareAudio?: boolean) => {
+  ipcMain.on('screen-share-selected', () => {
     // Handled via ipcMain.once in the display media handler — this is just
     // a safety net to prevent unhandled-message warnings
   });
@@ -1029,18 +1076,26 @@ function registerIpcHandlers(): void {
     else stopAllNativeStreamEngine();
   });
 
-  // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow sender)
+  // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow mainFrame + OS confirmation)
   ipcMain.handle('remote-input:capability', (event) => {
-    if (event.sender !== mainWindow?.webContents) return { available: false, backend: 'none' };
+    if (!isTrustedMainFrame(event)) return { available: false, backend: 'none' };
     return remoteInputInjector.probeCapability();
   });
   ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     const enable = armed === true;
-    remoteInputInjector.setArmed(enable, displayId);
-    if (enable) {
+    if (!enable) {
+      remoteInputSessionApproved = false;
+      remoteInputInjector.setArmed(false);
+      try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+      return;
+    }
+
+    const activateArmedState = () => {
+      remoteInputInjector.setArmed(true, displayId);
       try {
         globalShortcut.register('CommandOrControl+Alt+Escape', () => {
+          remoteInputSessionApproved = false;
           remoteInputInjector.setArmed(false);
           try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1050,22 +1105,52 @@ function registerIpcHandlers(): void {
       } catch {
         // Shortcut may already be registered by OS
       }
-    } else {
-      try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+    };
+
+    if (remoteInputSessionApproved) {
+      activateArmedState();
+      return;
     }
+    if (remoteInputPromptInFlight || !mainWindow || mainWindow.isDestroyed()) return;
+    remoteInputPromptInFlight = true;
+    void dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Permitir Controle Remoto', 'Recusar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Controle Remoto do Sistema',
+      message: 'Permitir injeção nativa de mouse e teclado nesta sessão de transmissão?',
+      detail: 'Pressione Ctrl+Alt+Esc a qualquer momento para desativar imediatamente o controle remoto.',
+    }).then((res) => {
+      remoteInputPromptInFlight = false;
+      if (res.response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+        remoteInputSessionApproved = true;
+        activateArmedState();
+      } else {
+        remoteInputSessionApproved = false;
+        remoteInputInjector.setArmed(false);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('keybind-action', { actionId: 'remoteControlKillSwitch', pressed: true });
+        }
+      }
+    }).catch(() => {
+      remoteInputPromptInFlight = false;
+      remoteInputInjector.setArmed(false);
+    });
   });
   ipcMain.on('remote-input:mouse', (event, payload: RemoteMouseInputEvent) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectMouse(payload);
   });
   ipcMain.on('remote-input:key', (event, payload: RemoteKeyInputEvent) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectKey(payload);
   });
   ipcMain.on('remote-input:release-keys', (event, codes?: string[]) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     remoteInputInjector.releaseAllKeys(Array.isArray(codes) ? codes : undefined);
   });
   // handle, not on: the renderer awaits this before calling getDisplayMedia(),
@@ -1779,16 +1864,18 @@ if (!gotTheLock) {
     }).catch((err) => {
       console.warn('[RichPresenceIPC] Failed to start IPC server:', err);
     });
-    ipcMain.handle('get-current-activity', () => getCurrentActivity());
-    ipcMain.handle('get-current-activities', () => getCurrentActivities());
-    ipcMain.handle('list-running-programs', () => listRunningPrograms());
-    ipcMain.handle('get-unknown-wine-programs', () => getUnknownWinePrograms());
-    ipcMain.handle('set-manual-bindings', (_event, bindings: unknown) => {
+    ipcMain.handle('get-current-activity', (event) => (isTrustedMainFrame(event) ? getCurrentActivity() : null));
+    ipcMain.handle('get-current-activities', (event) => (isTrustedMainFrame(event) ? getCurrentActivities() : []));
+    ipcMain.handle('list-running-programs', (event) => (isTrustedMainFrame(event) ? listRunningProgramsAsync() : []));
+    ipcMain.handle('get-unknown-wine-programs', (event) => (isTrustedMainFrame(event) ? getUnknownWinePrograms() : []));
+    ipcMain.handle('set-manual-bindings', (event, bindings: unknown) => {
+      if (!isTrustedMainFrame(event)) return false;
       setManualBindings(bindings);
       emitGameActivities();
       return true;
     });
-    ipcMain.handle('get-game-icon', async (_event, name: string) => {
+    ipcMain.handle('get-game-icon', async (event, name: string) => {
+      if (!isTrustedMainFrame(event)) return null;
       if (typeof name !== 'string' || !name.trim()) return null;
       const icon = await resolveGameIcon(name);
       if (!icon) return null;

@@ -1,4 +1,4 @@
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import { getDb, schema } from '../db/index.js';
 import {
   PermissionBits,
@@ -60,11 +60,13 @@ export function computePermissions(userId: string, spaceId: string, channelId?: 
   const assignedRoleIds = memberRoleRows.map(mr => mr.roleId);
 
   if (assignedRoleIds.length > 0) {
-    // Fetch all assigned roles sorted by position ascending so higher-ranked
-    // roles override allow/deny bits from lower-ranked roles and @everyone.
-    const assignedRoles = assignedRoleIds
-      .map((roleId) => db.select().from(schema.roles).where(eq(schema.roles.id, roleId)).get())
-      .filter((r): r is NonNullable<typeof r> => Boolean(r))
+    // Fetch all assigned roles in a single batch query sorted by position ascending
+    // so higher-ranked roles override allow/deny bits from lower-ranked roles and @everyone.
+    const assignedRoles = db
+      .select()
+      .from(schema.roles)
+      .where(and(eq(schema.roles.spaceId, spaceId), inArray(schema.roles.id, assignedRoleIds)))
+      .all()
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
     for (const role of assignedRoles) {
@@ -243,4 +245,182 @@ export function isBanned(spaceId: string, userId: string): boolean {
     ))
     .get();
   return ban !== undefined;
+}
+
+/**
+ * Batch-compute effective channel permissions for a set of candidate users in a space.
+ * Replaces `9 * N` per-recipient synchronous SQLite queries during `sendToChannel`
+ * broadcasts with a single bounded set of table reads.
+ */
+export function computeChannelPermissionsBatch(
+  userIds: readonly string[],
+  spaceId: string,
+  channelId: string,
+): Map<string, bigint> {
+  const result = new Map<string, bigint>();
+  if (userIds.length === 0) return result;
+  if (userIds.length === 1) {
+    result.set(userIds[0]!, computePermissions(userIds[0]!, spaceId, channelId));
+    return result;
+  }
+
+  const db = getDb();
+  const space = db.select({ ownerId: schema.spaces.ownerId })
+    .from(schema.spaces)
+    .where(eq(schema.spaces.id, spaceId))
+    .get();
+  if (!space) {
+    for (const uid of userIds) result.set(uid, 0n);
+    return result;
+  }
+
+  const adminSet = new Set<string>();
+  const memberSet = new Set<string>();
+  const roleIdsByUser = new Map<string, string[]>();
+
+  const CHUNK = 500;
+  for (let i = 0; i < userIds.length; i += CHUNK) {
+    const slice = userIds.slice(i, i + CHUNK);
+    const uRows = db.select({ id: schema.users.id, isAdmin: schema.users.isAdmin })
+      .from(schema.users)
+      .where(inArray(schema.users.id, slice))
+      .all();
+    for (const u of uRows) {
+      if (u.isAdmin === 1) adminSet.add(u.id);
+    }
+
+    const mRows = db.select({ userId: schema.spaceMembers.userId })
+      .from(schema.spaceMembers)
+      .where(and(eq(schema.spaceMembers.spaceId, spaceId), inArray(schema.spaceMembers.userId, slice)))
+      .all();
+    for (const m of mRows) memberSet.add(m.userId);
+
+    const mrRows = db.select({ userId: schema.memberRoles.userId, roleId: schema.memberRoles.roleId })
+      .from(schema.memberRoles)
+      .where(and(eq(schema.memberRoles.spaceId, spaceId), inArray(schema.memberRoles.userId, slice)))
+      .all();
+    for (const mr of mrRows) {
+      let arr = roleIdsByUser.get(mr.userId);
+      if (!arr) {
+        arr = [];
+        roleIdsByUser.set(mr.userId, arr);
+      }
+      arr.push(mr.roleId);
+    }
+  }
+
+  const allRoles = db.select().from(schema.roles).where(eq(schema.roles.spaceId, spaceId)).all();
+  const roleById = new Map(allRoles.map((r) => [r.id, r]));
+  const everyoneRole = roleById.get(spaceId);
+  const everyoneBase = everyoneRole ? stringToPermissions(everyoneRole.permissions) : 0n;
+
+  const channel = db.select({ id: schema.channels.id, categoryId: schema.channels.categoryId })
+    .from(schema.channels)
+    .where(eq(schema.channels.id, channelId))
+    .get();
+
+  const catOverrides = channel?.categoryId
+    ? db.select().from(schema.categoryOverrides).where(eq(schema.categoryOverrides.categoryId, channel.categoryId)).all()
+    : [];
+  const chanOverrides = channel
+    ? db.select().from(schema.channelOverrides).where(eq(schema.channelOverrides.channelId, channelId)).all()
+    : [];
+
+  const catEveryoneOverride = catOverrides.find((o) => o.targetType === 'role' && o.targetId === spaceId);
+  const chanEveryoneOverride = chanOverrides.find((o) => o.targetType === 'role' && o.targetId === spaceId);
+
+  const catRoleOverrides = new Map<string, { allow: bigint; deny: bigint }>();
+  for (const o of catOverrides) {
+    if (o.targetType === 'role') {
+      catRoleOverrides.set(o.targetId, { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) });
+    }
+  }
+  const chanRoleOverrides = new Map<string, { allow: bigint; deny: bigint }>();
+  for (const o of chanOverrides) {
+    if (o.targetType === 'role') {
+      chanRoleOverrides.set(o.targetId, { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) });
+    }
+  }
+  const catMemberOverrides = new Map<string, { allow: bigint; deny: bigint }>();
+  for (const o of catOverrides) {
+    if (o.targetType === 'member') {
+      catMemberOverrides.set(o.targetId, { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) });
+    }
+  }
+  const chanMemberOverrides = new Map<string, { allow: bigint; deny: bigint }>();
+  for (const o of chanOverrides) {
+    if (o.targetType === 'member') {
+      chanMemberOverrides.set(o.targetId, { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) });
+    }
+  }
+
+  for (const uid of userIds) {
+    if (space.ownerId === uid || adminSet.has(uid)) {
+      result.set(uid, ALL_PERMISSIONS);
+      continue;
+    }
+    if (!memberSet.has(uid)) {
+      result.set(uid, 0n);
+      continue;
+    }
+
+    let base = everyoneBase;
+    const assignedIds = roleIdsByUser.get(uid) ?? [];
+    if (assignedIds.length > 0) {
+      const assignedRoles = assignedIds
+        .map((rid) => roleById.get(rid))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r))
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      for (const role of assignedRoles) {
+        const deny = stringToPermissions(role.denyPermissions);
+        const allow = stringToPermissions(role.permissions);
+        base = (base & ~deny) | allow;
+      }
+    }
+
+    if ((base & PermissionBits.ADMINISTRATOR) !== 0n) {
+      result.set(uid, ALL_PERMISSIONS);
+      continue;
+    }
+
+    if (!channel || (catOverrides.length === 0 && chanOverrides.length === 0)) {
+      result.set(uid, base);
+      continue;
+    }
+
+    if (catEveryoneOverride) {
+      base = (base & ~stringToPermissions(catEveryoneOverride.deny)) | stringToPermissions(catEveryoneOverride.allow);
+    }
+    if (chanEveryoneOverride) {
+      base = (base & ~stringToPermissions(chanEveryoneOverride.deny)) | stringToPermissions(chanEveryoneOverride.allow);
+    }
+
+    let catCombinedAllow = 0n;
+    let catCombinedDeny = 0n;
+    let chanCombinedAllow = 0n;
+    let chanCombinedDeny = 0n;
+    for (const rid of assignedIds) {
+      const co = catRoleOverrides.get(rid);
+      if (co) {
+        catCombinedAllow |= co.allow;
+        catCombinedDeny |= co.deny;
+      }
+      const cho = chanRoleOverrides.get(rid);
+      if (cho) {
+        chanCombinedAllow |= cho.allow;
+        chanCombinedDeny |= cho.deny;
+      }
+    }
+    base = (base & ~catCombinedDeny) | catCombinedAllow;
+    base = (base & ~chanCombinedDeny) | chanCombinedAllow;
+
+    const cmo = catMemberOverrides.get(uid);
+    if (cmo) base = (base & ~cmo.deny) | cmo.allow;
+    const chmo = chanMemberOverrides.get(uid);
+    if (chmo) base = (base & ~chmo.deny) | chmo.allow;
+
+    result.set(uid, base);
+  }
+
+  return result;
 }

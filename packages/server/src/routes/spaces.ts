@@ -36,6 +36,7 @@ import { canActOnMemberInSpace, canManageRoleInSpace, getHierarchyStanding } fro
 import { canActOnMember, canManageRoleAt } from '@backspace/shared/src/permissions.js';
 import { moveRoleToPosition, normalizeRolePositions, positionNextTo } from '../db/rolePositions.js';
 import { memberRolesView, roleView, rolesForViewer, viewerReadsPermissionData } from '../utils/permissionDataView.js';
+import { isValidAssetUrl, validateProfileImageAsset } from './users.js';
 
 function rowToSpace(row: typeof schema.spaces.$inferSelect): Space {
   return {
@@ -264,6 +265,29 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       : AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 
     const db = getDb();
+    let safeIcon: string | null = null;
+    if (icon !== undefined && icon !== null) {
+      if (typeof icon !== 'string' || !isValidAssetUrl(icon)) {
+        return sendError(reply, 400, 'icon_url_invalid');
+      }
+      const checkedIcon = validateProfileImageAsset(db, request.userId, icon, null);
+      if (!checkedIcon.ok) {
+        return sendError(reply, checkedIcon.status, checkedIcon.code);
+      }
+      safeIcon = checkedIcon.value;
+    }
+    let safeBanner: string | null = null;
+    if (banner !== undefined && banner !== null) {
+      if (typeof banner !== 'string' || !isValidAssetUrl(banner)) {
+        return sendError(reply, 400, 'banner_url_invalid');
+      }
+      const checkedBanner = validateProfileImageAsset(db, request.userId, banner, null);
+      if (!checkedBanner.ok) {
+        return sendError(reply, checkedBanner.status, checkedBanner.code);
+      }
+      safeBanner = checkedBanner.value;
+    }
+
     const spaceId = generateSnowflake();
     const textCategoryId = generateSnowflake();
     const voiceCategoryId = generateSnowflake();
@@ -277,8 +301,8 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       tx.insert(schema.spaces).values({
         id: spaceId,
         name: trimmedName,
-        icon: icon ?? null,
-        banner: banner ?? null,
+        icon: safeIcon,
+        banner: safeBanner,
         avatarColor: safeAvatarColor,
         ownerId: request.userId,
         inviteCode,
@@ -353,20 +377,14 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     connectionManager.addUserSpace(request.userId, spaceId);
 
     // Clean up attachment records for icon/banner — reference is now in spaces table
-    if (icon && typeof icon === 'string' && icon.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(icon);
-    }
-    if (banner && typeof banner === 'string' && banner.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(banner);
-    }
-
-    // Resize profile images to optimal dimensions
-    if (icon && typeof icon === 'string' && !icon.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(icon));
+    if (safeIcon && !safeIcon.startsWith('http')) {
+      deleteAttachmentByFilename(safeIcon);
+      const filePath = path.join(config.uploadDir, path.basename(safeIcon));
       await resizeProfileImage(filePath, 'icon');
     }
-    if (banner && typeof banner === 'string' && !banner.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(banner));
+    if (safeBanner && !safeBanner.startsWith('http')) {
+      deleteAttachmentByFilename(safeBanner);
+      const filePath = path.join(config.uploadDir, path.basename(safeBanner));
       await resizeProfileImage(filePath, 'banner');
     }
 
@@ -587,11 +605,25 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     const oldBanner = server.banner;
 
     if (icon !== undefined) {
-      updates.icon = icon || null;
+      if (icon !== null && (typeof icon !== 'string' || !isValidAssetUrl(icon))) {
+        return sendError(reply, 400, 'icon_url_invalid');
+      }
+      const checkedIcon = validateProfileImageAsset(db, request.userId, icon, oldIcon);
+      if (!checkedIcon.ok) {
+        return sendError(reply, checkedIcon.status, checkedIcon.code);
+      }
+      updates.icon = checkedIcon.value;
     }
 
     if (banner !== undefined) {
-      updates.banner = banner || null;
+      if (banner !== null && (typeof banner !== 'string' || !isValidAssetUrl(banner))) {
+        return sendError(reply, 400, 'banner_url_invalid');
+      }
+      const checkedBanner = validateProfileImageAsset(db, request.userId, banner, oldBanner);
+      if (!checkedBanner.ok) {
+        return sendError(reply, checkedBanner.status, checkedBanner.code);
+      }
+      updates.banner = checkedBanner.value;
     }
 
     if (avatarColor !== undefined) {
@@ -732,13 +764,13 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       spaceDiff.oldDescription = server.description ?? null;
       spaceDiff.newDescription = updates.description ?? null;
     }
-    if (icon !== undefined && oldIcon !== (icon || null)) {
+    if (icon !== undefined && oldIcon !== (updates.icon ?? null)) {
       spaceDiff.oldAvatar = snapshotUploadForAudit(oldIcon) ?? oldIcon ?? null;
-      spaceDiff.newAvatar = (icon || null);
+      spaceDiff.newAvatar = updates.icon ?? null;
     }
-    if (banner !== undefined && oldBanner !== (banner || null)) {
+    if (banner !== undefined && oldBanner !== (updates.banner ?? null)) {
       spaceDiff.oldBanner = snapshotUploadForAudit(oldBanner) ?? oldBanner ?? null;
-      spaceDiff.newBanner = (banner || null);
+      spaceDiff.newBanner = updates.banner ?? null;
     }
     if (Object.keys(spaceDiff).length > 0) {
       recordSpaceAuditLog({
@@ -753,31 +785,28 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
+    const nextSpaceIcon = (updates.icon as string | null | undefined) ?? null;
+    const nextSpaceBanner = (updates.banner as string | null | undefined) ?? null;
+
     // Clean up old icon/banner files that were replaced
-    if (icon !== undefined && oldIcon && oldIcon !== (icon || null) && !oldIcon.startsWith('http')) {
+    if (icon !== undefined && oldIcon && oldIcon !== nextSpaceIcon && !oldIcon.startsWith('http')) {
       deleteUploadFile(oldIcon);
       deleteAttachmentByFilename(oldIcon);
     }
-    if (banner !== undefined && oldBanner && oldBanner !== (banner || null) && !oldBanner.startsWith('http')) {
+    if (banner !== undefined && oldBanner && oldBanner !== nextSpaceBanner && !oldBanner.startsWith('http')) {
       deleteUploadFile(oldBanner);
       deleteAttachmentByFilename(oldBanner);
     }
     // Clean up attachment records for newly-set profile images — the reference
     // now lives in the spaces table, so the attachment record is unnecessary
-    if (icon && typeof icon === 'string' && icon.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(icon);
-    }
-    if (banner && typeof banner === 'string' && banner.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(banner);
-    }
-
-    // Resize profile images to optimal dimensions
-    if (icon && typeof icon === 'string' && !icon.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(icon));
+    if (icon !== undefined && nextSpaceIcon && nextSpaceIcon !== oldIcon && !nextSpaceIcon.startsWith('http')) {
+      deleteAttachmentByFilename(nextSpaceIcon);
+      const filePath = path.join(config.uploadDir, path.basename(nextSpaceIcon));
       await resizeProfileImage(filePath, 'icon');
     }
-    if (banner && typeof banner === 'string' && !banner.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(banner));
+    if (banner !== undefined && nextSpaceBanner && nextSpaceBanner !== oldBanner && !nextSpaceBanner.startsWith('http')) {
+      deleteAttachmentByFilename(nextSpaceBanner);
+      const filePath = path.join(config.uploadDir, path.basename(nextSpaceBanner));
       await resizeProfileImage(filePath, 'banner');
     }
 
@@ -1070,6 +1099,14 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       ))
       .run();
 
+    // Remove member's role assignments so re-joining does not restore old roles
+    db.delete(schema.memberRoles)
+      .where(and(
+        eq(schema.memberRoles.spaceId, id),
+        eq(schema.memberRoles.userId, uid),
+      ))
+      .run();
+
     // Clean up any voice restrictions for the removed member
     db.delete(schema.voiceRestrictions).where(
       and(
@@ -1106,6 +1143,7 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       spaceId: id,
       userId: uid,
     });
+    connectionManager.removeUserSpace(uid, id);
 
     return reply.code(200).send({ success: true });
   });
@@ -1265,21 +1303,19 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     }
     if (color !== undefined) updates.color = color;
 
+    if ((permissions !== undefined || denyPermissions !== undefined) && permissionsVersion !== undefined) {
+      if (typeof permissionsVersion !== 'string' || permissionsVersion.length === 0) {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      if (rolePermissionsVersion(role.permissions, role.denyPermissions) !== permissionsVersion) {
+        return sendError(reply, 409, 'role_permissions_conflict');
+      }
+    }
+
     if (permissions !== undefined) {
       const requested = parsePermissionString(permissions);
       if (requested === null) {
         return sendError(reply, 400, 'permissions_invalid');
-      }
-      // Concurrent edits (permissions.md): a value saved from an outdated copy
-      // of the role is refused. Without `permissionsVersion` (a client from
-      // before the check) the write is not compared, as before.
-      if (permissionsVersion !== undefined) {
-        if (typeof permissionsVersion !== 'string' || permissionsVersion.length === 0) {
-          return sendError(reply, 400, 'validation_failed');
-        }
-        if (rolePermissionsVersion(role.permissions) !== permissionsVersion) {
-          return sendError(reply, 409, 'role_permissions_conflict');
-        }
       }
       // Held-bits rule: only bits the actor holds may be switched, on or off.
       const refusal = roleBitsChangeRefusal(
@@ -1370,7 +1406,10 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     // change as a PATCH to no bits, so each bit must be held. Who holds the
     // role (members ranked above the actor included) does not matter: the
     // hierarchy decides who may change a role, not who the change reaches.
-    const deleteRefusal = roleBitsChangeRefusal(computePermissions(request.userId, id), stringToPermissions(role.permissions), 0n);
+    const actorPerms = computePermissions(request.userId, id);
+    const deleteRefusal =
+      roleBitsChangeRefusal(actorPerms, stringToPermissions(role.permissions), 0n)
+      ?? roleBitsChangeRefusal(actorPerms, stringToPermissions(role.denyPermissions), 0n);
     if (deleteRefusal) {
       return sendError(reply, 403, deleteRefusal);
     }
@@ -1643,6 +1682,7 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       spaceId: id,
       userId: targetId,
     });
+    connectionManager.removeUserSpace(targetId, id);
 
     // Notify the banned user
     connectionManager.sendToUser(targetId, {

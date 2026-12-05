@@ -115,7 +115,30 @@ fn active_capture_slot() -> &'static Mutex<Option<ActiveCapture>> {
 static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[cfg(target_os = "windows")]
+#[link(name = "bcrypt")]
+extern "system" {
+    fn BCryptGenRandom(
+        halgorithm: *mut core::ffi::c_void,
+        pb_buffer: *mut u8,
+        cb_buffer: u32,
+        dw_flags: u32,
+    ) -> i32;
+}
+
+#[cfg(target_os = "windows")]
 fn generate_audio_token() -> String {
+    let mut rand_bytes = [0u8; 16];
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            rand_bytes.as_mut_ptr(),
+            rand_bytes.len() as u32,
+            0x0000_0002, // BCRYPT_USE_SYSTEM_PREFERRED_RNG
+        )
+    };
+    if status == 0 {
+        return format!("{:032x}", u128::from_be_bytes(rand_bytes));
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -156,7 +179,7 @@ fn run_audio_loopback_server(
                         stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
                     continue;
                 }
-                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nTransfer-Encoding: chunked\r\n\r\n";
                 if stream.write_all(header.as_bytes()).is_err() {
                     continue;
                 }
@@ -399,7 +422,7 @@ mod win_impl {
             PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
         };
 
-        let mut activation_params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        let mut activation_params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                 ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -407,9 +430,9 @@ mod win_impl {
                     ProcessLoopbackMode: loopback_mode,
                 },
             },
-        };
+        });
 
-        let raw_prop = RawPropVariantBlob {
+        let raw_prop = Box::new(RawPropVariantBlob {
             vt: VT_BLOB_TAG,
             reserved1: 0,
             reserved2: 0,
@@ -417,8 +440,8 @@ mod win_impl {
             cb_size: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
             #[cfg(target_pointer_width = "64")]
             _pad: 0,
-            p_blob_data: (&mut activation_params as *mut AUDIOCLIENT_ACTIVATION_PARAMS) as *mut u8,
-        };
+            p_blob_data: (&mut *activation_params as *mut AUDIOCLIENT_ACTIVATION_PARAMS) as *mut u8,
+        });
 
         let activate_event = unsafe {
             CreateEventW(None, false, false, PCWSTR::null())
@@ -434,7 +457,7 @@ mod win_impl {
             ActivateAudioInterfaceAsync(
                 VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
                 &IAudioClient::IID,
-                Some((&raw_prop as *const RawPropVariantBlob).cast()),
+                Some((&*raw_prop as *const RawPropVariantBlob).cast()),
                 &handler,
             )
             .map_err(|e| {
@@ -445,9 +468,17 @@ mod win_impl {
             })?
         };
 
-        unsafe {
-            let _ = WaitForSingleObject(activate_event, 5_000);
+        let wait_res = unsafe {
+            let res = WaitForSingleObject(activate_event, 5_000);
             let _ = CloseHandle(activate_event);
+            res
+        };
+        if wait_res.0 != 0 {
+            // Leak the 48-byte heap allocation on timeout so an asynchronous COM
+            // worker completing late never reads freed stack memory.
+            let _ = Box::into_raw(raw_prop);
+            let _ = Box::into_raw(activation_params);
+            return Err("WASAPI activation timed out".to_string());
         }
 
         let mut activate_hr = windows::core::HRESULT(0);

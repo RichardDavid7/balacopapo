@@ -102,11 +102,27 @@ function rowOffset(container: HTMLElement, row: HTMLElement): number {
 /** The first row with a server id whose bottom edge is below the viewport's top edge. */
 function topmostVisibleRow(container: HTMLElement): HTMLElement | null {
   const top = container.getBoundingClientRect().top;
-  for (const row of container.querySelectorAll<HTMLElement>('[id^="msg-"]')) {
-    if (!ANCHORABLE_ROW.test(row.id)) continue;
-    if (row.getBoundingClientRect().bottom > top) return row;
+  const allRows = container.querySelectorAll<HTMLElement>('[id^="msg-"]');
+  const rows: HTMLElement[] = [];
+  for (const row of allRows) {
+    if (ANCHORABLE_ROW.test(row.id)) rows.push(row);
   }
-  return null;
+  if (rows.length === 0) return null;
+
+  let lo = 0;
+  let hi = rows.length - 1;
+  let candidate: HTMLElement | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const row = rows[mid]!;
+    if (row.getBoundingClientRect().bottom > top) {
+      candidate = row;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return candidate;
 }
 
 /** True when `id` falls between the oldest and newest server ids in `ids`. */

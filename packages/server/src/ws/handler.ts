@@ -5,7 +5,7 @@ import { getDb, schema } from '../db/index.js';
 import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
 import { handleClientEvent } from './events.js';
 import { recordSocketAddress } from './socketAddress.js';
-import { computePermissions, PermissionBits, permissionsToString } from '../utils/permissions.js';
+import { computeChannelPermissionsBatch, computePermissions, PermissionBits, permissionsToString } from '../utils/permissions.js';
 import { idsHiddenFromEveryone } from '@backspace/shared/src/permissions.js';
 import type {
   User,
@@ -164,6 +164,8 @@ class ConnectionManager implements ReplicaSessionHost {
   private voiceWs: Map<string, WebSocket> = new Map();
   // Per-user WebSocket rate limiters (shared across all tabs/connections)
   private userRateLimiters: Map<string, WsRateLimiter> = new Map();
+  // Separate higher-capacity bucket for WebRTC ICE/SDP signaling bursts
+  private userP2pRateLimiters: Map<string, WsRateLimiter> = new Map();
 
   // ─── Rich Presence ──────────────────────────────────────────────────────
   // userId → Activity[] (ephemeral, same lifecycle as voiceUserStates)
@@ -371,6 +373,7 @@ class ConnectionManager implements ReplicaSessionHost {
     // userSpaces is re-populated on the next connect via setUserSpaces.
     this.userSpaces.delete(userId);
     this.userRateLimiters.delete(userId);
+    this.userP2pRateLimiters.delete(userId);
   }
 
   getUserConnections(userId: string): Set<WebSocket> {
@@ -387,6 +390,15 @@ class ConnectionManager implements ReplicaSessionHost {
     if (!limiter) {
       limiter = new WsRateLimiter();
       this.userRateLimiters.set(userId, limiter);
+    }
+    return limiter;
+  }
+
+  getUserP2pRateLimiter(userId: string): WsRateLimiter {
+    let limiter = this.userP2pRateLimiters.get(userId);
+    if (!limiter) {
+      limiter = new WsRateLimiter(240, 40);
+      this.userP2pRateLimiters.set(userId, limiter);
     }
     return limiter;
   }
@@ -435,6 +447,34 @@ class ConnectionManager implements ReplicaSessionHost {
 
   setUserSpaces(userId: string, spaceIds: string[]): void {
     this.userSpaces.set(userId, new Set(spaceIds));
+  }
+
+  removeUserSpace(userId: string, spaceId: string): void {
+    this.userSpaces.get(userId)?.delete(spaceId);
+    this.clearSpaceVoiceState(spaceId, userId);
+
+    const current = this.getUserRoom(userId);
+    if (current && current.room.roomType === 'space') {
+      const meta = current.room.metadata as SpaceRoomMeta;
+      if (meta.spaceId === spaceId) {
+        const voiceWs = this.voiceWs.get(userId);
+        this.clearVoiceUserStatus(userId);
+        this.clearVoiceWs(userId);
+        this.cancelVoiceDisconnect(userId);
+        this.leaveCurrentRoomAnnounced(userId);
+        const disconnectEvent: ServerEvent = {
+          type: 'voice_disconnected',
+          userId,
+          channelId: current.roomId,
+          reason: 'session_closed',
+        };
+        if (voiceWs) {
+          this.sendToWs(voiceWs, disconnectEvent);
+        } else {
+          this.sendToUser(userId, disconnectEvent);
+        }
+      }
+    }
   }
 
   addUserSpace(userId: string, spaceId: string): void {
@@ -1305,13 +1345,20 @@ class ConnectionManager implements ReplicaSessionHost {
 
   /** Send to space members who have VIEW_CHANNEL on the given channel. */
   sendToChannel(spaceId: string, channelId: string, event: ServerEvent, excludeUserId?: string): void {
-    const message = JSON.stringify(event);
+    const candidateIds: string[] = [];
     for (const [userId, spaceIds] of this.userSpaces) {
-      if (spaceIds.has(spaceId) && userId !== excludeUserId) {
-        const perms = computePermissions(userId, spaceId, channelId);
-        if ((perms & PermissionBits.VIEW_CHANNEL) !== 0n) {
-          this.deliver(userId, event, message, perms);
-        }
+      if (spaceIds.has(spaceId) && userId !== excludeUserId && this.getUserConnections(userId).size > 0) {
+        candidateIds.push(userId);
+      }
+    }
+    if (candidateIds.length === 0) return;
+
+    const message = JSON.stringify(event);
+    const permsByUser = computeChannelPermissionsBatch(candidateIds, spaceId, channelId);
+    for (const userId of candidateIds) {
+      const perms = permsByUser.get(userId) ?? 0n;
+      if ((perms & PermissionBits.VIEW_CHANNEL) !== 0n) {
+        this.deliver(userId, event, message, perms);
       }
     }
   }
@@ -2187,8 +2234,12 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
         return;
       }
 
-      // Rate limit all post-auth, non-ping messages (per-user, shared across tabs)
-      if (!connectionManager.getUserRateLimiter(userId!).consume()) {
+      // Rate limit all post-auth, non-ping messages (per-user, shared across tabs;
+      // WebRTC ICE/SDP signaling uses its own dedicated token bucket so bursts don't starve chat)
+      const rateLimiter = parsed.type === 'p2p_signal'
+        ? connectionManager.getUserP2pRateLimiter(userId!)
+        : connectionManager.getUserRateLimiter(userId!);
+      if (!rateLimiter.consume()) {
         ws.send(JSON.stringify({ type: 'error', message: 'Rate limited' }));
         return;
       }

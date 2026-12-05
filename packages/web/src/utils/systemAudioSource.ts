@@ -138,6 +138,9 @@ async function acquireWindowsProcessAudio(opts?: {
     let leftover = new Uint8Array(0);
     let nextPlayTime = 0;
 
+    const minBatchFrames = Math.max(256, Math.floor(pcmSampleRate * 0.02));
+    const minBatchBytes = minBatchFrames * bytesPerFrame;
+
     const pumpPcmChunk = (raw: Uint8Array): void => {
       if (cleaned || !raw || raw.byteLength === 0 || activeCtx.state === 'closed') return;
       const value = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
@@ -149,6 +152,11 @@ async function acquireWindowsProcessAudio(opts?: {
         chunk.set(value, leftover.byteLength);
       } else {
         chunk = value;
+      }
+
+      if (chunk.byteLength < minBatchBytes) {
+        leftover = chunk.slice();
+        return;
       }
 
       const frameCount = Math.floor(chunk.byteLength / bytesPerFrame);

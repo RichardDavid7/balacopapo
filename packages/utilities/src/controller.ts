@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
@@ -170,13 +171,41 @@ export class Controller {
     });
   }
 
-  /** Salva um arquivo enviado pela UI local (MP3/FLAC/WAV/OGG/OPUS/M4A) no cache e coloca na fila. */
-  async enqueueLocalBuffer(channelId: string, filename: string, data: Buffer): Promise<void> {
+  /** Faz streaming direto para disco de um arquivo enviado pela UI local sem alocar 250 MB em RAM. */
+  async enqueueLocalStream(
+    channelId: string,
+    filename: string,
+    req: http.IncomingMessage,
+    maxBytes: number,
+  ): Promise<void> {
     const ext = path.extname(filename).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.audio';
     const id = crypto.randomBytes(8).toString('hex');
     await this.cache.init();
     const dest = path.join(this.cache.dir, `local-${id}${ext}`);
-    await fs.writeFile(dest, data);
+    const out = createWriteStream(dest);
+    let total = 0;
+    try {
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > maxBytes) {
+          throw new Error('Arquivo muito grande (máx. 250 MB)');
+        }
+        if (!out.write(buf)) {
+          await new Promise<void>((resolve, reject) => {
+            out.once('drain', resolve);
+            out.once('error', reject);
+          });
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end((err?: Error | null) => (err ? reject(err) : resolve()));
+      });
+    } catch (err) {
+      out.destroy();
+      await fs.unlink(dest).catch(() => undefined);
+      throw err;
+    }
     void this.cache.prune();
     const cleanTitle = path.basename(filename, path.extname(filename)) || filename;
     await this.enqueue(channelId, dest, cleanTitle);

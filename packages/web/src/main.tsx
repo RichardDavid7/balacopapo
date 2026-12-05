@@ -145,5 +145,5 @@ function render(): void {
 // written and converts them when the names land; the wait never rejects.
 const i18nReady = initI18n()
   .catch((err) => { console.error('[i18n] Failed to initialise, rendering in English:', err); });
-const EMOJI_NAMES_MAX_WAIT_MS = 1000;
-Promise.all([i18nReady, waitForEmojiShortcodeNames(EMOJI_NAMES_MAX_WAIT_MS)]).finally(render);
+void waitForEmojiShortcodeNames(1000);
+i18nReady.finally(render);

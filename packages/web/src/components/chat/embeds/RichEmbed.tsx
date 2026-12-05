@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Embed } from '@backspace/shared';
+import { sanitizeHttpUrl, sanitizeIframeEmbedUrl } from '../../../utils/safeExternalUrl';
 
 interface RichEmbedProps {
   embed: Embed;
@@ -28,13 +29,15 @@ export function RichEmbed({ embed }: RichEmbedProps) {
     ? embed.provider.charAt(0).toUpperCase() + embed.provider.slice(1)
     : null;
 
-  if (!embed.embedUrl) return null;
+  const safeEmbedUrl = sanitizeIframeEmbedUrl(embed.embedUrl);
+  const safeImageUrl = sanitizeHttpUrl(embed.image);
+  if (!safeEmbedUrl) return null;
 
   return (
     <div className="mt-2 max-w-[400px] rounded-lg overflow-hidden bg-surface-channel border border-white/[0.06]">
       {isLoaded ? (
         <iframe
-          src={embed.embedUrl}
+          src={safeEmbedUrl}
           title={embed.title ?? providerLabel ?? t('embed.frameTitle')}
           height={iframeHeight}
           className="w-full block"
@@ -51,10 +54,10 @@ export function RichEmbed({ embed }: RichEmbedProps) {
           aria-label={providerLabel ? t('embed.loadNamed', { name: providerLabel }) : t('embed.loadUnnamed')}
         >
           <div className="flex items-start gap-3 p-3">
-            {embed.image && (
+            {safeImageUrl && (
               <div data-embed-thumbnail className="w-[80px] h-[80px] flex-shrink-0">
                 <img
-                  src={embed.image}
+                  src={safeImageUrl}
                   alt=""
                   className="w-full h-full object-cover rounded"
                   referrerPolicy="no-referrer"

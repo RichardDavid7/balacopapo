@@ -333,8 +333,15 @@ function fnv1a64(text: string): string {
  * compares `permissionsVersion` with it. Read the way every permission check
  * reads the value (`canonicalPermissionString`).
  */
-export function rolePermissionsVersion(permissions: string | undefined | null): string {
-  return fnv1a64(`role:${canonicalPermissionString(permissions)}`);
+export function rolePermissionsVersion(
+  permissions: string | undefined | null,
+  denyPermissions?: string | undefined | null,
+): string {
+  const allow = canonicalPermissionString(permissions);
+  const deny = canonicalPermissionString(denyPermissions);
+  return deny === '0'
+    ? fnv1a64(`role:${allow}`)
+    : fnv1a64(`role:${allow}:${deny}`);
 }
 
 /**

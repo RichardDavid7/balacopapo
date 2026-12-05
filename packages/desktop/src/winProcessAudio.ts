@@ -238,7 +238,7 @@ export function createWinProcessAudioController(
       let child: ChildProcess;
       try {
         child = spawn(binPath, cliArgs, {
-          stdio: ['pipe', 'pipe', 'pipe'],
+          stdio: ['pipe', 'pipe', 'ignore'],
           windowsHide: true,
         });
       } catch (err) {

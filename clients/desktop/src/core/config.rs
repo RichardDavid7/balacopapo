@@ -70,10 +70,14 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        fs::read_to_string(path)
+        let mut cfg = fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(stored) = cfg.auth_token.take() {
+            cfg.auth_token = unprotect_token_at_rest(&stored);
+        }
+        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -82,9 +86,185 @@ impl AppConfig {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Falha ao criar pasta de configuração: {e}"))?;
         }
-        let body = serde_json::to_string_pretty(self)
+        let mut disk_copy = self.clone();
+        if let Some(plain) = disk_copy.auth_token.as_deref() {
+            disk_copy.auth_token = Some(protect_token_at_rest(plain)?);
+        }
+        let body = serde_json::to_string_pretty(&disk_copy)
             .map_err(|e| format!("Falha ao serializar configuração: {e}"))?;
-        fs::write(path, body).map_err(|e| format!("Falha ao salvar configuração: {e}"))
+        fs::write(&path, body).map_err(|e| format!("Falha ao salvar configuração: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_dpapi {
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            data_in: *const DataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut core::ffi::c_void,
+            prompt_struct: *mut core::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+
+        fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut core::ffi::c_void,
+            prompt_struct: *mut core::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    pub fn seal(plain: &[u8]) -> Result<Vec<u8>, String> {
+        let input = DataBlob {
+            cb_data: plain.len() as u32,
+            pb_data: plain.as_ptr() as *mut u8,
+        };
+        let mut output = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &input,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 || output.pb_data.is_null() {
+            return Err("Falha ao proteger token com Windows DPAPI.".to_string());
+        }
+        let bytes = unsafe {
+            let slice = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize);
+            let vec = slice.to_vec();
+            let _ = LocalFree(output.pb_data as *mut core::ffi::c_void);
+            vec
+        };
+        Ok(bytes)
+    }
+
+    pub fn open(cipher: &[u8]) -> Option<Vec<u8>> {
+        if cipher.is_empty() {
+            return None;
+        }
+        let input = DataBlob {
+            cb_data: cipher.len() as u32,
+            pb_data: cipher.as_ptr() as *mut u8,
+        };
+        let mut output = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 || output.pb_data.is_null() {
+            return None;
+        }
+        let bytes = unsafe {
+            let slice = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize);
+            let vec = slice.to_vec();
+            let _ = LocalFree(output.pb_data as *mut core::ffi::c_void);
+            vec
+        };
+        Some(bytes)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    for i in (0..bytes.len()).step_by(2) {
+        let s = std::str::from_utf8(&bytes[i..i + 2]).ok()?;
+        out.push(u8::from_str_radix(s, 16).ok()?);
+    }
+    Some(out)
+}
+
+fn protect_token_at_rest(plain: &str) -> Result<String, String> {
+    if plain.starts_with("dpapi:") {
+        return Ok(plain.to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let sealed = win_dpapi::seal(plain.as_bytes())?;
+        Ok(format!("dpapi:{}", hex_encode(&sealed)))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(plain.to_string())
+    }
+}
+
+fn unprotect_token_at_rest(stored: &str) -> Option<String> {
+    if let Some(hex_blob) = stored.strip_prefix("dpapi:") {
+        #[cfg(target_os = "windows")]
+        {
+            let cipher = hex_decode(hex_blob)?;
+            let plain = win_dpapi::open(&cipher)?;
+            return String::from_utf8(plain).ok();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = hex_blob;
+            return None;
+        }
+    }
+    if stored.trim().is_empty() {
+        None
+    } else {
+        Some(stored.to_string())
     }
 }
 

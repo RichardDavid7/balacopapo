@@ -23,6 +23,8 @@ export class ChannelPlayer {
   private connected = false;
   private idleTimer: NodeJS.Timeout | null = null;
   private reportTimer: NodeJS.Timeout | null = null;
+  private resolveAbort: AbortController | null = null;
+  private activeStreamCleanup: (() => void) | null = null;
   lastError: string | null = null;
 
   constructor(
@@ -148,18 +150,40 @@ export class ChannelPlayer {
       res.end();
       return;
     }
-    streamWav(this.cfg.ffmpegPath, this.resolvedInput, this.startSec, res, (msg) => {
+    this.activeStreamCleanup?.();
+    const cleanup = streamWav(this.cfg.ffmpegPath, this.resolvedInput, this.startSec, res, (msg) => {
       this.lastError = msg;
       this.log(`[${this.channelId}] ${msg}`);
+    });
+    this.activeStreamCleanup = cleanup;
+    res.once('close', () => {
+      if (this.activeStreamCleanup === cleanup) {
+        this.activeStreamCleanup = null;
+      }
     });
   }
 
   // ─── Reprodução ──────────────────────────────────────────────────────────
 
+  private cancelInFlightWork(): void {
+    if (this.resolveAbort) {
+      this.resolveAbort.abort();
+      this.resolveAbort = null;
+    }
+    if (this.activeStreamCleanup) {
+      const cleanup = this.activeStreamCleanup;
+      this.activeStreamCleanup = null;
+      cleanup();
+    }
+  }
+
   private startCurrent(startSec: number): void {
     const track = this.queue.current;
     if (!track) return;
+    this.cancelInFlightWork();
     const gen = ++this.generation;
+    const abort = new AbortController();
+    this.resolveAbort = abort;
     this.resolvedInput = null;
     this.wantConnected = true;
     this.status = 'playing';
@@ -167,10 +191,11 @@ export class ChannelPlayer {
     this.positionSec = this.startSec;
     this.lastError = null;
     this.clearIdleTimer();
-    void this.prepareTrack(gen, track);
+    void this.prepareTrack(gen, track, abort.signal);
   }
 
   private stopPlayback(): void {
+    this.cancelInFlightWork();
     this.generation++;
     this.resolvedInput = null;
     this.status = 'idle';
@@ -184,10 +209,10 @@ export class ChannelPlayer {
     if (next) this.resolver.prefetch(next);
   }
 
-  private async prepareTrack(gen: number, track: MusicTrack): Promise<void> {
+  private async prepareTrack(gen: number, track: MusicTrack, signal: AbortSignal): Promise<void> {
     try {
       this.log(`[${this.channelId}] resolvendo faixa (${track.source}): ${track.url}`);
-      const resolved = await this.resolver.resolve(track);
+      const resolved = await this.resolver.resolve(track, signal);
       if (gen !== this.generation) return;
       if (resolved.meta && this.queue.current?.id === track.id) {
         Object.assign(this.queue.current, {

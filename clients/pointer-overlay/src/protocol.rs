@@ -170,10 +170,10 @@ impl OverlayWorld {
                 self.enabled = enabled;
                 if width > 0 && height > 0 {
                     self.bounds = MonitorRect {
-                        x,
-                        y,
-                        width,
-                        height,
+                        x: x.clamp(-32_768, 32_768),
+                        y: y.clamp(-32_768, 32_768),
+                        width: width.clamp(1, 8192),
+                        height: height.clamp(1, 8192),
                     };
                 }
                 if scale_factor.is_finite() && scale_factor > 0.25 && scale_factor <= 6.0 {

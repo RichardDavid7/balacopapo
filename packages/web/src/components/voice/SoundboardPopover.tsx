@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SoundboardScopeType, SoundboardSound } from '@backspace/shared';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -51,13 +51,20 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const [blockMode, setBlockMode] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
-  const fetchSounds = useCallback(async () => {
+  const lastFetchedRef = useRef<{ key: string; at: number } | null>(null);
+
+  const fetchSounds = useCallback(async (force = false) => {
+    const cacheKey = `${origin}::${spaceId ?? ''}`;
+    if (!force && lastFetchedRef.current && lastFetchedRef.current.key === cacheKey && Date.now() - lastFetchedRef.current.at < 15_000) {
+      return;
+    }
     setLoading(true);
     try {
       const client = getApiForOrigin(origin);
       const data = await client.soundboard.list({
         spaceId: spaceId ?? undefined,
       });
+      lastFetchedRef.current = { key: cacheKey, at: Date.now() };
       setInstanceSounds(data.instanceSounds);
       setScopeSounds(data.scopedSounds);
       setMaxConcurrentSounds(data.maxConcurrentSounds ?? 3);

@@ -1114,7 +1114,49 @@ export const useVoiceStore = create<VoiceState>()(
         }
         return persistedState;
       },
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => {
+        let pendingKey: string | null = null;
+        let pendingValue: string | null = null;
+        let writeTimer: ReturnType<typeof setTimeout> | null = null;
+        const flush = () => {
+          if (writeTimer !== null) {
+            clearTimeout(writeTimer);
+            writeTimer = null;
+          }
+          if (pendingKey !== null && pendingValue !== null) {
+            try {
+              localStorage.setItem(pendingKey, pendingValue);
+            } catch {
+              // Ignore storage quota errors
+            }
+            pendingKey = null;
+            pendingValue = null;
+          }
+        };
+        if (typeof window !== 'undefined') {
+          window.addEventListener('pagehide', flush);
+        }
+        return {
+          getItem: (name: string) => (pendingKey === name && pendingValue !== null ? pendingValue : localStorage.getItem(name)),
+          setItem: (name: string, value: string) => {
+            pendingKey = name;
+            pendingValue = value;
+            if (writeTimer !== null) clearTimeout(writeTimer);
+            writeTimer = setTimeout(flush, 250);
+          },
+          removeItem: (name: string) => {
+            if (pendingKey === name) {
+              pendingKey = null;
+              pendingValue = null;
+              if (writeTimer !== null) {
+                clearTimeout(writeTimer);
+                writeTimer = null;
+              }
+            }
+            localStorage.removeItem(name);
+          },
+        };
+      }),
       // Only persist these keys. Maps and Sets are complex to serialize.
       // noiseSuppression is intentionally excluded — always true internally,
       // managed automatically by AudioManager based on RNNoise state.

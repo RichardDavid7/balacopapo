@@ -198,8 +198,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const now = Date.now();
 
     // First registered user becomes instance admin (replicated users are never admins)
-    const userCount = db.select().from(schema.users).all().length;
-    const isFirstUser = userCount === 0 && !homeInstance;
+    const anyExistingUser = db.select({ id: schema.users.id }).from(schema.users).limit(1).get();
+    const isFirstUser = !anyExistingUser && !homeInstance;
 
     const avatarColor = (requestedAvatarColor && (AVATAR_COLORS as readonly string[]).includes(requestedAvatarColor))
       ? requestedAvatarColor
@@ -407,6 +407,27 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           return sendError(reply, 401, 'invalid_credentials');
         }
         try {
+          const parsedHome = new URL(`https://${user.homeInstance}`);
+          const homeHost = parsedHome.hostname.toLowerCase();
+          if (
+            parsedHome.username
+            || parsedHome.password
+            || parsedHome.pathname !== '/'
+            || homeHost === 'localhost'
+            || homeHost === '0.0.0.0'
+            || homeHost === '::1'
+            || homeHost === '[::1]'
+            || homeHost.startsWith('127.')
+            || homeHost.startsWith('10.')
+            || homeHost.startsWith('169.254.')
+            || homeHost.startsWith('192.168.')
+            || /^172\.(1[6-9]|2\d|3[0-1])\./.test(homeHost)
+            || homeHost.endsWith('.local')
+            || homeHost.endsWith('.internal')
+          ) {
+            return sendError(reply, 401, 'invalid_credentials');
+          }
+
           const homeUsername = user.username.includes('@')
             ? user.username.split('@')[0]!
             : user.username;
@@ -414,11 +435,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 10_000);
 
-          const homeResponse = await fetch(`https://${user.homeInstance}/api/auth/login`, {
+          const homeResponse = await fetch(`${parsedHome.origin}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username: homeUsername, password }),
             signal: controller.signal,
+            redirect: 'error',
           });
 
           clearTimeout(timeout);

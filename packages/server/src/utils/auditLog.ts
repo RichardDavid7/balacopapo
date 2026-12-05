@@ -56,20 +56,20 @@ export function pruneExpiredAuditLogs(force = false): void {
       .where(lt(schema.spaceAuditLogs.createdAt, cutoff))
       .run();
 
-    if (fs.existsSync(config.uploadDir)) {
-      for (const entry of fs.readdirSync(config.uploadDir)) {
+    void fs.promises.readdir(config.uploadDir).then(async (entries) => {
+      for (const entry of entries) {
         if (!entry.startsWith(AUDIT_SNAPSHOT_PREFIX)) continue;
         const full = path.join(config.uploadDir, entry);
         try {
-          const stat = fs.statSync(full);
+          const stat = await fs.promises.stat(full);
           if (stat.mtimeMs < cutoff) {
-            fs.unlinkSync(full);
+            await fs.promises.unlink(full);
           }
         } catch {
           /* ignore */
         }
       }
-    }
+    }).catch(() => { /* uploadDir may not exist yet */ });
   } catch (err) {
     console.warn('[auditLog] Failed to prune expired entries:', err);
   }

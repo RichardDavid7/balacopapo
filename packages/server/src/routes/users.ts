@@ -58,11 +58,64 @@ export function canonicalRemoteOrigin(value: string): string | null {
 export function isValidAssetUrl(url: string | null | undefined): boolean {
   if (!url || url.trim().length === 0) return true; // empty/null = clearing
   const trimmed = url.trim();
-  if (trimmed.startsWith('/api/uploads/')) return true;
+  if (trimmed.startsWith('/api/uploads/')) {
+    const rest = trimmed.slice('/api/uploads/'.length);
+    return rest.length > 0 && !rest.includes('/') && !rest.includes('\\') && !rest.includes('..');
+  }
   if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return true;
   // Accept bare filenames (the existing convention) — no slashes, no traversal
   if (!trimmed.includes('/') && !trimmed.includes('\\') && !trimmed.includes('..')) return true;
   return false;
+}
+
+export type ImageUploadValidationResult =
+  | { ok: true; value: string | null }
+  | { ok: false; status: 400 | 403; code: 'attachment_not_found' | 'attachment_not_owned' | 'icon_not_image' };
+
+/**
+ * Normalizes a profile/space asset (`null`, `http(s)://...`, or local upload filename)
+ * and verifies that any newly-claimed local upload is an unlinked image uploaded by `userId`.
+ */
+export function validateProfileImageAsset(
+  db: ReturnType<typeof getDb>,
+  userId: string,
+  rawValue: string | null | undefined,
+  previousValue: string | null | undefined,
+): ImageUploadValidationResult {
+  if (!rawValue || typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    return { ok: true, value: null };
+  }
+  const trimmed = rawValue.trim();
+  const normalized = trimmed.startsWith('/api/uploads/')
+    ? trimmed.slice('/api/uploads/'.length)
+    : trimmed;
+
+  if (normalized === (previousValue ?? null)) {
+    return { ok: true, value: normalized };
+  }
+  if (normalized.startsWith('https://') || normalized.startsWith('http://')) {
+    return { ok: true, value: normalized };
+  }
+
+  const attachment = db
+    .select()
+    .from(schema.attachments)
+    .where(eq(schema.attachments.filename, normalized))
+    .get();
+  if (!attachment) {
+    return { ok: false, status: 400, code: 'attachment_not_found' };
+  }
+  if (
+    attachment.uploaderId !== userId
+    || attachment.messageId !== null
+    || attachment.dmMessageId !== null
+  ) {
+    return { ok: false, status: 403, code: 'attachment_not_owned' };
+  }
+  if (!attachment.mimetype.startsWith('image/')) {
+    return { ok: false, status: 400, code: 'icon_not_image' };
+  }
+  return { ok: true, value: normalized };
 }
 
 export async function userRoutes(app: FastifyInstance): Promise<void> {
@@ -299,29 +352,31 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (avatar !== undefined) {
+      if (avatar !== null && typeof avatar !== 'string') {
+        return sendError(reply, 400, 'avatar_url_invalid');
+      }
       if (!isValidAssetUrl(avatar)) {
         return sendError(reply, 400, 'avatar_url_invalid');
       }
-      updateData.avatar = avatar;
-      // Normalize to bare filename — callers may include /api/uploads/ prefix
-      if (typeof updateData.avatar === 'string' && updateData.avatar.startsWith('/api/uploads/')) {
-        updateData.avatar = updateData.avatar.slice('/api/uploads/'.length);
+      const checked = validateProfileImageAsset(db, request.userId, avatar, oldAvatar);
+      if (!checked.ok) {
+        return sendError(reply, checked.status, checked.code);
       }
+      updateData.avatar = checked.value;
     }
 
     if (banner !== undefined) {
+      if (banner !== null && typeof banner !== 'string') {
+        return sendError(reply, 400, 'banner_url_invalid');
+      }
       if (!isValidAssetUrl(banner)) {
         return sendError(reply, 400, 'banner_url_invalid');
       }
-      if (banner && typeof banner === 'string' && banner.trim().length > 0) {
-        updateData.banner = banner.trim();
-        // Normalize to bare filename — callers may include /api/uploads/ prefix
-        if (updateData.banner.startsWith('/api/uploads/')) {
-          updateData.banner = updateData.banner.slice('/api/uploads/'.length);
-        }
-      } else {
-        updateData.banner = null;
+      const checked = validateProfileImageAsset(db, request.userId, banner, oldBanner);
+      if (!checked.ok) {
+        return sendError(reply, checked.status, checked.code);
       }
+      updateData.banner = checked.value;
     }
 
     if (accentColor !== undefined) {
@@ -625,31 +680,34 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       );
     }
 
+    const nextAvatar = (updateData.avatar as string | null | undefined) ?? null;
+    const nextBanner = (updateData.banner as string | null | undefined) ?? null;
+
     // Clean up old avatar/banner files that were replaced
-    if (avatar !== undefined && oldAvatar && oldAvatar !== (avatar || null) && !oldAvatar.startsWith('http')) {
+    if (avatar !== undefined && oldAvatar && oldAvatar !== nextAvatar && !oldAvatar.startsWith('http')) {
       deleteUploadFile(oldAvatar);
       deleteAttachmentByFilename(oldAvatar);
     }
-    if (banner !== undefined && oldBanner && oldBanner !== (updateData.banner ?? null) && !oldBanner.startsWith('http')) {
+    if (banner !== undefined && oldBanner && oldBanner !== nextBanner && !oldBanner.startsWith('http')) {
       deleteUploadFile(oldBanner);
       deleteAttachmentByFilename(oldBanner);
     }
     // Clean up attachment records for newly-set profile images — the reference
     // now lives in the users table, so the attachment record is unnecessary
-    if (avatar && typeof avatar === 'string' && avatar.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(avatar);
+    if (avatar !== undefined && nextAvatar && nextAvatar !== oldAvatar && !nextAvatar.startsWith('http')) {
+      deleteAttachmentByFilename(nextAvatar);
     }
-    if (updateData.banner && typeof updateData.banner === 'string' && updateData.banner.includes('/api/uploads/')) {
-      deleteAttachmentByFilename(updateData.banner);
+    if (banner !== undefined && nextBanner && nextBanner !== oldBanner && !nextBanner.startsWith('http')) {
+      deleteAttachmentByFilename(nextBanner);
     }
 
     // Resize profile images to optimal dimensions (safety net for federation, API clients, etc.)
-    if (avatar && typeof avatar === 'string' && !avatar.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(avatar));
+    if (avatar !== undefined && nextAvatar && nextAvatar !== oldAvatar && !nextAvatar.startsWith('http')) {
+      const filePath = path.join(config.uploadDir, path.basename(nextAvatar));
       await resizeProfileImage(filePath, 'avatar');
     }
-    if (updateData.banner && typeof updateData.banner === 'string' && !updateData.banner.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(updateData.banner));
+    if (banner !== undefined && nextBanner && nextBanner !== oldBanner && !nextBanner.startsWith('http')) {
+      const filePath = path.join(config.uploadDir, path.basename(nextBanner));
       await resizeProfileImage(filePath, 'banner');
     }
 

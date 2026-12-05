@@ -87,9 +87,12 @@ function validateRoleUpdate(context: MemberUpdateContext, roleIds: unknown): rol
       return false;
     }
   }
-  // Held-bits rule: a role this request adds must carry only bits the actor holds.
+  // Held-bits rule: a role this request adds must carry only bits (allow or deny) the actor holds.
   for (const roleId of roleIds.filter(r => !currentRoleIds.has(r))) {
-    const refusal = roleGrantRefusal(spaceId, actorId, spaceRoles.find(r => r.id === roleId)?.permissions ?? null);
+    const roleRow = spaceRoles.find(r => r.id === roleId);
+    const refusal =
+      roleGrantRefusal(spaceId, actorId, roleRow?.permissions ?? null)
+      ?? roleGrantRefusal(spaceId, actorId, roleRow?.denyPermissions ?? null);
     if (refusal) {
       sendError(reply, 403, refusal);
       return false;

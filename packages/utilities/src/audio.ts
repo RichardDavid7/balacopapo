@@ -14,7 +14,7 @@ export function streamWav(
   startSec: number,
   res: http.ServerResponse,
   onError?: (msg: string) => void,
-): void {
+): () => void {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   const isRemote = /^https?:\/\//i.test(input);
   if (isRemote) {
@@ -49,4 +49,5 @@ export function streamWav(
     }
     if (!res.writableEnded) res.end();
   });
+  return cleanup;
 }

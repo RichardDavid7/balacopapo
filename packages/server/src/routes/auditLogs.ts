@@ -156,6 +156,40 @@ export async function auditLogRoutes(app: FastifyInstance): Promise<void> {
         };
       });
 
+      const hasFullChannelAccess =
+        isAdmin
+        || space.ownerId === userId
+        || hasPermission(userId, spaceId, PermissionBits.ADMINISTRATOR);
+      const visibleChannelCache = new Map<string, boolean>();
+      const canSeeChannel = (channelId: string): boolean => {
+        if (hasFullChannelAccess) return true;
+        const cached = visibleChannelCache.get(channelId);
+        if (cached !== undefined) return cached;
+        const ch = db
+          .select({ id: schema.channels.id })
+          .from(schema.channels)
+          .where(and(eq(schema.channels.id, channelId), eq(schema.channels.spaceId, spaceId)))
+          .get();
+        // Deleted channels have no row left; allow viewing historical log unless channel exists and is hidden
+        const allowed = !ch || hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, channelId);
+        visibleChannelCache.set(channelId, allowed);
+        return allowed;
+      };
+
+      mapped = mapped.filter((entry) => {
+        if (entry.targetType === 'channel' && entry.targetId && !canSeeChannel(entry.targetId)) {
+          return false;
+        }
+        const metaChannelId =
+          entry.metadata && typeof entry.metadata.channelId === 'string'
+            ? entry.metadata.channelId
+            : null;
+        if (metaChannelId && !canSeeChannel(metaChannelId)) {
+          return false;
+        }
+        return true;
+      });
+
       if (search) {
         mapped = mapped.filter((entry) => {
           const hay = [

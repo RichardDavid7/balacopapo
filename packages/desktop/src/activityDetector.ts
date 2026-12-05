@@ -804,6 +804,44 @@ const WIN_SYSTEM_PROCS = new Set([
   'tasklist.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'balacopapo.exe', 'backspace.exe',
 ]);
 
+function parseWinTasklistPrograms(out: string): RunningProgram[] {
+  const seen = new Map<string, RunningProgram>();
+  for (const line of out.split(/\r?\n/)) {
+    const match = line.match(/^"([^"]+)"/);
+    const proc = match?.[1]?.trim();
+    if (!proc) continue;
+    const key = proc.toLowerCase();
+    if (WIN_SYSTEM_PROCS.has(key) || seen.has(key)) continue;
+    seen.set(key, { label: proc.replace(/\.exe$/i, ''), process: proc });
+  }
+  return [...seen.values()]
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .slice(0, MAX_RUNNING_PROGRAMS);
+}
+
+export async function listRunningProgramsAsync(
+  procRoot = '/proc',
+  uid: number | null = process.getuid?.() ?? null,
+): Promise<RunningProgram[]> {
+  if (process.platform === 'win32' && procRoot === '/proc') {
+    return new Promise((resolve) => {
+      execFile(
+        'tasklist',
+        ['/fo', 'csv', '/nh'],
+        { encoding: 'utf8', windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024 },
+        (err, stdout) => {
+          if (err || typeof stdout !== 'string') {
+            resolve([]);
+            return;
+          }
+          resolve(parseWinTasklistPrograms(stdout));
+        },
+      );
+    });
+  }
+  return listRunningPrograms(procRoot, uid);
+}
+
 export function listRunningPrograms(procRoot = '/proc', uid: number | null = process.getuid?.() ?? null): RunningProgram[] {
   if (process.platform === 'win32' && procRoot === '/proc') {
     try {
@@ -812,18 +850,7 @@ export function listRunningPrograms(procRoot = '/proc', uid: number | null = pro
         windowsHide: true,
         timeout: 3000,
       });
-      const seen = new Map<string, RunningProgram>();
-      for (const line of out.split(/\r?\n/)) {
-        const match = line.match(/^"([^"]+)"/);
-        const proc = match?.[1]?.trim();
-        if (!proc) continue;
-        const key = proc.toLowerCase();
-        if (WIN_SYSTEM_PROCS.has(key) || seen.has(key)) continue;
-        seen.set(key, { label: proc.replace(/\.exe$/i, ''), process: proc });
-      }
-      return [...seen.values()]
-        .sort((a, b) => a.label.localeCompare(b.label))
-        .slice(0, MAX_RUNNING_PROGRAMS);
+      return parseWinTasklistPrograms(out);
     } catch {
       return [];
     }

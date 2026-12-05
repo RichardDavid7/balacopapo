@@ -11,6 +11,12 @@ import { useFormatters } from '../../i18n/formatters';
 import { useSharedSecondBeat } from '../../hooks/useSharedSecondBeat';
 
 const EMPTY_VOICE_USERS: string[] = [];
+const EMPTY_PARTICIPANTS: ReturnType<typeof useVoiceStore.getState>['participants'] = [];
+const EMPTY_STRING_SET = new Set<string>();
+const EMPTY_VOICE_USER_STATES: ReturnType<typeof useVoiceStore.getState>['voiceUserStates'] = new Map();
+const EMPTY_PARTICIPANT_MUTES: ReturnType<typeof useVoiceStore.getState>['participantMutes'] = new Map();
+const EMPTY_SOUNDBOARD_MAP: ReturnType<typeof useVoiceStore.getState>['activeSoundboardUsers'] = new Map();
+const EMPTY_QUALITIES_MAP: ReturnType<typeof useVoiceStore.getState>['connectionQualities'] = new Map();
 
 function VoiceChannelTimer({ observation }: { observation: VoiceChannelElapsed }) {
   const { t } = useTranslation('voice');
@@ -64,36 +70,38 @@ interface VoiceChannelProps {
 }
 
 /** Wrapper component for the volume slider so it can use hooks (useState). */
-export function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, voiceUserHandlers, dropZone }: VoiceChannelProps) {
+export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, voiceUserHandlers, dropZone }: VoiceChannelProps) {
   const { t } = useTranslation(['voice', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
-  const currentVoiceChannel = useVoiceStore((s) => s.currentVoiceChannelId);
-  const participants = useVoiceStore((s) => s.participants);
-  const isLiveKitConnected = useVoiceStore((s) => s.isLiveKitConnected);
+  const isActive = useVoiceStore((s) => s.currentVoiceChannelId === channelId);
+  const hasAnyUsers = isActive || serverVoiceUsers.length > 0;
+  const participants = useVoiceStore((s) => (isActive ? s.participants : EMPTY_PARTICIPANTS));
+  const isLiveKitConnected = useVoiceStore((s) => (isActive ? s.isLiveKitConnected : false));
   const channelElapsedSeconds = useVoiceStore((s) => s.voiceChannelElapsedSeconds.get(channelId) ?? null);
 
   // For OUR channel: LiveKit participants are the single source of truth.
   // For other channels: use server-provided voiceUsers (only available source).
   const voiceUsers = useMemo(() => {
-    if (currentVoiceChannel === channelId && isLiveKitConnected && participants.length > 0) {
+    if (isActive && isLiveKitConnected && participants.length > 0) {
       return [...new Set(participants.map(p => p.userId))];
     }
     return serverVoiceUsers;
-  }, [currentVoiceChannel, channelId, isLiveKitConnected, participants, serverVoiceUsers]);
-  const localIsDeafened = useVoiceStore((s) => s.isDeafened);
-  const localIsMuted = useVoiceStore((s) => s.isMuted);
-  const voiceUserStates = useVoiceStore((s) => s.voiceUserStates);
-  const spaceMutedUserIds = useVoiceStore((s) => s.spaceMutedUserIds);
-  const spaceDeafenedUserIds = useVoiceStore((s) => s.spaceDeafenedUserIds);
-  const permissionMutedUserIds = useVoiceStore((s) => s.permissionMutedUserIds);
-  const participantMutes = useVoiceStore((s) => s.participantMutes);
-  const unwatchedCameras = useVoiceStore((s) => s.unwatchedCameras);
-  const speakingUserIds = useVoiceStore((s) => s.speakingUserIds);
-  const activeSoundboardUsers = useVoiceStore((s) => s.activeSoundboardUsers);
-  const localConnectionQuality = useVoiceStore((s) => s.connectionQuality);
-  const connectionQualities = useVoiceStore((s) => s.connectionQualities);
-  const voiceConnectionStatus = useVoiceStore((s) => s.voiceConnectionStatus);
+  }, [isActive, isLiveKitConnected, participants, serverVoiceUsers]);
+  const localIsDeafened = useVoiceStore((s) => (hasAnyUsers ? s.isDeafened : false));
+  const localIsMuted = useVoiceStore((s) => (hasAnyUsers ? s.isMuted : false));
+  const voiceUserStates = useVoiceStore((s) => (hasAnyUsers ? s.voiceUserStates : EMPTY_VOICE_USER_STATES));
+  const spaceMutedUserIds = useVoiceStore((s) => (hasAnyUsers ? s.spaceMutedUserIds : EMPTY_STRING_SET));
+  const spaceDeafenedUserIds = useVoiceStore((s) => (hasAnyUsers ? s.spaceDeafenedUserIds : EMPTY_STRING_SET));
+  const permissionMutedUserIds = useVoiceStore((s) => (hasAnyUsers ? s.permissionMutedUserIds : EMPTY_STRING_SET));
+  const participantMutes = useVoiceStore((s) => (hasAnyUsers ? s.participantMutes : EMPTY_PARTICIPANT_MUTES));
+  const unwatchedCameras = useVoiceStore((s) => (hasAnyUsers ? s.unwatchedCameras : EMPTY_STRING_SET));
+  const speakingUserIds = useVoiceStore((s) => (hasAnyUsers ? s.speakingUserIds : EMPTY_STRING_SET));
+  const activeSoundboardUsers = useVoiceStore((s) => (hasAnyUsers ? s.activeSoundboardUsers : EMPTY_SOUNDBOARD_MAP));
+  const localConnectionQuality = useVoiceStore((s) => (isActive ? s.connectionQuality : 'good'));
+  const connectionQualities = useVoiceStore((s) => (isActive ? s.connectionQualities : EMPTY_QUALITIES_MAP));
+  const voiceConnectionStatus = useVoiceStore((s) => (isActive ? s.voiceConnectionStatus : 'disconnected'));
   const currentUserId = useVoiceStore((s) => {
+    if (!isActive) return null;
     const local = s.participants.find(p => p.isLocal);
     return local?.userId ?? null;
   });
@@ -102,7 +110,6 @@ export function VoiceChannel({ channelId, channelName, topic, onClick, locked, c
   // The user's row id on the channel's instance: the ids in `voiceUsers` are
   // that instance's.
   const myIdHere = useSelfIdInChannel(channelId);
-  const isActive = currentVoiceChannel === channelId;
 
   const openContextMenu = useContextMenuStore((s) => s.open);
 
@@ -325,4 +332,4 @@ export function VoiceChannel({ channelId, channelName, topic, onClick, locked, c
       )}
     </div>
   );
-}
+});

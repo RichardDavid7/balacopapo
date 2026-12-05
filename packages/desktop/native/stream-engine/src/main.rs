@@ -142,14 +142,23 @@ fn build_host_ffmpeg_args(
     ];
 
     if cfg!(target_os = "windows") && probe.capture_backend == "dxgi" {
+        let gpu_direct = chosen_encoder.ends_with("_nvenc") || chosen_encoder.ends_with("_amf");
+        let filter_chain = if gpu_direct {
+            format!(
+                "ddagrab=output_idx={}:framerate={}:draw_mouse=1",
+                monitor, fps_clamped
+            )
+        } else {
+            format!(
+                "ddagrab=output_idx={}:framerate={}:draw_mouse=1,hwdownload,format=bgra,format=yuv420p",
+                monitor, fps_clamped
+            )
+        };
         args.extend([
             "-init_hw_device".into(),
             "d3d11va".into(),
             "-filter_complex".into(),
-            format!(
-                "ddagrab=output_idx={}:framerate={}:draw_mouse=1,hwdownload,format=bgra,format=yuv420p",
-                monitor, fps_clamped
-            ),
+            filter_chain,
         ]);
     } else if cfg!(target_os = "windows") {
         args.extend([
@@ -284,13 +293,21 @@ fn main() -> ExitCode {
                 eprintln!("{{\"event\":\"error\",\"message\":\"ffmpeg not found in PATH\"}}");
                 return ExitCode::FAILURE;
             }
-            let target = match parse_flag(&args, "--target") {
+            let raw_target = match parse_flag(&args, "--target") {
                 Some(t) if !t.is_empty() => t,
                 _ => {
                     eprintln!("{{\"event\":\"error\",\"message\":\"missing --target <ip:port>\"}}");
                     return ExitCode::FAILURE;
                 }
             };
+            let target_addr = match raw_target.parse::<std::net::SocketAddr>() {
+                Ok(addr) if !addr.ip().is_unspecified() && addr.port() > 0 => addr,
+                _ => {
+                    eprintln!("{{\"event\":\"error\",\"message\":\"invalid --target SocketAddr\"}}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let target = target_addr.to_string();
             let codec = parse_flag(&args, "--codec").unwrap_or_else(|| "hevc".into());
             let bitrate_mbps = parse_flag(&args, "--bitrate-mbps")
                 .and_then(|v| v.parse::<u32>().ok())

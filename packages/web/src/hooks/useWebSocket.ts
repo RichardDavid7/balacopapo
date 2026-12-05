@@ -92,19 +92,24 @@ let homeInitialized = false;
 
 // ─── Heartbeat (Web Worker) ───────────────────────────────────────────────────
 
+let heartbeatWorkerBlobUrl: string | null = null;
+
 function createHeartbeatWorker(): Worker {
-  const blob = new Blob([`
-    let timerId = null;
-    self.onmessage = function(e) {
-      if (e.data === 'start') {
-        if (timerId) clearInterval(timerId);
-        timerId = setInterval(function() { self.postMessage('tick'); }, 15000);
-      } else if (e.data === 'stop') {
-        if (timerId) { clearInterval(timerId); timerId = null; }
-      }
-    };
-  `], { type: 'application/javascript' });
-  return new Worker(URL.createObjectURL(blob));
+  if (!heartbeatWorkerBlobUrl) {
+    const blob = new Blob([`
+      let timerId = null;
+      self.onmessage = function(e) {
+        if (e.data === 'start') {
+          if (timerId) clearInterval(timerId);
+          timerId = setInterval(function() { self.postMessage('tick'); }, 15000);
+        } else if (e.data === 'stop') {
+          if (timerId) { clearInterval(timerId); timerId = null; }
+        }
+      };
+    `], { type: 'application/javascript' });
+    heartbeatWorkerBlobUrl = URL.createObjectURL(blob);
+  }
+  return new Worker(heartbeatWorkerBlobUrl);
 }
 
 /** Close half-open/zombie sockets if no server frame or pong arrives within 40s. */

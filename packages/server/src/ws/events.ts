@@ -591,14 +591,22 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
     return;
   }
 
-  const spaceId = getChannelSpaceId(channelId);
-  if (!spaceId) {
+  const channel = getDb()
+    .select({ id: schema.channels.id, spaceId: schema.channels.spaceId, type: schema.channels.type })
+    .from(schema.channels)
+    .where(eq(schema.channels.id, channelId))
+    .get();
+  if (!channel || channel.type !== 'voice') {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Channel not found' });
     rejectVoiceJoin(userId, channelId);
     return;
   }
+  const spaceId = channel.spaceId;
 
-  if (!hasPermission(userId, spaceId, PermissionBits.CONNECT, channelId)) {
+  if (
+    !hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+    || !hasPermission(userId, spaceId, PermissionBits.CONNECT, channelId)
+  ) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Missing CONNECT permission' });
     rejectVoiceJoin(userId, channelId);
     return;
@@ -2664,15 +2672,19 @@ function handleP2PSignal(
   const allowedTargets = collectProfileBroadcastTargetIds(userId);
   if (!allowedTargets.has(targetUserId)) return;
 
-  // Enforce USE_P2P permission when signaling for a space voice/screen channel (`voice:<channelId>` or `screen:<channelId>`)
-  if (roomKey.startsWith('voice:') || roomKey.startsWith('screen:')) {
+  // Enforce USE_P2P + VIEW_CHANNEL permission when signaling for a space channel (`voice:`, `screen:`, or `ch:`)
+  if (roomKey.startsWith('voice:') || roomKey.startsWith('screen:') || roomKey.startsWith('ch:')) {
     const chId = roomKey.slice(roomKey.indexOf(':') + 1);
     const db = getDb();
     const ch = db.select({ id: schema.channels.id, spaceId: schema.channels.spaceId })
       .from(schema.channels)
       .where(eq(schema.channels.id, chId))
       .get();
-    if (ch && !hasPermission(userId, ch.spaceId, PermissionBits.USE_P2P, ch.id)) {
+    if (
+      !ch
+      || !hasPermission(userId, ch.spaceId, PermissionBits.VIEW_CHANNEL, ch.id)
+      || !hasPermission(userId, ch.spaceId, PermissionBits.USE_P2P, ch.id)
+    ) {
       return;
     }
   }

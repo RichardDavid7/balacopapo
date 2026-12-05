@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LastFmNowPlayingResponse } from '@backspace/shared';
 import { getApiForOrigin } from '../../utils/crossStoreResolvers';
+import { sanitizeHttpUrl } from '../../utils/safeExternalUrl';
 
 interface LastFmStatusProps {
   userId: string;
@@ -55,8 +56,10 @@ export function LastFmStatus({
 
   if (!username) return null;
 
-  const profileUrl = data?.profileUrl || `https://www.last.fm/user/${encodeURIComponent(username)}`;
+  const profileUrl = sanitizeHttpUrl(data?.profileUrl) ?? `https://www.last.fm/user/${encodeURIComponent(username)}`;
   const track = data?.isPlaying ? data.track : null;
+  const safeCoverUrl = sanitizeHttpUrl(track?.coverUrl);
+  const safeTrackUrl = sanitizeHttpUrl(track?.trackUrl);
 
   let diagnosticText: string | null = null;
   if (showDiagnostics && !track && !loading && showNowPlaying && data) {
@@ -95,11 +98,12 @@ export function LastFmStatus({
 
       {track && (
         <div className="flex items-center gap-2.5 min-w-0">
-          {track.coverUrl ? (
+          {safeCoverUrl ? (
             <img
-              src={track.coverUrl}
+              src={safeCoverUrl}
               alt={track.album || track.name}
               className="w-10 h-10 rounded object-cover shrink-0 border border-white/[0.08]"
+              referrerPolicy="no-referrer"
               loading="lazy"
             />
           ) : (
@@ -111,9 +115,9 @@ export function LastFmStatus({
           )}
 
           <div className="min-w-0 flex-1">
-            {track.trackUrl ? (
+            {safeTrackUrl ? (
               <a
-                href={track.trackUrl}
+                href={safeTrackUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="block text-xs font-semibold text-txt-primary hover:underline truncate"

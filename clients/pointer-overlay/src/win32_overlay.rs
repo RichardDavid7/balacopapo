@@ -6,15 +6,18 @@
 
 #![cfg(windows)]
 
-use std::io::{self, BufRead};
+use std::cell::RefCell;
+use std::io::{self, BufRead, Read};
 use std::ptr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tiny_skia::Pixmap;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC, HGDIOBJ,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -30,7 +33,113 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::protocol::{parse_command_line, MonitorRect, OverlayCommand, OverlayWorld};
-use crate::renderer::{render_markers_rgba, rgba_to_bgra_into};
+use crate::renderer::{render_markers_into_pixmap, rgba_to_bgra_rect, DirtyRect};
+
+const MAX_IPC_LINE_BYTES: usize = 16 * 1024;
+
+struct OverlaySurface {
+    width: i32,
+    height: i32,
+    pixmap: Pixmap,
+    mem_dc: HDC,
+    hbitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    bits_ptr: *mut u8,
+    prev_dirty: Vec<DirtyRect>,
+}
+
+impl Drop for OverlaySurface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_null() {
+                if !self.old_obj.is_null() {
+                    SelectObject(self.mem_dc, self.old_obj);
+                }
+                if !self.hbitmap.is_null() {
+                    DeleteObject(self.hbitmap);
+                }
+                DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
+impl OverlaySurface {
+    unsafe fn create(width: i32, height: i32) -> Option<Self> {
+        let pixmap = Pixmap::new(width as u32, height as u32)?;
+        let screen_dc = GetDC(ptr::null_mut());
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
+        if mem_dc.is_null() {
+            return None;
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+
+        let mut raw_bits: *mut core::ffi::c_void = ptr::null_mut();
+        let hbitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut raw_bits, ptr::null_mut(), 0);
+        if hbitmap.is_null() || raw_bits.is_null() {
+            DeleteDC(mem_dc);
+            return None;
+        }
+        let old_obj = SelectObject(mem_dc, hbitmap);
+        Some(Self {
+            width,
+            height,
+            pixmap,
+            mem_dc,
+            hbitmap,
+            old_obj,
+            bits_ptr: raw_bits as *mut u8,
+            prev_dirty: Vec::new(),
+        })
+    }
+}
+
+thread_local! {
+    static SURFACE: RefCell<Option<OverlaySurface>> = const { RefCell::new(None) };
+}
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> io::Result<Option<usize>> {
+    buf.clear();
+    let n = reader
+        .by_ref()
+        .take((MAX_IPC_LINE_BYTES + 1) as u64)
+        .read_until(b'\n', buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > MAX_IPC_LINE_BYTES && !buf.ends_with(b"\n") {
+        // Drain remainder of oversized line so memory stays strictly bounded
+        let mut discard = [0u8; 1024];
+        loop {
+            let r = reader.read(&mut discard)?;
+            if r == 0 || discard[..r].contains(&b'\n') {
+                break;
+            }
+        }
+        buf.clear();
+        return Ok(Some(0));
+    }
+    Ok(Some(n))
+}
 
 const WM_OVERLAY_WAKE: u32 = WM_APP + 1;
 const WM_OVERLAY_EXIT: u32 = WM_APP + 2;
@@ -151,11 +260,16 @@ pub fn run(demo_mode: bool) -> Result<(), String> {
             let shared_in = shared.clone();
             std::thread::spawn(move || {
                 let stdin = io::stdin();
-                for line in stdin.lock().lines() {
-                    let Ok(text) = line else {
-                        break;
+                let mut reader = stdin.lock();
+                let mut line_buf = Vec::with_capacity(512);
+                while let Ok(Some(len)) = read_bounded_line(&mut reader, &mut line_buf) {
+                    if len == 0 {
+                        continue;
+                    }
+                    let Ok(text) = std::str::from_utf8(&line_buf) else {
+                        continue;
                     };
-                    if let Some(cmd) = parse_command_line(&text) {
+                    if let Some(cmd) = parse_command_line(text.trim_end_matches(&['\r', '\n'][..])) {
                         let is_state = matches!(cmd, OverlayCommand::OverlayState { .. });
                         if let Ok(mut st) = shared_in.lock() {
                             let t = now_ms(st.started_at);
@@ -196,12 +310,10 @@ unsafe extern "system" fn wnd_proc(
             repaint_overlay(hwnd);
             0
         }
-        WM_OVERLAY_EXIT => {
-            KillTimer(hwnd, TIMER_ID);
-            PostQuitMessage(0);
-            0
-        }
-        WM_DESTROY => {
+        WM_OVERLAY_EXIT | WM_DESTROY => {
+            SURFACE.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
             KillTimer(hwnd, TIMER_ID);
             PostQuitMessage(0);
             0
@@ -265,22 +377,75 @@ unsafe fn repaint_overlay(hwnd: HWND) {
     let safe_bounds = MonitorRect {
         x: bounds.x,
         y: bounds.y,
-        width: bounds.width,
-        height: (bounds.height - 1).max(1),
+        width: bounds.width.clamp(1, 8192),
+        height: (bounds.height - 1).clamp(1, 8192),
     };
 
-    let Some(pixmap) = render_markers_rgba(
-        safe_bounds.width as u32,
-        safe_bounds.height as u32,
-        scale,
-        &markers,
-        t_now,
-    ) else {
+    let blitted = SURFACE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let needs_recreate = slot
+            .as_ref()
+            .map(|s| s.width != safe_bounds.width || s.height != safe_bounds.height)
+            .unwrap_or(true);
+        if needs_recreate {
+            *slot = OverlaySurface::create(safe_bounds.width, safe_bounds.height);
+        }
+        let Some(surf) = slot.as_mut() else {
+            return false;
+        };
+
+        let curr_dirty = render_markers_into_pixmap(
+            &mut surf.pixmap,
+            &surf.prev_dirty,
+            scale,
+            &markers,
+            t_now,
+        );
+
+        let pixel_bytes = (surf.width as usize) * (surf.height as usize) * 4;
+        let dst = std::slice::from_raw_parts_mut(surf.bits_ptr, pixel_bytes);
+        let src = surf.pixmap.data();
+        for &r in surf.prev_dirty.iter().chain(curr_dirty.iter()) {
+            rgba_to_bgra_rect(src, dst, surf.width as u32, surf.height as u32, r);
+        }
+        surf.prev_dirty = curr_dirty;
+
+        let screen_dc = GetDC(ptr::null_mut());
+        let dst_pt = POINT {
+            x: safe_bounds.x,
+            y: safe_bounds.y,
+        };
+        let size = SIZE {
+            cx: safe_bounds.width,
+            cy: safe_bounds.height,
+        };
+        let src_pt = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        UpdateLayeredWindow(
+            hwnd,
+            screen_dc,
+            &dst_pt,
+            &size,
+            surf.mem_dc,
+            &src_pt,
+            0 as COLORREF,
+            &blend,
+            ULW_ALPHA,
+        );
+        if !screen_dc.is_null() {
+            ReleaseDC(ptr::null_mut(), screen_dc);
+        }
+        true
+    });
+
+    if !blitted {
         return;
-    };
-
-    // Atualiza o buffer antes de exibir para o DWM compor já no primeiro frame
-    blit_pixmap_layered(hwnd, safe_bounds, pixmap.data());
+    }
 
     if bounds_changed || should_show {
         SetWindowPos(
@@ -293,83 +458,5 @@ unsafe fn repaint_overlay(hwnd: HWND) {
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
         );
         ShowWindow(hwnd, SW_SHOWNA);
-    }
-}
-
-unsafe fn blit_pixmap_layered(hwnd: HWND, bounds: MonitorRect, rgba: &[u8]) {
-    let screen_dc = GetDC(ptr::null_mut());
-    let mem_dc = CreateCompatibleDC(screen_dc);
-    if mem_dc.is_null() {
-        if !screen_dc.is_null() {
-            ReleaseDC(ptr::null_mut(), screen_dc);
-        }
-        return;
-    }
-
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: bounds.width,
-            biHeight: -bounds.height, // top-down DIB
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            biSizeImage: 0,
-            biXPelsPerMeter: 0,
-            biYPelsPerMeter: 0,
-            biClrUsed: 0,
-            biClrImportant: 0,
-        },
-        bmiColors: [std::mem::zeroed()],
-    };
-
-    let mut bits_ptr: *mut core::ffi::c_void = ptr::null_mut();
-    let hbitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, ptr::null_mut(), 0);
-    if hbitmap.is_null() || bits_ptr.is_null() {
-        DeleteDC(mem_dc);
-        if !screen_dc.is_null() {
-            ReleaseDC(ptr::null_mut(), screen_dc);
-        }
-        return;
-    }
-
-    let pixel_bytes = (bounds.width as usize) * (bounds.height as usize) * 4;
-    let dst = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, pixel_bytes);
-    rgba_to_bgra_into(rgba, dst);
-
-    let old_obj = SelectObject(mem_dc, hbitmap);
-    let dst_pt = POINT {
-        x: bounds.x,
-        y: bounds.y,
-    };
-    let size = SIZE {
-        cx: bounds.width,
-        cy: bounds.height,
-    };
-    let src_pt = POINT { x: 0, y: 0 };
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-
-    UpdateLayeredWindow(
-        hwnd,
-        screen_dc,
-        &dst_pt,
-        &size,
-        mem_dc,
-        &src_pt,
-        0 as COLORREF,
-        &blend,
-        ULW_ALPHA,
-    );
-
-    SelectObject(mem_dc, old_obj);
-    DeleteObject(hbitmap);
-    DeleteDC(mem_dc);
-    if !screen_dc.is_null() {
-        ReleaseDC(ptr::null_mut(), screen_dc);
     }
 }

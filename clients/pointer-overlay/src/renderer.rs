@@ -39,7 +39,88 @@ fn load_system_font() -> Option<&'static FontVec> {
         .as_ref()
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct DirtyRect {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+fn clear_rect_rgba(pixmap: &mut Pixmap, rect: DirtyRect) {
+    let pw = pixmap.width();
+    let ph = pixmap.height();
+    let x0 = rect.x0.min(pw);
+    let x1 = rect.x1.min(pw);
+    let y0 = rect.y0.min(ph);
+    let y1 = rect.y1.min(ph);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let stride = (pw as usize) * 4;
+    let row_bytes = ((x1 - x0) as usize) * 4;
+    let data = pixmap.data_mut();
+    for y in y0..y1 {
+        let start = (y as usize) * stride + (x0 as usize) * 4;
+        data[start..start + row_bytes].fill(0);
+    }
+}
+
+/// Reutiliza um `Pixmap` persistente limpando apenas os retângulos sujos do frame anterior
+/// e retorna os novos retângulos sujos desenhados neste frame.
+pub fn render_markers_into_pixmap(
+    pixmap: &mut Pixmap,
+    prev_dirty: &[DirtyRect],
+    scale_factor: f32,
+    markers: &[ActiveMarker],
+    now_ms: u64,
+) -> Vec<DirtyRect> {
+    for &rect in prev_dirty {
+        clear_rect_rgba(pixmap, rect);
+    }
+
+    let width = pixmap.width();
+    let height = pixmap.height();
+    let scale = scale_factor.clamp(0.75, 3.0);
+    let pad_x = (220.0 * scale).ceil() as i32;
+    let pad_top = (110.0 * scale).ceil() as i32;
+    let pad_bottom = (130.0 * scale).ceil() as i32;
+
+    let mut curr_dirty = Vec::with_capacity(markers.len());
+    for marker in markers {
+        let alpha = marker.opacity(now_ms);
+        if alpha <= 0.005 {
+            continue;
+        }
+        let cx = (marker.x * width as f32).clamp(24.0, (width as f32 - 24.0).max(24.0));
+        let cy = (marker.y * height as f32).clamp(24.0, (height as f32 - 24.0).max(24.0));
+        let progress = marker.progress(now_ms);
+
+        draw_single_marker(
+            pixmap,
+            cx,
+            cy,
+            scale,
+            marker.color,
+            &marker.from,
+            progress,
+            alpha,
+        );
+
+        let icx = cx.round() as i32;
+        let icy = cy.round() as i32;
+        curr_dirty.push(DirtyRect {
+            x0: (icx - pad_x).max(0) as u32,
+            y0: (icy - pad_top).max(0) as u32,
+            x1: (icx + pad_x).max(0).min(width as i32) as u32,
+            y1: (icy + pad_bottom).max(0).min(height as i32) as u32,
+        });
+    }
+    curr_dirty
+}
+
 /// Rasteriza todos os marcadores ativos em um `Pixmap` RGBA (pré-multiplicado) do tamanho do monitor.
+#[allow(dead_code)]
 pub fn render_markers_rgba(
     width: u32,
     height: u32,
@@ -336,8 +417,34 @@ fn stroke_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, radius: f32, color: Colo
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
+/// Converte pixels RGBA pré-multiplicados do `tiny-skia` para BGRA apenas dentro de um `DirtyRect`.
+#[cfg(windows)]
+pub fn rgba_to_bgra_rect(rgba: &[u8], bgra_out: &mut [u8], width: u32, height: u32, rect: DirtyRect) {
+    let x0 = rect.x0.min(width);
+    let x1 = rect.x1.min(width);
+    let y0 = rect.y0.min(height);
+    let y1 = rect.y1.min(height);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let stride = (width as usize) * 4;
+    let row_bytes = ((x1 - x0) as usize) * 4;
+    for y in y0..y1 {
+        let start = (y as usize) * stride + (x0 as usize) * 4;
+        let (src_chunks, _) = rgba[start..start + row_bytes].as_chunks::<4>();
+        let (dst_chunks, _) = bgra_out[start..start + row_bytes].as_chunks_mut::<4>();
+        for (src, dst) in src_chunks.iter().zip(dst_chunks.iter_mut()) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+    }
+}
+
 /// Converte pixels RGBA pré-multiplicados do `tiny-skia` para BGRA (ordem esperada pelo Win32 DIB).
 #[cfg(windows)]
+#[allow(dead_code)]
 pub fn rgba_to_bgra_into(rgba: &[u8], bgra_out: &mut [u8]) {
     let (src_chunks, _) = rgba.as_chunks::<4>();
     let (dst_chunks, _) = bgra_out.as_chunks_mut::<4>();

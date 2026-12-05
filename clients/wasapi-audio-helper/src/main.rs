@@ -224,7 +224,7 @@ mod win_capture {
     }
 
     fn activate_process_loopback(cfg: CaptureConfig) -> Result<IAudioClient, String> {
-        let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        let mut params = Box::new(AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                 ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -236,7 +236,7 @@ mod win_capture {
                     },
                 },
             },
-        };
+        });
 
         #[repr(C)]
         struct PropVariantBlob {
@@ -247,16 +247,16 @@ mod win_capture {
             blob: BLOB,
         }
 
-        let prop = PropVariantBlob {
+        let prop = Box::new(PropVariantBlob {
             vt: VT_BLOB.0,
             w_reserved1: 0,
             w_reserved2: 0,
             w_reserved3: 0,
             blob: BLOB {
                 cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                pBlobData: (&mut params as *mut AUDIOCLIENT_ACTIVATION_PARAMS) as *mut u8,
+                pBlobData: (&mut *params as *mut AUDIOCLIENT_ACTIVATION_PARAMS) as *mut u8,
             },
-        };
+        });
 
         let state: ActivationState = Arc::new((Mutex::new(None), Condvar::new()));
         let handler: IActivateAudioInterfaceCompletionHandler = ActivationHandler {
@@ -268,7 +268,7 @@ mod win_capture {
             ActivateAudioInterfaceAsync(
                 PCWSTR(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.as_ptr()),
                 &IAudioClient::IID,
-                Some((&prop as *const PropVariantBlob).cast::<PROPVARIANT>()),
+                Some((&*prop as *const PropVariantBlob).cast::<PROPVARIANT>()),
                 &handler,
             )
             .map_err(|e| format!("ActivateAudioInterfaceAsync failed: {e:?}"))?
@@ -281,6 +281,9 @@ mod win_capture {
             .unwrap();
         guard = res;
         if timeout.timed_out() {
+            // Leak heap params on timeout so late COM completion never UAFs stack memory.
+            let _ = Box::into_raw(prop);
+            let _ = Box::into_raw(params);
             return Err("WASAPI process loopback activation timed out".to_string());
         }
         match guard.take().unwrap() {
@@ -364,13 +367,37 @@ mod win_capture {
             }
         });
 
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                halgorithm: *mut core::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        let mut token_bytes = [0u8; 16];
+        let rng_status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                token_bytes.as_mut_ptr(),
+                token_bytes.len() as u32,
+                0x0000_0002,
+            )
+        };
+        if rng_status != 0 {
+            return Err("BCryptGenRandom failed".to_string());
+        }
+        let auth_token = format!("{:032x}", u128::from_be_bytes(token_bytes));
+        let expected_query = format!("token={auth_token}");
+
         println!(
-            "{{\"ok\":true,\"url\":\"http://127.0.0.1:{port}/pcm\",\"channels\":{},\"sampleRate\":{SAMPLE_RATE}}}",
+            "{{\"ok\":true,\"url\":\"http://127.0.0.1:{port}/pcm?token={auth_token}\",\"channels\":{},\"sampleRate\":{SAMPLE_RATE}}}",
             cfg.channels
         );
         let _ = std::io::stdout().flush();
 
-        // Wait for the single renderer connection (with timeout so orphans don't linger).
+        // Wait for the single authenticated loopback client (with timeout so orphans don't linger).
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("set_nonblocking failed: {e}"))?;
@@ -384,7 +411,28 @@ mod win_capture {
                 return Ok(());
             }
             match listener.accept() {
-                Ok((s, _)) => break s,
+                Ok((mut s, addr)) => {
+                    if !addr.ip().is_loopback() {
+                        continue;
+                    }
+                    let _ = s.set_nonblocking(false);
+                    let _ = s.set_nodelay(true);
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut req_buf = [0u8; 1024];
+                    let Ok(read_n) = s.read(&mut req_buf) else {
+                        continue;
+                    };
+                    let first_line = String::from_utf8_lossy(&req_buf[..read_n])
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                    if !first_line.contains(&expected_query) {
+                        let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        continue;
+                    }
+                    break s;
+                }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() >= deadline {
                         unsafe {
@@ -399,16 +447,9 @@ mod win_capture {
             }
         };
 
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut req_buf = [0u8; 1024];
-        let _ = stream.read(&mut req_buf);
-
         let headers = "HTTP/1.1 200 OK\r\n\
             Content-Type: application/octet-stream\r\n\
             Cache-Control: no-store\r\n\
-            Access-Control-Allow-Origin: *\r\n\
             Connection: close\r\n\r\n";
         stream
             .write_all(headers.as_bytes())
