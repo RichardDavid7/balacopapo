@@ -4,22 +4,35 @@ import android.app.LocaleManager
 import android.content.Context
 import android.os.Build
 import android.os.LocaleList
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,11 +40,17 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.backspace.core.designsystem.AetherSurfaceCard
+import com.backspace.core.designsystem.AetherThemePreset
+import com.backspace.core.designsystem.AetherThemePresetStore
 import com.backspace.core.designsystem.LocalAetherColors
 
 private const val UI_PREFS_NAME = "backspace_ui_prefs"
@@ -59,11 +78,20 @@ private val UiScaleOptions = listOf(
     1.30f to "130%",
 )
 
+private fun themePresetSubtitle(preset: AetherThemePreset): String = when (preset) {
+    AetherThemePreset.AETHER_DRIFT -> "Escuro lavanda oficial do Balacopapo"
+    AetherThemePreset.MIDNIGHT_OLED -> "Preto puro OLED com alto contraste"
+    AetherThemePreset.NORD_FROST -> "Tons azulados nórdicos suaves"
+    AetherThemePreset.ROSE_PINE -> "Paleta vinho e rosé suave para leitura"
+    AetherThemePreset.EMERALD_MATRIX -> "Escuro esmeralda de alta legibilidade"
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsSubScreen() {
     val colors = LocalAetherColors.current
     val context = LocalContext.current
+    val currentPreset by AetherThemePresetStore.currentPreset.collectAsStateWithLifecycle()
     val uiPrefs = remember(context) {
         context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -84,6 +112,128 @@ fun AppearanceSettingsSubScreen() {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // ── Tema Visual ──
+        AetherSurfaceCard {
+            Text(
+                text = "Tema Visual",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Escolha a paleta de cores aplicada ao vivo em todo o Balacopapo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AetherThemePreset.entries.forEach { preset ->
+                    val isSelected = preset == currentPreset
+                    val pColors = preset.colors
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                AetherThemePresetStore.selectPreset(context, preset)
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = pColors.bgChat,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) colors.accentPrimary else colors.borderSoft,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Miniatura da paleta (fundo + cartão + destaques)
+                            Column(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pColors.bgBase)
+                                    .border(1.dp, pColors.borderSoft, RoundedCornerShape(10.dp))
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(pColors.bgChannel),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(pColors.accentPrimary),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(pColors.accentMint),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(pColors.accentSky),
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = pColors.textPrimary,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = themePresetSubtitle(preset),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = pColors.textSecondary,
+                                )
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            if (isSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accentPrimary),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Tema ativo",
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ── Idioma ──
         AetherSurfaceCard {
             Text(

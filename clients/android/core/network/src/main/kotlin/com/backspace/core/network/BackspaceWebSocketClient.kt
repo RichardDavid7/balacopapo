@@ -7,7 +7,9 @@ import com.backspace.core.model.DmChannel
 import com.backspace.core.model.DmMessage
 import com.backspace.core.model.IncomingCallEvent
 import com.backspace.core.model.InstanceStreamingLimits
+import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.Message
+import com.backspace.core.model.MessageEmbed
 import com.backspace.core.model.MessageReaction
 import com.backspace.core.model.NotificationPolicyHelper
 import com.backspace.core.model.NotificationSetting
@@ -76,6 +78,11 @@ data class IncomingNotificationEvent(
     val body: String,
 )
 
+data class VoiceMovedEvent(
+    val spaceId: String,
+    val channelId: String,
+)
+
 data class RealtimeSnapshot(
     val connectionState: WsConnectionState = WsConnectionState.DISCONNECTED,
     val currentUser: User? = null,
@@ -99,6 +106,8 @@ data class RealtimeSnapshot(
     val activeDmCallIds: Set<String> = emptySet(),
     val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
     val pollsById: Map<String, PollSummary> = emptyMap(),
+    val musicStateByChannel: Map<String, String> = emptyMap(),
+    val socialSyncVersion: Long = 0L,
     val lastError: String? = null,
 ) {
     val totalUnreadDms: Int get() = unreadDmCounts.values.sum()
@@ -121,7 +130,12 @@ class BackspaceWebSocketClient(
     val p2pSignals: SharedFlow<P2PSignalEvent> = _p2pSignals.asSharedFlow()
     private val _notifications = MutableSharedFlow<IncomingNotificationEvent>(extraBufferCapacity = 32)
     val notifications: SharedFlow<IncomingNotificationEvent> = _notifications.asSharedFlow()
+    private val _voiceMovedEvents = MutableSharedFlow<VoiceMovedEvent>(extraBufferCapacity = 16)
+    val voiceMovedEvents: SharedFlow<VoiceMovedEvent> = _voiceMovedEvents.asSharedFlow()
+    private val _voiceModerationEvents = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val voiceModerationEvents: SharedFlow<String> = _voiceModerationEvents.asSharedFlow()
     private val p2pHelloReplyLastMs = ConcurrentHashMap<String, Long>()
+    private val dmTypingLabelByKey = ConcurrentHashMap<String, String>()
     private val numericIdRegex = Regex("^\\d+$")
 
     @Volatile private var webSocket: WebSocket? = null
@@ -156,6 +170,7 @@ class BackspaceWebSocketClient(
         heartbeatJob?.cancel()
         reconnectJob?.cancel()
         p2pHelloReplyLastMs.clear()
+        dmTypingLabelByKey.clear()
         webSocket?.close(1000, "client_disconnect")
         webSocket = null
         _snapshot.value = RealtimeSnapshot(connectionState = WsConnectionState.DISCONNECTED)
@@ -219,36 +234,78 @@ class BackspaceWebSocketClient(
         )
     }
 
-    fun sendVoiceSpaceMute(spaceId: String, targetUserId: String, muted: Boolean) {
+    fun sendVoiceSpaceMute(userId: String, muted: Boolean) {
         sendJson(
             buildJsonObject {
                 put("type", "voice_space_mute")
-                put("spaceId", spaceId)
-                put("targetUserId", targetUserId)
+                put("userId", userId)
                 put("muted", muted)
             },
         )
     }
 
-    fun sendVoiceSpaceDeafen(spaceId: String, targetUserId: String, deafened: Boolean) {
+    @Deprecated(
+        message = "Use sendVoiceSpaceMute(userId, muted)",
+        replaceWith = ReplaceWith("sendVoiceSpaceMute(targetUserId, muted)"),
+    )
+    fun sendVoiceSpaceMute(
+        @Suppress("UNUSED_PARAMETER") spaceId: String,
+        targetUserId: String,
+        muted: Boolean,
+    ) {
+        sendVoiceSpaceMute(userId = targetUserId, muted = muted)
+    }
+
+    fun sendVoiceSpaceDeafen(userId: String, deafened: Boolean) {
         sendJson(
             buildJsonObject {
                 put("type", "voice_space_deafen")
-                put("spaceId", spaceId)
-                put("targetUserId", targetUserId)
+                put("userId", userId)
                 put("deafened", deafened)
             },
         )
     }
 
-    fun sendVoiceDisconnect(spaceId: String, targetUserId: String) {
+    @Deprecated(
+        message = "Use sendVoiceSpaceDeafen(userId, deafened)",
+        replaceWith = ReplaceWith("sendVoiceSpaceDeafen(targetUserId, deafened)"),
+    )
+    fun sendVoiceSpaceDeafen(
+        @Suppress("UNUSED_PARAMETER") spaceId: String,
+        targetUserId: String,
+        deafened: Boolean,
+    ) {
+        sendVoiceSpaceDeafen(userId = targetUserId, deafened = deafened)
+    }
+
+    fun sendVoiceMove(userId: String, targetChannelId: String) {
+        sendJson(
+            buildJsonObject {
+                put("type", "voice_move")
+                put("userId", userId)
+                put("targetChannelId", targetChannelId)
+            },
+        )
+    }
+
+    fun sendVoiceDisconnect(userId: String) {
         sendJson(
             buildJsonObject {
                 put("type", "voice_disconnect")
-                put("spaceId", spaceId)
-                put("targetUserId", targetUserId)
+                put("userId", userId)
             },
         )
+    }
+
+    @Deprecated(
+        message = "Use sendVoiceDisconnect(userId)",
+        replaceWith = ReplaceWith("sendVoiceDisconnect(targetUserId)"),
+    )
+    fun sendVoiceDisconnect(
+        @Suppress("UNUSED_PARAMETER") spaceId: String,
+        targetUserId: String,
+    ) {
+        sendVoiceDisconnect(userId = targetUserId)
     }
 
     /**
@@ -699,23 +756,43 @@ class BackspaceWebSocketClient(
             "voice_state_update" -> handleVoiceStateUpdate(obj)
             "voice_status_update" -> handleVoiceStatusUpdate(obj)
             "space_voice_state" -> handleSpaceVoiceState(obj)
+            "voice_moved" -> handleVoiceMoved(obj)
+            "voice_disconnected" -> handleVoiceDisconnected(obj)
+            "voice_space_muted" -> handleVoiceSpaceMuted(obj)
+            "voice_space_deafened" -> handleVoiceSpaceDeafened(obj)
+            "voice_permission_muted" -> handleVoicePermissionMuted(obj)
             "space_updated" -> handleSpaceUpdated(obj)
+            "space_access_changed" -> handleSpaceAccessChanged(obj)
+            "category_created" -> handleCategoryCreated(obj)
             "category_updated" -> handleCategoryUpdated(obj)
+            "category_deleted" -> handleCategoryDeleted(obj)
+            "channel_created" -> handleChannelCreated(obj)
             "channel_updated" -> handleChannelUpdated(obj)
+            "channel_deleted" -> handleChannelDeleted(obj)
+            "channel_layout_updated" -> handleChannelLayoutUpdated(obj)
+            "member_joined" -> handleMemberJoined(obj)
+            "member_updated" -> handleMemberUpdated(obj)
+            "member_left" -> handleMemberLeft(obj)
+            "member_banned" -> handleMemberBanned(obj)
             "presence_update" -> handlePresenceUpdate(obj)
             "message_create", "message_created" -> handleMessageCreate(obj)
             "message_edit", "message_updated" -> handleMessageEdit(obj)
             "message_delete", "message_deleted" -> handleMessageDelete(obj)
+            "embeds_resolved", "dm_embeds_resolved" -> handleEmbedsResolved(obj)
             "dm_message_created" -> handleDmMessageCreated(obj)
+            "dm_message_updated" -> handleDmMessageUpdated(obj)
             "dm_message_deleted" -> handleDmMessageDeleted(obj)
-            "typing_start" -> handleTypingStart(obj)
+            "typing", "typing_start" -> handleTypingStart(obj)
+            "dm_typing" -> handleDmTyping(obj)
+            "dm_typing_stop" -> handleDmTypingStop(obj)
             "reaction_added" -> handleReactionAdded(obj)
             "reaction_removed" -> handleReactionRemoved(obj)
             "poll_updated" -> handlePollUpdated(obj)
+            "music_state_updated" -> handleMusicStateUpdated(obj)
             "user_updated" -> handleUserUpdated(obj)
             "dm_call_incoming" -> handleDmCallIncoming(obj)
             "dm_call_accepted" -> {
-                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                val cid = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
                 _snapshot.update { cur ->
                     cur.copy(
                         incomingCall = null,
@@ -724,7 +801,7 @@ class BackspaceWebSocketClient(
                 }
             }
             "dm_call_rejected", "dm_call_ended" -> {
-                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                val cid = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
                 _snapshot.update { cur ->
                     cur.copy(
                         incomingCall = null,
@@ -732,16 +809,28 @@ class BackspaceWebSocketClient(
                     )
                 }
             }
-            "dm_channel_updated" -> {
-                val dmElem = obj["dmChannel"] ?: obj["channel"]
-                val dm = dmElem?.let { runCatching { json.decodeFromJsonElement<DmChannel>(it) }.getOrNull() }
-                if (dm != null) addOrUpdateDmChannel(dm)
-            }
+            "dm_call_undeliverable" -> handleDmCallUndeliverable(obj)
+            "dm_channel_created" -> handleDmChannelCreated(obj)
+            "dm_channel_updated" -> handleDmChannelUpdated(obj)
             "dm_channel_closed" -> {
-                val cid = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull
+                val cid = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
                 if (!cid.isNullOrBlank()) removeDmChannelLocal(cid)
             }
+            "dm_member_added" -> handleDmMemberAdded(obj)
+            "dm_member_removed" -> handleDmMemberRemoved(obj)
+            "dm_owner_updated" -> handleDmOwnerUpdated(obj)
+            "friend_removed",
+            "friend_request_accepted",
+            "friend_request_cancelled",
+            "friend_request_declined",
+            "friend_request_received",
+            "friend_request_sent",
+            "join_request_declined",
+            "join_request_received",
+            -> bumpSocialSyncVersion()
+            "join_request_accepted" -> handleJoinRequestAccepted(obj)
             "channel_ack" -> handleChannelAck(obj)
+            "mark_unread" -> handleMarkUnread(obj)
             "channel_unread_count" -> handleChannelUnreadCount(obj)
             "channel_poke" -> handleChannelPoke(obj)
             "space_layout_updated" -> handleSpaceLayoutUpdated(obj)
@@ -751,7 +840,7 @@ class BackspaceWebSocketClient(
     }
 
     private fun handleChannelAck(obj: JsonObject) {
-        val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull ?: return
         _snapshot.update { cur ->
             cur.copy(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
@@ -759,6 +848,19 @@ class BackspaceWebSocketClient(
                 channelUnreadCounts = cur.channelUnreadCounts - channelId,
                 unreadMarkerByChannel = cur.unreadMarkerByChannel - channelId,
             )
+        }
+    }
+
+    private fun handleMarkUnread(obj: JsonObject) {
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
+        _snapshot.update { cur ->
+            val nextMarkers = if (messageId == "0") {
+                cur.unreadMarkerByChannel - channelId
+            } else {
+                cur.unreadMarkerByChannel + (channelId to messageId)
+            }
+            cur.copy(unreadMarkerByChannel = nextMarkers)
         }
     }
 
@@ -1043,6 +1145,127 @@ class BackspaceWebSocketClient(
         }
     }
 
+    private fun updateSpaceVoiceState(
+        spaceId: String,
+        userId: String,
+        transform: (SpaceVoiceState) -> SpaceVoiceState,
+    ) {
+        if (spaceId.isBlank() || userId.isBlank()) return
+        val key = "$spaceId:$userId"
+        _snapshot.update { cur ->
+            val existing = cur.spaceVoiceStates[key] ?: SpaceVoiceState()
+            val updated = transform(existing)
+            val nextMap = if (!updated.spaceMuted && !updated.spaceDeafened && !updated.permissionMuted) {
+                cur.spaceVoiceStates - key
+            } else {
+                cur.spaceVoiceStates + (key to updated)
+            }
+            cur.copy(spaceVoiceStates = nextMap)
+        }
+    }
+
+    private fun handleVoiceSpaceMuted(obj: JsonObject) {
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val muted = (obj["muted"] as? JsonPrimitive)?.booleanOrNull ?: false
+        updateSpaceVoiceState(spaceId, userId) { it.copy(spaceMuted = muted) }
+        val myId = _snapshot.value.currentUser?.id
+        if (myId != null && userId == myId) {
+            _voiceModerationEvents.tryEmit("voice_space_muted")
+        }
+    }
+
+    private fun handleVoiceSpaceDeafened(obj: JsonObject) {
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val deafened = (obj["deafened"] as? JsonPrimitive)?.booleanOrNull ?: false
+        updateSpaceVoiceState(spaceId, userId) { it.copy(spaceDeafened = deafened) }
+        val myId = _snapshot.value.currentUser?.id
+        if (myId != null && userId == myId) {
+            _voiceModerationEvents.tryEmit("voice_space_deafened")
+        }
+    }
+
+    private fun handleVoicePermissionMuted(obj: JsonObject) {
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val muted = (obj["muted"] as? JsonPrimitive)?.booleanOrNull ?: false
+        updateSpaceVoiceState(spaceId, userId) { it.copy(permissionMuted = muted) }
+        val myId = _snapshot.value.currentUser?.id
+        if (myId != null && userId == myId) {
+            _voiceModerationEvents.tryEmit("voice_permission_muted")
+        }
+    }
+
+    private fun handleVoiceDisconnected(obj: JsonObject) {
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull
+        val myId = _snapshot.value.currentUser?.id
+        val effectiveUserId = userId ?: myId
+
+        if (!effectiveUserId.isNullOrBlank()) {
+            _snapshot.update { current ->
+                val updatedVoiceStates = current.voiceStates.toMutableMap()
+                if (!channelId.isNullOrBlank()) {
+                    val list = updatedVoiceStates[channelId].orEmpty().filterNot { it == effectiveUserId }
+                    if (list.isEmpty()) {
+                        updatedVoiceStates.remove(channelId)
+                    } else {
+                        updatedVoiceStates[channelId] = list
+                    }
+                } else {
+                    val keys = updatedVoiceStates.keys.toList()
+                    for (k in keys) {
+                        val list = updatedVoiceStates[k].orEmpty().filterNot { it == effectiveUserId }
+                        if (list.isEmpty()) updatedVoiceStates.remove(k) else updatedVoiceStates[k] = list
+                    }
+                }
+                current.copy(
+                    voiceStates = updatedVoiceStates,
+                    voiceUserStates = current.voiceUserStates - effectiveUserId,
+                )
+            }
+        }
+        if (userId == null || myId == null || userId == myId) {
+            _voiceModerationEvents.tryEmit("voice_disconnected")
+        }
+    }
+
+    private fun handleVoiceMoved(obj: JsonObject) {
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull
+        val oldChannelId = (obj["oldChannelId"] as? JsonPrimitive)?.contentOrNull
+        val newChannelId = (obj["newChannelId"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["channelId"] as? JsonPrimitive)?.contentOrNull
+            ?: return
+        val myId = _snapshot.value.currentUser?.id
+        val effectiveUserId = userId ?: myId
+
+        if (!effectiveUserId.isNullOrBlank()) {
+            _snapshot.update { current ->
+                val updated = current.voiceStates.toMutableMap()
+                if (!oldChannelId.isNullOrBlank()) {
+                    val oldList = updated[oldChannelId].orEmpty().filterNot { it == effectiveUserId }
+                    if (oldList.isEmpty()) updated.remove(oldChannelId) else updated[oldChannelId] = oldList
+                }
+                val newList = updated[newChannelId].orEmpty().toMutableList()
+                if (!newList.contains(effectiveUserId)) newList.add(effectiveUserId)
+                updated[newChannelId] = newList
+                current.copy(voiceStates = updated)
+            }
+        }
+
+        val explicitSpaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val resolvedSpaceId = explicitSpaceId ?: _snapshot.value.spaces.firstOrNull { sp ->
+            sp.channels.any { ch ->
+                ch.id == newChannelId || (!oldChannelId.isNullOrBlank() && ch.id == oldChannelId)
+            }
+        }?.id.orEmpty()
+
+        if (userId == null || myId == null || userId == myId) {
+            _voiceMovedEvents.tryEmit(VoiceMovedEvent(spaceId = resolvedSpaceId, channelId = newChannelId))
+        }
+    }
+
     private fun handleSpaceUpdated(obj: JsonObject) {
         val spaceElem = obj["space"] ?: return
         val updatedSpace = runCatching { json.decodeFromJsonElement<Space>(spaceElem) }.getOrNull() ?: return
@@ -1067,6 +1290,36 @@ class BackspaceWebSocketClient(
         }
     }
 
+    private fun handleSpaceAccessChanged(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        refreshSpaceDetail(spaceId)
+    }
+
+    private fun handleCategoryCreated(obj: JsonObject) {
+        val catElem = obj["category"] ?: return
+        val created = runCatching { json.decodeFromJsonElement<ChannelCategory>(catElem) }.getOrNull() ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: created.spaceId
+        if (spaceId.isBlank()) return
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        val exists = space.categories.any { it.id == created.id }
+                        val nextCats = if (exists) {
+                            space.categories.map { if (it.id == created.id) created else it }
+                        } else {
+                            space.categories + created
+                        }.sortedBy { it.position }
+                        space.copy(categories = nextCats)
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
     private fun handleCategoryUpdated(obj: JsonObject) {
         val catElem = obj["category"] ?: return
         val updatedCat = runCatching { json.decodeFromJsonElement<ChannelCategory>(catElem) }.getOrNull() ?: return
@@ -1075,8 +1328,56 @@ class BackspaceWebSocketClient(
                 spaces = current.spaces.map { space ->
                     if (space.categories.any { it.id == updatedCat.id }) {
                         space.copy(
-                            categories = space.categories.map { if (it.id == updatedCat.id) updatedCat else it },
+                            categories = space.categories
+                                .map { if (it.id == updatedCat.id) updatedCat else it }
+                                .sortedBy { it.position },
                         )
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleCategoryDeleted(obj: JsonObject) {
+        val categoryId = (obj["categoryId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (spaceId == null || space.id == spaceId) {
+                        space.copy(
+                            categories = space.categories.filterNot { it.id == categoryId },
+                            channels = space.channels.map { ch ->
+                                if (ch.categoryId == categoryId) ch.copy(categoryId = null) else ch
+                            },
+                        )
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleChannelCreated(obj: JsonObject) {
+        val chElem = obj["channel"] ?: return
+        val created = runCatching { json.decodeFromJsonElement<Channel>(chElem) }.getOrNull() ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: created.spaceId
+        if (spaceId.isBlank()) return
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        val exists = space.channels.any { it.id == created.id }
+                        val nextChannels = if (exists) {
+                            space.channels.map { if (it.id == created.id) created else it }
+                        } else {
+                            space.channels + created
+                        }.sortedBy { it.position }
+                        space.copy(channels = nextChannels)
                     } else {
                         space
                     }
@@ -1093,7 +1394,9 @@ class BackspaceWebSocketClient(
                 spaces = current.spaces.map { space ->
                     if (space.channels.any { it.id == updatedCh.id }) {
                         space.copy(
-                            channels = space.channels.map { if (it.id == updatedCh.id) updatedCh else it },
+                            channels = space.channels
+                                .map { if (it.id == updatedCh.id) updatedCh else it }
+                                .sortedBy { it.position },
                         )
                     } else {
                         space
@@ -1101,6 +1404,184 @@ class BackspaceWebSocketClient(
                 },
             )
         }
+    }
+
+    private fun handleChannelDeleted(obj: JsonObject) {
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (spaceId == null || space.id == spaceId) {
+                        space.copy(channels = space.channels.filterNot { it.id == channelId })
+                    } else {
+                        space
+                    }
+                },
+                voiceStates = current.voiceStates - channelId,
+                messagesByChannel = current.messagesByChannel - channelId,
+                typingByChannel = current.typingByChannel - channelId,
+                channelUnreadCounts = current.channelUnreadCounts - channelId,
+                channelMentionCounts = current.channelMentionCounts - channelId,
+                unreadMarkerByChannel = current.unreadMarkerByChannel - channelId,
+                musicStateByChannel = current.musicStateByChannel - channelId,
+            )
+        }
+    }
+
+    private fun handleChannelLayoutUpdated(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val channels = obj["channels"]?.let {
+            runCatching { json.decodeFromJsonElement<List<Channel>>(it) }.getOrNull()
+        }
+        val categories = obj["categories"]?.let {
+            runCatching { json.decodeFromJsonElement<List<ChannelCategory>>(it) }.getOrNull()
+        }
+        if (channels == null && categories == null) return
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        space.copy(
+                            channels = channels?.sortedBy { it.position } ?: space.channels,
+                            categories = categories?.sortedBy { it.position } ?: space.categories,
+                        )
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
+    private fun removeSpaceLocal(spaceId: String, errorNotice: String? = null) {
+        _snapshot.update { current ->
+            val targetSpace = current.spaces.firstOrNull { it.id == spaceId }
+            val channelIds = targetSpace?.channels?.map { it.id }?.toSet().orEmpty()
+            val prefix = "$spaceId:"
+            current.copy(
+                spaces = current.spaces.filterNot { it.id == spaceId },
+                voiceStates = current.voiceStates - channelIds,
+                messagesByChannel = current.messagesByChannel - channelIds,
+                typingByChannel = current.typingByChannel - channelIds,
+                channelUnreadCounts = current.channelUnreadCounts - channelIds,
+                channelMentionCounts = current.channelMentionCounts - channelIds,
+                unreadMarkerByChannel = current.unreadMarkerByChannel - channelIds,
+                musicStateByChannel = current.musicStateByChannel - channelIds,
+                spaceVoiceStates = current.spaceVoiceStates.filterKeys { !it.startsWith(prefix) },
+                lastError = errorNotice ?: current.lastError,
+            )
+        }
+    }
+
+    private fun handleMemberJoined(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val memberElem = obj["member"] ?: return
+        val joined = runCatching { json.decodeFromJsonElement<MemberWithUser>(memberElem) }.getOrNull() ?: return
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        val exists = space.members.any { it.userId == joined.userId }
+                        val nextMembers = if (exists) {
+                            space.members.map { if (it.userId == joined.userId) joined else it }
+                        } else {
+                            space.members + joined
+                        }
+                        space.copy(members = nextMembers)
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleMemberUpdated(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val memberElem = obj["member"] ?: return
+        val updated = runCatching { json.decodeFromJsonElement<MemberWithUser>(memberElem) }.getOrNull() ?: return
+        _snapshot.update { current ->
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        val exists = space.members.any { it.userId == updated.userId }
+                        val nextMembers = if (exists) {
+                            space.members.map { if (it.userId == updated.userId) updated else it }
+                        } else {
+                            space.members + updated
+                        }
+                        space.copy(members = nextMembers)
+                    } else {
+                        space
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleMemberLeft(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val myId = _snapshot.value.currentUser?.id
+        if (myId != null && userId == myId) {
+            removeSpaceLocal(spaceId)
+            return
+        }
+        val voiceKey = "$spaceId:$userId"
+        _snapshot.update { current ->
+            val spaceChannelIds = current.spaces
+                .firstOrNull { it.id == spaceId }
+                ?.channels
+                ?.map { it.id }
+                ?.toSet()
+                .orEmpty()
+            val updatedVoiceStates = current.voiceStates.toMutableMap()
+            for (cid in spaceChannelIds) {
+                val list = updatedVoiceStates[cid]?.filterNot { it == userId } ?: continue
+                if (list.isEmpty()) updatedVoiceStates.remove(cid) else updatedVoiceStates[cid] = list
+            }
+            current.copy(
+                spaces = current.spaces.map { space ->
+                    if (space.id == spaceId) {
+                        space.copy(members = space.members.filterNot { it.userId == userId })
+                    } else {
+                        space
+                    }
+                },
+                voiceStates = updatedVoiceStates,
+                spaceVoiceStates = current.spaceVoiceStates - voiceKey,
+            )
+        }
+    }
+
+    private fun handleMemberBanned(obj: JsonObject) {
+        val spaceId = (obj["spaceId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val targetUserId = (obj["userId"] as? JsonPrimitive)?.contentOrNull
+        val reason = (obj["reason"] as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
+        val myId = _snapshot.value.currentUser?.id
+
+        if (targetUserId != null && myId != null && targetUserId != myId) {
+            _snapshot.update { current ->
+                current.copy(
+                    spaces = current.spaces.map { space ->
+                        if (space.id == spaceId) {
+                            space.copy(members = space.members.filterNot { it.userId == targetUserId })
+                        } else {
+                            space
+                        }
+                    },
+                )
+            }
+            return
+        }
+
+        val notice = if (reason != null) {
+            "Você foi banido deste Grupo ($reason)"
+        } else {
+            "Você foi banido deste Grupo"
+        }
+        removeSpaceLocal(spaceId, errorNotice = notice)
     }
 
     private fun handlePresenceUpdate(obj: JsonObject) {
@@ -1215,19 +1696,41 @@ class BackspaceWebSocketClient(
         removeLocalMessage(channelId, messageId)
     }
 
+    private fun handleEmbedsResolved(obj: JsonObject) {
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
+            ?: return
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val embedsElem = obj["embeds"] ?: return
+        val embeds = runCatching { json.decodeFromJsonElement<List<MessageEmbed>>(embedsElem) }.getOrNull() ?: return
+        _snapshot.update { current ->
+            val list = current.messagesByChannel[channelId] ?: return@update current
+            current.copy(
+                messagesByChannel = current.messagesByChannel + (
+                    channelId to list.map { msg ->
+                        if (msg.id == messageId) msg.copy(embeds = embeds) else msg
+                    }
+                ),
+            )
+        }
+    }
+
     private fun handleReactionAdded(obj: JsonObject) {
-        val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
-        val messageId = obj["messageId"]?.jsonPrimitive?.contentOrNull ?: return
+        val explicitChannelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
         val reactionElem = obj["reaction"]
         val reaction = if (reactionElem != null) {
             runCatching { json.decodeFromJsonElement<MessageReaction>(reactionElem) }.getOrNull()
         } else {
-            val userId = obj["userId"]?.jsonPrimitive?.contentOrNull ?: return
-            val emoji = obj["emoji"]?.jsonPrimitive?.contentOrNull ?: return
+            val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+            val emoji = (obj["emoji"] as? JsonPrimitive)?.contentOrNull ?: return
             MessageReaction(id = "$messageId:$userId:$emoji", messageId = messageId, userId = userId, emoji = emoji)
         } ?: return
 
         _snapshot.update { current ->
+            val channelId = explicitChannelId
+                ?: current.messagesByChannel.entries.firstOrNull { (_, msgs) -> msgs.any { it.id == messageId } }?.key
+                ?: return@update current
             val list = current.messagesByChannel[channelId] ?: return@update current
             current.copy(
                 messagesByChannel = current.messagesByChannel + (
@@ -1244,12 +1747,15 @@ class BackspaceWebSocketClient(
     }
 
     private fun handleReactionRemoved(obj: JsonObject) {
-        val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
-        val messageId = obj["messageId"]?.jsonPrimitive?.contentOrNull ?: return
-        val userId = obj["userId"]?.jsonPrimitive?.contentOrNull ?: return
-        val emoji = obj["emoji"]?.jsonPrimitive?.contentOrNull ?: return
+        val explicitChannelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val emoji = (obj["emoji"] as? JsonPrimitive)?.contentOrNull ?: return
 
         _snapshot.update { current ->
+            val channelId = explicitChannelId
+                ?: current.messagesByChannel.entries.firstOrNull { (_, msgs) -> msgs.any { it.id == messageId } }?.key
+                ?: return@update current
             val list = current.messagesByChannel[channelId] ?: return@update current
             current.copy(
                 messagesByChannel = current.messagesByChannel + (
@@ -1310,6 +1816,50 @@ class BackspaceWebSocketClient(
         upsertPollLocal(poll)
     }
 
+    private fun handleMusicStateUpdated(obj: JsonObject) {
+        val stateObj = runCatching { obj["state"]?.jsonObject }.getOrNull() ?: return
+        val channelId = (stateObj["channelId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return
+        _snapshot.update { current ->
+            current.copy(musicStateByChannel = current.musicStateByChannel + (channelId to stateObj.toString()))
+        }
+    }
+
+    private fun bumpSocialSyncVersion() {
+        _snapshot.update { cur ->
+            cur.copy(socialSyncVersion = cur.socialSyncVersion + 1L)
+        }
+    }
+
+    private fun handleJoinRequestAccepted(obj: JsonObject) {
+        val spaceElem = obj["space"]
+        val joinedSpace = spaceElem?.let {
+            runCatching { json.decodeFromJsonElement<Space>(it) }.getOrNull()
+        }
+        val reqSpaceId = runCatching {
+            (obj["request"]?.jsonObject?.get("spaceId") as? JsonPrimitive)?.contentOrNull
+        }.getOrNull()
+
+        _snapshot.update { cur ->
+            val nextSpaces = if (joinedSpace != null) {
+                val exists = cur.spaces.any { it.id == joinedSpace.id }
+                if (exists) {
+                    cur.spaces.map { if (it.id == joinedSpace.id) joinedSpace else it }
+                } else {
+                    cur.spaces + joinedSpace
+                }
+            } else {
+                cur.spaces
+            }
+            cur.copy(
+                spaces = nextSpaces,
+                socialSyncVersion = cur.socialSyncVersion + 1L,
+            )
+        }
+        if (joinedSpace == null && !reqSpaceId.isNullOrBlank()) {
+            refreshSpaceDetail(reqSpaceId)
+        }
+    }
+
     fun refreshSpaceDetail(spaceId: String) {
         val url = activeInstanceUrl ?: return
         val token = activeToken ?: return
@@ -1324,6 +1874,11 @@ class BackspaceWebSocketClient(
                             cur.spaces + detailed
                         }
                         cur.copy(spaces = updated)
+                    }
+                }
+                .onFailure { err ->
+                    if (err is BackspaceApiException && (err.statusCode == 403 || err.statusCode == 404)) {
+                        removeSpaceLocal(spaceId)
                     }
                 }
         }
@@ -1375,16 +1930,160 @@ class BackspaceWebSocketClient(
         return "Nova mensagem"
     }
 
+    private fun handleDmMessageUpdated(obj: JsonObject) {
+        val msgElem = obj["message"] ?: return
+        val dmMsg = runCatching { json.decodeFromJsonElement<DmMessage>(msgElem) }.getOrNull() ?: return
+        updateLocalMessage(dmMsg.dmChannelId, dmMsg.toChannelMessage())
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.map { dm ->
+                    val lastMsg = dm.lastMessage
+                    if (dm.id == dmMsg.dmChannelId && lastMsg != null && lastMsg.id == dmMsg.id) {
+                        dm.copy(lastMessage = dmMsg)
+                    } else {
+                        dm
+                    }
+                },
+            )
+        }
+    }
+
     private fun handleDmMessageDeleted(obj: JsonObject) {
-        val dmId = obj["dmChannelId"]?.jsonPrimitive?.contentOrNull ?: return
-        val msgId = obj["messageId"]?.jsonPrimitive?.contentOrNull ?: return
+        val dmId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val msgId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
         removeLocalMessage(dmId, msgId)
     }
 
+    private fun handleDmChannelCreated(obj: JsonObject) {
+        val dmElem = obj["dmChannel"] ?: obj["channel"] ?: return
+        val dm = runCatching { json.decodeFromJsonElement<DmChannel>(dmElem) }.getOrNull() ?: return
+        addOrUpdateDmChannel(dm)
+    }
+
+    private fun handleDmChannelUpdated(obj: JsonObject) {
+        val dmElem = obj["dmChannel"] ?: obj["channel"]
+        if (dmElem != null) {
+            val dm = runCatching { json.decodeFromJsonElement<DmChannel>(dmElem) }.getOrNull()
+            if (dm != null) {
+                addOrUpdateDmChannel(dm)
+                return
+            }
+        }
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val hasName = obj.containsKey("name")
+        val hasIcon = obj.containsKey("icon")
+        val nextName = (obj["name"] as? JsonPrimitive)?.contentOrNull
+        val nextIcon = (obj["icon"] as? JsonPrimitive)?.contentOrNull
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.map { dm ->
+                    if (dm.id == dmChannelId) {
+                        dm.copy(
+                            name = if (hasName) nextName else dm.name,
+                            icon = if (hasIcon) nextIcon else dm.icon,
+                        )
+                    } else {
+                        dm
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleDmMemberAdded(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userElem = obj["user"] ?: return
+        val addedUser = runCatching { json.decodeFromJsonElement<User>(userElem) }.getOrNull() ?: return
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.map { dm ->
+                    if (dm.id == dmChannelId) {
+                        val exists = dm.members.any { it.id == addedUser.id }
+                        val nextMembers = if (exists) {
+                            dm.members.map { if (it.id == addedUser.id) addedUser else it }
+                        } else {
+                            dm.members + addedUser
+                        }
+                        dm.copy(members = nextMembers)
+                    } else {
+                        dm
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleDmMemberRemoved(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val myId = _snapshot.value.currentUser?.id
+        if (myId != null && userId == myId) {
+            removeDmChannelLocal(dmChannelId)
+            return
+        }
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.map { dm ->
+                    if (dm.id == dmChannelId) {
+                        dm.copy(members = dm.members.filterNot { it.id == userId })
+                    } else {
+                        dm
+                    }
+                },
+            )
+        }
+    }
+
+    private fun handleDmOwnerUpdated(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val newOwnerId = (obj["newOwnerId"] as? JsonPrimitive)?.contentOrNull ?: return
+        _snapshot.update { cur ->
+            cur.copy(
+                dmChannels = cur.dmChannels.map { dm ->
+                    if (dm.id == dmChannelId) dm.copy(ownerId = newOwnerId) else dm
+                },
+            )
+        }
+    }
+
+    private fun handleDmCallUndeliverable(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
+        val terminal = (obj["terminal"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val firstReason = runCatching {
+            obj["failures"]?.jsonArray?.firstOrNull()?.jsonObject?.get("reason")?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        val errorText = if (!firstReason.isNullOrBlank()) {
+            "Chamada não entregue ($firstReason)"
+        } else {
+            "Chamada não entregue"
+        }
+        _snapshot.update { cur ->
+            val currentIncoming = cur.incomingCall
+            val nextIncoming = if (
+                terminal &&
+                currentIncoming != null &&
+                (dmChannelId == null || currentIncoming.dmChannelId == dmChannelId)
+            ) {
+                null
+            } else {
+                currentIncoming
+            }
+            cur.copy(
+                incomingCall = nextIncoming,
+                activeDmCallIds = if (terminal && !dmChannelId.isNullOrBlank()) {
+                    cur.activeDmCallIds - dmChannelId
+                } else {
+                    cur.activeDmCallIds
+                },
+                lastError = errorText,
+            )
+        }
+    }
+
     private fun handleTypingStart(obj: JsonObject) {
-        val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
-        val username = obj["username"]?.jsonPrimitive?.contentOrNull
-            ?: obj["userId"]?.jsonPrimitive?.contentOrNull
+        val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val username = (obj["username"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["userId"] as? JsonPrimitive)?.contentOrNull
             ?: return
         val myId = _snapshot.value.currentUser?.id
         val myName = _snapshot.value.currentUser?.username
@@ -1403,12 +2102,98 @@ class BackspaceWebSocketClient(
         }
     }
 
+    private fun handleDmTyping(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull
+        val label = (obj["username"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: userId
+            ?: return
+        val myId = _snapshot.value.currentUser?.id
+        val myName = _snapshot.value.currentUser?.username
+        if ((userId != null && userId == myId) || label == myId || label == myName) return
+
+        if (!userId.isNullOrBlank()) {
+            dmTypingLabelByKey["$dmChannelId:$userId"] = label
+        }
+
+        _snapshot.update { cur ->
+            val currentSet = cur.typingByChannel[dmChannelId].orEmpty()
+            cur.copy(typingByChannel = cur.typingByChannel + (dmChannelId to (currentSet + label)))
+        }
+        scope.launch {
+            delay(5_000L)
+            _snapshot.update { cur ->
+                val currentSet = cur.typingByChannel[dmChannelId].orEmpty() - label
+                val nextMap = if (currentSet.isEmpty()) {
+                    cur.typingByChannel - dmChannelId
+                } else {
+                    cur.typingByChannel + (dmChannelId to currentSet)
+                }
+                cur.copy(typingByChannel = nextMap)
+            }
+        }
+    }
+
+    private fun handleDmTypingStop(obj: JsonObject) {
+        val dmChannelId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val userId = (obj["userId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val cachedLabel = dmTypingLabelByKey.remove("$dmChannelId:$userId")
+        val member = _snapshot.value.dmChannels
+            .firstOrNull { it.id == dmChannelId }
+            ?.members
+            ?.firstOrNull { it.id == userId }
+        val toRemove = buildSet {
+            add(userId)
+            if (!cachedLabel.isNullOrBlank()) add(cachedLabel)
+            if (member != null) {
+                add(member.username)
+                add(member.label)
+            }
+        }
+        _snapshot.update { cur ->
+            val currentSet = cur.typingByChannel[dmChannelId].orEmpty() - toRemove
+            val nextMap = if (currentSet.isEmpty()) {
+                cur.typingByChannel - dmChannelId
+            } else {
+                cur.typingByChannel + (dmChannelId to currentSet)
+            }
+            cur.copy(typingByChannel = nextMap)
+        }
+    }
+
     private fun handleUserUpdated(obj: JsonObject) {
         val userElem = obj["user"] ?: return
         val updatedUser = runCatching { json.decodeFromJsonElement<User>(userElem) }.getOrNull() ?: return
         _snapshot.update { current ->
-            val updatedMe = if (current.currentUser?.id == updatedUser.id) updatedUser else current.currentUser
-            current.copy(currentUser = updatedMe)
+            val currentMe = current.currentUser
+            val updatedMe = if (currentMe != null && currentMe.id == updatedUser.id) updatedUser else currentMe
+            val updatedSpaces = current.spaces.map { space ->
+                if (space.members.any { it.userId == updatedUser.id }) {
+                    space.copy(
+                        members = space.members.map { member ->
+                            if (member.userId == updatedUser.id) member.copy(user = updatedUser) else member
+                        },
+                    )
+                } else {
+                    space
+                }
+            }
+            val updatedDms = current.dmChannels.map { dm ->
+                if (dm.members.any { it.id == updatedUser.id }) {
+                    dm.copy(
+                        members = dm.members.map { member ->
+                            if (member.id == updatedUser.id) updatedUser else member
+                        },
+                    )
+                } else {
+                    dm
+                }
+            }
+            current.copy(
+                currentUser = updatedMe,
+                spaces = updatedSpaces,
+                dmChannels = updatedDms,
+            )
         }
     }
 }

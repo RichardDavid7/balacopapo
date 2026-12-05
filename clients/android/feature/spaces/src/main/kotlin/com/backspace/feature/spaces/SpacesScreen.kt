@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -43,13 +45,18 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -57,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -110,7 +119,7 @@ import com.backspace.core.voice.BackspaceVoiceEngine
 import com.backspace.core.voice.VoiceConnectionStatus
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SpacesScreen(
     instanceUrl: String,
@@ -155,6 +164,7 @@ fun SpacesScreen(
     var notifTarget by remember { mutableStateOf<SpaceNotifTarget?>(null) }
     var actionChannelForMenu by remember { mutableStateOf<Channel?>(null) }
     var actionCategoryForMenu by remember { mutableStateOf<ChannelCategory?>(null) }
+    var voiceJoinTarget by remember { mutableStateOf<VoiceJoinSheetTarget?>(null) }
     val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
     var editingChannel by remember { mutableStateOf<Channel?>(null) }
     var editingCategory by remember { mutableStateOf<ChannelCategory?>(null) }
@@ -563,102 +573,290 @@ fun SpacesScreen(
         )
     }
 
+    voiceJoinTarget?.let { target ->
+        val targetSpace = snapshot.spaces.firstOrNull { it.id == target.spaceId }
+        val targetChannel = targetSpace?.channels?.firstOrNull { it.id == target.channelId }
+        if (targetSpace != null && targetChannel != null) {
+            val targetCategory = target.categoryId?.let { cid ->
+                targetSpace.categories.firstOrNull { it.id == cid }
+            }
+            val targetMemberById = remember(targetSpace.members) {
+                targetSpace.members.associateBy { it.userId }
+            }
+            val targetChannelPerms = targetChannel.myPermissions?.takeIf { it.isNotBlank() }
+                ?: targetSpace.myPermissions
+            val canConnectTarget = PermissionBits.hasPermission(targetChannelPerms, PermissionBits.CONNECT)
+            MobileVoiceJoinSheet(
+                instanceUrl = instanceUrl,
+                space = targetSpace,
+                category = targetCategory,
+                channel = targetChannel,
+                participantIds = snapshot.voiceStates[targetChannel.id].orEmpty(),
+                memberById = targetMemberById,
+                voiceUserStates = snapshot.voiceUserStates,
+                spaceVoiceStates = snapshot.spaceVoiceStates,
+                streamingLimits = snapshot.streamingLimits,
+                canConnect = canConnectTarget,
+                unreadCount = snapshot.channelUnreadCounts[targetChannel.id] ?: 0,
+                mentionCount = snapshot.channelMentionCounts[targetChannel.id] ?: 0,
+                onJoinVoice = {
+                    voiceJoinTarget = null
+                    onJoinVoiceChannel(targetSpace, targetCategory, targetChannel)
+                },
+                onOpenChat = {
+                    voiceJoinTarget = null
+                    onOpenTextChannel(targetChannel)
+                },
+                onDismiss = { voiceJoinTarget = null },
+            )
+        } else {
+            LaunchedEffect(target) {
+                voiceJoinTarget = null
+            }
+        }
+    }
+
     val currentSpaceForMenus = selectedSpace
     actionChannelForMenu?.let { ch ->
         if (currentSpaceForMenus != null) {
-            AlertDialog(
+            val channelSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val channelMuted = NotificationPolicyHelper.isMuted(
+                settings = snapshot.notificationSettings,
+                spaceId = currentSpaceForMenus.id,
+                categoryId = ch.categoryId,
+                channelId = ch.id,
+            )
+            val channelMenuMentions = snapshot.channelMentionCounts[ch.id] ?: 0
+            val channelMenuUnreads = snapshot.channelUnreadCounts[ch.id] ?: 0
+            ModalBottomSheet(
                 onDismissRequest = { actionChannelForMenu = null },
+                sheetState = channelSheetState,
                 containerColor = colors.bgChannel,
-                title = { Text("#${ch.name}", color = colors.textPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                notifTarget = SpaceNotifTarget(
-                                    title = "Notificações · #${ch.name}",
-                                    spaceId = currentSpaceForMenus.id,
-                                    channelId = ch.id,
-                                    currentSetting = NotificationPolicyHelper.findForChannel(
-                                        snapshot.notificationSettings,
-                                        ch.id,
-                                    ),
-                                )
-                                actionChannelForMenu = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
+                contentColor = colors.textPrimary,
+                dragHandle = {
+                    BottomSheetDefaults.DragHandle(color = colors.textTertiary)
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier.size(40.dp),
                         ) {
-                            Text("Notificações do Canal")
-                        }
-                        if (isSpaceAdmin) {
-                            OutlinedButton(
-                                onClick = {
-                                    editingChannel = ch
-                                    actionChannelForMenu = null
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Configurar Canal")
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (ch.isVoice) Icons.AutoMirrored.Filled.VolumeUp else Icons.Default.Tag,
+                                    contentDescription = null,
+                                    tint = if (ch.isVoice) colors.accentPrimary else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (ch.isVoice) ch.name else "#${ch.name}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (ch.isVoice) {
+                                    "Canal de voz · ${currentSpaceForMenus.name}"
+                                } else {
+                                    "Canal de texto · ${currentSpaceForMenus.name}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { actionChannelForMenu = null }) {
-                        Text("Fechar", color = colors.textSecondary)
+
+                    HorizontalDivider(color = colors.borderSoft)
+
+                    if (ch.isVoice) {
+                        SpacesActionSheetRow(
+                            icon = Icons.AutoMirrored.Filled.Chat,
+                            iconTint = if (channelMenuMentions > 0) colors.accentPeach else colors.accentSky,
+                            title = "Abrir Chat do Canal",
+                            subtitle = "Ler e enviar mensagens sem entrar na chamada",
+                            mentionCount = channelMenuMentions,
+                            unreadCount = channelMenuUnreads,
+                            onClick = {
+                                actionChannelForMenu = null
+                                onOpenTextChannel(ch)
+                            },
+                        )
                     }
-                },
-            )
+
+                    SpacesActionSheetRow(
+                        icon = if (channelMuted) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                        iconTint = if (channelMuted) colors.accentAmber else colors.accentPrimary,
+                        title = "Notificações do Canal",
+                        subtitle = if (channelMuted) {
+                            "Silenciado — toque para ajustar"
+                        } else {
+                            "Alertas, menções e silenciamento"
+                        },
+                        onClick = {
+                            notifTarget = SpaceNotifTarget(
+                                title = if (ch.isVoice) "Notificações · ${ch.name}" else "Notificações · #${ch.name}",
+                                spaceId = currentSpaceForMenus.id,
+                                channelId = ch.id,
+                                currentSetting = NotificationPolicyHelper.findForChannel(
+                                    snapshot.notificationSettings,
+                                    ch.id,
+                                ),
+                            )
+                            actionChannelForMenu = null
+                        },
+                    )
+
+                    if (isSpaceAdmin) {
+                        SpacesActionSheetRow(
+                            icon = Icons.Default.Settings,
+                            iconTint = colors.accentAmber,
+                            title = "Configurar Canal",
+                            subtitle = "Nome, tópico, permissões e ajustes",
+                            onClick = {
+                                editingChannel = ch
+                                actionChannelForMenu = null
+                            },
+                        )
+                    }
+                }
+            }
         } else {
-            actionChannelForMenu = null
+            LaunchedEffect(ch.id) {
+                actionChannelForMenu = null
+            }
         }
     }
 
     actionCategoryForMenu?.let { cat ->
         if (currentSpaceForMenus != null) {
-            AlertDialog(
+            val categorySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val categoryMuted = NotificationPolicyHelper.isMuted(
+                settings = snapshot.notificationSettings,
+                spaceId = currentSpaceForMenus.id,
+                categoryId = cat.id,
+                channelId = null,
+            )
+            ModalBottomSheet(
                 onDismissRequest = { actionCategoryForMenu = null },
+                sheetState = categorySheetState,
                 containerColor = colors.bgChannel,
-                title = { Text(cat.name, color = colors.textPrimary) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                notifTarget = SpaceNotifTarget(
-                                    title = "Notificações · ${cat.name}",
-                                    spaceId = currentSpaceForMenus.id,
-                                    categoryId = cat.id,
-                                    currentSetting = NotificationPolicyHelper.findForCategory(
-                                        snapshot.notificationSettings,
-                                        cat.id,
-                                    ),
-                                )
-                                actionCategoryForMenu = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
+                contentColor = colors.textPrimary,
+                dragHandle = {
+                    BottomSheetDefaults.DragHandle(color = colors.textTertiary)
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier.size(40.dp),
                         ) {
-                            Text("Notificações da Categoria")
-                        }
-                        if (isSpaceAdmin) {
-                            OutlinedButton(
-                                onClick = {
-                                    editingCategory = cat
-                                    actionCategoryForMenu = null
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Configurar Categoria")
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = colors.accentPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = cat.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Categoria · ${currentSpaceForMenus.name}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { actionCategoryForMenu = null }) {
-                        Text("Fechar", color = colors.textSecondary)
+
+                    HorizontalDivider(color = colors.borderSoft)
+
+                    SpacesActionSheetRow(
+                        icon = if (categoryMuted) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                        iconTint = if (categoryMuted) colors.accentAmber else colors.accentPrimary,
+                        title = "Notificações da Categoria",
+                        subtitle = if (categoryMuted) {
+                            "Silenciada — toque para ajustar"
+                        } else {
+                            "Alertas para todos os canais da categoria"
+                        },
+                        onClick = {
+                            notifTarget = SpaceNotifTarget(
+                                title = "Notificações · ${cat.name}",
+                                spaceId = currentSpaceForMenus.id,
+                                categoryId = cat.id,
+                                currentSetting = NotificationPolicyHelper.findForCategory(
+                                    snapshot.notificationSettings,
+                                    cat.id,
+                                ),
+                            )
+                            actionCategoryForMenu = null
+                        },
+                    )
+
+                    if (isSpaceAdmin) {
+                        SpacesActionSheetRow(
+                            icon = Icons.Default.Settings,
+                            iconTint = colors.accentAmber,
+                            title = "Configurar Categoria",
+                            subtitle = "Renomear, permissões e opções da categoria",
+                            onClick = {
+                                editingCategory = cat
+                                actionCategoryForMenu = null
+                            },
+                        )
                     }
-                },
-            )
+                }
+            }
         } else {
-            actionCategoryForMenu = null
+            LaunchedEffect(cat.id) {
+                actionCategoryForMenu = null
+            }
         }
     }
 
@@ -954,7 +1152,6 @@ fun SpacesScreen(
         }
 
         if (selectedSpace != null) {
-            val canConnect = PermissionBits.hasPermission(selectedSpace.myPermissions, PermissionBits.CONNECT)
             val treeItems = remember(selectedSpace) { ChannelTreeBuilder.build(selectedSpace) }
             val categoryById = remember(selectedSpace.categories) { selectedSpace.categories.associateBy { it.id } }
             val memberById = remember(selectedSpace.members) { selectedSpace.members.associateBy { it.userId } }
@@ -1044,13 +1241,26 @@ fun SpacesScreen(
                             val ch = item.channel
                             if (ch.isVoice) {
                                 val userIds = snapshot.voiceStates[ch.id].orEmpty()
-                                val isCurrent = voiceState.channelId == ch.id
+                                val isCurrent = voiceState.channelId == ch.id &&
+                                    voiceState.status != VoiceConnectionStatus.IDLE &&
+                                    voiceState.status != VoiceConnectionStatus.ERROR
+                                val voiceMentions = snapshot.channelMentionCounts[ch.id] ?: 0
+                                val voiceUnreads = snapshot.channelUnreadCounts[ch.id] ?: 0
                                 AetherSurfaceCard(
                                     modifier = Modifier
                                         .padding(start = indent)
                                         .combinedClickable(
-                                            enabled = canConnect,
-                                            onClick = { onJoinVoiceChannel(selectedSpace, item.category, ch) },
+                                            onClick = {
+                                                if (isCurrent) {
+                                                    onOpenActiveVoice()
+                                                } else {
+                                                    voiceJoinTarget = VoiceJoinSheetTarget(
+                                                        spaceId = selectedSpace.id,
+                                                        categoryId = item.category?.id,
+                                                        channelId = ch.id,
+                                                    )
+                                                }
+                                            },
                                             onLongClick = { actionChannelForMenu = ch },
                                         ),
                                 ) {
@@ -1073,7 +1283,12 @@ fun SpacesScreen(
                                                 Text(
                                                     text = ch.name,
                                                     style = MaterialTheme.typography.titleMedium,
-                                                    color = colors.textPrimary,
+                                                    fontWeight = if (isCurrent || voiceMentions > 0 || voiceUnreads > 0) {
+                                                        FontWeight.SemiBold
+                                                    } else {
+                                                        FontWeight.Normal
+                                                    },
+                                                    color = if (isCurrent) colors.accentMint else colors.textPrimary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -1089,12 +1304,66 @@ fun SpacesScreen(
                                                 }
                                             }
                                         }
-                                        if (userIds.isNotEmpty()) {
-                                            Text(
-                                                text = "${userIds.size}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = colors.accentMint,
-                                            )
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (userIds.isNotEmpty()) {
+                                                Text(
+                                                    text = "${userIds.size}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = colors.accentMint,
+                                                )
+                                            }
+                                            val voiceChatBorderColor = when {
+                                                voiceMentions > 0 -> colors.accentPeach
+                                                voiceUnreads > 0 -> colors.accentSky
+                                                else -> colors.borderSoft
+                                            }
+                                            val voiceChatTint = when {
+                                                voiceMentions > 0 -> colors.accentPeach
+                                                voiceUnreads > 0 -> colors.accentSky
+                                                else -> colors.textSecondary
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.bgElevated,
+                                                border = BorderStroke(1.dp, voiceChatBorderColor),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { onOpenTextChannel(ch) },
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                        contentDescription = "Chat do canal ${ch.name}",
+                                                        tint = voiceChatTint,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                    Text(
+                                                        text = "Chat",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = voiceChatTint,
+                                                    )
+                                                    if (voiceMentions > 0) {
+                                                        Badge(containerColor = colors.accentPeach) {
+                                                            Text("$voiceMentions")
+                                                        }
+                                                    } else if (voiceUnreads > 0) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(7.dp)
+                                                                .clip(CircleShape)
+                                                                .background(colors.accentSky),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     if (userIds.isNotEmpty()) {
@@ -2299,6 +2568,83 @@ private fun StatusPickerDialog(
         },
     )
 }
+
+@Composable
+private fun SpacesActionSheetRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String? = null,
+    mentionCount: Int = 0,
+    unreadCount: Int = 0,
+    onClick: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.bgElevated,
+        border = BorderStroke(1.dp, colors.borderSoft),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (mentionCount > 0) {
+                Badge(containerColor = colors.accentPeach) {
+                    Text("$mentionCount")
+                }
+            } else if (unreadCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentSky),
+                )
+            }
+        }
+    }
+}
+
+private data class VoiceJoinSheetTarget(
+    val spaceId: String,
+    val categoryId: String?,
+    val channelId: String,
+)
 
 private data class SpaceNotifTarget(
     val title: String,

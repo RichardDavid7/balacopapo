@@ -33,6 +33,8 @@ import com.backspace.core.model.ExploreSpacesResponse
 import com.backspace.core.model.FederationApprovalActionResponse
 import com.backspace.core.model.FederationApprovalItem
 import com.backspace.core.model.FederationApprovalsResponse
+import com.backspace.core.model.FederationCredentialResponse
+import com.backspace.core.model.FederationIdentityDeleteResponse
 import com.backspace.core.model.FederationPeerItem
 import com.backspace.core.model.FederationPeerRecheckResponse
 import com.backspace.core.model.FederationPeerRotateResponse
@@ -89,6 +91,9 @@ import com.backspace.core.model.StorageCleanupResult
 import com.backspace.core.model.StorageStatsResponse
 import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.model.User
+import com.backspace.core.model.UserFederationRegistryEntry
+import com.backspace.core.model.UserFederationRegistryPutResponse
+import com.backspace.core.model.UserFederationRegistryResponse
 import com.backspace.core.model.UserMutualsResponse
 import com.backspace.core.model.UserSocialConnection
 import java.net.URLEncoder
@@ -3302,6 +3307,114 @@ class BackspaceRestClient(
                 throw err
             }
         }
+    }
+
+    // ── Federação do Usuário (@me) ──
+
+    suspend fun getMyFederationRegistry(
+        instanceUrl: String,
+        token: String,
+    ): UserFederationRegistryResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/users/@me/federation-registry", token = token)
+    }
+
+    suspend fun putMyFederationRegistry(
+        instanceUrl: String,
+        token: String,
+        registry: List<UserFederationRegistryEntry>,
+        updatedAt: Long = System.currentTimeMillis(),
+    ): UserFederationRegistryPutResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put(
+                "registry",
+                buildJsonArray {
+                    registry.forEach { entry ->
+                        add(
+                            buildJsonObject {
+                                put("origin", JsonPrimitive(entry.origin.trim()))
+                                put("label", JsonPrimitive(entry.label))
+                                put("username", JsonPrimitive(entry.username))
+                                put("remoteUserId", JsonPrimitive(entry.remoteUserId))
+                                put("status", JsonPrimitive(entry.status))
+                                put("addedAt", JsonPrimitive(entry.addedAt))
+                                val lastConn = entry.lastConnectedAt
+                                if (lastConn != null) {
+                                    put("lastConnectedAt", JsonPrimitive(lastConn))
+                                } else {
+                                    put("lastConnectedAt", JsonNull)
+                                }
+                                val discAt = entry.disconnectedAt
+                                if (discAt != null) {
+                                    put("disconnectedAt", JsonPrimitive(discAt))
+                                } else {
+                                    put("disconnectedAt", JsonNull)
+                                }
+                                val errMsg = entry.errorMessage
+                                if (errMsg != null) {
+                                    put("errorMessage", JsonPrimitive(errMsg))
+                                } else {
+                                    put("errorMessage", JsonNull)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+            put("updatedAt", JsonPrimitive(updatedAt))
+        }.toString()
+        return executePut(
+            url = "$base/api/users/@me/federation-registry",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun requestFederationCredential(
+        instanceUrl: String,
+        token: String,
+        origin: String,
+        markProvisioned: Boolean = false,
+    ): FederationCredentialResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put("origin", JsonPrimitive(origin.trim()))
+            put("markProvisioned", JsonPrimitive(markProvisioned))
+        }.toString()
+        return executePost(
+            url = "$base/api/users/@me/federation-credential",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun deleteRemoteFederationIdentities(
+        instanceUrl: String,
+        token: String,
+        origins: List<String>,
+        mode: String,
+    ): FederationIdentityDeleteResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put(
+                "origins",
+                buildJsonArray {
+                    origins.forEach { rawOrigin ->
+                        val trimmed = rawOrigin.trim()
+                        if (trimmed.isNotEmpty()) {
+                            add(JsonPrimitive(trimmed))
+                        }
+                    }
+                },
+            )
+            put("mode", JsonPrimitive(mode))
+        }.toString()
+        return executePost(
+            url = "$base/api/users/@me/federation-identity/delete",
+            body = payload,
+            token = token,
+        )
     }
 
     private fun decodeOverridesResponse(raw: String): OverridesResponse {

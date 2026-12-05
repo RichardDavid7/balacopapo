@@ -18,11 +18,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,6 +56,7 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Mic
@@ -62,6 +67,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -72,11 +78,14 @@ import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -84,21 +93,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -126,9 +139,11 @@ import com.backspace.core.voice.VoiceParticipantUi
 import com.backspace.core.voice.VoiceSessionState
 import com.backspace.core.voice.VoiceVideoTile
 import io.livekit.android.renderer.TextureViewRenderer
+import java.util.Locale
 import kotlin.math.roundToInt
 import livekit.org.webrtc.RendererCommon
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceRoomScreen(
     voiceEngine: BackspaceVoiceEngine,
@@ -143,8 +158,8 @@ fun VoiceRoomScreen(
     screenShareBadge: String,
     userVolumeLabel: String,
     localMuteLabel: String,
-    spaceMuteLabel: String,
-    spaceDeafenLabel: String,
+    @Suppress("UNUSED_PARAMETER") spaceMuteLabel: String,
+    @Suppress("UNUSED_PARAMETER") spaceDeafenLabel: String,
     disconnectUserLabel: String,
     canModerateVoice: Boolean = false,
     onOpenSoundboard: (() -> Unit)? = null,
@@ -157,14 +172,17 @@ fun VoiceRoomScreen(
     val state by voiceEngine.state.collectAsStateWithLifecycle()
     val policy = state.effectiveAudio.policy
     var fullscreenTileId by remember { mutableStateOf<String?>(null) }
+    var expandedCardTileId by remember { mutableStateOf<String?>(null) }
     var isLandscapeForced by remember { mutableStateOf(false) }
     var showFullscreenControls by remember { mutableStateOf(true) }
     var fullscreenFillMode by remember { mutableStateOf(false) }
     var showLocalPipPreview by remember { mutableStateOf(true) }
+    var showFullscreenVolumeBar by remember(fullscreenTileId) { mutableStateOf(false) }
     var pointerModeEnabled by remember(fullscreenTileId) { mutableStateOf(false) }
     var dragAimOffset by remember(fullscreenTileId) { mutableStateOf<Offset?>(null) }
     var fullscreenVideoSize by remember(fullscreenTileId) { mutableStateOf(IntSize.Zero) }
-    var selectedParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
+    var selectedParticipantId by remember { mutableStateOf<String?>(null) }
+    var moveTargetParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showP2PDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
@@ -218,6 +236,7 @@ fun VoiceRoomScreen(
             showFullscreenControls = true
             fullscreenFillMode = false
             showLocalPipPreview = true
+            showFullscreenVolumeBar = false
         }
     }
 
@@ -238,6 +257,9 @@ fun VoiceRoomScreen(
         } else {
             RendererCommon.ScalingType.SCALE_ASPECT_FIT
         }
+        var zoomScale by remember(fullscreenTile.id) { mutableFloatStateOf(1f) }
+        var panOffset by remember(fullscreenTile.id) { mutableStateOf(Offset.Zero) }
+
         val otherTiles = state.videoTiles.filter { it.id != fullscreenTile.id }
         val pipTile = if (!fullscreenTile.isLocal) {
             otherTiles.firstOrNull { it.isLocal && !it.isScreenShare }
@@ -251,6 +273,8 @@ fun VoiceRoomScreen(
         val exitFullscreen: () -> Unit = {
             pointerModeEnabled = false
             dragAimOffset = null
+            zoomScale = 1f
+            panOffset = Offset.Zero
             fullscreenTileId = null
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             isLandscapeForced = false
@@ -270,28 +294,93 @@ fun VoiceRoomScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .onSizeChanged { fullscreenVideoSize = it }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
+                    .pointerInput(fullscreenTile.id, pointerModeEnabled) {
                         if (!pointerModeEnabled) {
-                            showFullscreenControls = !showFullscreenControls
+                            detectTapGestures(
+                                onTap = {
+                                    showFullscreenControls = !showFullscreenControls
+                                },
+                                onDoubleTap = {
+                                    if (zoomScale > 1.05f) {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
+                                    } else {
+                                        zoomScale = 2.2f
+                                        panOffset = Offset.Zero
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    .pointerInput(fullscreenTile.id, pointerModeEnabled) {
+                        if (!pointerModeEnabled) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                                val w = fullscreenVideoSize.width.toFloat()
+                                val h = fullscreenVideoSize.height.toFloat()
+                                val maxX = ((w * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                val maxY = ((h * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                zoomScale = nextScale
+                                panOffset = if (nextScale <= 1.02f) {
+                                    Offset.Zero
+                                } else {
+                                    Offset(
+                                        x = (panOffset.x + pan.x).coerceIn(-maxX, maxX),
+                                        y = (panOffset.y + pan.y).coerceIn(-maxY, maxY),
+                                    )
+                                }
+                            }
                         }
                     },
             ) {
-                key(fullscreenTile.id) {
-                    LiveKitVideoBox(
-                        tile = fullscreenTile,
-                        voiceEngine = voiceEngine,
-                        scalingType = currentScalingType,
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = zoomScale,
+                            scaleY = zoomScale,
+                            translationX = panOffset.x,
+                            translationY = panOffset.y,
+                        ),
+                ) {
+                    key(fullscreenTile.id) {
+                        LiveKitVideoBox(
+                            tile = fullscreenTile,
+                            voiceEngine = voiceEngine,
+                            scalingType = currentScalingType,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    StreamPointersOverlay(
+                        pointers = activeFullscreenPointers,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                StreamPointersOverlay(
-                    pointers = activeFullscreenPointers,
-                    modifier = Modifier.fillMaxSize(),
-                )
+
+                if (zoomScale > 1.05f && !pointerModeEnabled) {
+                    Surface(
+                        onClick = {
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        border = BorderStroke(1.dp, colors.accentPrimary.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (showFullscreenControls) 72.dp else 14.dp),
+                    ) {
+                        Text(
+                            text = "${String.format(Locale.US, "%.1fx", zoomScale)} · Toque 2x p/ resetar",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+
                 if (pointerModeEnabled) {
                     Box(
                         modifier = Modifier
@@ -454,12 +543,49 @@ fun VoiceRoomScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (!fullscreenTile.isLocal && fullscreenTile.isScreenShare) {
+                            IconButton(
+                                onClick = { showFullscreenVolumeBar = !showFullscreenVolumeBar },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (showFullscreenVolumeBar) colors.accentPrimary.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.55f),
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeUp,
+                                    contentDescription = "Volume da transmissão",
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                        if (!fullscreenTile.isLocal) {
+                            IconButton(
+                                onClick = {
+                                    val targetId = fullscreenTile.id
+                                    exitFullscreen()
+                                    voiceEngine.unwatchStream(targetId)
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.accentPeach.copy(alpha = 0.35f)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VisibilityOff,
+                                    contentDescription = "Parar de assistir",
+                                    tint = colors.accentPeach,
+                                )
+                            }
+                        }
                         if (fullscreenTile.isScreenShare) {
                             Surface(
                                 onClick = {
                                     pointerModeEnabled = !pointerModeEnabled
                                     if (!pointerModeEnabled) {
                                         dragAimOffset = null
+                                    } else {
+                                        zoomScale = 1f
+                                        panOffset = Offset.Zero
                                     }
                                 },
                                 shape = RoundedCornerShape(20.dp),
@@ -520,6 +646,32 @@ fun VoiceRoomScreen(
                                 tint = Color.White,
                             )
                         }
+                    }
+                }
+            }
+
+            if (showFullscreenControls && showFullscreenVolumeBar && !fullscreenTile.isLocal && fullscreenTile.isScreenShare) {
+                val streamVol = state.streamVolumes[fullscreenTile.id] ?: 1.0f
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 112.dp),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "Volume da transmissão: ${(streamVol * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                        AetherPurpleSlider(
+                            value = streamVol,
+                            onValueChange = { voiceEngine.setStreamVolume(fullscreenTile.id, it) },
+                            valueRange = 0f..2f,
+                        )
                     }
                 }
             }
@@ -602,17 +754,19 @@ fun VoiceRoomScreen(
                 val fsSpeakerLabel = when (state.outputRoute) {
                     AudioOutputRoute.SPEAKER -> "Viva-voz"
                     AudioOutputRoute.BLUETOOTH -> "Bluetooth"
-                    AudioOutputRoute.WIRED_HEADSET -> "Fone"
+                    AudioOutputRoute.WIRED_HEADSET -> "Fone fio"
                     AudioOutputRoute.EARPIECE -> "Ouvido"
                 }
                 val fsSpeakerTint = when (state.outputRoute) {
                     AudioOutputRoute.SPEAKER -> colors.accentPrimary
                     AudioOutputRoute.BLUETOOTH -> colors.accentSky
+                    AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
                     else -> Color.White
                 }
                 val fsSpeakerBg = when (state.outputRoute) {
                     AudioOutputRoute.SPEAKER -> colors.accentPrimary.copy(alpha = 0.28f)
                     AudioOutputRoute.BLUETOOTH -> colors.accentSky.copy(alpha = 0.24f)
+                    AudioOutputRoute.WIRED_HEADSET -> colors.accentMint.copy(alpha = 0.22f)
                     else -> Color.White.copy(alpha = 0.14f)
                 }
 
@@ -725,17 +879,69 @@ fun VoiceRoomScreen(
         return
     }
 
-    // Menu de opções do participante (equivalente ao botão direito no PC)
-    selectedParticipant?.let { participant ->
-        val currentVol = state.participantVolumes[participant.userId] ?: 1.0f
-        val isLocallyMuted = state.localMutedUsers.contains(participant.userId)
+    // Sheet M3 de opções do participante + streams + soundboard mute + Moderação de Voz completa
+    val selectedParticipant = selectedParticipantId?.let { targetId ->
+        state.participants.firstOrNull { it.userId == targetId && !it.isLocal }
+    }
+    if (selectedParticipant != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val currentVol = state.participantVolumes[selectedParticipant.userId] ?: 1.0f
+        val isLocallyMuted = state.localMutedUsers.contains(selectedParticipant.userId)
+        val isSoundboardMuted = state.mutedSoundboardUserIds.contains(selectedParticipant.userId)
+        val participantStreams = state.availableRemoteStreams.filter { it.userId == selectedParticipant.userId }
+        val allowMuteMod = state.spaceId != null && (state.canSpaceMute || canModerateVoice)
+        val allowDeafenMod = state.spaceId != null && (state.canSpaceDeafen || canModerateVoice)
+        val allowMoveMod = state.spaceId != null && (state.canMoveMembers || canModerateVoice)
+        val allowDisconnectMod = state.spaceId != null && (state.canDisconnectMembers || canModerateVoice)
+        val hasAnyModPermission = allowMuteMod || allowDeafenMod || allowMoveMod || allowDisconnectMod
 
-        AlertDialog(
-            onDismissRequest = { selectedParticipant = null },
+        ModalBottomSheet(
+            onDismissRequest = { selectedParticipantId = null },
+            sheetState = sheetState,
             containerColor = colors.bgChannel,
-            title = { Text(participant.username, color = colors.textPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedParticipant.username,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        val statusBadges = buildList {
+                            if (selectedParticipant.isSpeaking) add("Falando")
+                            if (selectedParticipant.isSpaceMuted) add("Mutado no Grupo")
+                            if (selectedParticipant.isSpaceDeafened) add("Ensurdecido no Grupo")
+                            if (selectedParticipant.hasScreenShare) add("Compartilhando tela")
+                            if (selectedParticipant.hasCamera) add("Câmera ligada")
+                        }
+                        if (statusBadges.isNotEmpty()) {
+                            Text(
+                                text = statusBadges.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                    TextButton(onClick = { selectedParticipantId = null }) {
+                        Text("Fechar", color = colors.accentPrimary)
+                    }
+                }
+
+                // Volume individual
+                Column {
                     Text(
                         text = "$userVolumeLabel: ${(currentVol * 100).toInt()}%",
                         style = MaterialTheme.typography.bodySmall,
@@ -743,67 +949,312 @@ fun VoiceRoomScreen(
                     )
                     AetherPurpleSlider(
                         value = currentVol,
-                        onValueChange = { v -> voiceEngine.setParticipantVolume(participant.userId, v) },
+                        onValueChange = { v -> voiceEngine.setParticipantVolume(selectedParticipant.userId, v) },
                         valueRange = 0f..2f,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(localMuteLabel, color = colors.textPrimary)
-                        Switch(
-                            checked = isLocallyMuted,
-                            onCheckedChange = { voiceEngine.toggleLocalMuteParticipant(participant.userId) },
+                }
+
+                // Mutar localmente
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(localMuteLabel, color = colors.textPrimary)
+                    Switch(
+                        checked = isLocallyMuted,
+                        onCheckedChange = { voiceEngine.toggleLocalMuteParticipant(selectedParticipant.userId) },
+                    )
+                }
+
+                // Silenciar soundboard deste usuário
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Silenciar soundboard deste usuário", color = colors.textPrimary)
+                        Text(
+                            text = "Ignora sons disparados por ${selectedParticipant.username} na chamada",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary,
                         )
                     }
-                    if (canModerateVoice && state.spaceId != null) {
-                        OutlinedButton(
-                            onClick = {
-                                voiceEngine.moderateSpaceMute(participant.userId, !participant.isMuted)
-                                selectedParticipant = null
-                            },
+                    Switch(
+                        checked = isSoundboardMuted,
+                        onCheckedChange = { voiceEngine.toggleMuteSoundboardForUser(selectedParticipant.userId) },
+                    )
+                }
+
+                // Streams deste participante (opt-in / parar de assistir / volume da transmissão)
+                if (participantStreams.isNotEmpty()) {
+                    HorizontalDivider(color = colors.borderSoft)
+                    Text(
+                        text = "Transmissões de ${selectedParticipant.username}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                    )
+                    participantStreams.forEach { stream ->
+                        val streamKindLabel = if (stream.isScreenShare) "tela" else "câmera"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(spaceMuteLabel, color = colors.accentAmber)
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (stream.isScreenShare) Icons.Default.ScreenShare else Icons.Default.Videocam,
+                                            contentDescription = null,
+                                            tint = if (stream.isWatched) colors.accentMint else colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = if (stream.isScreenShare) "Tela compartilhada" else "Câmera",
+                                            color = colors.textPrimary,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { voiceEngine.toggleWatchStream(stream.key) },
+                                    ) {
+                                        Text(
+                                            text = if (stream.isWatched) "Parar de assistir" else "Assistir $streamKindLabel",
+                                            color = if (stream.isWatched) colors.accentPeach else colors.accentMint,
+                                        )
+                                    }
+                                }
+                                if (stream.isWatched && stream.isScreenShare) {
+                                    val sVol = state.streamVolumes[stream.key] ?: 1.0f
+                                    Text(
+                                        text = "Volume da transmissão: ${(sVol * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                    )
+                                    AetherPurpleSlider(
+                                        value = sVol,
+                                        onValueChange = { voiceEngine.setStreamVolume(stream.key, it) },
+                                        valueRange = 0f..2f,
+                                    )
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Menu completo de Moderação de Voz
+                if (hasAnyModPermission) {
+                    HorizontalDivider(color = colors.borderSoft)
+                    Text(
+                        text = "Moderação de Voz no Grupo",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.accentAmber,
+                    )
+                    if (allowMuteMod) {
+                        val isTargetMutedInSpace = selectedParticipant.isSpaceMuted
                         OutlinedButton(
                             onClick = {
-                                voiceEngine.moderateSpaceDeafen(participant.userId, true)
-                                selectedParticipant = null
+                                voiceEngine.moderateSpaceMute(selectedParticipant.userId, !isTargetMutedInSpace)
+                                selectedParticipantId = null
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(spaceDeafenLabel, color = colors.accentAmber)
+                            Icon(
+                                imageVector = if (isTargetMutedInSpace) Icons.Default.Mic else Icons.Default.MicOff,
+                                contentDescription = null,
+                                tint = if (isTargetMutedInSpace) colors.accentMint else colors.accentAmber,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isTargetMutedInSpace) "Desmutar no Grupo" else "Mutar no Grupo",
+                                color = if (isTargetMutedInSpace) colors.accentMint else colors.accentAmber,
+                            )
                         }
+                    }
+                    if (allowDeafenMod) {
+                        val isTargetDeafenedInSpace = selectedParticipant.isSpaceDeafened
                         OutlinedButton(
                             onClick = {
-                                voiceEngine.moderateDisconnect(participant.userId)
-                                selectedParticipant = null
+                                voiceEngine.moderateSpaceDeafen(selectedParticipant.userId, !isTargetDeafenedInSpace)
+                                selectedParticipantId = null
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
+                            Icon(
+                                imageVector = if (isTargetDeafenedInSpace) Icons.Default.Headset else Icons.Default.HeadsetOff,
+                                contentDescription = null,
+                                tint = if (isTargetDeafenedInSpace) colors.accentMint else colors.accentAmber,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isTargetDeafenedInSpace) "Desensurdecer no Grupo" else "Ensurdecer no Grupo",
+                                color = if (isTargetDeafenedInSpace) colors.accentMint else colors.accentAmber,
+                            )
+                        }
+                    }
+                    if (allowMoveMod) {
+                        val otherVoiceChannels = state.spaceVoiceChannels.filter { it.id != state.channelId }
+                        OutlinedButton(
+                            onClick = {
+                                val target = selectedParticipant
+                                selectedParticipantId = null
+                                moveTargetParticipant = target
+                            },
+                            enabled = otherVoiceChannels.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = null,
+                                tint = if (otherVoiceChannels.isNotEmpty()) colors.accentSky else colors.textTertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (otherVoiceChannels.isNotEmpty()) {
+                                    "Mover para outro canal de voz"
+                                } else {
+                                    "Sem outros canais de voz no Grupo"
+                                },
+                                color = if (otherVoiceChannels.isNotEmpty()) colors.accentSky else colors.textTertiary,
+                            )
+                        }
+                    }
+                    if (allowDisconnectMod) {
+                        OutlinedButton(
+                            onClick = {
+                                voiceEngine.moderateDisconnect(selectedParticipant.userId)
+                                selectedParticipantId = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CallEnd,
+                                contentDescription = null,
+                                tint = colors.accentPeach,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(disconnectUserLabel, color = colors.accentPeach)
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedParticipant = null }) {
-                    Text("OK", color = colors.accentPrimary)
-                }
-            },
-        )
+
+                Spacer(Modifier.height(10.dp))
+            }
+        }
     }
 
-    // Modal rápido de Opus & Telemetria acessível pelo ícone 🎛️ no topo
+    // Sheet M3: Mover participante para outro canal de voz do Grupo
+    val participantToMove = moveTargetParticipant
+    if (participantToMove != null) {
+        val moveSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val targetChannels = state.spaceVoiceChannels.filter { it.id != state.channelId }
+        ModalBottomSheet(
+            onDismissRequest = { moveTargetParticipant = null },
+            sheetState = moveSheetState,
+            containerColor = colors.bgChannel,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Mover ${participantToMove.username} para...",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                if (targetChannels.isEmpty()) {
+                    Text(
+                        text = "Nenhum outro canal de voz disponível neste Grupo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                } else {
+                    targetChannels.forEach { ch ->
+                        val catName = ch.categoryName
+                        Surface(
+                            onClick = {
+                                voiceEngine.moderateMoveMember(participantToMove.userId, ch.id)
+                                moveTargetParticipant = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.bgElevated,
+                            border = BorderStroke(1.dp, colors.borderSoft),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "🔊 ${ch.name}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.textPrimary,
+                                    )
+                                    if (!catName.isNullOrBlank()) {
+                                        Text(
+                                            text = catName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textTertiary,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${ch.participantCount} na call",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentSky,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+
+    // Modal rápido de Opus, Gate VAD & Telemetria WebRTC real acessível pelo ícone 🎛️ no topo
     if (showAudioDialog) {
+        val pingMs = state.telemetry.pingMs ?: state.instanceRttMs
+        val jitterMs = state.telemetry.jitterMs
+        val lossPct = state.telemetry.packetLossPercent
+        val txKbps = state.telemetry.sendBitrateKbps ?: 0
+        val rxKbps = state.telemetry.recvBitrateKbps ?: 0
+
         AlertDialog(
             onDismissRequest = { showAudioDialog = false },
             containerColor = colors.bgChannel,
             title = { Text(opusTitle, color = colors.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = state.effectiveAudio.mode == AudioMode.VOICE,
@@ -819,6 +1270,49 @@ fun VoiceRoomScreen(
                                 voiceEngine.updateUserAudioPreferences { it.copy(mode = AudioMode.MUSIC) }
                             },
                             label = { Text(musicModeLabel) },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.userPrefs.transmissionMode == TransmissionMode.VOICE_ACTIVITY,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences { it.copy(transmissionMode = TransmissionMode.VOICE_ACTIVITY) }
+                            },
+                            label = { Text("VAD") },
+                        )
+                        FilterChip(
+                            selected = state.userPrefs.transmissionMode == TransmissionMode.PUSH_TO_TALK,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences { it.copy(transmissionMode = TransmissionMode.PUSH_TO_TALK) }
+                            },
+                            label = { Text("PTT") },
+                        )
+                    }
+                    if (state.userPrefs.transmissionMode == TransmissionMode.VOICE_ACTIVITY) {
+                        val vadPct = (state.userPrefs.vadThreshold * 100f).toInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Gate VAD ($vadPct%)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                            Text(
+                                text = if (state.isVadGateOpen) "ABERTO" else "FECHADO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (state.isVadGateOpen) colors.accentMint else colors.textTertiary,
+                            )
+                        }
+                        AetherPurpleSlider(
+                            value = state.userPrefs.vadThreshold.coerceIn(0.02f, 0.8f),
+                            onValueChange = { v ->
+                                voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = v) }
+                            },
+                            valueRange = 0.02f..0.8f,
                         )
                     }
                     Row(
@@ -851,7 +1345,7 @@ fun VoiceRoomScreen(
                     if (!state.userPrefs.bitrateAuto) {
                         val maxRange = policy.maxBitrateKbps.coerceAtLeast(16).toFloat()
                         Text(
-                            text = "${state.effectiveAudio.bitrateKbps} kbps (max ${policy.maxBitrateKbps} kbps)",
+                            text = "${state.effectiveAudio.bitrateKbps} kbps (máx. ${policy.maxBitrateKbps} kbps)",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
@@ -876,14 +1370,49 @@ fun VoiceRoomScreen(
                             },
                         )
                     }
-                    Text(
-                        text = "$telemetryTitle: ${state.telemetry.codec ?: "opus"} · ${state.telemetry.channelsMode.name} · " +
-                            "TX: ${state.telemetry.sendBitrateKbps ?: 0} kbps · " +
-                            "DTX: ${if (state.effectiveAudio.dtx) "ON" else "OFF"} · " +
-                            "RED: ${if (state.effectiveAudio.red) "ON" else "OFF"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
+
+                    // Card de Telemetria WebRTC Real
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.bgElevated,
+                        border = BorderStroke(1.dp, colors.borderSoft),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = telemetryTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.accentPrimary,
+                            )
+                            Text(
+                                text = "Codec: ${state.telemetry.codec ?: "opus"} · ${state.telemetry.channelsMode.name} · ${state.effectiveAudio.mode.name}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "ICE: ${state.iceState} · Qualidade: ${state.connectionQuality}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                            Text(
+                                text = "RTT: ${pingMs?.let { "${it} ms" } ?: "—"} · " +
+                                    "Jitter: ${jitterMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: "—"} · " +
+                                    "Perda: ${lossPct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.accentSky,
+                            )
+                            Text(
+                                text = "TX: $txKbps kbps · RX: $rxKbps kbps · " +
+                                    "DTX: ${if (state.effectiveAudio.dtx) "ON" else "OFF"} · " +
+                                    "RED: ${if (state.effectiveAudio.red) "ON" else "OFF"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -897,7 +1426,7 @@ fun VoiceRoomScreen(
     // Modal Mapa da Malha P2P & Latência acessível pela pílula "P2P" no topo
     if (showP2PDialog) {
         val remoteParticipants = state.participants.filterNot { it.isLocal }
-        val rttLabel = state.instanceRttMs?.let { "${it} ms" } ?: "Medindo..."
+        val rttLabel = (state.telemetry.pingMs ?: state.instanceRttMs)?.let { "${it} ms" } ?: "Medindo..."
         val peerSeenMap = state.p2pPeerLastSeenMs.ifEmpty { voiceEngine.getP2PPeerLastSeenMs() }
         val nowMs = System.currentTimeMillis()
         AlertDialog(
@@ -948,14 +1477,14 @@ fun VoiceRoomScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Latência até a instância",
+                                text = "Latência WebRTC / Instância",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
                             Text(
                                 text = rttLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (state.instanceRttMs != null) colors.accentSky else colors.textTertiary,
+                                color = if ((state.telemetry.pingMs ?: state.instanceRttMs) != null) colors.accentSky else colors.textTertiary,
                             )
                         }
                     }
@@ -1049,6 +1578,7 @@ fun VoiceRoomScreen(
     }
 
     if (showStatusDialog && !state.isDmCall) {
+        val currentTopicForDismiss = state.channelTopic
         AlertDialog(
             onDismissRequest = { showStatusDialog = false },
             containerColor = colors.bgChannel,
@@ -1081,7 +1611,7 @@ fun VoiceRoomScreen(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (!state.channelTopic.isNullOrBlank()) {
+                    if (!currentTopicForDismiss.isNullOrBlank()) {
                         TextButton(
                             onClick = {
                                 voiceEngine.updateVoiceChannelStatus(null)
@@ -1115,7 +1645,7 @@ fun VoiceRoomScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = "Voltar",
                             tint = colors.textPrimary,
                         )
                     }
@@ -1124,6 +1654,8 @@ fun VoiceRoomScreen(
                             text = state.channelName.ifBlank { "Voz" },
                             style = MaterialTheme.typography.titleLarge,
                             color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (state.isOutgoingRinging) {
@@ -1133,12 +1665,14 @@ fun VoiceRoomScreen(
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (state.isOutgoingRinging) colors.accentAmber else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val p2pColor = if (state.userPrefs.p2pEnabled) colors.accentMint else colors.textTertiary
-                    val rttMs = state.instanceRttMs
+                    val rttMs = state.telemetry.pingMs ?: state.instanceRttMs
                     Surface(
                         onClick = {
                             lastProbeSentCount = null
@@ -1235,7 +1769,7 @@ fun VoiceRoomScreen(
                         }
                     }
 
-                    // Faixa secundária discreta (Ensurdecer, Trocar câmera, Soundboard)
+                    // Faixa secundária discreta (Ensurdecer, Trocar câmera, Soundboard, Status)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1290,17 +1824,19 @@ fun VoiceRoomScreen(
                     val speakerLabel = when (state.outputRoute) {
                         AudioOutputRoute.SPEAKER -> "Viva-voz"
                         AudioOutputRoute.BLUETOOTH -> "Bluetooth"
-                        AudioOutputRoute.WIRED_HEADSET -> "Fone"
+                        AudioOutputRoute.WIRED_HEADSET -> "Fone fio"
                         AudioOutputRoute.EARPIECE -> "Ouvido"
                     }
                     val speakerTint = when (state.outputRoute) {
                         AudioOutputRoute.SPEAKER -> colors.accentPrimary
                         AudioOutputRoute.BLUETOOTH -> colors.accentSky
+                        AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
                         else -> colors.textPrimary
                     }
                     val speakerBg = when (state.outputRoute) {
                         AudioOutputRoute.SPEAKER -> colors.accentPrimary.copy(alpha = 0.22f)
                         AudioOutputRoute.BLUETOOTH -> colors.accentSky.copy(alpha = 0.18f)
+                        AudioOutputRoute.WIRED_HEADSET -> colors.accentMint.copy(alpha = 0.18f)
                         else -> colors.bgElevated
                     }
 
@@ -1322,10 +1858,10 @@ fun VoiceRoomScreen(
                             label = speakerLabel,
                             tint = speakerTint,
                             bg = speakerBg,
-                            labelColor = if (state.outputRoute == AudioOutputRoute.SPEAKER) {
-                                colors.accentPrimary
-                            } else {
-                                colors.textSecondary
+                            labelColor = when (state.outputRoute) {
+                                AudioOutputRoute.SPEAKER -> colors.accentPrimary
+                                AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
+                                else -> colors.textSecondary
                             },
                             onClick = { voiceEngine.toggleSpeakerphone() },
                         )
@@ -1376,12 +1912,49 @@ fun VoiceRoomScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (!state.errorMessage.isNullOrBlank()) {
+            val errMsg = state.errorMessage
+            if (!errMsg.isNullOrBlank()) {
                 Text(
-                    text = state.errorMessage!!,
+                    text = errMsg,
                     color = colors.accentPeach,
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+
+            val modNotice = state.moderationNotice
+            if (!modNotice.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.accentAmber.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, colors.accentAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = modNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.accentAmber,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { voiceEngine.clearModerationNotice() },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dispensar aviso",
+                                tint = colors.accentAmber,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             if (state.isOutgoingRinging) {
@@ -1390,12 +1963,18 @@ fun VoiceRoomScreen(
                 )
             }
 
+            // Chips de saída de áudio (incluindo Fone com fio P2/USB)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val wiredLabel = if (state.isWiredHeadsetConnected) "Fone com fio ●" else "Fone com fio"
+                val btLabel = if (state.isBluetoothConnected) "Bluetooth ●" else "Bluetooth"
                 listOf(
-                    AudioOutputRoute.BLUETOOTH to "Bluetooth",
+                    AudioOutputRoute.BLUETOOTH to btLabel,
+                    AudioOutputRoute.WIRED_HEADSET to wiredLabel,
                     AudioOutputRoute.SPEAKER to "Viva-voz",
                     AudioOutputRoute.EARPIECE to "Ouvido",
                 ).forEach { (route, label) ->
@@ -1468,21 +2047,182 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // Grade adaptativa de vídeos/transmissões (1 coluna para 1 stream, 2 colunas para múltiplos)
+            // Painel opt-in de múltiplos streams remotos (câmeras e telas disponíveis)
+            if (state.availableRemoteStreams.isNotEmpty()) {
+                val watchedCount = state.availableRemoteStreams.count { it.isWatched }
+                AetherSurfaceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Transmissões na sala ($watchedCount/${state.availableRemoteStreams.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                        )
+                        if (watchedCount > 1) {
+                            TextButton(onClick = { voiceEngine.stopWatchingAllStreams() }) {
+                                Text("Parar todas", color = colors.accentPeach)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.availableRemoteStreams.forEach { stream ->
+                            val streamVol = state.streamVolumes[stream.key] ?: 1.0f
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.bgElevated,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (stream.isWatched) colors.accentMint.copy(alpha = 0.5f) else colors.borderSoft,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (stream.isScreenShare) Icons.Default.ScreenShare else Icons.Default.Videocam,
+                                                contentDescription = null,
+                                                tint = if (stream.isWatched) colors.accentMint else colors.accentSky,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = stream.participantName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = if (stream.isScreenShare) screenShareBadge else "Câmera",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.textSecondary,
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { voiceEngine.toggleWatchStream(stream.key) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (stream.isWatched) {
+                                                colors.accentPeach.copy(alpha = 0.16f)
+                                            } else {
+                                                colors.accentMint.copy(alpha = 0.16f)
+                                            },
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (stream.isWatched) {
+                                                    colors.accentPeach.copy(alpha = 0.5f)
+                                                } else {
+                                                    colors.accentMint.copy(alpha = 0.5f)
+                                                },
+                                            ),
+                                        ) {
+                                            Text(
+                                                text = if (stream.isWatched) "Parar de assistir" else "Assistir",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (stream.isWatched) colors.accentPeach else colors.accentMint,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                    if (stream.isWatched && stream.isScreenShare) {
+                                        Text(
+                                            text = "Volume do áudio da tela: ${(streamVol * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                        )
+                                        AetherPurpleSlider(
+                                            value = streamVol,
+                                            onValueChange = { voiceEngine.setStreamVolume(stream.key, it) },
+                                            valueRange = 0f..2f,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Grade adaptativa de vídeos/transmissões assistidos (com card expandido + pinch-to-zoom inline + parar de assistir)
             if (state.videoTiles.isNotEmpty()) {
                 val sortedTiles = state.videoTiles.sortedByDescending { it.isScreenShare }
-                if (sortedTiles.size == 1) {
-                    val singleTile = sortedTiles.first()
+                val expandedTile = sortedTiles.firstOrNull { it.id == expandedCardTileId }
+                if (sortedTiles.size == 1 || expandedTile != null) {
+                    val primaryTile = expandedTile ?: sortedTiles.first()
                     VideoTileCard(
-                        tile = singleTile,
+                        tile = primaryTile,
                         voiceEngine = voiceEngine,
                         screenShareBadge = screenShareBadge,
-                        pointers = state.streamPointers.filter { it.streamIdentity == singleTile.id },
+                        pointers = state.streamPointers.filter { it.streamIdentity == primaryTile.id },
+                        enableInlineZoom = true,
+                        isExpanded = expandedTile != null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f),
-                        onClick = { fullscreenTileId = singleTile.id },
+                        onClick = { fullscreenTileId = primaryTile.id },
+                        onToggleExpand = if (sortedTiles.size > 1) {
+                            { expandedCardTileId = if (expandedCardTileId == primaryTile.id) null else primaryTile.id }
+                        } else {
+                            null
+                        },
+                        onStopWatching = if (!primaryTile.isLocal) {
+                            {
+                                if (expandedCardTileId == primaryTile.id) expandedCardTileId = null
+                                voiceEngine.unwatchStream(primaryTile.id)
+                            }
+                        } else {
+                            null
+                        },
                     )
+                    val remainingTiles = sortedTiles.filter { it.id != primaryTile.id }
+                    if (remainingTiles.isNotEmpty()) {
+                        remainingTiles.chunked(2).forEach { rowTiles ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowTiles.forEach { tile ->
+                                    VideoTileCard(
+                                        tile = tile,
+                                        voiceEngine = voiceEngine,
+                                        screenShareBadge = screenShareBadge,
+                                        pointers = state.streamPointers.filter { it.streamIdentity == tile.id },
+                                        enableInlineZoom = false,
+                                        isExpanded = false,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(16f / 10f),
+                                        onClick = { expandedCardTileId = tile.id },
+                                        onToggleExpand = { fullscreenTileId = tile.id },
+                                        onStopWatching = if (!tile.isLocal) {
+                                            { voiceEngine.unwatchStream(tile.id) }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                                if (rowTiles.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 } else {
                     sortedTiles.chunked(2).forEach { rowTiles ->
                         Row(
@@ -1495,10 +2235,18 @@ fun VoiceRoomScreen(
                                     voiceEngine = voiceEngine,
                                     screenShareBadge = screenShareBadge,
                                     pointers = state.streamPointers.filter { it.streamIdentity == tile.id },
+                                    enableInlineZoom = true,
+                                    isExpanded = false,
                                     modifier = Modifier
                                         .weight(1f)
                                         .aspectRatio(16f / 10f),
-                                    onClick = { fullscreenTileId = tile.id },
+                                    onClick = { expandedCardTileId = tile.id },
+                                    onToggleExpand = { fullscreenTileId = tile.id },
+                                    onStopWatching = if (!tile.isLocal) {
+                                        { voiceEngine.unwatchStream(tile.id) }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                             if (rowTiles.size == 1) {
@@ -1519,27 +2267,40 @@ fun VoiceRoomScreen(
                 AetherSurfaceCard {
                     visibleParticipants.forEach { p ->
                         val localMuted = state.localMutedUsers.contains(p.userId)
+                        val sbMuted = state.mutedSoundboardUserIds.contains(p.userId)
                         val volPct = ((state.participantVolumes[p.userId] ?: 1.0f) * 100).toInt()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = !p.isLocal) { selectedParticipant = p }
+                                .clickable(enabled = !p.isLocal) { selectedParticipantId = p.userId }
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
                                 AetherStatusDot(status = if (p.isSpeaking) "online" else "offline")
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = if (p.isLocal) "${p.username} (Você)" else p.username,
                                     color = if (p.isSpeaking) colors.accentMint else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
+                                if (!p.isLocal && sbMuted) {
+                                    Text(
+                                        text = "🔇SB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textTertiary,
+                                    )
+                                }
                                 if (!p.isLocal && (localMuted || volPct != 100)) {
                                     Text(
                                         text = if (localMuted) "0%" else "$volPct%",
@@ -1547,11 +2308,28 @@ fun VoiceRoomScreen(
                                         color = if (localMuted) colors.accentPeach else colors.accentSky,
                                     )
                                 }
+                                if (p.hasScreenShare) {
+                                    Icon(
+                                        imageVector = Icons.Default.ScreenShare,
+                                        contentDescription = "Tela",
+                                        tint = colors.accentSky,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                if (p.hasCamera) {
+                                    Icon(
+                                        imageVector = Icons.Default.Videocam,
+                                        contentDescription = "Câmera",
+                                        tint = colors.accentMint,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                                 if (p.isDeafened) {
                                     Icon(
                                         imageVector = Icons.Default.HeadsetOff,
                                         contentDescription = "Ensurdecido",
                                         tint = colors.accentPeach,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 if (p.isMuted) {
@@ -1559,6 +2337,7 @@ fun VoiceRoomScreen(
                                         imageVector = Icons.Default.MicOff,
                                         contentDescription = "Silenciado",
                                         tint = colors.accentPeach,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -1567,15 +2346,15 @@ fun VoiceRoomScreen(
                 }
             }
 
-            // VU Meter fino e discreto (telemetria completa fica no botão 🎛️ do topo)
-            if (state.micInputLevel > 0.02f || state.isPttPressed) {
+            // VU Meter fino e discreto com indicação do Gate VAD
+            if (state.micInputLevel > 0.02f || state.isPttPressed || state.isVadGateOpen) {
                 LinearProgressIndicator(
                     progress = { state.micInputLevel.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(4.dp)),
-                    color = if (state.micInputLevel >= state.userPrefs.vadThreshold || state.isPttPressed) {
+                    color = if (state.isVadGateOpen || state.isPttPressed || state.micInputLevel >= state.userPrefs.vadThreshold) {
                         colors.accentMint
                     } else {
                         colors.accentPrimary
@@ -1593,24 +2372,155 @@ private fun VideoTileCard(
     voiceEngine: BackspaceVoiceEngine,
     screenShareBadge: String,
     pointers: List<StreamPointerEvent> = emptyList(),
+    enableInlineZoom: Boolean = true,
+    isExpanded: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onToggleExpand: (() -> Unit)? = null,
+    onStopWatching: (() -> Unit)? = null,
 ) {
+    val colors = AetherTheme.colors
+    var cardScale by remember(tile.id) { mutableFloatStateOf(1f) }
+    var cardPan by remember(tile.id) { mutableStateOf(Offset.Zero) }
+    var cardSize by remember(tile.id) { mutableStateOf(IntSize.Zero) }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
+            .clipToBounds()
             .background(Color.Black)
-            .clickable(onClick = onClick),
+            .onSizeChanged { cardSize = it }
+            .pointerInput(tile.id, enableInlineZoom) {
+                detectTapGestures(
+                    onTap = { onClick() },
+                    onDoubleTap = {
+                        if (enableInlineZoom) {
+                            if (cardScale > 1.05f) {
+                                cardScale = 1f
+                                cardPan = Offset.Zero
+                            } else {
+                                cardScale = 2.0f
+                                cardPan = Offset.Zero
+                            }
+                        } else {
+                            onClick()
+                        }
+                    },
+                )
+            }
+            .pointerInput(tile.id, enableInlineZoom) {
+                if (enableInlineZoom) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val activePointers = event.changes.count { it.pressed }
+                            if (activePointers >= 2 || cardScale > 1.02f) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    val nextScale = (cardScale * zoomChange).coerceIn(1f, 4f)
+                                    val maxX = ((cardSize.width.toFloat() * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                    val maxY = ((cardSize.height.toFloat() * (nextScale - 1f)) / 2f).coerceAtLeast(0f)
+                                    cardScale = nextScale
+                                    cardPan = if (nextScale <= 1.02f) {
+                                        Offset.Zero
+                                    } else {
+                                        Offset(
+                                            x = (cardPan.x + panChange.x).coerceIn(-maxX, maxX),
+                                            y = (cardPan.y + panChange.y).coerceIn(-maxY, maxY),
+                                        )
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+            },
     ) {
-        LiveKitVideoBox(
-            tile = tile,
-            voiceEngine = voiceEngine,
-            modifier = Modifier.fillMaxSize(),
-        )
-        StreamPointersOverlay(
-            pointers = pointers,
-            modifier = Modifier.fillMaxSize(),
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = cardScale,
+                    scaleY = cardScale,
+                    translationX = cardPan.x,
+                    translationY = cardPan.y,
+                ),
+        ) {
+            LiveKitVideoBox(
+                tile = tile,
+                voiceEngine = voiceEngine,
+                modifier = Modifier.fillMaxSize(),
+            )
+            StreamPointersOverlay(
+                pointers = pointers,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Controles superiores do card (Zoom badge, Tela cheia, Parar de assistir)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (cardScale > 1.05f) {
+                Surface(
+                    onClick = {
+                        cardScale = 1f
+                        cardPan = Offset.Zero
+                    },
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.1fx", cardScale),
+                        color = colors.accentMint,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            if (onToggleExpand != null) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .clickable(onClick = onToggleExpand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.AspectRatio else Icons.Default.Fullscreen,
+                        contentDescription = if (isExpanded) "Recolher card" else "Tela cheia",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            if (onStopWatching != null) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .clickable(onClick = onStopWatching),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Parar de assistir",
+                        tint = colors.accentPeach,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
         Surface(
             color = Color.Black.copy(alpha = 0.65f),
             shape = RoundedCornerShape(8.dp),
@@ -2015,10 +2925,16 @@ private fun EasyModeDmCallScreen(
                         voiceEngine = voiceEngine,
                         screenShareBadge = screenShareBadge,
                         pointers = state.streamPointers.filter { it.streamIdentity == singleTile.id },
+                        enableInlineZoom = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f),
                         onClick = { onOpenFullscreen(singleTile.id) },
+                        onStopWatching = if (!singleTile.isLocal) {
+                            { voiceEngine.unwatchStream(singleTile.id) }
+                        } else {
+                            null
+                        },
                     )
                 } else {
                     sortedTiles.chunked(2).forEach { rowTiles ->
@@ -2032,10 +2948,16 @@ private fun EasyModeDmCallScreen(
                                     voiceEngine = voiceEngine,
                                     screenShareBadge = screenShareBadge,
                                     pointers = state.streamPointers.filter { it.streamIdentity == tile.id },
+                                    enableInlineZoom = true,
                                     modifier = Modifier
                                         .weight(1f)
                                         .aspectRatio(16f / 10f),
                                     onClick = { onOpenFullscreen(tile.id) },
+                                    onStopWatching = if (!tile.isLocal) {
+                                        { voiceEngine.unwatchStream(tile.id) }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                             if (rowTiles.size == 1) {

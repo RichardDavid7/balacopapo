@@ -1,5 +1,14 @@
 package com.backspace.feature.settings
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,14 +20,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,13 +41,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.backspace.core.designsystem.AetherPurpleSlider
@@ -43,6 +66,45 @@ import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.PttHardwareKey
 import com.backspace.core.model.TransmissionMode
 import com.backspace.core.voice.BackspaceVoiceEngine
+import com.backspace.core.voice.VoiceConnectionStatus
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.math.sqrt
+
+@SuppressLint("MissingPermission")
+private fun createMicTestAudioRecord(sampleRate: Int, bufferBytes: Int): AudioRecord? {
+    val primary = runCatching {
+        AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufferBytes,
+        )
+    }.getOrNull()
+    if (primary != null && primary.state == AudioRecord.STATE_INITIALIZED) {
+        return primary
+    }
+    runCatching { primary?.release() }
+
+    val fallback = runCatching {
+        AudioRecord(
+            MediaRecorder.AudioSource.MIC,
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            bufferBytes,
+        )
+    }.getOrNull()
+    if (fallback != null && fallback.state == AudioRecord.STATE_INITIALIZED) {
+        return fallback
+    }
+    runCatching { fallback?.release() }
+    return null
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -51,9 +113,143 @@ fun VoiceVideoSettingsSubScreen(
     instanceLimits: InstanceStreamingLimits,
 ) {
     val colors = LocalAetherColors.current
+    val context = LocalContext.current
     val voiceState by voiceEngine.state.collectAsStateWithLifecycle()
     val prefs = voiceState.userPrefs
     var showResetDialog by remember { mutableStateOf(false) }
+
+    var isTestingMic by remember { mutableStateOf(false) }
+    var micTestLevel by remember { mutableFloatStateOf(0f) }
+    var micTestPeak by remember { mutableFloatStateOf(0f) }
+    var micTestError by remember { mutableStateOf<String?>(null) }
+    val activeRecorderRef = remember { AtomicReference<AudioRecord?>(null) }
+
+    fun stopAndReleaseMicTest() {
+        activeRecorderRef.getAndSet(null)?.let { rec ->
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            micTestError = null
+            isTestingMic = true
+        } else {
+            isTestingMic = false
+            micTestError = "Permissão de microfone negada. Libere o acesso ao microfone para testar a captação."
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            isTestingMic = false
+            stopAndReleaseMicTest()
+        }
+    }
+
+    LaunchedEffect(isTestingMic) {
+        if (!isTestingMic) {
+            stopAndReleaseMicTest()
+            micTestLevel = 0f
+            micTestPeak = 0f
+            return@LaunchedEffect
+        }
+
+        val hasPermission = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) {
+            micTestError = "Permissão de microfone não concedida."
+            isTestingMic = false
+            return@LaunchedEffect
+        }
+
+        micTestError = null
+        withContext(Dispatchers.IO) {
+            val sampleRate = 16000
+            val minBuffer = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minBuffer <= 0) {
+                withContext(Dispatchers.Main) {
+                    micTestError = "Hardware de microfone indisponível neste dispositivo."
+                    isTestingMic = false
+                }
+                return@withContext
+            }
+
+            val bufferBytes = maxOf(minBuffer, 2048)
+            val recorder = createMicTestAudioRecord(sampleRate, bufferBytes)
+            if (recorder == null) {
+                withContext(Dispatchers.Main) {
+                    micTestError = "Não foi possível iniciar o microfone. Verifique se outro aplicativo está gravando."
+                    isTestingMic = false
+                }
+                return@withContext
+            }
+
+            activeRecorderRef.set(recorder)
+            val startResult = runCatching { recorder.startRecording() }
+            if (startResult.isFailure) {
+                stopAndReleaseMicTest()
+                withContext(Dispatchers.Main) {
+                    micTestError = startResult.exceptionOrNull()?.message
+                        ?: "Erro ao iniciar captura do microfone."
+                    isTestingMic = false
+                }
+                return@withContext
+            }
+
+            val pcmBuffer = ShortArray((bufferBytes / 2).coerceAtLeast(512))
+            var smoothed = 0f
+            var peak = 0f
+            try {
+                while (isActive && isTestingMic) {
+                    val readResult = runCatching { recorder.read(pcmBuffer, 0, pcmBuffer.size) }
+                    val readCount = readResult.getOrElse { err ->
+                        withContext(Dispatchers.Main) {
+                            micTestError = err.message ?: "Erro ao ler áudio do microfone."
+                            isTestingMic = false
+                        }
+                        break
+                    }
+                    if (readCount > 0) {
+                        var sumSquares = 0.0
+                        for (i in 0 until readCount) {
+                            val sample = pcmBuffer[i].toDouble() / 32768.0
+                            sumSquares += sample * sample
+                        }
+                        val rms = sqrt(sumSquares / readCount.toDouble()).toFloat()
+                        val normalized = (rms * 4.5f).coerceIn(0f, 1f)
+                        smoothed = (smoothed * 0.4f + normalized * 0.6f).coerceIn(0f, 1f)
+                        peak = maxOf(peak * 0.94f, smoothed).coerceIn(0f, 1f)
+                        val levelSnapshot = smoothed
+                        val peakSnapshot = peak
+                        withContext(Dispatchers.Main.immediate) {
+                            micTestLevel = levelSnapshot
+                            micTestPeak = peakSnapshot
+                        }
+                    } else if (readCount < 0) {
+                        withContext(Dispatchers.Main) {
+                            micTestError = "A captura do microfone foi interrompida pelo sistema."
+                            isTestingMic = false
+                        }
+                        break
+                    }
+                }
+            } finally {
+                stopAndReleaseMicTest()
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    micTestLevel = 0f
+                    micTestPeak = 0f
+                }
+            }
+        }
+    }
 
     val maxAudioBitrateKbps = instanceLimits.maxAudioBitrateKbps.coerceIn(16, 512)
     val maxRes = instanceLimits.maxResolution
@@ -194,6 +390,173 @@ fun VoiceVideoSettingsSubScreen(
                     color = colors.accentMint,
                     trackColor = colors.bgBase,
                 )
+            }
+        }
+
+        // ── Card 1B: Testar Microfone (fora de chamada) ──
+        AetherSurfaceCard {
+            val vadThreshold = prefs.vadThreshold.coerceIn(0.02f, 0.8f)
+            val passedVad = isTestingMic && micTestLevel >= vadThreshold
+            val activeLevelPct = (micTestLevel * 100f).toInt().coerceIn(0, 100)
+            val vadPct = (vadThreshold * 100f).toInt().coerceIn(2, 80)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Testar Microfone",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Verifique a captação e o limiar VAD sem entrar em uma chamada.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+
+            if (voiceState.status == VoiceConnectionStatus.CONNECTED) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Nota: há uma chamada de voz ativa. Em alguns aparelhos, o sistema pode bloquear o teste simultâneo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.accentAmber,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            val barColor = if (passedVad) colors.accentMint else colors.accentSky
+            val trackBg = colors.bgBase
+            val vadMarkerColor = colors.accentAmber
+            val peakColor = colors.textPrimary.copy(alpha = 0.75f)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(9.dp)),
+            ) {
+                val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    color = trackBg,
+                    cornerRadius = corner,
+                )
+                val level = micTestLevel.coerceIn(0f, 1f)
+                if (level > 0f) {
+                    drawRoundRect(
+                        color = barColor,
+                        size = Size(width = size.width * level, height = size.height),
+                        cornerRadius = corner,
+                    )
+                }
+                val peak = micTestPeak.coerceIn(0f, 1f)
+                if (isTestingMic && peak > 0.02f) {
+                    val peakX = (size.width * peak).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                    drawLine(
+                        color = peakColor,
+                        start = Offset(peakX, 3.dp.toPx()),
+                        end = Offset(peakX, size.height - 3.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                    )
+                }
+                val vadX = (size.width * vadThreshold).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                drawLine(
+                    color = vadMarkerColor,
+                    start = Offset(vadX, 0f),
+                    end = Offset(vadX, size.height),
+                    strokeWidth = 2.5.dp.toPx(),
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = when {
+                        !isTestingMic -> "Teste parado · Limiar VAD: $vadPct%"
+                        passedVad -> "Voz detectada ($activeLevelPct% >= $vadPct%)"
+                        else -> "Abaixo do limiar VAD ($activeLevelPct% / $vadPct%)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (passedVad) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        !isTestingMic -> colors.textTertiary
+                        passedVad -> colors.accentMint
+                        else -> colors.textSecondary
+                    },
+                )
+                Text(
+                    text = "Linha amarela = VAD",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accentAmber,
+                )
+            }
+
+            val currentMicError = micTestError
+            if (!currentMicError.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = currentMicError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.accentPeach,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            if (isTestingMic) {
+                OutlinedButton(
+                    onClick = {
+                        isTestingMic = false
+                        stopAndReleaseMicTest()
+                        micTestLevel = 0f
+                        micTestPeak = 0f
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        tint = colors.accentPeach,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Parar teste", color = colors.accentPeach)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        val hasPermission = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (hasPermission) {
+                            micTestError = null
+                            isTestingMic = true
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = colors.textPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Iniciar teste de microfone")
+                }
             }
         }
 

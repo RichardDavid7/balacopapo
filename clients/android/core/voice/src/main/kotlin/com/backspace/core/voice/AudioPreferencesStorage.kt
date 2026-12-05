@@ -78,4 +78,11 @@ class AudioPreferencesStorage(context: Context) {
     fun saveSoundboardVolume(volume: Float) {
         prefs.edit().putFloat("soundboard_vol", volume.coerceIn(0f, 1f)).apply()
     }
+
+    fun loadMutedSoundboardUserIds(): Set<String> =
+        prefs.getStringSet("muted_sb_users", emptySet())?.filter { it.isNotBlank() }?.toSet().orEmpty()
+
+    fun saveMutedSoundboardUserIds(userIds: Set<String>) {
+        prefs.edit().putStringSet("muted_sb_users", userIds.filter { it.isNotBlank() }.toSet()).apply()
+    }
 }

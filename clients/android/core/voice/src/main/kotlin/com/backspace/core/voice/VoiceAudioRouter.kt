@@ -8,6 +8,7 @@ import com.backspace.core.model.AudioOutputRoute
 
 /**
  * Roteador nativo de áudio Android (estilo Mumble/Mumla) em MODE_IN_COMMUNICATION.
+ * Suporta Bluetooth (SCO/LE), Fone com fio (P2/USB), Viva-voz e Auricular (API 26–35).
  */
 class VoiceAudioRouter(context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -18,29 +19,71 @@ class VoiceAudioRouter(context: Context) {
 
     fun exitVoiceMode() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.clearCommunicationDevice()
+            runCatching { audioManager.clearCommunicationDevice() }
         } else {
             @Suppress("DEPRECATION")
-            audioManager.stopBluetoothSco()
+            runCatching { audioManager.stopBluetoothSco() }
             @Suppress("DEPRECATION")
-            audioManager.isBluetoothScoOn = false
+            runCatching { audioManager.isBluetoothScoOn = false }
             @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = false
+            runCatching { audioManager.isSpeakerphoneOn = false }
         }
         audioManager.mode = AudioManager.MODE_NORMAL
     }
 
+    fun isWiredHeadsetDevice(device: AudioDeviceInfo): Boolean =
+        device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            device.type == AudioDeviceInfo.TYPE_USB_HEADSET
+
+    fun isBluetoothDevice(device: AudioDeviceInfo): Boolean =
+        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+    fun hasWiredHeadset(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commHasWired = runCatching {
+                audioManager.availableCommunicationDevices.any(::isWiredHeadsetDevice)
+            }.getOrDefault(false)
+            if (commHasWired) return true
+        }
+        return runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isWiredHeadsetDevice)
+        }.getOrDefault(false)
+    }
+
+    fun hasBluetoothHeadset(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commHasBt = runCatching {
+                audioManager.availableCommunicationDevices.any(::isBluetoothDevice)
+            }.getOrDefault(false)
+            if (commHasBt) return true
+        }
+        return runCatching {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+                isBluetoothDevice(dev) || dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            }
+        }.getOrDefault(false)
+    }
+
+    fun availableRoutes(): Set<AudioOutputRoute> = buildSet {
+        if (hasBluetoothHeadset()) add(AudioOutputRoute.BLUETOOTH)
+        if (hasWiredHeadset()) add(AudioOutputRoute.WIRED_HEADSET)
+        add(AudioOutputRoute.SPEAKER)
+        add(AudioOutputRoute.EARPIECE)
+    }
+
     fun setOutputRoute(route: AudioOutputRoute) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
+            val devices = runCatching { audioManager.availableCommunicationDevices }.getOrDefault(emptyList())
             val target = when (route) {
-                AudioOutputRoute.BLUETOOTH -> devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                }
+                AudioOutputRoute.BLUETOOTH -> devices.firstOrNull(::isBluetoothDevice)
                 AudioOutputRoute.WIRED_HEADSET -> devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                } ?: devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                } ?: devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
                 }
                 AudioOutputRoute.SPEAKER -> devices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
@@ -50,23 +93,27 @@ class VoiceAudioRouter(context: Context) {
                 }
             }
             if (target != null) {
-                audioManager.setCommunicationDevice(target)
+                runCatching { audioManager.setCommunicationDevice(target) }
+            } else if (route == AudioOutputRoute.WIRED_HEADSET && hasWiredHeadset()) {
+                // Alguns dispositivos expõem TYPE_WIRED_HEADPHONES apenas fora de availableCommunicationDevices;
+                // limpar o dispositivo forçado devolve o roteamento nativo ao fone P2/USB conectado.
+                runCatching { audioManager.clearCommunicationDevice() }
             }
         } else {
             @Suppress("DEPRECATION")
             when (route) {
                 AudioOutputRoute.BLUETOOTH -> {
                     audioManager.isSpeakerphoneOn = false
-                    audioManager.startBluetoothSco()
+                    runCatching { audioManager.startBluetoothSco() }
                     audioManager.isBluetoothScoOn = true
                 }
                 AudioOutputRoute.SPEAKER -> {
-                    audioManager.stopBluetoothSco()
+                    runCatching { audioManager.stopBluetoothSco() }
                     audioManager.isBluetoothScoOn = false
                     audioManager.isSpeakerphoneOn = true
                 }
                 AudioOutputRoute.WIRED_HEADSET, AudioOutputRoute.EARPIECE -> {
-                    audioManager.stopBluetoothSco()
+                    runCatching { audioManager.stopBluetoothSco() }
                     audioManager.isBluetoothScoOn = false
                     audioManager.isSpeakerphoneOn = false
                 }
@@ -74,17 +121,9 @@ class VoiceAudioRouter(context: Context) {
         }
     }
 
-    fun detectPreferredRoute(): AudioOutputRoute {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
-            return when {
-                devices.any { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO } ->
-                    AudioOutputRoute.BLUETOOTH
-                devices.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET } ->
-                    AudioOutputRoute.WIRED_HEADSET
-                else -> AudioOutputRoute.SPEAKER
-            }
-        }
-        return AudioOutputRoute.SPEAKER
+    fun detectPreferredRoute(): AudioOutputRoute = when {
+        hasBluetoothHeadset() -> AudioOutputRoute.BLUETOOTH
+        hasWiredHeadset() -> AudioOutputRoute.WIRED_HEADSET
+        else -> AudioOutputRoute.SPEAKER
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.HeadsetMic
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Notifications
@@ -71,11 +72,12 @@ private enum class SettingsCategory(
     val icon: ImageVector,
 ) {
     ACCOUNT("Conta", "Perfil, avatar, banner, bio, senha e exclusão", Icons.Default.Person),
-    APPEARANCE("Aparência", "Idioma e escala da interface", Icons.Default.Palette),
-    VOICE_VIDEO("Voz e Vídeo", "Microfone, PTT, áudio Opus e transmissão", Icons.Default.HeadsetMic),
+    APPEARANCE("Aparência", "Tema visual, idioma e escala da interface", Icons.Default.Palette),
+    VOICE_VIDEO("Voz e Vídeo", "Microfone, teste de áudio, PTT, Opus e transmissão", Icons.Default.HeadsetMic),
     PRIVACY("Privacidade", "Descoberta de perfil e status de atividade", Icons.Default.Shield),
-    CONNECTIONS("Conexões", "Instância atual e conexões federadas", Icons.Default.Link),
+    CONNECTIONS("Conexões Federadas", "Instância home, credenciais e identidades remotas", Icons.Default.Link),
     NOTIFICATIONS("Notificações", "Alertas de DMs, menções e chamadas", Icons.Default.Notifications),
+    PROJECT_HUB("Hub do Projeto (/backspace)", "Sobre o Balacopapo, arquitetura, créditos e diagnóstico", Icons.Default.Hub),
     APP_ABOUT("Aplicativo e Atualizações", "Versão, atualizações e código-fonte", Icons.Default.Info),
     INSTANCE("Instância", "Administração completa da instância (13 painéis)", Icons.Default.AdminPanelSettings),
 }
@@ -190,12 +192,24 @@ fun SettingsScreen(
                         onProfileSaved = { updated -> wsClient.updateCurrentUserLocal(updated) },
                     )
 
-                    SettingsCategory.CONNECTIONS -> ConnectionsSettingsSubScreen(
+                    SettingsCategory.CONNECTIONS -> FederatedConnectionsSubScreen(
                         instanceUrl = instanceUrl,
+                        token = jwtToken,
                         currentUser = currentUser,
+                        restClient = restClient,
                     )
 
                     SettingsCategory.NOTIFICATIONS -> NotificationsSettingsSubScreen()
+
+                    SettingsCategory.PROJECT_HUB -> ProjectHubSubScreen(
+                        instanceUrl = instanceUrl,
+                        appVersion = appVersion,
+                        repoSlug = repoSlug,
+                        currentUser = currentUser,
+                        restClient = restClient,
+                        wsClient = wsClient,
+                        voiceEngine = voiceEngine,
+                    )
 
                     SettingsCategory.APP_ABOUT -> AppAboutSettingsSubScreen(
                         instanceUrl = instanceUrl,
@@ -293,6 +307,7 @@ fun SettingsScreen(
             items = listOf(
                 SettingsCategory.CONNECTIONS,
                 SettingsCategory.NOTIFICATIONS,
+                SettingsCategory.PROJECT_HUB,
                 SettingsCategory.APP_ABOUT,
             ),
             onSelect = { selectedCategory = it },

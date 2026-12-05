@@ -44,18 +44,18 @@
 - [x] **Perfis Completos** (3 abas: Sobre, Amigos em Comum, Grupos em Comum) clicável em DMs, Chat e Grupos.
 - [x] **Chamadas DM completas** (`dm_call_start`/`dm_call_end`, tela de chamada de saída, banner e chip para entrar em chamada de Grupo Direto ativa).
 
-### Fase 6 (`v0.19.0`) — Voz WebRTC Real, Múltiplos Streams, Chat da Call & Soundboard
-- [ ] **Mensagens / Chat do Canal de Voz** acessível logo abaixo/ao lado do nome do canal (sem precisar entrar na call) + sheet de entrada (`MobileVoiceJoinSheet`) com prévia de participantes e chat.
-- [ ] Telemetria WebRTC real (RTT, jitter, perda de pacotes, ICE, TX/RX, `OpusFmtpParser`), gate VAD real, teste de microfone fora de call, reconfiguração ao vivo, chip `WIRED_HEADSET`.
-- [ ] Múltiplos streams opt-in, volume/ducking por stream, pinch-to-zoom em stream, silenciar soundboard por usuário, parar de assistir câmera remota, moderação completa (toggle mute/deafen + `voice_move`).
-- [ ] Soundboard com pastas recolhíveis, prévia local, mutar rápido e editor de recorte/normalização no upload.
+### Fase 6 (`v1.0.0`) — Voz WebRTC Real, Múltiplos Streams, Chat da Call & Soundboard
+- [x] **Mensagens / Chat do Canal de Voz** acessível logo abaixo/ao lado do nome do canal (sem precisar entrar na call) + sheet de entrada (`MobileVoiceJoinSheet`) com prévia de participantes e chat.
+- [x] Telemetria WebRTC real (RTT, jitter, perda de pacotes, ICE, TX/RX, `OpusFmtpParser`), gate VAD real, teste de microfone fora de call, reconfiguração ao vivo, chip `WIRED_HEADSET`.
+- [x] Múltiplos streams opt-in, volume/ducking por stream, pinch-to-zoom em stream, silenciar soundboard por usuário, parar de assistir câmera remota, moderação completa (toggle mute/deafen + `voice_move`).
+- [x] Soundboard com pastas recolhíveis, prévia local, mutar rápido e editor de recorte/normalização no upload.
 
-### Fase 7 (`v0.20.0`) — Sincronização WebSocket 100%, Federação Completa & Hub do Projeto
-- [ ] Tratar todos os eventos WebSocket faltantes (DM, grupos, canais, categorias, membros, amigos, embeds, notificações, pastas, voz, federação).
-- [ ] **Conexões Federadas** completas (adicionar, filtros, reconectar, reautenticar, excluir identidade remota, peering).
-- [ ] **Hub do Projeto (`/backspace`)**.
+### Fase 7 (`v1.0.0`) — Sincronização WebSocket 100%, Federação Completa & Hub do Projeto
+- [x] Tratar todos os eventos WebSocket faltantes (DM, grupos, canais, categorias, membros, amigos, embeds, notificações, pastas, voz, federação).
+- [x] **Conexões Federadas** completas (adicionar, filtros, reconectar, reautenticar, excluir identidade remota, peering).
+- [x] **Hub do Projeto (`/backspace`)**.
 
 ### Fase 8 (`v1.0.0`) — Polimento Final, i18n 100% (5 Idiomas) & Estabilização
-- [ ] 100% das strings em `strings.xml` nos 5 idiomas (`check-i18n.mjs` com `0 findings`).
-- [ ] `ModalBottomSheet` M3 e telas dedicadas substituindo diálogos apertados.
-- [ ] Atualizador in-app com SemVer + testes unitários Kotlin e estabilização final.
+- [x] 100% das strings em `strings.xml` nos 5 idiomas (`check-i18n.mjs` com `0 findings`).
+- [x] `ModalBottomSheet` M3 e telas dedicadas substituindo diálogos apertados.
+- [x] Atualizador in-app com SemVer + testes unitários Kotlin e estabilização final.

@@ -67,9 +67,13 @@ class GitHubReleaseUpdater(
                 val eligible = releases.filter { rel ->
                     !rel.draft && (includePrerelease || (!rel.prerelease && !isPrereleaseTag(rel.tagName)))
                 }
-                val target = eligible.firstOrNull { rel ->
+                val withApk = eligible.filter { rel ->
                     rel.assets.any { it.name.endsWith(".apk", ignoreCase = true) }
-                } ?: eligible.firstOrNull() ?: return@use null
+                }
+                val candidates = if (withApk.isNotEmpty()) withApk else eligible
+                val target = candidates.maxWithOrNull(
+                    compareBy<GitHubReleaseDto> { parseSemVer(it.tagName) },
+                ) ?: candidates.firstOrNull() ?: return@use null
 
                 val apkAsset = target.assets.firstOrNull {
                     it.name.endsWith("-android.apk", ignoreCase = true)
@@ -80,7 +84,7 @@ class GitHubReleaseUpdater(
                 UpdateCheckResult(
                     currentVersion = currentVersion,
                     latestTag = target.tagName,
-                    updateAvailable = isNewerVersion(target.tagName, currentVersion),
+                    updateAvailable = isNewerSemVer(target.tagName, currentVersion),
                     downloadUrl = apkAsset?.downloadUrl?.ifBlank { target.htmlUrl } ?: target.htmlUrl,
                 )
             }
@@ -104,7 +108,7 @@ class GitHubReleaseUpdater(
                 UpdateCheckResult(
                     currentVersion = currentVersion,
                     latestTag = dto.tagName,
-                    updateAvailable = isNewerVersion(dto.tagName, currentVersion),
+                    updateAvailable = isNewerSemVer(dto.tagName, currentVersion),
                     downloadUrl = apkAsset?.downloadUrl?.ifBlank { dto.htmlUrl } ?: dto.htmlUrl,
                 )
             }
@@ -161,6 +165,8 @@ class GitHubReleaseUpdater(
             else -> 4
         }
 
+        private val preReleaseSplitRegex = Regex("""(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])""")
+
         private fun parseSemVer(raw: String): SemVer? {
             val cleaned = raw.trim()
                 .removePrefix("v")
@@ -174,15 +180,26 @@ class GitHubReleaseUpdater(
             val prePart = if (dashIdx >= 0) cleaned.substring(dashIdx + 1) else ""
 
             val nums = corePart.split('.')
-            if (nums.isEmpty()) return null
-            val major = nums[0].toIntOrNull() ?: return null
-            val minor = nums.getOrNull(1)?.toIntOrNull() ?: 0
-            val patch = nums.getOrNull(2)?.toIntOrNull() ?: 0
+            if (nums.isEmpty() || nums.size > 3) return null
+            val major = nums[0].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val minor = if (nums.size >= 2) {
+                nums[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            } else {
+                0
+            }
+            val patch = if (nums.size >= 3) {
+                nums[2].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            } else {
+                0
+            }
 
             val preIdentifiers = if (prePart.isBlank()) {
                 emptyList()
             } else {
-                prePart.split('.', '-').filter { it.isNotBlank() }
+                prePart.split('.', '-')
+                    .filter { it.isNotBlank() }
+                    .flatMap { token -> preReleaseSplitRegex.split(token) }
+                    .filter { it.isNotBlank() }
             }
             return SemVer(major, minor, patch, preIdentifiers)
         }
@@ -194,15 +211,23 @@ class GitHubReleaseUpdater(
         }
 
         /**
-         * Compara versões SemVer reais (removendo prefixo `v`, comparando `major.minor.patch`
-         * numericamente e tratando pre-releases `-alpha`, `-beta`, `-rc`).
-         * Retorna `true` somente se `remoteTag` for estritamente mais nova que `currentVersion`.
+         * Comparador SemVer rigoroso (removendo prefixo `v`/`V` e metadados `+build`,
+         * comparando `major.minor.patch` numericamente e tratando pré-releases `-alpha`,
+         * `-beta`, `-rc`: release final `1.0.0` > `1.0.0-alpha` > `0.25.0-alpha`).
+         * Retorna `true` somente se `remoteVersion` for estritamente mais nova que `currentVersion`
+         * (nunca sugerindo downgrade nem igualdade).
          */
-        fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-            val remote = parseSemVer(remoteTag) ?: return false
+        fun isNewerSemVer(remoteVersion: String, currentVersion: String): Boolean {
+            val remote = parseSemVer(remoteVersion) ?: return false
             val current = parseSemVer(currentVersion) ?: return false
             return remote > current
         }
+
+        /**
+         * Alias retrocompatível para [isNewerSemVer].
+         */
+        fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean =
+            isNewerSemVer(remoteVersion = remoteTag, currentVersion = currentVersion)
 
         const val OBTAINIUM_INSTALL_URL = "https://github.com/ImranR98/Obtainium/releases/latest"
 
