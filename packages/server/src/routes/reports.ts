@@ -11,6 +11,7 @@ import type {
 } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { authenticate, requireAdmin } from '../utils/auth.js';
+import { hasPermission, isDmMember, PermissionBits } from '../utils/permissions.js';
 import { sendError } from '../utils/httpErrors.js';
 import { connectionManager } from '../ws/handler.js';
 
@@ -115,17 +116,22 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
           .get();
 
         if (channelMsg) {
-          channelId = channelId ?? channelMsg.channelId;
+          const ch = db
+            .select({ spaceId: schema.channels.spaceId })
+            .from(schema.channels)
+            .where(eq(schema.channels.id, channelMsg.channelId))
+            .get();
+          if (
+            !ch
+            || !hasPermission(request.userId!, ch.spaceId, PermissionBits.VIEW_CHANNEL, channelMsg.channelId)
+            || !hasPermission(request.userId!, ch.spaceId, PermissionBits.READ_MESSAGE_HISTORY, channelMsg.channelId)
+          ) {
+            return sendError(reply, 403, 'forbidden');
+          }
+          channelId = channelMsg.channelId;
           targetUserId = targetUserId ?? channelMsg.userId;
           messageSnapshot = messageSnapshot ?? (channelMsg.content ?? '').slice(0, 1000);
-          if (!spaceId) {
-            const ch = db
-              .select({ spaceId: schema.channels.spaceId })
-              .from(schema.channels)
-              .where(eq(schema.channels.id, channelMsg.channelId))
-              .get();
-            spaceId = ch?.spaceId ?? null;
-          }
+          spaceId = ch.spaceId;
         } else {
           const dmMsg = db
             .select({
@@ -139,7 +145,10 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
             .get();
 
           if (dmMsg) {
-            channelId = channelId ?? dmMsg.dmChannelId;
+            if (!isDmMember(dmMsg.dmChannelId, request.userId!)) {
+              return sendError(reply, 403, 'forbidden');
+            }
+            channelId = dmMsg.dmChannelId;
             targetUserId = targetUserId ?? dmMsg.userId;
             messageSnapshot = messageSnapshot ?? (dmMsg.content ?? '').slice(0, 1000);
           }
@@ -210,7 +219,8 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
         connectionManager.sendToUser(admin.id, { type: 'report_created', report });
       }
 
-      return reply.code(201).send(report);
+      // Omit messageSnapshot from reporter response to prevent any data echoing
+      return reply.code(201).send({ ...report, messageSnapshot: null });
     },
   );
 

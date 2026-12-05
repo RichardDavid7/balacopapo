@@ -461,8 +461,12 @@ export class P2PScreenShareManager {
     if (!env) return;
 
     // Automatic Native GPU Engine negotiation (no manual IP entry; silent server fallback if unavailable)
+    // Security gate: only accept native_host when actively watching that peer in the current room,
+    // and only accept native_viewer when actively hosting a live screen share in the current room.
     if (env.role === 'native_host' && signal.kind === 'hello') {
       if (useP2PScreenShareStore.getState().streamEngineMode !== 'native_gpu') return;
+      if (!this.roomPeerUserIds.has(signal.fromUserId)) return;
+      if (!useVoiceStore.getState().watchingStreams.has(signal.fromUserId)) return;
       if (!window.backspace?.probeNativeStreamEngine || !window.backspace?.startNativeStreamViewer) return;
       const probe = await window.backspace.probeNativeStreamEngine().catch(() => null);
       if (!probe?.ffplayFound || !probe.localIp) return;
@@ -481,6 +485,8 @@ export class P2PScreenShareManager {
 
     if (env.role === 'native_viewer' && signal.kind === 'offer' && env.ip && env.port) {
       if (useP2PScreenShareStore.getState().streamEngineMode !== 'native_gpu') return;
+      if (!this.hostingVideoTrack || !useVoiceStore.getState().isScreenSharing) return;
+      if (!this.roomPeerUserIds.has(signal.fromUserId)) return;
       if (!window.backspace?.startNativeStreamHost) return;
       const store = useP2PScreenShareStore.getState();
       const res = await window.backspace.startNativeStreamHost({

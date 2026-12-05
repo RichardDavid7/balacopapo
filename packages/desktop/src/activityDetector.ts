@@ -597,28 +597,49 @@ export function isObsStreaming(): boolean {
   return false;
 }
 
-export function matchesProcessName(entry: GameEntry, procName: string, cmdline: string, winExes?: readonly string[]): boolean {
-  if ((entry.id === 'obs' || entry.id === 'streamlabs') && !isObsStreaming()) {
-    return false;
+let obsStreamingCache: { checkedAt: number; value: boolean } = { checkedAt: 0, value: false };
+const OBS_STREAMING_CACHE_TTL_MS = 5_000;
+
+function isObsStreamingCached(): boolean {
+  const now = Date.now();
+  if (now - obsStreamingCache.checkedAt < OBS_STREAMING_CACHE_TTL_MS) {
+    return obsStreamingCache.value;
   }
+  const value = isObsStreaming();
+  obsStreamingCache = { checkedAt: now, value };
+  return value;
+}
+
+export function matchesProcessName(entry: GameEntry, procName: string, cmdline: string, winExes?: readonly string[]): boolean {
+  let matched = false;
   // A Wine process answers to the Windows programs it may run as well as to its loader
   for (const candidate of winExes ? [procName, ...winExes] : [procName]) {
     const nameLower = candidate.toLowerCase();
     for (const proc of entry.processes) {
       const p = proc.toLowerCase();
-      if (nameLower === p) return true;
-      if (p.length > COMM_MAX && nameLower.length === COMM_MAX && p.startsWith(nameLower)) return true;
+      if (nameLower === p || (p.length > COMM_MAX && nameLower.length === COMM_MAX && p.startsWith(nameLower))) {
+        matched = true;
+        break;
+      }
     }
+    if (matched) break;
   }
 
-  if (entry.cmdlinePatterns && cmdline) {
+  if (!matched && entry.cmdlinePatterns && cmdline) {
     const cmdLower = cmdline.toLowerCase();
     for (const pattern of entry.cmdlinePatterns) {
-      if (pattern && cmdLower.includes(pattern.toLowerCase())) return true;
+      if (pattern && cmdLower.includes(pattern.toLowerCase())) {
+        matched = true;
+        break;
+      }
     }
   }
 
-  return false;
+  if (!matched) return false;
+  if ((entry.id === 'obs' || entry.id === 'streamlabs') && !isObsStreamingCached()) {
+    return false;
+  }
+  return true;
 }
 
 /**

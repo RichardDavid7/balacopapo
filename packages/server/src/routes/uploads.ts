@@ -62,9 +62,18 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
     const rangeHeader = request.headers.range;
 
     if (rangeHeader) {
-      const parts = rangeHeader.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0] ?? '0', 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match || fileSize === 0) {
+        reply.header('Content-Range', `bytes */${fileSize}`);
+        return reply.code(416).send();
+      }
+      const start = Number.parseInt(match[1]!, 10);
+      const rawEnd = match[2] ? Number.parseInt(match[2], 10) : fileSize - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(rawEnd) || start < 0 || start >= fileSize || rawEnd < start) {
+        reply.header('Content-Range', `bytes */${fileSize}`);
+        return reply.code(416).send();
+      }
+      const end = Math.min(rawEnd, fileSize - 1);
       const chunkSize = end - start + 1;
 
       reply.header('Content-Range', `bytes ${start}-${end}/${fileSize}`);

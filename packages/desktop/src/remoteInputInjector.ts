@@ -295,14 +295,28 @@ export class RemoteInputInjector {
 
   injectMouse(event: RemoteMouseInputEvent): boolean {
     if (!this.armed) return false;
+    if (
+      typeof event.x !== 'number'
+      || typeof event.y !== 'number'
+      || !Number.isFinite(event.x)
+      || !Number.isFinite(event.y)
+    ) {
+      return false;
+    }
+    const safeButton = event.button === undefined
+      ? 0
+      : (event.button === 0 || event.button === 1 || event.button === 2 ? event.button : null);
+    if ((event.action === 'down' || event.action === 'up') && safeButton === null) {
+      return false;
+    }
     const { target, virtualDesktop } = this.resolveDisplayGeometry();
     const mapped = mapNormalizedToScreen(event.x, event.y, target, virtualDesktop);
 
     if (this.customBackend) {
       this.customBackend.sendCommand(`M ${mapped.absX} ${mapped.absY}`);
       if (event.action === 'down' || event.action === 'up') {
-        this.customBackend.sendCommand(`B ${event.button ?? 0} ${event.action === 'down' ? 1 : 0}`);
-      } else if (event.action === 'wheel' && typeof event.deltaY === 'number') {
+        this.customBackend.sendCommand(`B ${safeButton} ${event.action === 'down' ? 1 : 0}`);
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY)) {
         const wheelDelta = event.deltaY > 0 ? -120 : 120;
         this.customBackend.sendCommand(`W ${wheelDelta}`);
       }
@@ -313,8 +327,8 @@ export class RemoteInputInjector {
       this.ensureBackend();
       this.writeWinLine(`M ${mapped.absX} ${mapped.absY}`);
       if (event.action === 'down' || event.action === 'up') {
-        this.writeWinLine(`B ${event.button ?? 0} ${event.action === 'down' ? 1 : 0}`);
-      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && event.deltaY !== 0) {
+        this.writeWinLine(`B ${safeButton} ${event.action === 'down' ? 1 : 0}`);
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
         const wheelDelta = event.deltaY > 0 ? -120 : 120;
         this.writeWinLine(`W ${wheelDelta}`);
       }
@@ -324,9 +338,9 @@ export class RemoteInputInjector {
     if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
       const args = ['mousemove', '--sync', String(mapped.pixelX), String(mapped.pixelY)];
       if (event.action === 'down' || event.action === 'up') {
-        const xBtn = event.button === 2 ? '3' : event.button === 1 ? '2' : '1';
+        const xBtn = safeButton === 2 ? '3' : safeButton === 1 ? '2' : '1';
         args.push(event.action === 'down' ? 'mousedown' : 'mouseup', xBtn);
-      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && event.deltaY !== 0) {
+      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
         args.push('click', event.deltaY > 0 ? '5' : '4');
       }
       spawn('xdotool', args, { stdio: 'ignore' });

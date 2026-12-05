@@ -103,7 +103,7 @@ export class NativePointerOverlay {
       opts?.spawnFn ??
       ((bin) =>
         spawn(bin, [], {
-          stdio: ['pipe', 'ignore', 'pipe'],
+          stdio: ['pipe', 'ignore', 'ignore'],
           windowsHide: true,
         }));
     this.nowFn = opts?.nowFn ?? Date.now;

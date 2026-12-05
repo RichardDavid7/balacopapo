@@ -214,6 +214,21 @@ async function main(): Promise<void> {
   // online transition. See utils/presenceBoot.ts.
   resetStalePresenceOnBoot();
 
+  // Register global IP-ban check BEFORE all route plugins so Fastify encapsulation
+  // enforces it across auth, OIDC, uploads, spaces, messages and every other route.
+  app.addHook('onRequest', async (request, reply) => {
+    const urlPath = request.url.split('?')[0] ?? '';
+    if (urlPath === '/api/health' || urlPath === '/api/admin/ip-bans/feed') return;
+    const status = isIpBanned(request.ip);
+    if (status.banned) {
+      return reply.code(403).send({
+        error: 'ip_banned',
+        reason: status.reason,
+        expiresAt: status.expiresAt,
+      });
+    }
+  });
+
   await app.register(authRoutes);
   await app.register(oidcRoutes);
   await app.register(musicRoutes);
@@ -241,18 +256,6 @@ async function main(): Promise<void> {
   await app.register(exploreRoutes);
   await app.register(directoryRoutes);
   await app.register(searchRoutes);
-  app.addHook('onRequest', async (request, reply) => {
-    const urlPath = request.url.split('?')[0] ?? '';
-    if (urlPath === '/api/health' || urlPath === '/api/admin/ip-bans/feed') return;
-    const status = isIpBanned(request.ip);
-    if (status.banned) {
-      return reply.code(403).send({
-        error: 'ip_banned',
-        reason: status.reason,
-        expiresAt: status.expiresAt,
-      });
-    }
-  });
 
   await app.register(adminRoutes);
   await app.register(ipBanRoutes);

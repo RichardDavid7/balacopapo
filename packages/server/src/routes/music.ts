@@ -96,7 +96,30 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { channelId } = request.params;
       const { url, title, artist, source, durationSec, thumbnailUrl } = request.body ?? {};
-      if (!url || typeof url !== 'string' || !url.trim()) {
+      if (!url || typeof url !== 'string' || !url.trim() || url.trim().startsWith('-')) {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      const trimmedUrl = url.trim();
+      try {
+        const parsed = new URL(trimmedUrl);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          return sendError(reply, 400, 'validation_failed');
+        }
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host === 'localhost'
+          || host === '0.0.0.0'
+          || host === '::1'
+          || host.startsWith('127.')
+          || host.startsWith('10.')
+          || host.startsWith('169.254.')
+          || host.startsWith('192.168.')
+          || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+          || host.endsWith('.local')
+        ) {
+          return sendError(reply, 400, 'validation_failed');
+        }
+      } catch {
         return sendError(reply, 400, 'validation_failed');
       }
 
@@ -105,7 +128,10 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)) {
+      if (
+        !hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)
+        || !hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)
+      ) {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
@@ -144,7 +170,10 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)) {
+      if (
+        !hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)
+        || !hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)
+      ) {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
@@ -168,7 +197,10 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)) {
+      if (
+        !hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)
+        || !hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)
+      ) {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 

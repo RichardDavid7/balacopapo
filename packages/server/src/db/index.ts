@@ -35,6 +35,11 @@ export function initDatabase() {
 
   sqlite = new Database(config.dbPath);
   sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('synchronous = NORMAL');
+  sqlite.pragma('busy_timeout = 5000');
+  sqlite.pragma('temp_store = MEMORY');
+  sqlite.pragma('cache_size = -65536');
+  sqlite.pragma('mmap_size = 268435456');
   sqlite.pragma('foreign_keys = ON');
 
   const migrationsFolder = resolve(__dirname, '../../drizzle');

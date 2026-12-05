@@ -47,6 +47,32 @@ export function parseYtdlpMeta(json: string): ResolvedAudio['meta'] {
   }
 }
 
+function assertSafeRemoteUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('-')) {
+    throw new Error('URL inválida');
+  }
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Apenas URLs http(s) são permitidas');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost'
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host.startsWith('127.')
+    || host.startsWith('10.')
+    || host.startsWith('169.254.')
+    || host.startsWith('192.168.')
+    || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    || host.endsWith('.local')
+  ) {
+    throw new Error('Host interno bloqueado');
+  }
+  return trimmed;
+}
+
 export class TrackResolver {
   private readonly inflight = new Map<string, Promise<ResolvedAudio>>();
 
@@ -56,12 +82,20 @@ export class TrackResolver {
   ) {}
 
   resolve(track: MusicTrack, signal?: AbortSignal): Promise<ResolvedAudio> {
-    if (track.source !== 'youtube') return Promise.resolve({ input: track.url });
+    if (track.source !== 'youtube') {
+      const resolvedPath = path.resolve(track.url);
+      const cacheRoot = path.resolve(this.cache.dir);
+      if (resolvedPath.startsWith(`${cacheRoot}${path.sep}`)) {
+        return Promise.resolve({ input: resolvedPath });
+      }
+      return Promise.resolve({ input: assertSafeRemoteUrl(track.url) });
+    }
 
-    const key = cacheKey(track.url);
+    const safeUrl = assertSafeRemoteUrl(track.url);
+    const key = cacheKey(safeUrl);
     let p = this.inflight.get(key);
     if (!p) {
-      p = this.download(track.url, key, signal).finally(() => this.inflight.delete(key));
+      p = this.download(safeUrl, key, signal).finally(() => this.inflight.delete(key));
       this.inflight.set(key, p);
     }
     return p;
@@ -90,6 +124,7 @@ export class TrackResolver {
       '-o', `${this.cache.dir}/${key}.%(ext)s`,
       '--no-simulate',
       '-J',
+      '--',
       url,
     ];
     const json = await run(this.cfg.ytdlpPath, args, signal);

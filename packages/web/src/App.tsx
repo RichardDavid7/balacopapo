@@ -132,9 +132,6 @@ export function App() {
   }, []);
 
   const inVoiceCall = useVoiceStore((s) => s.currentVoiceChannelId !== null || s.activeDmCall !== null);
-  const voiceParticipants = useVoiceStore((s) => s.participants);
-  const speakingParticipantIds = useVoiceStore((s) => s.speakingParticipantIds);
-  const speakingUserIds = useVoiceStore((s) => s.speakingUserIds);
   const lastOverlaySpeakersSigRef = useRef<string>('');
 
   // Inform Electron main process whether a voice call is active so background UI
@@ -143,43 +140,51 @@ export function App() {
     window.backspace?.setVoiceCallActive?.(inVoiceCall);
   }, [inVoiceCall]);
 
-  // Sync active speakers to the isolated OS overlay (deduped so IPC only fires on actual changes).
+  // Sync active speakers to the isolated OS overlay via direct store subscription
+  // so speaking transitions never re-render the root <App /> tree.
   useEffect(() => {
     const dispatch = window.backspace?.dispatchOverlayEvent;
     if (typeof dispatch !== 'function') return;
 
-    const spaceMembers = useSpaceStore.getState().members;
-    const speakers = inVoiceCall
-      ? voiceParticipants
-          .filter(
-            (p) =>
-              !p.identity.startsWith('bot-music-')
-              && (speakingParticipantIds.has(p.identity) || speakingUserIds.has(p.userId)),
-          )
-          .map((p) => {
-            const member = spaceMembers.find((m) => m.userId === p.userId);
-            return {
-              id: p.userId,
-              name:
-                member?.nickname
-                || member?.user.displayName
-                || member?.user.username
-                || p.cachedUser?.displayName
-                || p.cachedUser?.username
-                || p.username,
-              avatarColor: '#34d399',
-              muted: p.isMuted,
-              deafened: p.isDeafened,
-            };
-          })
-      : [];
+    const pushSpeakers = () => {
+      const voice = useVoiceStore.getState();
+      const activeCall = voice.currentVoiceChannelId !== null || voice.activeDmCall !== null;
+      const spaceMembers = useSpaceStore.getState().members;
+      const speakers = activeCall
+        ? voice.participants
+            .filter(
+              (p) =>
+                !p.identity.startsWith('bot-music-')
+                && (voice.speakingParticipantIds.has(p.identity) || voice.speakingUserIds.has(p.userId)),
+            )
+            .map((p) => {
+              const member = spaceMembers.find((m) => m.userId === p.userId);
+              return {
+                id: p.userId,
+                name:
+                  member?.nickname
+                  || member?.user.displayName
+                  || member?.user.username
+                  || p.cachedUser?.displayName
+                  || p.cachedUser?.username
+                  || p.username,
+                avatarColor: '#34d399',
+                muted: p.isMuted,
+                deafened: p.isDeafened,
+              };
+            })
+        : [];
 
-    const sig = speakers.map((s) => `${s.id}:${s.name}:${s.muted ? 1 : 0}`).join('|');
-    if (sig === lastOverlaySpeakersSigRef.current) return;
-    lastOverlaySpeakersSigRef.current = sig;
+      const sig = speakers.map((s) => `${s.id}:${s.name}:${s.muted ? 1 : 0}`).join('|');
+      if (sig === lastOverlaySpeakersSigRef.current) return;
+      lastOverlaySpeakersSigRef.current = sig;
 
-    dispatch({ kind: 'speaking_update', speakers });
-  }, [inVoiceCall, voiceParticipants, speakingParticipantIds, speakingUserIds]);
+      dispatch({ kind: 'speaking_update', speakers });
+    };
+
+    pushSpeakers();
+    return useVoiceStore.subscribe(pushSpeakers);
+  }, []);
 
   const showTitleBar = isElectron();
 

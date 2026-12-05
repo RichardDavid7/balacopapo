@@ -28,6 +28,9 @@ function resolveChannelAccess(
       .where(and(eq(schema.spaceMembers.spaceId, ch.spaceId), eq(schema.spaceMembers.userId, userId)))
       .get();
     if (!member) return null;
+    if (!hasPermission(userId, ch.spaceId, PermissionBits.VIEW_CHANNEL, ch.id)) {
+      return null;
+    }
     if (
       requireSendPermission
       && (

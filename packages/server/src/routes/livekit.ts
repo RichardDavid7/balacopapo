@@ -3,7 +3,7 @@ import { AccessToken, TrackSource } from 'livekit-server-sdk';
 import { authenticate } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
 import { config } from '../config.js';
-import { getChannelSpaceId, hasPermission, computePermissions, isDmMember, PermissionBits } from '../utils/permissions.js';
+import { hasPermission, computePermissions, isDmMember, PermissionBits } from '../utils/permissions.js';
 import type { LiveKitTokenRequest, LiveKitTokenResponse } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { eq } from 'drizzle-orm';
@@ -75,11 +75,20 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       roomName = channel?.federatedId ? channel.federatedId : `dm-${dmChannelId}`;
     } else if (channelId && typeof channelId === 'string') {
       // Space voice channel token
-      const spaceId = getChannelSpaceId(channelId);
-      if (!spaceId) {
+      const db = getDb();
+      const ch = db
+        .select({ id: schema.channels.id, spaceId: schema.channels.spaceId, type: schema.channels.type })
+        .from(schema.channels)
+        .where(eq(schema.channels.id, channelId))
+        .get();
+      if (!ch || ch.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, spaceId, PermissionBits.CONNECT, channelId)) {
+      const spaceId = ch.spaceId;
+      if (
+        !hasPermission(request.userId, spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+        || !hasPermission(request.userId, spaceId, PermissionBits.CONNECT, channelId)
+      ) {
         return sendError(reply, 403, 'voice_connect_forbidden');
       }
       // Check SPEAK and STREAM permissions for granular token grants

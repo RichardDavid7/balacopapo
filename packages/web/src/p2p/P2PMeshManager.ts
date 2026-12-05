@@ -363,6 +363,14 @@ export class P2PMeshManager {
       return;
     }
 
+    // Security gate (anti-ICE IP leak): for voice channels, only accept signaling from
+    // peers who are actually in our active voice room.
+    if (signal.roomKey.startsWith('ch:') || signal.roomKey.startsWith('voice:')) {
+      if (signal.roomKey !== this.currentRoomKey || !this.lastDesiredPeerIds.has(signal.fromUserId)) {
+        return;
+      }
+    }
+
     const session = this.ensureSession(signal.fromUserId, signal.roomKey, false);
     const { pc } = session;
 
@@ -914,6 +922,12 @@ export class P2PMeshManager {
         if (!session.activeIncomingFileId) return;
         const buf = session.incomingFiles.get(session.activeIncomingFileId);
         if (!buf) return;
+        if (buf.receivedBytes + chunk.byteLength > buf.totalBytes) {
+          session.incomingFiles.delete(buf.id);
+          session.activeIncomingFileId = null;
+          store.failTransfer(buf.id, 'File size exceeded declared limit');
+          return;
+        }
         buf.chunks.push(chunk);
         buf.receivedBytes += chunk.byteLength;
         store.updateTransferProgress(buf.id, buf.receivedBytes);

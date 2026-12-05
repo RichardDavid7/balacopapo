@@ -344,9 +344,9 @@ const STORE_ID = /^(steam|flatpak|gog|heroic|bottles|lutris)-/;
  */
 function installedGameId(target: GameIconTarget, home: string): string | null {
   if (STORE_ID.test(target.id)) return null;
-  const steam = loadSteamIndex(getSteamRoots(home), true);
-  const flatpak = loadFlatpakIndex(getFlatpakInstallDirs(home), true);
-  const gog = loadGogIndex(home, true);
+  const steam = loadSteamIndex(getSteamRoots(home));
+  const flatpak = loadFlatpakIndex(getFlatpakInstallDirs(home));
+  const gog = loadGogIndex(home);
 
   if (target.exe) {
     const bySteam = findSteamGameForProcess(target.exe, steam);
@@ -356,7 +356,7 @@ function installedGameId(target: GameIconTarget, home: string): string | null {
     const byGog = findGogGameForProcess(target.exe, target.cmdline, gog);
     if (byGog) return `gog-${byGog.id}`;
   }
-  const launcher = loadLauncherIndex(home, true);
+  const launcher = loadLauncherIndex(home);
   const byLauncher = findLauncherGameForProcess(
     { exe: target.exe, cmdline: target.cmdline, winExes: target.winExes, cwd: target.cwd ?? undefined },
     launcher,

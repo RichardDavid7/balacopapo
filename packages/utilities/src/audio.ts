@@ -16,6 +16,10 @@ export function streamWav(
   onError?: (msg: string) => void,
 ): void {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+  const isRemote = /^https?:\/\//i.test(input);
+  if (isRemote) {
+    args.push('-protocol_whitelist', 'http,https,tls,tcp');
+  }
   if (startSec > 0) args.push('-ss', String(startSec));
   args.push('-i', input, '-vn', '-f', 'wav', '-ar', String(SAMPLE_RATE), '-ac', String(CHANNELS), 'pipe:1');
 

@@ -146,7 +146,7 @@ function getImageEmbedSourceUrl(content: string | null, embeds: Embed[]): string
   return hasMatchingImageEmbed ? trimmed : null;
 }
 
-export function Message({ message, isCompact, isFirstInGroup, previousMessageId }: MessageProps) {
+export const Message = React.memo(function Message({ message, isCompact, isFirstInGroup, previousMessageId }: MessageProps) {
   const { t } = useTranslation(['chat', 'common']);
   const fmt = useFormatters();
   const [editContent, setEditContent] = useState(message.content ?? '');
@@ -162,18 +162,16 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
   const reactionPickerBtnRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const currentUser = useAuthStore((s) => s.user);
+  const pending = isPendingMessage(message) ? message.__pending : null;
+  const showInteractions = !pending;
   const editMessage = useChatStore((s) => s.editMessage);
-  const editingMessageId = useChatStore((s) => s.editingMessageId);
+  const isEditing = useChatStore((s) => !pending && s.editingMessageId === message.id);
   const setEditingMessage = useChatStore((s) => s.setEditingMessage);
   const deleteMessage = useChatStore((s) => s.deleteMessage);
   const members = useSpaceStore((s) => s.members);
   const openUserProfile = useUIStore((s) => s.openUserProfile);
   const isMobile = useUIStore((s) => s.isMobile);
   const jumpToMessage = useMessageJump();
-
-  const pending = isPendingMessage(message) ? message.__pending : null;
-  const showInteractions = !pending;
-  const isEditing = !pending && editingMessageId === message.id;
 
   useEffect(() => {
     if (!isEditing) return;
@@ -188,9 +186,9 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
     return () => cancelAnimationFrame(frame);
   }, [isEditing, message.content]);
 
-  const transfersForRow = useTransferStore((s) => s.transfers);
-  const inMemoryFiles = useTransferStore((s) => s.hasInMemoryFile);
-  const anyTransferTerminallyBad = !!pending && pending.transferIds.some((tid) => {
+  const transfersForRow = useTransferStore((s) => (pending ? s.transfers : null));
+  const inMemoryFiles = useTransferStore((s) => (pending ? s.hasInMemoryFile : null));
+  const anyTransferTerminallyBad = !!pending && !!transfersForRow && pending.transferIds.some((tid) => {
     const t = transfersForRow.get(tid);
     return t && (t.state === 'failed' || t.state === 'aborted');
   });
@@ -200,7 +198,7 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
   // or a persisted FileSystemFileHandle can reacquire the bytes (Chrome/Edge drag-drop).
   // After a reload (or post-redeploy refresh) without a handle, both are gone, and
   // showing a Retry button that silently no-ops would strand the user. Hide it instead.
-  const canRetry = !!pending && pending.transferIds.every((tid) => {
+  const canRetry = !!pending && !!transfersForRow && !!inMemoryFiles && pending.transferIds.every((tid) => {
     const t = transfersForRow.get(tid);
     if (!t || t.type !== 'upload') return false;
     return inMemoryFiles.has(tid) || !!t.fileHandleId;
@@ -898,4 +896,4 @@ export function Message({ message, isCompact, isFirstInGroup, previousMessageId 
       {content}
     </div>
   );
-}
+});

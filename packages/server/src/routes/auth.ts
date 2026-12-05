@@ -15,6 +15,7 @@ import { stripTrailingSlashes } from '../utils/federationAuth.js';
 import { getInviteByToken, inviteStatus, redeemInvite, InviteUnavailableError } from '../utils/inviteService.js';
 import { sendError, errorText } from '../utils/httpErrors.js';
 import { autoBanEvadingAccount, isUserSourceOfActiveIpBan } from '../utils/ipBans.js';
+import { isOidcConfigured } from '../utils/oidc.js';
 import type { ErrorCode, ErrorDetails } from '@backspace/shared/src/errors';
 
 const USERNAME_MIN = 3;
@@ -65,6 +66,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   }, async (request, reply) => {
     const { username, password, displayName, avatarColor: requestedAvatarColor, homeInstance, homeUserId } = request.body;
+
+    if (!homeInstance && config.oidc.disablePasswordLogin && isOidcConfigured()) {
+      return reply.code(403).send({ error: 'password_login_disabled' });
+    }
 
     if (!username || typeof username !== 'string') {
       return sendError(reply, 400, 'username_required');
@@ -353,6 +358,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   }, async (request, reply) => {
     const { username, password } = request.body;
+
+    if (config.oidc.disablePasswordLogin && isOidcConfigured()) {
+      return reply.code(403).send({ error: 'password_login_disabled' });
+    }
 
     if (!username || typeof username !== 'string') {
       return sendError(reply, 400, 'username_required');

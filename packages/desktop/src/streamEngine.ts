@@ -154,7 +154,7 @@ export async function startNativeStreamHost(
           '--fps', String(fps),
           '--monitor', String(monitor),
         ],
-        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+        { stdio: 'ignore', windowsHide: true },
       );
       activeHostProc.on('exit', () => { activeHostProc = null; });
       return { ok: true, encoder: `sidecar:${codec}` };
@@ -201,7 +201,7 @@ export async function startNativeStreamHost(
   args.push('-f', 'mpegts', `udp://${opts.target}?pkt_size=1316&buffer_size=4194304`);
 
   try {
-    activeHostProc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    activeHostProc = spawn('ffmpeg', args, { stdio: 'ignore', windowsHide: true });
     activeHostProc.on('exit', () => { activeHostProc = null; });
     return { ok: true, encoder };
   } catch (err) {
@@ -223,7 +223,7 @@ export async function startNativeStreamViewer(
       activeViewerProc = spawn(
         sidecar,
         ['viewer', '--listen-port', String(port), '--title', title],
-        { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false },
+        { stdio: 'ignore', windowsHide: false },
       );
       activeViewerProc.on('exit', () => { activeViewerProc = null; });
       return { ok: true };

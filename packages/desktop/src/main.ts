@@ -783,21 +783,40 @@ function registerIpcHandlers(): void {
 
   // Connected-origins sync — renderer pushes the current set of instance origins
   // so setWindowOpenHandler can route /join/* URLs in-app synchronously.
-  ipcMain.on('set-connected-origins', (_evt, origins: unknown) => {
+  ipcMain.on('set-connected-origins', (evt, origins: unknown) => {
+    if (evt.sender !== mainWindow?.webContents) return;
     if (!Array.isArray(origins)) return;
     knownInstanceOrigins.clear();
     for (const o of origins) {
-      if (typeof o === 'string' && o.length > 0) knownInstanceOrigins.add(o);
+      if (typeof o !== 'string' || o.length === 0) continue;
+      try {
+        const parsed = new URL(o);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          knownInstanceOrigins.add(parsed.origin);
+        }
+      } catch {
+        // Ignore malformed origins
+      }
     }
   });
 
   // Instance URL management
   ipcMain.handle('get-instance-url', () => loadInstanceUrl());
 
-  ipcMain.handle('set-instance-url', (_event, url: string) => {
-    saveInstanceUrl(url);
+  ipcMain.handle('set-instance-url', (event, url: string) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    if (typeof url !== 'string') return;
+    let normalizedUrl: string;
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+      normalizedUrl = parsed.toString().replace(/\/+$/, '');
+    } catch {
+      return;
+    }
+    saveInstanceUrl(normalizedUrl);
     if (mainWindow) {
-      mainWindow.loadURL(url);
+      mainWindow.loadURL(normalizedUrl);
       // Force Electron to re-evaluate drag regions after navigation
       mainWindow.webContents.once('did-finish-load', () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1017,7 +1036,23 @@ function registerIpcHandlers(): void {
   });
   ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null) => {
     if (event.sender !== mainWindow?.webContents) return;
-    remoteInputInjector.setArmed(armed === true, displayId);
+    const enable = armed === true;
+    remoteInputInjector.setArmed(enable, displayId);
+    if (enable) {
+      try {
+        globalShortcut.register('CommandOrControl+Alt+Escape', () => {
+          remoteInputInjector.setArmed(false);
+          try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('keybind-action', { actionId: 'remoteControlKillSwitch', pressed: true });
+          }
+        });
+      } catch {
+        // Shortcut may already be registered by OS
+      }
+    } else {
+      try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+    }
   });
   ipcMain.on('remote-input:mouse', (event, payload: RemoteMouseInputEvent) => {
     if (event.sender !== mainWindow?.webContents) return;

@@ -400,7 +400,7 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
         }
 
         if (isUserSourceOfActiveIpBan(user.id)) {
-          autoBanEvadingAccount(user.id, request.ip);
+          autoBanEvadingAccount(request.ip, user.id);
           return reply.redirect('/login?oidc_error=account_banned');
         }
 
