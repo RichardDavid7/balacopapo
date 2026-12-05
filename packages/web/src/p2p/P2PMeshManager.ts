@@ -16,6 +16,7 @@ const HIGH_WATER_MARK = 256 * 1024;
 const PING_INTERVAL_MS = 3_000;
 const DEGRADED_RTT_MS = 350;
 const CHANNEL_OPEN_TIMEOUT_MS = 18_000;
+const HANDSHAKE_RETRY_DELAYS_MS = [3_500, 5_500, 8_500, 12_000];
 
 export interface IncomingP2PSignal {
   fromUserId: string;
@@ -56,6 +57,9 @@ interface PeerSession {
   ctrlChannel: RTCDataChannel | null;
   fileChannel: RTCDataChannel | null;
   makingOffer: boolean;
+  lastOfferSentAtMs: number;
+  handshakeAttempts: number;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
   pingTimer: ReturnType<typeof setInterval> | null;
   pendingPings: Map<number, number>;
   pendingIncomingOffers: Map<string, IncomingFileOffer>;
@@ -257,8 +261,11 @@ export class P2PMeshManager {
       if (track && session.pc.signalingState !== 'closed') {
         const stream = new MediaStream([track]);
         session.audioSender = session.pc.addTrack(track, stream);
-        // Renegotiate from either side when stable (perfect negotiation handles glare)
-        if (session.pc.signalingState === 'stable') {
+        // Only renegotiate immediately if we are impolite OR the initial handshake
+        // has already opened the control channel. Letting a polite peer fire an
+        // offer mid-initial-handshake causes avoidable glare when a new peer joins.
+        const initialHandshakeDone = session.ctrlChannel?.readyState === 'open';
+        if (session.pc.signalingState === 'stable' && (!session.polite || initialHandshakeDone)) {
           void this.createAndSendOffer(session);
         }
       }
@@ -361,8 +368,24 @@ export class P2PMeshManager {
 
     try {
       if (signal.kind === 'hello') {
-        if (!session.polite && pc.signalingState === 'stable') {
-          await this.createAndSendOffer(session);
+        if (!session.polite) {
+          if (pc.signalingState === 'stable') {
+            await this.createAndSendOffer(session);
+          } else if (
+            pc.signalingState === 'have-local-offer'
+            && session.ctrlChannel?.readyState !== 'open'
+          ) {
+            // Joining peer missed our early initial offer and just came online with `hello`.
+            // Re-emit our active local offer (or regenerate if stale) so they can answer immediately.
+            if (pc.localDescription && Date.now() - session.lastOfferSentAtMs < 3_000) {
+              this.emitSignal(session.userId, session.roomKey, 'offer', JSON.stringify(pc.localDescription));
+            } else {
+              await this.createAndSendOffer(session, true);
+            }
+          }
+        } else if (session.ctrlChannel?.readyState !== 'open') {
+          // Nudge back if an impolite peer sent hello before roles settled.
+          this.emitSignal(session.userId, session.roomKey, 'hello');
         }
         return;
       }
@@ -372,6 +395,9 @@ export class P2PMeshManager {
         const offerCollision = session.makingOffer || pc.signalingState !== 'stable';
         if (offerCollision && !session.polite) {
           return;
+        }
+        if (offerCollision && session.polite && pc.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({ type: 'rollback' });
         }
         await pc.setRemoteDescription(desc);
         await this.flushPendingIceCandidates(session);
@@ -551,7 +577,14 @@ export class P2PMeshManager {
 
   private ensureSession(peerUserId: string, roomKey: string, initiateIfImpolite: boolean): PeerSession {
     const existing = this.sessions.get(peerUserId);
-    if (existing && existing.pc.connectionState !== 'failed' && existing.pc.connectionState !== 'closed') {
+    if (
+      existing
+      && existing.roomKey === roomKey
+      && existing.pc.connectionState !== 'failed'
+      && existing.pc.connectionState !== 'closed'
+      && existing.pc.iceConnectionState !== 'failed'
+      && existing.pc.iceConnectionState !== 'closed'
+    ) {
       return existing;
     }
     if (existing) {
@@ -570,6 +603,9 @@ export class P2PMeshManager {
       ctrlChannel: null,
       fileChannel: null,
       makingOffer: false,
+      lastOfferSentAtMs: 0,
+      handshakeAttempts: 0,
+      handshakeTimer: null,
       pingTimer: null,
       pendingPings: new Map(),
       pendingIncomingOffers: new Map(),
@@ -635,13 +671,24 @@ export class P2PMeshManager {
       const st = pc.connectionState;
       if (st === 'connected') {
         void this.refreshRouteStats(session);
+        if (session.ctrlChannel?.readyState === 'open' && !session.pingTimer) {
+          this.clearHandshakeWatchdog(session);
+          this.startPingLoop(session);
+        }
         this.publishPeerState(session, this.computeHealthState(session));
       } else if (st === 'disconnected') {
         this.publishPeerState(session, 'degraded');
       } else if (st === 'failed') {
         this.publishPeerState(session, 'failed');
+        this.scheduleHandshakeWatchdog(session);
       } else if (st === 'closed') {
         this.publishPeerState(session, 'closed');
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed' && session.ctrlChannel?.readyState !== 'open') {
+        this.scheduleHandshakeWatchdog(session);
       }
     };
 
@@ -663,7 +710,58 @@ export class P2PMeshManager {
       this.emitSignal(peerUserId, roomKey, 'hello');
     }
 
+    // Arm handshake watchdog so early offers/hellos that race with a joining peer's
+    // startup automatically retry and establish ping/data channels cleanly.
+    this.scheduleHandshakeWatchdog(session);
+
     return session;
+  }
+
+  private clearHandshakeWatchdog(session: PeerSession): void {
+    if (session.handshakeTimer) {
+      clearTimeout(session.handshakeTimer);
+      session.handshakeTimer = null;
+    }
+    session.handshakeAttempts = 0;
+  }
+
+  private scheduleHandshakeWatchdog(session: PeerSession): void {
+    if (session.handshakeTimer) return;
+    if (session.ctrlChannel?.readyState === 'open') return;
+    if (session.handshakeAttempts >= HANDSHAKE_RETRY_DELAYS_MS.length) return;
+
+    const delayMs = HANDSHAKE_RETRY_DELAYS_MS[session.handshakeAttempts]!;
+    session.handshakeTimer = setTimeout(() => {
+      session.handshakeTimer = null;
+      if (this.sessions.get(session.userId) !== session) return;
+      if (session.ctrlChannel?.readyState === 'open') {
+        session.handshakeAttempts = 0;
+        return;
+      }
+
+      session.handshakeAttempts += 1;
+
+      // If ICE/PC already failed or we tried twice without opening the channel,
+      // rebuild the RTCPeerConnection cleanly for a fresh handshake.
+      if (
+        session.pc.connectionState === 'failed'
+        || session.pc.iceConnectionState === 'failed'
+        || session.handshakeAttempts >= 3
+      ) {
+        const { userId, roomKey } = session;
+        if (!roomKey.startsWith('dm:') && !this.lastDesiredPeerIds.has(userId)) return;
+        this.closePeer(userId, false);
+        this.ensureSession(userId, roomKey, true);
+        return;
+      }
+
+      if (session.polite) {
+        this.emitSignal(session.userId, session.roomKey, 'hello');
+      } else {
+        void this.createAndSendOffer(session, true);
+      }
+      this.scheduleHandshakeWatchdog(session);
+    }, delayMs);
   }
 
   private async flushPendingIceCandidates(session: PeerSession): Promise<void> {
@@ -678,12 +776,13 @@ export class P2PMeshManager {
     }
   }
 
-  private async createAndSendOffer(session: PeerSession): Promise<void> {
-    if (session.makingOffer) return;
+  private async createAndSendOffer(session: PeerSession, iceRestart = false): Promise<void> {
+    if (session.makingOffer || session.pc.signalingState === 'closed') return;
     session.makingOffer = true;
     try {
-      const offer = await session.pc.createOffer();
+      const offer = await session.pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
       await session.pc.setLocalDescription(offer);
+      session.lastOfferSentAtMs = Date.now();
       this.emitSignal(session.userId, session.roomKey, 'offer', JSON.stringify(session.pc.localDescription));
     } catch (err) {
       console.warn('[P2P] Failed to create offer:', session.userId, err);
@@ -694,11 +793,13 @@ export class P2PMeshManager {
 
   private attachCtrlChannel(session: PeerSession, dc: RTCDataChannel): void {
     session.ctrlChannel = dc;
-    dc.onopen = () => {
+    const handleOpen = () => {
+      this.clearHandshakeWatchdog(session);
       void this.refreshRouteStats(session);
       this.publishPeerState(session, this.computeHealthState(session));
       this.startPingLoop(session);
     };
+    dc.onopen = handleOpen;
     dc.onclose = () => {
       if (session.pingTimer) {
         clearInterval(session.pingTimer);
@@ -739,16 +840,23 @@ export class P2PMeshManager {
         // Ignore malformed control frames
       }
     };
+    // On the answering side, `ondatachannel` can deliver a channel whose
+    // `readyState` is already `'open'`; firing handleOpen ensures the ping
+    // loop always starts instead of leaving RTT stuck at null.
+    if (dc.readyState === 'open') {
+      handleOpen();
+    }
   }
 
   private attachFileChannel(session: PeerSession, dc: RTCDataChannel): void {
     session.fileChannel = dc;
     dc.binaryType = 'arraybuffer';
-    dc.onopen = () => {
+    const handleOpen = () => {
       this.publishPeerState(session, this.computeHealthState(session));
       const waiters = session.fileChannelWaiters.splice(0);
       for (const w of waiters) w();
     };
+    dc.onopen = handleOpen;
     dc.onmessage = (e) => {
       const store = useP2PStore.getState();
       if (typeof e.data === 'string') {
@@ -817,6 +925,9 @@ export class P2PMeshManager {
         void e.data.arrayBuffer().then(appendBinaryChunk);
       }
     };
+    if (dc.readyState === 'open') {
+      handleOpen();
+    }
   }
 
   private startPingLoop(session: PeerSession): void {
@@ -948,6 +1059,7 @@ export class P2PMeshManager {
     const session = this.sessions.get(peerUserId);
     if (!session) return;
     this.sessions.delete(peerUserId);
+    this.clearHandshakeWatchdog(session);
     if (session.pingTimer) {
       clearInterval(session.pingTimer);
       session.pingTimer = null;

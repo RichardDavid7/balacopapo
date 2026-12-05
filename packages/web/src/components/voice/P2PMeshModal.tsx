@@ -94,7 +94,7 @@ export function useP2PMeshSync(): void {
     }
 
     const remoteIds = participants
-      .filter((p) => !p.isLocal && p.userId)
+      .filter((p) => !p.isLocal && p.userId && !p.identity.startsWith('bot-music-'))
       .map((p) => p.userId);
     manager.syncRoomPeers(myUserId, roomKey, remoteIds);
     screenManager.syncRoomPeers(screenChannelId, remoteIds);
