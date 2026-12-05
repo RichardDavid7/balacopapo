@@ -772,6 +772,7 @@ export function ChannelSidebar() {
                   onSettingsClick={() => openModal('channelSettings', { channelId: channel.id })}
                   onContextMenu={(e) => handleChannelContextMenu(e, channel)}
                   channelDragHandlers={channelHandlers(channel.id)}
+                  voiceDragActive={activeDrag?.type === 'voiceUser'}
                   voiceUserHandlers={voiceUserHandlers}
                   voiceChannelDropZone={voiceChannelDropZone(channel.id)}
                   channelPermissions={channelPermissions}
@@ -1492,6 +1493,7 @@ function ChannelItem({
   onSettingsClick,
   onContextMenu,
   channelDragHandlers,
+  voiceDragActive,
   voiceUserHandlers,
   voiceChannelDropZone,
   channelPermissions,
@@ -1511,6 +1513,7 @@ function ChannelItem({
     onDragOver: (e: React.DragEvent) => void;
     onDragEnd: () => void;
   };
+  voiceDragActive?: boolean;
   voiceUserHandlers: (userId: string, channelId: string) => {
     draggable: boolean;
     isBeingDragged: boolean;
@@ -1539,6 +1542,7 @@ function ChannelItem({
         className={`relative ${isDragging ? 'opacity-50' : ''}`}
         onContextMenu={onContextMenu}
         {...channelDragHandlers}
+        draggable={voiceDragActive ? false : channelDragHandlers.draggable}
       >
         {dropIndicator === 'before' && <div className="absolute -top-[1px] left-2 right-2 h-[2px] bg-accent-mint rounded-full z-10" />}
         <VoiceChannel

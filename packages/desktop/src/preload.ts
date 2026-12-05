@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('backspace', {
   // Background UI unload (frees Chromium Renderer + GPU memory when hidden to tray)
   getBackgroundUnload: () => ipcRenderer.invoke('get-background-unload'),
   setBackgroundUnload: (enabled: boolean) => ipcRenderer.invoke('set-background-unload', enabled),
+  getSystemIdleSeconds: (): Promise<number> => ipcRenderer.invoke('get-system-idle-seconds'),
   setVoiceCallActive: (active: boolean) => ipcRenderer.send('voice-call-active-changed', active),
   onOpenInternalRoute: (callback: (path: string) => void) => {
     const handler = (_evt: Electron.IpcRendererEvent, path: string) => callback(path);

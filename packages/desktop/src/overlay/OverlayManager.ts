@@ -30,6 +30,7 @@ export class OverlayManager {
   private speakerHideTimer: ReturnType<typeof setTimeout> | null = null;
   private hasPersistentSpeakers = false;
   private hasActiveToast = false;
+  private lastBounds: Electron.Rectangle | null = null;
   private readonly nativePointer = new NativePointerOverlay();
 
   setConfig(partial: Partial<OverlayConfig>): void {
@@ -122,6 +123,7 @@ export class OverlayManager {
     this.pendingEvents = [];
     this.hasPersistentSpeakers = false;
     this.hasActiveToast = false;
+    this.lastBounds = null;
   }
 
   private resolveTargetDisplay(): Electron.Display {
@@ -155,10 +157,22 @@ export class OverlayManager {
   private ensureWindow(): void {
     const bounds = this.resolveTargetBounds();
     if (this.win && !this.win.isDestroyed()) {
-      this.win.setBounds(bounds);
+      // Only touch DWM bounds when the display geometry actually changed —
+      // calling setBounds on every speaking/toast event stalls Windows DWM.
+      if (
+        !this.lastBounds
+        || this.lastBounds.x !== bounds.x
+        || this.lastBounds.y !== bounds.y
+        || this.lastBounds.width !== bounds.width
+        || this.lastBounds.height !== bounds.height
+      ) {
+        this.lastBounds = bounds;
+        this.win.setBounds(bounds);
+      }
       return;
     }
 
+    this.lastBounds = bounds;
     this.ready = false;
     this.win = new BrowserWindow({
       x: bounds.x,
@@ -221,7 +235,7 @@ export class OverlayManager {
       || this.hasPersistentSpeakers
       || this.hasActiveToast;
 
-    if (shouldBeVisible) {
+    if (shouldBeVisible && !this.win.isVisible()) {
       this.win.showInactive();
       this.win.setAlwaysOnTop(true, 'pop-up-menu');
     }

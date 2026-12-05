@@ -75,19 +75,27 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   }
 
-  /* ── Layer 2: Speaking Participants (Phase D2) ── */
-  #layer-speakers {
+  /* ── Layer 2 & 3 Unified Corner Stack: Speakers + Transient Toasts ── */
+  #overlay-corner-stack {
     position: fixed;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     padding: 16px;
-    max-width: 240px;
+    max-width: 280px;
   }
-  #layer-speakers[data-corner="top-left"] { top: 0; left: 0; align-items: flex-start; }
-  #layer-speakers[data-corner="top-right"] { top: 0; right: 0; align-items: flex-end; }
-  #layer-speakers[data-corner="bottom-left"] { bottom: 0; left: 0; align-items: flex-start; }
-  #layer-speakers[data-corner="bottom-right"] { bottom: 0; right: 0; align-items: flex-end; }
+  #overlay-corner-stack[data-corner="top-left"] { top: 0; left: 0; align-items: flex-start; }
+  #overlay-corner-stack[data-corner="top-right"] { top: 0; right: 0; align-items: flex-end; }
+  #overlay-corner-stack[data-corner="bottom-left"] { bottom: 0; left: 0; align-items: flex-start; flex-direction: column-reverse; }
+  #overlay-corner-stack[data-corner="bottom-right"] { bottom: 0; right: 0; align-items: flex-end; flex-direction: column-reverse; }
+
+  #layer-speakers {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: inherit;
+    width: 100%;
+  }
   .speaker-pill {
     display: inline-flex;
     align-items: center;
@@ -134,26 +142,23 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     transition: opacity 280ms ease-out, box-shadow 280ms ease-out;
   }
 
-  /* ── Layer 3: Transient Toasts (Phase D2) ── */
+  /* ── Layer 3: Transient Toasts (coupled with speakers corner stack) ── */
   #layer-toasts {
-    position: fixed;
-    top: 16px;
-    left: 50%;
-    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 6px;
+    align-items: inherit;
+    gap: 5px;
+    width: 100%;
   }
   .toast-item {
-    background: rgba(15, 17, 23, 0.9);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(15, 17, 23, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     color: #f3f4f6;
-    border-radius: 10px;
-    padding: 7px 14px;
+    border-radius: 999px;
+    padding: 5px 12px;
     font-size: 12px;
     font-weight: 600;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
     animation: fadeout 3.2s ease-out forwards;
   }
 
@@ -170,14 +175,20 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
 <body>
   <div id="overlay-root">
     <div id="layer-pointers"></div>
-    <div id="layer-speakers" data-corner="top-left"></div>
-    <div id="layer-toasts"></div>
+    <div id="overlay-corner-stack" data-corner="top-left">
+      <div id="layer-speakers"></div>
+      <div id="layer-toasts"></div>
+    </div>
   </div>
 <script>
   window.__overlaySetConfig = function(cfg) {
     var root = document.getElementById('overlay-root');
     if (root && typeof cfg.opacity === 'number') {
       root.style.opacity = String(Math.max(0.2, Math.min(1, cfg.opacity)));
+    }
+    var stack = document.getElementById('overlay-corner-stack');
+    if (stack && cfg.corner) {
+      stack.setAttribute('data-corner', String(cfg.corner));
     }
     var speakers = document.getElementById('layer-speakers');
     if (speakers && cfg.corner) {

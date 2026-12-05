@@ -12,6 +12,7 @@ import {
   session,
   desktopCapturer,
   powerSaveBlocker,
+  powerMonitor,
 } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -891,6 +892,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('get-app-version', () => app.getVersion());
+
+  ipcMain.handle('get-system-idle-seconds', () => {
+    try {
+      return powerMonitor.getSystemIdleTime();
+    } catch {
+      return 0;
+    }
+  });
 
   ipcMain.handle('get-background-unload', () => backgroundUnload.isEnabled());
   ipcMain.handle('set-background-unload', (_event, enabled: boolean) => {

@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import { Toggle } from '../../ui/Toggle';
 import { useUpdateStore } from '../../../stores/updateStore';
 import { useVoiceStore } from '../../../stores/voiceStore';
+import { useThemeStore } from '../../../stores/themeStore';
 import { useFormatters, type Formatters } from '../../../i18n/formatters';
 
 type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
@@ -59,6 +60,8 @@ function OverlaySettings() {
   const [cfg, setCfg] = useState<PersistedOverlaySettings>(loadOverlaySettings);
   const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
+  const lowPowerMode = useThemeStore((s) => s.lowPowerMode);
+  const setLowPowerMode = useThemeStore((s) => s.setLowPowerMode);
 
   useEffect(() => {
     window.backspace?.setOverlayConfig?.(cfg);
@@ -171,6 +174,20 @@ function OverlaySettings() {
           enabled={cfg.showMoved}
           onChange={(showMoved) => updateCfg({ showMoved })}
           disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5 pt-2 border-t border-border-hard">
+        <div className="flex-1 mr-4">
+          <div className="text-sm text-txt-primary">
+            {t('appearance.lowPower.title')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('appearance.lowPower.description')}</div>
+        </div>
+        <Toggle
+          enabled={lowPowerMode}
+          onChange={setLowPowerMode}
+          ariaLabel={t('appearance.lowPower.title')}
         />
       </div>
 

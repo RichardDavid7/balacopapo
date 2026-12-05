@@ -186,6 +186,7 @@ interface BackspaceElectronAPI {
   getAutoLaunchSettings: () => Promise<{ openAtLogin: boolean; startMinimized: boolean }>;
   setAutoLaunchSettings: (settings: { openAtLogin?: boolean; startMinimized?: boolean }) =>
     Promise<{ openAtLogin: boolean; startMinimized: boolean }>;
+  getSystemIdleSeconds?: () => Promise<number>;
 
   // Activity detection (game/app process scanning + Discord IPC + manual bindings)
   onActivityDetected: (callback: (activity: unknown) => void) => (() => void);

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { APP_THEMES, useThemeStore } from '../../../stores/themeStore';
+import { Toggle } from '../../ui/Toggle';
 
 export function ThemeAndPerformanceSection() {
   const { t } = useTranslation(['settings']);
@@ -63,22 +64,11 @@ export function ThemeAndPerformanceSection() {
             {t('settings:appearance.lowPower.description')}
           </p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={lowPowerMode}
-          aria-label={t('settings:appearance.lowPower.title')}
-          onClick={() => setLowPowerMode(!lowPowerMode)}
-          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-            lowPowerMode ? 'bg-accent-primary' : 'bg-surface-elevated border border-border-soft'
-          }`}
-        >
-          <span
-            className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transform transition-transform mt-0.5 ${
-              lowPowerMode ? 'translate-x-5' : 'translate-x-0.5'
-            }`}
-          />
-        </button>
+        <Toggle
+          enabled={lowPowerMode}
+          onChange={setLowPowerMode}
+          ariaLabel={t('settings:appearance.lowPower.title')}
+        />
       </div>
     </>
   );
