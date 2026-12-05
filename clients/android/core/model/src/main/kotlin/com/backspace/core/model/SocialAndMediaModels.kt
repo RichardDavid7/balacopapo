@@ -50,9 +50,12 @@ data class ExploreSpaceItem(
     val name: String,
     val description: String? = null,
     val icon: String? = null,
+    val visibility: String = "public",
     val memberCount: Int = 0,
     val isMember: Boolean = false,
+    val joined: Boolean = false,
 ) {
+    val isAlreadyMember: Boolean get() = isMember || joined
     fun iconUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, icon)
 }
 

@@ -24,6 +24,7 @@ import com.backspace.core.model.ChangePasswordResponse
 import com.backspace.core.model.Channel
 import com.backspace.core.model.ChannelCategory
 import com.backspace.core.model.ChannelLayoutItem
+import com.backspace.core.model.DirectorySpacesResponse
 import com.backspace.core.model.DmChannel
 import com.backspace.core.model.DmMessage
 import com.backspace.core.model.ExploreSpaceItem
@@ -48,12 +49,17 @@ import com.backspace.core.model.InstanceReportsResponse
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.InstanceUpdateStatusResponse
 import com.backspace.core.model.InviteCodeExtractor
+import com.backspace.core.model.InvitePreviewResponse
 import com.backspace.core.model.IpBanFeedInfoResponse
 import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.LiveKitTokenResponse
 import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.Message
 import com.backspace.core.model.MessageAttachment
+import com.backspace.core.model.MyJoinRequestItem
+import com.backspace.core.model.MyJoinRequestsResponse
+import com.backspace.core.model.NotificationSetting
+import com.backspace.core.model.NotificationSettingsResponse
 import com.backspace.core.model.OidcHandoffPollResponse
 import com.backspace.core.model.OidcHandoffStartResponse
 import com.backspace.core.model.OverridesResponse
@@ -73,6 +79,8 @@ import com.backspace.core.model.SpaceBanItem
 import com.backspace.core.model.SpaceInviteResponse
 import com.backspace.core.model.SpaceJoinRequestItem
 import com.backspace.core.model.SpaceJoinRequestsResponse
+import com.backspace.core.model.SpaceLayoutFolderInput
+import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.StickerItem
 import com.backspace.core.model.StorageCleanupResult
 import com.backspace.core.model.StorageStatsResponse
@@ -2639,6 +2647,247 @@ class BackspaceRestClient(
         )
     }
 
+    // ── Fase 3: Pastas de Grupos, Notificações & Explorar Completo ──
+
+    suspend fun saveSpaceLayout(
+        instanceUrl: String,
+        token: String,
+        items: List<SpaceLayoutItem>,
+        folders: Map<String, SpaceLayoutFolderInput>,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { item ->
+                        add(
+                            buildJsonObject {
+                                put("t", JsonPrimitive(item.t))
+                                put("id", JsonPrimitive(item.id))
+                            },
+                        )
+                    }
+                },
+            )
+            put(
+                "folders",
+                buildJsonObject {
+                    folders.forEach { (folderId, folder) ->
+                        put(
+                            folderId,
+                            buildJsonObject {
+                                val fName = folder.name?.trim()?.ifBlank { null }
+                                if (fName != null) put("name", JsonPrimitive(fName)) else put("name", JsonNull)
+                                val fColor = folder.color?.trim()?.ifBlank { null }
+                                if (fColor != null) put("color", JsonPrimitive(fColor)) else put("color", JsonNull)
+                                put(
+                                    "spaceIds",
+                                    buildJsonArray {
+                                        folder.spaceIds.forEach { sid -> add(JsonPrimitive(sid)) }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+            put("updatedAt", JsonPrimitive(updatedAt))
+        }.toString()
+        executePutVoid(
+            url = "$base/api/users/@me/space-layout",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun getNotificationSettings(
+        instanceUrl: String,
+        token: String,
+    ): List<NotificationSetting> {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet<NotificationSettingsResponse>(
+            url = "$base/api/users/@me/notification-settings",
+            token = token,
+        ).settings
+    }
+
+    suspend fun updateSpaceNotificationSettings(
+        instanceUrl: String,
+        token: String,
+        spaceId: String,
+        level: String? = null,
+        includeLevel: Boolean = false,
+        mute: String? = null,
+        includeMute: Boolean = false,
+        suppressEveryone: Boolean? = null,
+        suppressRoles: Boolean? = null,
+        suppressDirect: Boolean? = null,
+    ): NotificationSetting {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildNotificationSettingPatchBody(
+            level = level,
+            includeLevel = includeLevel,
+            mute = mute,
+            includeMute = includeMute,
+            suppressEveryone = suppressEveryone,
+            suppressRoles = suppressRoles,
+            suppressDirect = suppressDirect,
+        )
+        return executePatch(
+            url = "$base/api/spaces/$spaceId/notification-settings",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun updateCategoryNotificationSettings(
+        instanceUrl: String,
+        token: String,
+        categoryId: String,
+        level: String? = null,
+        includeLevel: Boolean = false,
+        mute: String? = null,
+        includeMute: Boolean = false,
+        suppressEveryone: Boolean? = null,
+        suppressRoles: Boolean? = null,
+        suppressDirect: Boolean? = null,
+    ): NotificationSetting {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildNotificationSettingPatchBody(
+            level = level,
+            includeLevel = includeLevel,
+            mute = mute,
+            includeMute = includeMute,
+            suppressEveryone = suppressEveryone,
+            suppressRoles = suppressRoles,
+            suppressDirect = suppressDirect,
+        )
+        return executePatch(
+            url = "$base/api/categories/$categoryId/notification-settings",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun updateChannelNotificationSettings(
+        instanceUrl: String,
+        token: String,
+        channelId: String,
+        level: String? = null,
+        includeLevel: Boolean = false,
+        mute: String? = null,
+        includeMute: Boolean = false,
+        suppressEveryone: Boolean? = null,
+        suppressRoles: Boolean? = null,
+        suppressDirect: Boolean? = null,
+    ): NotificationSetting {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildNotificationSettingPatchBody(
+            level = level,
+            includeLevel = includeLevel,
+            mute = mute,
+            includeMute = includeMute,
+            suppressEveryone = suppressEveryone,
+            suppressRoles = suppressRoles,
+            suppressDirect = suppressDirect,
+        )
+        return executePatch(
+            url = "$base/api/channels/$channelId/notification-settings",
+            body = payload,
+            token = token,
+        )
+    }
+
+    private fun buildNotificationSettingPatchBody(
+        level: String?,
+        includeLevel: Boolean,
+        mute: String?,
+        includeMute: Boolean,
+        suppressEveryone: Boolean?,
+        suppressRoles: Boolean?,
+        suppressDirect: Boolean?,
+    ): String = buildJsonObject {
+        if (includeLevel) {
+            if (level != null) put("level", JsonPrimitive(level)) else put("level", JsonNull)
+        }
+        if (includeMute) {
+            if (mute != null) put("mute", JsonPrimitive(mute)) else put("mute", JsonNull)
+        }
+        if (suppressEveryone != null) put("suppressEveryone", JsonPrimitive(suppressEveryone))
+        if (suppressRoles != null) put("suppressRoles", JsonPrimitive(suppressRoles))
+        if (suppressDirect != null) put("suppressDirect", JsonPrimitive(suppressDirect))
+    }.toString()
+
+    suspend fun getInvitePreview(
+        instanceUrl: String,
+        code: String,
+    ): InvitePreviewResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val cleanCode = InviteCodeExtractor.extract(code)
+        val encoded = URLEncoder.encode(cleanCode, "UTF-8")
+        return executeGet(
+            url = "$base/api/spaces/invite/$encoded/preview",
+            token = null,
+        )
+    }
+
+    suspend fun requestJoinSpace(
+        instanceUrl: String,
+        token: String,
+        spaceId: String,
+        message: String? = null,
+    ) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val trimmedMsg = message?.trim()?.ifBlank { null }
+        val payload = buildJsonObject {
+            if (trimmedMsg != null) put("message", JsonPrimitive(trimmedMsg))
+        }.toString()
+        executePostVoid(
+            url = "$base/api/spaces/$spaceId/request-join",
+            body = payload,
+            token = token,
+        )
+    }
+
+    suspend fun getMyJoinRequests(
+        instanceUrl: String,
+        token: String,
+    ): List<MyJoinRequestItem> {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val raw = executeGetRaw("$base/api/users/@me/join-requests", token = token).trimStart()
+        return if (raw.startsWith("[")) {
+            json.decodeFromString<List<MyJoinRequestItem>>(raw)
+        } else {
+            json.decodeFromString<MyJoinRequestsResponse>(raw).requests
+        }
+    }
+
+    suspend fun browseDirectorySpaces(
+        instanceUrl: String,
+        token: String,
+        query: String? = null,
+        limit: Int = 30,
+    ): DirectorySpacesResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val qParam = query?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            "&q=${URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        return try {
+            executeGet<DirectorySpacesResponse>(
+                url = "$base/api/directory?limit=$limit$qParam",
+                token = token,
+            )
+        } catch (err: BackspaceApiException) {
+            if (err.statusCode == 403 || err.statusCode == 404) {
+                DirectorySpacesResponse(enabled = false)
+            } else {
+                throw err
+            }
+        }
+    }
+
     private fun decodeOverridesResponse(raw: String): OverridesResponse {
         val trimmed = raw.trimStart()
         return if (trimmed.startsWith("[")) {
@@ -2710,6 +2959,17 @@ class BackspaceRestClient(
             val reqBuilder = Request.Builder()
                 .url(url)
                 .post(body.toRequestBody(jsonMediaType))
+            if (!token.isNullOrBlank()) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+            executeVoid(reqBuilder.build())
+        }
+
+    private suspend fun executePutVoid(url: String, body: String, token: String?) =
+        withContext(Dispatchers.IO) {
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .put(body.toRequestBody(jsonMediaType))
             if (!token.isNullOrBlank()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }

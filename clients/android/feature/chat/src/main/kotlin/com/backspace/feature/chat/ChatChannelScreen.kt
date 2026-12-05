@@ -338,6 +338,8 @@ private val REPORT_REASONS = listOf(
     "hate_speech" to "Discurso de ódio",
     "nsfw" to "Conteúdo adulto",
     "impersonation" to "Falsidade ideológica",
+    "foi_paia" to "Foi paia",
+    "trava_zap" to "Trava zap",
     "other" to "Outro",
 )
 

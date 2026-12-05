@@ -9,11 +9,15 @@ import com.backspace.core.model.IncomingCallEvent
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.Message
 import com.backspace.core.model.MessageReaction
+import com.backspace.core.model.NotificationPolicyHelper
+import com.backspace.core.model.NotificationSetting
 import com.backspace.core.model.P2PSignalEvent
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.PollSummary
 import com.backspace.core.model.QueuedOutgoingMessage
 import com.backspace.core.model.Space
+import com.backspace.core.model.SpaceFolder
+import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.SpaceVoiceState
 import com.backspace.core.model.StatusRevertDuration
 import com.backspace.core.model.StickerTokenParser
@@ -85,6 +89,10 @@ data class RealtimeSnapshot(
     val typingByChannel: Map<String, Set<String>> = emptyMap(),
     val unreadDmCounts: Map<String, Int> = emptyMap(),
     val channelMentionCounts: Map<String, Int> = emptyMap(),
+    val channelUnreadCounts: Map<String, Int> = emptyMap(),
+    val spaceLayout: List<SpaceLayoutItem> = emptyList(),
+    val spaceFolders: List<SpaceFolder> = emptyList(),
+    val notificationSettings: List<NotificationSetting> = emptyList(),
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
     val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
@@ -343,6 +351,7 @@ class BackspaceWebSocketClient(
                 cur.copy(
                     unreadDmCounts = cur.unreadDmCounts - channelId,
                     channelMentionCounts = cur.channelMentionCounts - channelId,
+                    channelUnreadCounts = cur.channelUnreadCounts - channelId,
                 )
             }
         }
@@ -375,6 +384,7 @@ class BackspaceWebSocketClient(
             cur.copy(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
                 channelMentionCounts = cur.channelMentionCounts - channelId,
+                channelUnreadCounts = cur.channelUnreadCounts - channelId,
             )
         }
     }
@@ -645,6 +655,9 @@ class BackspaceWebSocketClient(
                 _snapshot.update { it.copy(incomingCall = null) }
             }
             "channel_ack" -> handleChannelAck(obj)
+            "channel_unread_count" -> handleChannelUnreadCount(obj)
+            "space_layout_updated" -> handleSpaceLayoutUpdated(obj)
+            "notification_settings_updated" -> handleNotificationSettingsUpdated(obj)
             "p2p_signal" -> handleP2PSignal(obj)
         }
     }
@@ -655,6 +668,59 @@ class BackspaceWebSocketClient(
             cur.copy(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
                 channelMentionCounts = cur.channelMentionCounts - channelId,
+                channelUnreadCounts = cur.channelUnreadCounts - channelId,
+            )
+        }
+    }
+
+    private fun handleChannelUnreadCount(obj: JsonObject) {
+        val counts = obj["counts"]?.let {
+            runCatching { json.decodeFromJsonElement<Map<String, Int>>(it) }.getOrNull()
+        } ?: return
+        _snapshot.update { cur ->
+            cur.copy(channelUnreadCounts = (cur.channelUnreadCounts + counts).filterValues { it > 0 })
+        }
+    }
+
+    private fun handleSpaceLayoutUpdated(obj: JsonObject) {
+        val layout = obj["layout"]?.let {
+            runCatching { json.decodeFromJsonElement<List<SpaceLayoutItem>>(it) }.getOrNull()
+        } ?: emptyList()
+        val folders = obj["folders"]?.let {
+            runCatching { json.decodeFromJsonElement<List<SpaceFolder>>(it) }.getOrNull()
+        } ?: emptyList()
+        updateSpaceLayoutLocal(layout, folders)
+    }
+
+    private fun handleNotificationSettingsUpdated(obj: JsonObject) {
+        val settingElem = obj["setting"] ?: return
+        val setting = runCatching { json.decodeFromJsonElement<NotificationSetting>(settingElem) }.getOrNull() ?: return
+        upsertNotificationSettingLocal(setting)
+    }
+
+    fun updateSpaceLayoutLocal(items: List<SpaceLayoutItem>, folders: List<SpaceFolder>) {
+        _snapshot.update { cur ->
+            cur.copy(
+                spaceLayout = items,
+                spaceFolders = folders,
+            )
+        }
+    }
+
+    fun upsertNotificationSettingLocal(setting: NotificationSetting) {
+        _snapshot.update { cur ->
+            val filtered = cur.notificationSettings.filterNot { existing ->
+                existing.spaceId == setting.spaceId &&
+                    existing.channelId == setting.channelId &&
+                    existing.categoryId == setting.categoryId
+            }
+            val isCleared = setting.level == null &&
+                !setting.muted &&
+                !setting.suppressEveryone &&
+                !setting.suppressRoles &&
+                !setting.suppressDirect
+            cur.copy(
+                notificationSettings = if (isCleared) filtered else filtered + setting,
             )
         }
     }
@@ -783,6 +849,13 @@ class BackspaceWebSocketClient(
         } ?: emptyMap()
         val dmIdSet = dmChannels.map { it.id }.toSet()
         val initialDmUnread = rawUnread.filterKeys { it in dmIdSet }.filterValues { it > 0 }
+        val initialChannelUnread = rawUnread.filterKeys { it !in dmIdSet }.filterValues { it > 0 }
+        val spaceLayout = (obj["spaceLayout"] ?: obj["layout"])?.let {
+            runCatching { json.decodeFromJsonElement<List<SpaceLayoutItem>>(it) }.getOrNull()
+        } ?: emptyList()
+        val spaceFolders = obj["folders"]?.let {
+            runCatching { json.decodeFromJsonElement<List<SpaceFolder>>(it) }.getOrNull()
+        } ?: emptyList()
 
         _snapshot.update {
             it.copy(
@@ -790,12 +863,25 @@ class BackspaceWebSocketClient(
                 currentUser = user,
                 spaces = spaces,
                 dmChannels = dmChannels,
+                spaceLayout = spaceLayout,
+                spaceFolders = spaceFolders,
                 voiceStates = voiceStates,
                 voiceUserStates = voiceUserStates,
                 spaceVoiceStates = spaceVoiceStates,
                 unreadDmCounts = initialDmUnread,
+                channelUnreadCounts = initialChannelUnread,
                 lastError = null,
             )
+        }
+        val instUrl = activeInstanceUrl
+        val jwt = activeToken
+        if (!instUrl.isNullOrBlank() && !jwt.isNullOrBlank()) {
+            scope.launch {
+                runCatching { restClient.getNotificationSettings(instUrl, jwt) }
+                    .onSuccess { list ->
+                        _snapshot.update { it.copy(notificationSettings = list) }
+                    }
+            }
         }
         if (_snapshot.value.queuedMessages.isNotEmpty()) {
             flushMessageQueue()
@@ -944,37 +1030,63 @@ class BackspaceWebSocketClient(
         val me = snapshotNow.currentUser
         if (me != null && msg.userId != me.id && activeOpenChannelId != msg.channelId) {
             val content = msg.safeContent
-            val isMentioned = msg.mentionEveryone ||
-                content.contains("<@${me.id}>") ||
-                content.contains("@${me.username}", ignoreCase = true) ||
+            val parentSpace = snapshotNow.spaces.firstOrNull { sp -> sp.channels.any { it.id == msg.channelId } }
+            val parentChannel = parentSpace?.channels?.firstOrNull { it.id == msg.channelId }
+
+            val isDirectMention = content.contains("<@${me.id}>") ||
+                content.contains("@${me.username}", ignoreCase = true)
+            val isEveryoneOrHere = msg.mentionEveryone ||
                 content.contains("@everyone", ignoreCase = true) ||
                 content.contains("@here", ignoreCase = true)
-            if (isMentioned) {
-                _snapshot.update { cur ->
-                    val prev = cur.channelMentionCounts[msg.channelId] ?: 0
-                    cur.copy(channelMentionCounts = cur.channelMentionCounts + (msg.channelId to (prev + 1)))
+            val myRoleIds = parentSpace?.members?.firstOrNull { it.userId == me.id }?.roles?.map { it.id }?.toSet().orEmpty()
+            val roleTagsInText = Regex("<@&([^>]+)>").findAll(content).map { it.groupValues[1] }.toSet()
+            val isRoleMention = msg.mentionRoleIds.any { it in myRoleIds } ||
+                roleTagsInText.any { it in myRoleIds }
+            val isMentioned = isDirectMention || isEveryoneOrHere || isRoleMention
+
+            _snapshot.update { cur ->
+                val prevUnread = cur.channelUnreadCounts[msg.channelId] ?: 0
+                val nextUnread = cur.channelUnreadCounts + (msg.channelId to (prevUnread + 1))
+                val nextMentions = if (isMentioned) {
+                    val prevM = cur.channelMentionCounts[msg.channelId] ?: 0
+                    cur.channelMentionCounts + (msg.channelId to (prevM + 1))
+                } else {
+                    cur.channelMentionCounts
                 }
-                if (me.status != "dnd") {
-                    val channelName = snapshotNow.spaces
-                        .asSequence()
-                        .flatMap { it.channels.asSequence() }
-                        .firstOrNull { it.id == msg.channelId }
-                        ?.name
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "canal"
-                    val authorName = msg.authorLabel.ifBlank { "Alguém" }
-                    _notifications.tryEmit(
-                        IncomingNotificationEvent(
-                            kind = NotificationKind.SPACE_MENTION,
-                            targetId = msg.channelId,
-                            title = "#$channelName · $authorName",
-                            body = buildMessageNotificationPreview(
-                                content = msg.content,
-                                hasAttachments = msg.attachments.isNotEmpty(),
-                            ),
+                cur.copy(
+                    channelUnreadCounts = nextUnread,
+                    channelMentionCounts = nextMentions,
+                )
+            }
+
+            val allowedByPolicy = if (parentSpace != null) {
+                NotificationPolicyHelper.shouldNotifyMessage(
+                    settings = snapshotNow.notificationSettings,
+                    spaceId = parentSpace.id,
+                    categoryId = parentChannel?.categoryId,
+                    channelId = msg.channelId,
+                    isDirectMention = isDirectMention,
+                    isEveryoneOrHere = isEveryoneOrHere,
+                    isRoleMention = isRoleMention,
+                )
+            } else {
+                isMentioned
+            }
+
+            if (allowedByPolicy && me.status != "dnd") {
+                val channelName = parentChannel?.name?.takeIf { it.isNotBlank() } ?: "canal"
+                val authorName = msg.authorLabel.ifBlank { "Alguém" }
+                _notifications.tryEmit(
+                    IncomingNotificationEvent(
+                        kind = NotificationKind.SPACE_MENTION,
+                        targetId = msg.channelId,
+                        title = "#$channelName · $authorName",
+                        body = buildMessageNotificationPreview(
+                            content = msg.content,
+                            hasAttachments = msg.attachments.isNotEmpty(),
                         ),
-                    )
-                }
+                    ),
+                )
             }
         }
     }

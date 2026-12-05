@@ -4548,6 +4548,8 @@ private fun reportReasonLabel(reason: String): String = when (reason.trim().lowe
     "hate_speech", "hate" -> "Discurso de ódio"
     "nsfw", "adult", "adult_content" -> "Conteúdo adulto"
     "impersonation" -> "Falsidade ideológica"
+    "foi_paia" -> "Foi paia"
+    "trava_zap" -> "Trava zap"
     else -> "Outro"
 }
 

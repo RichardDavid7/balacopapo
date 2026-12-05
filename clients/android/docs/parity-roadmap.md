@@ -27,10 +27,10 @@
 - [x] Tela completa de **Configurações do Espaço** (Visão Geral com ícone/banner/transferir posse/excluir/sair, Descoberta + solicitações de entrada, Membros + apelido + cargos, Cargos + matriz 23 bits + reordenação, Áudio Opus, Soundboard do Espaço, Banimentos, Convites diretos por DM).
 - [x] **Configurações de Canal & Categoria** (tópico, privacidade, Opus, overrides tri-estado por cargo/membro) + criação em categoria + reordenação de canais/categorias + fixes de `BackHandler`, alinhamento de insets e perfil clicável no Chat/DMs.
 
-### Fase 3 (`v0.16.0`) — Pastas de Espaços, Notificações & Explorar Completo
-- [ ] **Pastas de Espaços (`SpaceFolder`)** sincronizadas com o servidor (`space-layout`) + indicadores de não lidas em canais e categorias recolhidas.
-- [ ] **Notificações por Espaço/Canal** (`inherit`/`all`/`mentions`/`nothing`, silenciar temporariamente, suprimir `@everyone`/cargos) + **Notificações Android em background** abrindo a conversa/call diretamente.
-- [ ] **Explorar Completo**: Inner Space (home + federadas), Outer Space (diretório público), prévia de convite e solicitações de entrada.
+### Fase 3 (`v0.23.0-alpha`) — Pastas de Grupos, Notificações & Explorar Completo
+- [x] **Pastas de Grupos (`SpaceFolder`)** sincronizadas com o servidor (`space-layout`) + indicadores de não lidas em canais e categorias recolhidas.
+- [x] **Notificações por Grupo/Categoria/Canal** (`inherit`/`all`/`mentions`/`nothing`, silenciar temporariamente, suprimir `@everyone`/cargos) + política local e notificações em background.
+- [x] **Explorar Completo**: Inner Space (com `request-join`), Outer Space (diretório público `/api/directory`), prévia de convite (`/api/spaces/invite/:code/preview`) e novos motivos de denúncia (`Foi paia` / `Trava zap`).
 
 ### Fase 4 (`v0.17.0`) — Chat Completo, Busca Server-Side, Player de Vídeo/Áudio & Stickers
 - [ ] Paginação em DMs, fix de auto-scroll ao carregar histórico, agrupamento de mensagens (5 min), divisores de data e não lidas (`UnreadDivider`), botão "Ir para o presente", salto clicável (`/messages/around`), marcar como não lida, tópico no cabeçalho, `MANAGE_MESSAGES`, `channel_poke`, mensagens de sistema de DM.

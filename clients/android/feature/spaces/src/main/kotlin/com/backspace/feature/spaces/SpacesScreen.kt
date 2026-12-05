@@ -29,14 +29,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -86,6 +92,14 @@ import com.backspace.core.model.MemberWithUser
 import com.backspace.core.model.PermissionBits
 import com.backspace.core.model.Space
 import com.backspace.core.model.SpaceBanItem
+import androidx.compose.ui.draw.clip
+import com.backspace.core.model.DirectorySpaceItem
+import com.backspace.core.model.InvitePreviewResponse
+import com.backspace.core.model.MyJoinRequestItem
+import com.backspace.core.model.NotificationPolicyHelper
+import com.backspace.core.model.NotificationSetting
+import com.backspace.core.model.SpaceFolder
+import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.SpaceTreeItem
 import com.backspace.core.model.StatusRevertDuration
 import com.backspace.core.network.BackspaceRestClient
@@ -136,6 +150,11 @@ fun SpacesScreen(
     var selectedProfileMember by remember { mutableStateOf<MemberWithUser?>(null) }
     var showSpaceAdminDialog by remember { mutableStateOf(false) }
     var showAddOrExploreDialog by remember { mutableStateOf(false) }
+    var showFoldersManagerDialog by remember { mutableStateOf(false) }
+    var notifTarget by remember { mutableStateOf<SpaceNotifTarget?>(null) }
+    var actionChannelForMenu by remember { mutableStateOf<Channel?>(null) }
+    var actionCategoryForMenu by remember { mutableStateOf<ChannelCategory?>(null) }
+    val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
     var editingChannel by remember { mutableStateOf<Channel?>(null) }
     var editingCategory by remember { mutableStateOf<ChannelCategory?>(null) }
     var showCreateChannelOrCategory by remember { mutableStateOf(false) }
@@ -301,6 +320,8 @@ fun SpacesScreen(
                 "hate_speech" to "Discurso de ódio",
                 "nsfw" to "Conteúdo impróprio (NSFW)",
                 "impersonation" to "Falsidade ideológica",
+                "foi_paia" to "Foi paia",
+                "trava_zap" to "Trava zap",
                 "other" to "Outro",
             )
         }
@@ -513,6 +534,133 @@ fun SpacesScreen(
         )
     }
 
+    if (showFoldersManagerDialog) {
+        SpaceFoldersManagerDialog(
+            instanceUrl = instanceUrl,
+            token = jwtToken,
+            spaces = snapshot.spaces,
+            layout = snapshot.spaceLayout,
+            folders = snapshot.spaceFolders,
+            restClient = restClient,
+            wsClient = wsClient,
+            onDismiss = { showFoldersManagerDialog = false },
+        )
+    }
+
+    notifTarget?.let { target ->
+        NotificationSettingsDialog(
+            instanceUrl = instanceUrl,
+            token = jwtToken,
+            title = target.title,
+            spaceId = target.spaceId,
+            categoryId = target.categoryId,
+            channelId = target.channelId,
+            currentSetting = target.currentSetting,
+            restClient = restClient,
+            wsClient = wsClient,
+            onDismiss = { notifTarget = null },
+        )
+    }
+
+    val currentSpaceForMenus = selectedSpace
+    actionChannelForMenu?.let { ch ->
+        if (currentSpaceForMenus != null) {
+            AlertDialog(
+                onDismissRequest = { actionChannelForMenu = null },
+                containerColor = colors.bgChannel,
+                title = { Text("#${ch.name}", color = colors.textPrimary) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                notifTarget = SpaceNotifTarget(
+                                    title = "Notificações · #${ch.name}",
+                                    spaceId = currentSpaceForMenus.id,
+                                    channelId = ch.id,
+                                    currentSetting = NotificationPolicyHelper.findForChannel(
+                                        snapshot.notificationSettings,
+                                        ch.id,
+                                    ),
+                                )
+                                actionChannelForMenu = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Notificações do Canal")
+                        }
+                        if (isSpaceAdmin) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingChannel = ch
+                                    actionChannelForMenu = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Configurar Canal")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { actionChannelForMenu = null }) {
+                        Text("Fechar", color = colors.textSecondary)
+                    }
+                },
+            )
+        } else {
+            actionChannelForMenu = null
+        }
+    }
+
+    actionCategoryForMenu?.let { cat ->
+        if (currentSpaceForMenus != null) {
+            AlertDialog(
+                onDismissRequest = { actionCategoryForMenu = null },
+                containerColor = colors.bgChannel,
+                title = { Text(cat.name, color = colors.textPrimary) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                notifTarget = SpaceNotifTarget(
+                                    title = "Notificações · ${cat.name}",
+                                    spaceId = currentSpaceForMenus.id,
+                                    categoryId = cat.id,
+                                    currentSetting = NotificationPolicyHelper.findForCategory(
+                                        snapshot.notificationSettings,
+                                        cat.id,
+                                    ),
+                                )
+                                actionCategoryForMenu = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Notificações da Categoria")
+                        }
+                        if (isSpaceAdmin) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingCategory = cat
+                                    actionCategoryForMenu = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Configurar Categoria")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { actionCategoryForMenu = null }) {
+                        Text("Fechar", color = colors.textSecondary)
+                    }
+                },
+            )
+        } else {
+            actionCategoryForMenu = null
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -561,7 +709,38 @@ fun SpacesScreen(
                         tint = colors.accentPrimary,
                     )
                 }
+                IconButton(onClick = { showFoldersManagerDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Default.CreateNewFolder,
+                        contentDescription = "Pastas e ordem dos Grupos",
+                        tint = colors.textSecondary,
+                    )
+                }
                 if (selectedSpace != null) {
+                    val spaceMuted = NotificationPolicyHelper.isMuted(
+                        settings = snapshot.notificationSettings,
+                        spaceId = selectedSpace.id,
+                        categoryId = null,
+                        channelId = null,
+                    )
+                    IconButton(
+                        onClick = {
+                            notifTarget = SpaceNotifTarget(
+                                title = "Notificações · ${selectedSpace.name}",
+                                spaceId = selectedSpace.id,
+                                currentSetting = NotificationPolicyHelper.findForSpace(
+                                    snapshot.notificationSettings,
+                                    selectedSpace.id,
+                                ),
+                            )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (spaceMuted) Icons.Default.NotificationsOff else Icons.Default.Notifications,
+                            contentDescription = "Notificações do Grupo",
+                            tint = if (spaceMuted) colors.accentAmber else colors.textSecondary,
+                        )
+                    }
                     IconButton(onClick = { showMembersDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Group,
@@ -626,31 +805,127 @@ fun SpacesScreen(
             return
         }
 
-        // Lista horizontal de Grupos com ícone oficial + bolinha de menções
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(snapshot.spaces, key = { it.id }) { space ->
-                val spaceMentions = snapshot.mentionsForSpace(space)
-                FilterChip(
-                    selected = space.id == selectedSpace?.id,
-                    onClick = { selectedSpaceId = space.id },
-                    leadingIcon = {
-                        AetherAvatar(
-                            imageUrl = space.iconUrl(instanceUrl),
-                            fallbackLabel = space.name,
-                            size = 22.dp,
-                        )
-                    },
-                    trailingIcon = if (spaceMentions > 0) {
-                        {
-                            Badge(containerColor = colors.accentPeach) {
-                                Text("$spaceMentions")
-                            }
+        // Lista horizontal de Grupos e Pastas sincronizados via space-layout + bolinha de menções
+        val expandedFoldersSnapshot = expandedFolders.toMap()
+        val spaceBarItems = remember(
+            snapshot.spaces,
+            snapshot.spaceLayout,
+            snapshot.spaceFolders,
+            expandedFoldersSnapshot,
+        ) {
+            val spaceById = snapshot.spaces.associateBy { it.id }
+            val folderById = snapshot.spaceFolders.associateBy { it.id }
+            val result = mutableListOf<SpaceBarEntry>()
+            val coveredSpaceIds = mutableSetOf<String>()
+            val coveredFolderIds = mutableSetOf<String>()
+
+            fun appendFolder(folder: SpaceFolder) {
+                val members = folder.spaceIds.mapNotNull { sid ->
+                    if (coveredSpaceIds.add(sid)) spaceById[sid] else null
+                }
+                if (members.isNotEmpty()) {
+                    val isExpanded = expandedFoldersSnapshot[folder.id] == true
+                    result.add(SpaceBarEntry.FolderChip(folder = folder, members = members, isExpanded = isExpanded))
+                    if (isExpanded) {
+                        members.forEach { sp ->
+                            result.add(
+                                SpaceBarEntry.SingleSpace(
+                                    space = sp,
+                                    inFolderColorHex = folder.color,
+                                    keyPrefix = "fld_${folder.id}",
+                                ),
+                            )
                         }
-                    } else {
-                        null
-                    },
-                    label = { Text(space.name) },
-                )
+                    }
+                }
+            }
+
+            snapshot.spaceLayout.forEach { item ->
+                if (item.t == "f" && coveredFolderIds.add(item.id)) {
+                    folderById[item.id]?.let(::appendFolder)
+                } else if (item.t == "s") {
+                    val sp = spaceById[item.id]
+                    if (sp != null && coveredSpaceIds.add(sp.id)) {
+                        result.add(SpaceBarEntry.SingleSpace(space = sp))
+                    }
+                }
+            }
+            snapshot.spaceFolders.forEach { folder ->
+                if (coveredFolderIds.add(folder.id)) {
+                    appendFolder(folder)
+                }
+            }
+            snapshot.spaces.forEach { sp ->
+                if (coveredSpaceIds.add(sp.id)) {
+                    result.add(SpaceBarEntry.SingleSpace(space = sp))
+                }
+            }
+            result.toList()
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(spaceBarItems, key = { it.stableKey }) { entry ->
+                when (entry) {
+                    is SpaceBarEntry.FolderChip -> {
+                        val folderColor = parseFolderColor(entry.folder.color, colors.accentPrimary)
+                        val folderMentions = entry.members.sumOf { snapshot.mentionsForSpace(it) }
+                        val containsSelected = entry.members.any { it.id == selectedSpace?.id }
+                        FilterChip(
+                            selected = entry.isExpanded || containsSelected,
+                            onClick = { expandedFolders[entry.folder.id] = !entry.isExpanded },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (entry.isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = folderColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = if (folderMentions > 0) {
+                                {
+                                    Badge(containerColor = colors.accentPeach) {
+                                        Text("$folderMentions")
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            label = {
+                                Text(
+                                    text = entry.folder.name?.takeIf { it.isNotBlank() } ?: "Pasta (${entry.members.size})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+
+                    is SpaceBarEntry.SingleSpace -> {
+                        val space = entry.space
+                        val spaceMentions = snapshot.mentionsForSpace(space)
+                        FilterChip(
+                            selected = space.id == selectedSpace?.id,
+                            onClick = { selectedSpaceId = space.id },
+                            leadingIcon = {
+                                AetherAvatar(
+                                    imageUrl = space.iconUrl(instanceUrl),
+                                    fallbackLabel = space.name,
+                                    size = 22.dp,
+                                )
+                            },
+                            trailingIcon = if (spaceMentions > 0) {
+                                {
+                                    Badge(containerColor = colors.accentPeach) {
+                                        Text("$spaceMentions")
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            label = { Text(space.name) },
+                        )
+                    }
+                }
             }
         }
 
@@ -693,6 +968,20 @@ fun SpacesScreen(
                 return false
             }
 
+            fun descendantCategoryIds(rootId: String): Set<String> {
+                val result = mutableSetOf(rootId)
+                var added = true
+                while (added) {
+                    added = false
+                    selectedSpace.categories.forEach { cat ->
+                        if (cat.parentId != null && cat.parentId in result && result.add(cat.id)) {
+                            added = true
+                        }
+                    }
+                }
+                return result
+            }
+
             val visibleTreeItems = treeItems.filter { item ->
                 when (item) {
                     is SpaceTreeItem.CategoryHeader -> !isAnyAncestorCollapsed(item.category.parentId)
@@ -706,12 +995,22 @@ fun SpacesScreen(
                         is SpaceTreeItem.CategoryHeader -> {
                             val collapsed = collapsedCategories[item.category.id] == true
                             val indent = (item.depth * 14).dp
+                            val catIds = remember(item.category.id, selectedSpace.categories) {
+                                descendantCategoryIds(item.category.id)
+                            }
+                            val catChannels = selectedSpace.channels.filter { it.categoryId in catIds }
+                            val hasDescendantMentions = collapsed && catChannels.any {
+                                (snapshot.channelMentionCounts[it.id] ?: 0) > 0
+                            }
+                            val hasDescendantUnreads = collapsed && catChannels.any {
+                                (snapshot.channelUnreadCounts[it.id] ?: 0) > 0
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
                                         onClick = { collapsedCategories[item.category.id] = !collapsed },
-                                        onLongClick = { if (isSpaceAdmin) editingCategory = item.category },
+                                        onLongClick = { actionCategoryForMenu = item.category },
                                     )
                                     .padding(start = indent, top = 8.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -727,6 +1026,15 @@ fun SpacesScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.textSecondary,
                                 )
+                                if (hasDescendantMentions || hasDescendantUnreads) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (hasDescendantMentions) colors.accentPeach else colors.accentSky),
+                                    )
+                                }
                             }
                         }
 
@@ -742,7 +1050,7 @@ fun SpacesScreen(
                                         .combinedClickable(
                                             enabled = canConnect,
                                             onClick = { onJoinVoiceChannel(selectedSpace, item.category, ch) },
-                                            onLongClick = { if (isSpaceAdmin) editingChannel = ch },
+                                            onLongClick = { actionChannelForMenu = ch },
                                         ),
                                 ) {
                                     Row(
@@ -800,12 +1108,13 @@ fun SpacesScreen(
                                 }
                             } else {
                                 val channelMentions = snapshot.channelMentionCounts[ch.id] ?: 0
+                                val channelUnreads = snapshot.channelUnreadCounts[ch.id] ?: 0
                                 AetherSurfaceCard(
                                     modifier = Modifier
                                         .padding(start = indent)
                                         .combinedClickable(
                                             onClick = { onOpenTextChannel(ch) },
-                                            onLongClick = { if (isSpaceAdmin) editingChannel = ch },
+                                            onLongClick = { actionChannelForMenu = ch },
                                         ),
                                 ) {
                                     Row(
@@ -823,6 +1132,7 @@ fun SpacesScreen(
                                             Text(
                                                 text = ch.name,
                                                 style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = if (channelUnreads > 0 || channelMentions > 0) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = colors.textPrimary,
                                             )
                                         }
@@ -830,6 +1140,13 @@ fun SpacesScreen(
                                             Badge(containerColor = colors.accentPeach) {
                                                 Text("$channelMentions")
                                             }
+                                        } else if (channelUnreads > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.accentSky),
+                                            )
                                         }
                                     }
                                 }
@@ -1151,20 +1468,50 @@ private fun AddOrExploreSpaceDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = AetherTheme.colors
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) } // 0 = Criar, 1 = Convite, 2 = Descobrir
     var newSpaceName by remember { mutableStateOf("") }
     var newSpaceDesc by remember { mutableStateOf("") }
     var inviteInput by remember { mutableStateOf("") }
+    var invitePreview by remember { mutableStateOf<InvitePreviewResponse?>(null) }
+    var joinRequestMessage by remember { mutableStateOf("") }
+    var exploreMode by remember { mutableIntStateOf(0) } // 0 = Nesta Instância, 1 = Diretório Global
     var exploreQuery by remember { mutableStateOf("") }
     var exploreList by remember { mutableStateOf<List<ExploreSpaceItem>>(emptyList()) }
+    var pendingRequestSpaceIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var directoryList by remember { mutableStateOf<List<DirectorySpaceItem>>(emptyList()) }
+    var directoryEnabled by remember { mutableStateOf(true) }
+    var isBusy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var isStatusError by remember { mutableStateOf(true) }
 
-    LaunchedEffect(tab, exploreQuery) {
+    LaunchedEffect(tab, exploreMode, exploreQuery) {
         if (tab == 2) {
-            runCatching { restClient.exploreSpaces(instanceUrl, jwtToken, exploreQuery) }
-                .onSuccess { exploreList = it }
-                .onFailure { statusMsg = it.message }
+            statusMsg = null
+            if (exploreMode == 0) {
+                runCatching { restClient.exploreSpaces(instanceUrl, jwtToken, exploreQuery) }
+                    .onSuccess { exploreList = it }
+                    .onFailure {
+                        isStatusError = true
+                        statusMsg = it.message
+                    }
+                runCatching { restClient.getMyJoinRequests(instanceUrl, jwtToken) }
+                    .onSuccess { reqs ->
+                        pendingRequestSpaceIds = reqs.filter { it.status == "pending" }.map { it.spaceId }.toSet()
+                    }
+            } else {
+                runCatching { restClient.browseDirectorySpaces(instanceUrl, jwtToken, exploreQuery) }
+                    .onSuccess { resp ->
+                        directoryEnabled = resp.enabled
+                        directoryList = resp.spaces
+                    }
+                    .onFailure {
+                        isStatusError = true
+                        statusMsg = it.message
+                    }
+            }
         }
     }
 
@@ -1173,15 +1520,20 @@ private fun AddOrExploreSpaceDialog(
         containerColor = colors.bgChannel,
         title = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Criar") })
-                FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Convite") })
-                FilterChip(selected = tab == 2, onClick = { tab = 2 }, label = { Text("Descobrir") })
+                FilterChip(selected = tab == 0, onClick = { tab = 0; statusMsg = null }, label = { Text("Criar") })
+                FilterChip(selected = tab == 1, onClick = { tab = 1; statusMsg = null }, label = { Text("Convite") })
+                FilterChip(selected = tab == 2, onClick = { tab = 2; statusMsg = null }, label = { Text("Descobrir") })
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!statusMsg.isNullOrBlank()) {
-                    Text(statusMsg!!, color = colors.accentPeach, style = MaterialTheme.typography.bodySmall)
+                val banner = statusMsg
+                if (!banner.isNullOrBlank()) {
+                    Text(
+                        text = banner,
+                        color = if (isStatusError) colors.accentPeach else colors.accentMint,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 when (tab) {
                     0 -> {
@@ -1200,16 +1552,21 @@ private fun AddOrExploreSpaceDialog(
                         )
                         AetherPrimaryButton(
                             text = "Criar Grupo",
-                            enabled = newSpaceName.isNotBlank(),
+                            enabled = newSpaceName.isNotBlank() && !isBusy,
                             onClick = {
                                 scope.launch {
+                                    isBusy = true
                                     statusMsg = null
                                     runCatching {
                                         val created = restClient.createSpace(instanceUrl, jwtToken, newSpaceName.trim(), newSpaceDesc)
                                         wsClient.refreshSpaceDetail(created.id)
                                         created.id
                                     }.onSuccess(onSpaceJoined)
-                                        .onFailure { statusMsg = it.message }
+                                        .onFailure {
+                                            isStatusError = true
+                                            statusMsg = it.message
+                                        }
+                                    isBusy = false
                                 }
                             },
                         )
@@ -1218,29 +1575,140 @@ private fun AddOrExploreSpaceDialog(
                     1 -> {
                         OutlinedTextField(
                             value = inviteInput,
-                            onValueChange = { inviteInput = it },
+                            onValueChange = {
+                                inviteInput = it
+                                invitePreview = null
+                            },
                             label = { Text("Link ou código de convite") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        AetherPrimaryButton(
-                            text = "Entrar no Grupo",
-                            enabled = inviteInput.isNotBlank(),
+                        OutlinedButton(
+                            enabled = inviteInput.isNotBlank() && !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 scope.launch {
+                                    isBusy = true
                                     statusMsg = null
                                     runCatching {
-                                        val joined = restClient.joinSpaceByInvite(instanceUrl, jwtToken, inviteInput)
-                                        wsClient.refreshSpaceDetail(joined.id)
-                                        joined.id
-                                    }.onSuccess(onSpaceJoined)
-                                        .onFailure { statusMsg = it.message }
+                                        restClient.getInvitePreview(instanceUrl, inviteInput)
+                                    }.onSuccess { preview ->
+                                        invitePreview = preview
+                                    }.onFailure { err ->
+                                        isStatusError = true
+                                        statusMsg = err.message ?: "Convite inválido."
+                                    }
+                                    isBusy = false
                                 }
                             },
-                        )
+                        ) {
+                            Text("Pré-visualizar convite")
+                        }
+                        val preview = invitePreview
+                        if (preview != null) {
+                            AetherSurfaceCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        AetherAvatar(
+                                            imageUrl = preview.iconUrl(instanceUrl),
+                                            fallbackLabel = preview.spaceName,
+                                            size = 38.dp,
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(preview.spaceName, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
+                                            val instSuffix = preview.instanceName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                            Text(
+                                                text = "${preview.memberCount} membros$instSuffix",
+                                                color = colors.textSecondary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                    val desc = preview.description?.trim()
+                                    if (!desc.isNullOrBlank()) {
+                                        Text(desc, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (preview.visibility == "request") {
+                                        Text(
+                                            text = "Este Grupo exige solicitação de entrada.",
+                                            color = colors.accentAmber,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                        OutlinedTextField(
+                                            value = joinRequestMessage,
+                                            onValueChange = { joinRequestMessage = it },
+                                            label = { Text("Mensagem para os administradores (opcional)") },
+                                            maxLines = 2,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (preview?.visibility == "request") {
+                            AetherPrimaryButton(
+                                text = "Solicitar Entrada",
+                                enabled = !isBusy,
+                                onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        statusMsg = null
+                                        runCatching {
+                                            restClient.requestJoinSpace(
+                                                instanceUrl = instanceUrl,
+                                                token = jwtToken,
+                                                spaceId = preview.spaceId,
+                                                message = joinRequestMessage,
+                                            )
+                                        }.onSuccess {
+                                            isStatusError = false
+                                            statusMsg = "Solicitação enviada! Aguarde aprovação."
+                                        }.onFailure { err ->
+                                            isStatusError = true
+                                            statusMsg = err.message ?: "Erro ao solicitar entrada."
+                                        }
+                                        isBusy = false
+                                    }
+                                },
+                            )
+                        } else {
+                            AetherPrimaryButton(
+                                text = "Entrar no Grupo",
+                                enabled = inviteInput.isNotBlank() && !isBusy,
+                                onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        statusMsg = null
+                                        runCatching {
+                                            val joined = restClient.joinSpaceByInvite(instanceUrl, jwtToken, inviteInput)
+                                            wsClient.refreshSpaceDetail(joined.id)
+                                            joined.id
+                                        }.onSuccess(onSpaceJoined)
+                                            .onFailure {
+                                                isStatusError = true
+                                                statusMsg = it.message
+                                            }
+                                        isBusy = false
+                                    }
+                                },
+                            )
+                        }
                     }
 
                     else -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = exploreMode == 0,
+                                onClick = { exploreMode = 0 },
+                                label = { Text("Nesta Instância") },
+                            )
+                            FilterChip(
+                                selected = exploreMode == 1,
+                                onClick = { exploreMode = 1 },
+                                label = { Text("Diretório Global") },
+                            )
+                        }
                         OutlinedTextField(
                             value = exploreQuery,
                             onValueChange = { exploreQuery = it },
@@ -1248,45 +1716,160 @@ private fun AddOrExploreSpaceDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 260.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(exploreList, key = { it.id }) { item ->
-                                AetherSurfaceCard {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
+                        if (exploreMode == 0) {
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 260.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(exploreList, key = { it.id }) { item ->
+                                    val isPending = item.id in pendingRequestSpaceIds
+                                    AetherSurfaceCard {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            AetherAvatar(
-                                                imageUrl = item.iconUrl(instanceUrl),
-                                                fallbackLabel = item.name,
-                                                size = 32.dp,
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Column {
-                                                Text(item.name, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall)
-                                                Text("${item.memberCount} membros", color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                AetherAvatar(
+                                                    imageUrl = item.iconUrl(instanceUrl),
+                                                    fallbackLabel = item.name,
+                                                    size = 32.dp,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Column {
+                                                    Text(item.name, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    val visLabel = if (item.visibility == "request") " · Solicitação" else ""
+                                                    Text("${item.memberCount} membros$visLabel", color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            when {
+                                                item.isAlreadyMember -> {
+                                                    Text("Membro", color = colors.textTertiary, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                isPending -> {
+                                                    Text("Solicitado", color = colors.accentAmber, style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                item.visibility == "request" -> {
+                                                    TextButton(
+                                                        enabled = !isBusy,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                isBusy = true
+                                                                runCatching {
+                                                                    restClient.requestJoinSpace(instanceUrl, jwtToken, item.id)
+                                                                }.onSuccess {
+                                                                    pendingRequestSpaceIds = pendingRequestSpaceIds + item.id
+                                                                    isStatusError = false
+                                                                    statusMsg = "Solicitação enviada para ${item.name}."
+                                                                }.onFailure { err ->
+                                                                    isStatusError = true
+                                                                    statusMsg = err.message
+                                                                }
+                                                                isBusy = false
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text("Solicitar", color = colors.accentAmber)
+                                                    }
+                                                }
+                                                else -> {
+                                                    TextButton(
+                                                        enabled = !isBusy,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                isBusy = true
+                                                                runCatching {
+                                                                    restClient.publicJoinSpace(instanceUrl, jwtToken, item.id)
+                                                                    wsClient.refreshSpaceDetail(item.id)
+                                                                }.onSuccess { onSpaceJoined(item.id) }
+                                                                    .onFailure {
+                                                                        isStatusError = true
+                                                                        statusMsg = it.message
+                                                                    }
+                                                                isBusy = false
+                                                            }
+                                                        },
+                                                    ) {
+                                                        Text("Entrar", color = colors.accentMint)
+                                                    }
+                                                }
                                             }
                                         }
-                                        if (!item.isMember) {
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        runCatching {
-                                                            restClient.publicJoinSpace(instanceUrl, jwtToken, item.id)
-                                                            wsClient.refreshSpaceDetail(item.id)
-                                                        }.onSuccess { onSpaceJoined(item.id) }
-                                                            .onFailure { statusMsg = it.message }
-                                                    }
-                                                },
+                                    }
+                                }
+                            }
+                        } else if (!directoryEnabled) {
+                            Text(
+                                text = "O diretório global (Outer Space) está desativado nesta instância.",
+                                color = colors.textSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 260.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(directoryList, key = { "${it.resolvedOrigin}_${it.id}" }) { dirItem ->
+                                    AetherSurfaceCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f),
                                             ) {
-                                                Text("Entrar", color = colors.accentMint)
+                                                AetherAvatar(
+                                                    imageUrl = dirItem.iconUrl(instanceUrl),
+                                                    fallbackLabel = dirItem.name,
+                                                    size = 32.dp,
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Column {
+                                                    Text(dirItem.name, color = colors.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    val originLabel = dirItem.instanceName.ifBlank { dirItem.resolvedOrigin }
+                                                    Text("${dirItem.memberCount} membros · $originLabel", color = colors.textSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    val desc = dirItem.description?.trim()
+                                                    if (!desc.isNullOrBlank()) {
+                                                        Text(desc, color = colors.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                            val inv = dirItem.inviteCode?.takeIf { it.isNotBlank() }
+                                            if (inv != null) {
+                                                TextButton(
+                                                    enabled = !isBusy,
+                                                    onClick = {
+                                                        scope.launch {
+                                                            isBusy = true
+                                                            runCatching {
+                                                                val joined = restClient.joinSpaceByInvite(instanceUrl, jwtToken, inv)
+                                                                wsClient.refreshSpaceDetail(joined.id)
+                                                                joined.id
+                                                            }.onSuccess(onSpaceJoined)
+                                                                .onFailure {
+                                                                    isStatusError = true
+                                                                    statusMsg = it.message
+                                                                }
+                                                            isBusy = false
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text("Entrar", color = colors.accentMint)
+                                                }
+                                            } else if (dirItem.resolvedOrigin.isNotBlank()) {
+                                                TextButton(
+                                                    onClick = {
+                                                        clipboardManager.setText(AnnotatedString(dirItem.resolvedOrigin))
+                                                        Toast.makeText(context, "Endereço copiado.", Toast.LENGTH_SHORT).show()
+                                                    },
+                                                ) {
+                                                    Text("Copiar", color = colors.accentSky)
+                                                }
                                             }
                                         }
                                     }
@@ -1656,4 +2239,32 @@ private fun StatusPickerDialog(
             }
         },
     )
+}
+
+private data class SpaceNotifTarget(
+    val title: String,
+    val spaceId: String,
+    val categoryId: String? = null,
+    val channelId: String? = null,
+    val currentSetting: NotificationSetting? = null,
+)
+
+private sealed interface SpaceBarEntry {
+    val stableKey: String
+
+    data class FolderChip(
+        val folder: SpaceFolder,
+        val members: List<Space>,
+        val isExpanded: Boolean,
+    ) : SpaceBarEntry {
+        override val stableKey: String = "folder_${folder.id}"
+    }
+
+    data class SingleSpace(
+        val space: Space,
+        val inFolderColorHex: String? = null,
+        val keyPrefix: String = "root",
+    ) : SpaceBarEntry {
+        override val stableKey: String = "${keyPrefix}_space_${space.id}"
+    }
 }

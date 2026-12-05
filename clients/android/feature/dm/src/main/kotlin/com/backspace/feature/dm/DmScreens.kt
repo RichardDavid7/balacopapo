@@ -523,6 +523,8 @@ fun DmListScreen(
                 "hate_speech" to "Discurso de ódio",
                 "nsfw" to "Conteúdo impróprio (NSFW)",
                 "impersonation" to "Falsidade ideológica",
+                "foi_paia" to "Foi paia",
+                "trava_zap" to "Trava zap",
                 "other" to "Outro",
             )
         }
