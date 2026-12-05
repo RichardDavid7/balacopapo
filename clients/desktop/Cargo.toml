@@ -1,6 +1,6 @@
 [package]
 name = "balacopapo-desktop"
-version = "0.21.1"
+version = "1.3.0"
 description = "Cliente desktop 100% nativo (Rust + Iced + wgpu, Zero WebView) para o Balacopapo"
 authors = ["RichardDavid7"]
 edition = "2021"

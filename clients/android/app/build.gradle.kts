@@ -15,8 +15,8 @@ android {
         applicationId = "com.balacopapo.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = (findProperty("versionCode") as? String)?.toIntOrNull() ?: 31
-        versionName = (findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.25.0-alpha"
+        versionCode = (findProperty("versionCode") as? String)?.toIntOrNull() ?: 32
+        versionName = (findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.3.0"
     }
 
     signingConfigs {
