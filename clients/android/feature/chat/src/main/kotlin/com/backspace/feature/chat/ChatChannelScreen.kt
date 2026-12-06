@@ -4019,9 +4019,10 @@ private fun PendingAttachmentChip(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.width(84.dp),
             ) {
-                if (previewBitmap != null) {
+                val currentPreviewBitmap = previewBitmap
+                if (currentPreviewBitmap != null) {
                     Image(
-                        bitmap = previewBitmap,
+                        bitmap = currentPreviewBitmap,
                         contentDescription = attachment.fileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

@@ -1,6 +1,8 @@
 //! Rasterizador vetorial ultra-leve (`tiny-skia` + `ab_glyph`) para os marcadores de apontar.
 //! Gera um buffer BGRA com alpha pré-multiplicado pronto para `UpdateLayeredWindow` (0% GPU 3D).
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
