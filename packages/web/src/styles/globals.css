@@ -352,6 +352,63 @@
     background-color: rgb(var(--bg-elevated)) !important;
   }
 
+  /* ── Custom Photo Wallpaper (independent photo + area blur/dimming controls) ── */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--wallpaper-image);
+    background-size: var(--wallpaper-size, cover);
+    background-position: var(--wallpaper-pos-x, 50%) var(--wallpaper-pos-y, 50%);
+    background-repeat: no-repeat;
+    filter: blur(var(--wallpaper-blur, 0px));
+    transform: scale(var(--wallpaper-bleed-scale, 1));
+    transform-origin: center center;
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background: rgba(0, 0, 0, var(--wallpaper-dim, 0.45));
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root {
+    position: relative;
+    z-index: 1;
+    background-color: transparent !important;
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base {
+    background-color: rgb(var(--bg-base) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-channel {
+    background-color: rgb(var(--bg-channel) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-members {
+    background-color: rgb(var(--bg-members) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  }
+
+  :root[data-has-wallpaper="true"][data-wallpaper-panels-blur="true"]:not([data-low-power="true"]) #root :is(.bg-surface-channel, .bg-surface-members):not(.glass-modal) {
+    -webkit-backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
+    backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-chat {
+    background-color: rgb(var(--bg-chat) / var(--wallpaper-chat-opacity, 0.55)) !important;
+  }
+
+  :root[data-has-wallpaper="true"][data-wallpaper-chat-blur="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal) {
+    -webkit-backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
+    backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
+  }
+
   * {
     @apply border-0;
     outline: none !important;

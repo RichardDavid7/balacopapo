@@ -449,7 +449,20 @@
     "enterBlockMode": "屏蔽模式（单独静音音效）",
     "exitBlockMode": "退出屏蔽模式",
     "blockModeHint": "屏蔽模式：点击音效即可静音或取消静音",
-    "blockModeDone": "完成"
+    "blockModeDone": "完成",
+    "enterDownloadMode": "下载模式（保存音频文件）",
+    "exitDownloadMode": "退出下载模式",
+    "downloadModeHint": "下载模式：点击音效即可保存音频",
+    "downloadModeDone": "完成",
+    "downloadFailed": "无法下载音效。",
+    "enterImportMode": "导入模式（将空间音效复制到实例）",
+    "exitImportMode": "退出导入模式",
+    "importModeHint": "导入模式：点击空间音效即可复制到实例",
+    "importModeDone": "完成",
+    "importedToInstance": "已将“{{name}}”复制到实例音效。",
+    "importFailed": "无法将音效导入到实例。",
+    "muteFolder": "静音 {{folder}} 中的所有音效",
+    "unmuteFolder": "取消静音 {{folder}} 中的所有音效"
   },
   "p2p": {
     "openMeshTitle": "打开 P2P 网格延迟地图",

@@ -1,4 +1,5 @@
 export type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export type OverlayStyleVariant = 'pill' | 'solid' | 'minimal';
 
 export interface OverlaySpeakerItem {
   id: string;
@@ -6,6 +7,20 @@ export interface OverlaySpeakerItem {
   avatarColor?: string;
   muted?: boolean;
   deafened?: boolean;
+}
+
+export interface OverlaySoundboardItem {
+  id: string;
+  soundId: string;
+  name: string;
+  emoji: string;
+  senderName: string;
+}
+
+export interface OverlayDisplayInfo {
+  id: string;
+  label: string;
+  isPrimary: boolean;
 }
 
 export type OverlayEvent =
@@ -24,6 +39,10 @@ export type OverlayEvent =
       speakers: OverlaySpeakerItem[];
     }
   | {
+      kind: 'soundboard_update';
+      clips: OverlaySoundboardItem[];
+    }
+  | {
       kind: 'remote_control_status';
       label: string | null;
     }
@@ -40,10 +59,14 @@ export interface OverlayConfig {
   enabled: boolean;
   compactMode?: boolean;
   showSpeakers?: boolean;
+  showSoundboard?: boolean;
   showJoinLeave?: boolean;
   showStreamJoinLeave?: boolean;
   showMoved?: boolean;
   displayId: string | null;
   corner: OverlayCorner;
   opacity: number;
+  styleVariant?: OverlayStyleVariant;
+  scale?: number;
+  alertDurationMs?: number;
 }

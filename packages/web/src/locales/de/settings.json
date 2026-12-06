@@ -195,11 +195,86 @@
         "light-clean": "Hell Klassisch",
         "light-lavender": "Hell Lavendel",
         "light-paper": "Hell Papier"
+      },
+      "activeBadge": "Aktiv",
+      "darkPickerTitle": "Design für Dunkelmodus",
+      "lightPickerTitle": "Design für Hellmodus",
+      "mode": {
+        "label": "Farbmodus",
+        "dark": "Dunkel",
+        "light": "Hell",
+        "system": "System (Auto)",
+        "hint": "Wähle ein Design für den Dunkelmodus und ein anderes für den Hellmodus; im Systemmodus wird automatisch gewechselt."
+      },
+      "custom": {
+        "createButton": "+ Design erstellen",
+        "createTitle": "Eigenes Design erstellen",
+        "editTitle": "Eigenes Design bearbeiten",
+        "newDark": "+ Eigenes dunkel",
+        "newLight": "+ Eigenes hell",
+        "nameLabel": "Designname",
+        "namePlaceholder": "Mein eigenes Design",
+        "defaultDarkName": "Eigenes Dunkel",
+        "defaultLightName": "Eigenes Hell",
+        "previewSample": "Design-Vorschau",
+        "previewButton": "Aktion",
+        "edit": "Design bearbeiten",
+        "delete": "Design löschen",
+        "save": "Design speichern",
+        "cancel": "Abbrechen",
+        "colors": {
+          "base": "Basishintergrund",
+          "surface": "Seitenleisten",
+          "chat": "Chatbereich",
+          "accent": "Akzentfarbe",
+          "text": "Haupttext"
+        }
       }
     },
     "lowPower": {
       "title": "CPU & RAM sparen",
       "description": "Deaktiviert Weichzeichner-Effekte und laufende Animationen und aktiviert Hintergrund-Drosselung."
+    },
+    "wallpaper": {
+      "title": "Hintergrundbild (Wallpaper)",
+      "description": "Nutze ein eigenes Foto mit getrennten Reglern für Unschärfe, Abdunkelung und Ausrichtung.",
+      "lowPowerPaused": "Hintergrundbild und Unschärfe sind pausiert, solange der Energiesparmodus aktiv ist.",
+      "uploadButton": "Foto auswählen",
+      "resetAdjustments": "Anpassungen zurücksetzen",
+      "removeButton": "Foto entfernen",
+      "urlPlaceholder": "Oder Bild-URL einfügen (https://...)",
+      "applyUrl": "URL anwenden",
+      "invalidUrl": "Gib eine gültige http://- oder https://-Bild-URL ein.",
+      "previewPanels": "Seitenbereiche",
+      "previewChat": "Chatbereich",
+      "fitLabel": "Bildanpassung",
+      "fit": {
+        "cover": "Ausfüllen",
+        "contain": "Einpassen",
+        "zoom": "Zoom"
+      },
+      "zoomLabel": "Bildzoom",
+      "positionLabel": "Bildzentrierung & Ausrichtung",
+      "positions": {
+        "topLeft": "Oben links",
+        "top": "Oben",
+        "topRight": "Oben rechts",
+        "left": "Links",
+        "center": "Mitte",
+        "right": "Rechts",
+        "bottomLeft": "Unten links",
+        "bottom": "Unten",
+        "bottomRight": "Unten rechts"
+      },
+      "posXLabel": "Horizontale Position (X)",
+      "posYLabel": "Vertikale Position (Y)",
+      "photoBlurLabel": "Bildunschärfe",
+      "photoDimLabel": "Bildabdunkelung",
+      "panelsDimLabel": "Abdunkelung anderer Bereiche",
+      "panelsBlurLabel": "Unschärfe anderer Bereiche",
+      "chatDimLabel": "Chat-Abdunkelung",
+      "chatBlurLabel": "Chat-Unschärfe",
+      "pxValue": "{{value}} Pixel"
     }
   },
   "account": {
@@ -640,7 +715,26 @@
         "topRight": "Oben rechts",
         "bottomLeft": "Unten links",
         "bottomRight": "Unten rechts"
-      }
+      },
+      "soundboard": {
+        "label": "Laufende Soundboard-Effekte anzeigen",
+        "description": "Zeigt jeden Soundboard-Effekt während der gesamten Wiedergabedauer im Overlay an."
+      },
+      "compactMode": {
+        "label": "Kompaktmodus",
+        "description": "Kompaktere Darstellung für aktive Sprecher und Hinweise."
+      },
+      "displayLabel": "Overlay-Monitor",
+      "displayAuto": "Automatisch (geteilter oder primärer Bildschirm)",
+      "styleLabel": "Visueller Stil",
+      "styles": {
+        "pill": "Glas",
+        "solid": "Solide",
+        "minimal": "Minimalistisch"
+      },
+      "scaleLabel": "Overlay-Größe",
+      "alertDurationLabel": "Dauer der Kurzhinweise",
+      "alertDurationSeconds": "{{value}} Sek."
     }
   },
   "desktopDownload": {

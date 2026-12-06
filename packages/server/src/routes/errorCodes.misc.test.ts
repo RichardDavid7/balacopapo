@@ -181,6 +181,11 @@ describe('livekit token route sends error codes', () => {
     let res = await app.inject({ method: 'POST', url: '/api/livekit/token', headers: auth, payload: { channelId: 'c1' } });
     expect(res.json()).toMatchObject({ statusCode: 404, code: 'channel_not_found' });
 
+    state.dbRow = { id: 'c1', spaceId: 'space-1', type: 'text' };
+    res = await app.inject({ method: 'POST', url: '/api/livekit/token', headers: auth, payload: { channelId: 'c1' } });
+    expect(res.json()).toMatchObject({ statusCode: 404, code: 'channel_not_found' });
+
+    state.dbRow = { id: 'c1', spaceId: 'space-1', type: 'voice' };
     permissionMocks.getChannelSpaceId.mockReturnValue('space-1');
     permissionMocks.hasPermission.mockReturnValue(false);
     res = await app.inject({ method: 'POST', url: '/api/livekit/token', headers: auth, payload: { channelId: 'c1' } });

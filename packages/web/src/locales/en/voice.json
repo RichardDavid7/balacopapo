@@ -451,7 +451,20 @@
     "enterBlockMode": "Block mode (mute individual sounds)",
     "exitBlockMode": "Exit block mode",
     "blockModeHint": "Block mode: click sounds to mute or unmute them",
-    "blockModeDone": "Done"
+    "blockModeDone": "Done",
+    "enterDownloadMode": "Download mode (save sound files)",
+    "exitDownloadMode": "Exit download mode",
+    "downloadModeHint": "Download mode: click a sound to save its audio",
+    "downloadModeDone": "Done",
+    "downloadFailed": "Could not download sound.",
+    "enterImportMode": "Import mode (copy space sounds to instance)",
+    "exitImportMode": "Exit import mode",
+    "importModeHint": "Import mode: click a space sound to copy it to the instance",
+    "importModeDone": "Done",
+    "importedToInstance": "Copied \"{{name}}\" to instance sounds.",
+    "importFailed": "Could not import sound to instance.",
+    "muteFolder": "Mute all sounds in {{folder}}",
+    "unmuteFolder": "Unmute all sounds in {{folder}}"
   },
   "p2p": {
     "openMeshTitle": "Open P2P mesh latency map",

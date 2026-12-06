@@ -521,6 +521,7 @@ export class BackspaceApiClient {
     list: (params?: { spaceId?: string; includeHidden?: boolean }) => Promise<SoundboardListResponse>;
     create: (formData: FormData) => Promise<SoundboardSound>;
     update: (id: string, data: FormData | { name?: string; emoji?: string; folder?: string | null }) => Promise<SoundboardSound>;
+    promote: (id: string) => Promise<SoundboardSound>;
     reorder: (scopeType: SoundboardScopeType, scopeId: string | null, orderedIds: string[]) => Promise<{ success: boolean }>;
     renameFolder: (scopeType: SoundboardScopeType, scopeId: string | null, oldName: string, newName: string) => Promise<{ sounds: SoundboardSound[] }>;
     updateSpaceSettings: (
@@ -725,6 +726,7 @@ export class BackspaceApiClient {
         data instanceof FormData
           ? requestFormData<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data)
           : request<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data),
+      promote: (id) => request<SoundboardSound>('POST', `/soundboard/${encodeURIComponent(id)}/promote`),
       reorder: (scopeType, scopeId, orderedIds) =>
         request<{ success: boolean }>('PUT', '/soundboard/reorder', { scopeType, scopeId, orderedIds }),
       renameFolder: (scopeType, scopeId, oldName, newName) =>

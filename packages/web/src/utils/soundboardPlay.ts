@@ -1,5 +1,6 @@
 import type { SoundboardSound } from '@backspace/shared';
 import { useVoiceStore } from '../stores/voiceStore';
+import { useAuthStore } from '../stores/authStore';
 import { getApiForOrigin, getMyUserIdForOrigin, useSpaceStore } from '../stores/spaceStore';
 import { getActiveRoom } from '../hooks/useLiveKit';
 import { voiceSessionOrigin } from './dmCall';
@@ -57,13 +58,39 @@ export function triggerSoundboardSound(
     : sound.fileUrl;
 
   const myUserId = getMyUserIdForOrigin(opts.origin ?? '');
+  const authUser = useAuthStore.getState().user;
+  const localParticipant = voice.participants.find((p) => p.isLocal);
+  const myDisplayName =
+    localParticipant?.cachedUser?.displayName
+    || localParticipant?.cachedUser?.username
+    || authUser?.displayName
+    || authUser?.username
+    || localParticipant?.username
+    || '';
+
   if (myUserId && !voice.soundboardMuted) {
     voice.markUserPlayingSoundboard(myUserId, sound.emoji ?? '', sound.name, sound.durationMs);
   }
 
   const clipScale = Math.max(0, Math.min(1, (sound.volumeOverride ?? 100) / 100));
-
   const isSoundLocallyMuted = voice.soundboardMutedSoundIds.has(sound.id);
+  const clipInstanceId = `${sound.id}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+  const fallbackOverlayMs = Math.max(1200, (sound.durationMs > 0 ? sound.durationMs : 4000) + 1500);
+
+  if (!voice.soundboardMuted && !isSoundLocallyMuted) {
+    voice.startOverlaySoundboardClip(
+      {
+        id: clipInstanceId,
+        soundId: sound.id,
+        name: sound.name,
+        emoji: sound.emoji || '🔊',
+        senderUserId: myUserId ?? '',
+        senderName: myDisplayName,
+      },
+      fallbackOverlayMs,
+    );
+  }
+
   if (!voice.isDeafened && !voice.soundboardMuted && !isSoundLocallyMuted && voice.soundboardVolume > 0) {
     void import('../audio/AudioManager')
       .then(({ AudioManager }) => {
@@ -73,19 +100,29 @@ export function triggerSoundboardSound(
       .then((res) => {
         if (!res) {
           useVoiceStore.getState().finishSoundboardClip(sound.id);
+          useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
           return;
+        }
+        const realDurationMs = res.source.buffer ? Math.ceil(res.source.buffer.duration * 1000) : sound.durationMs;
+        if (realDurationMs > 0) {
+          useVoiceStore.getState().extendOverlaySoundboardClip(clipInstanceId, realDurationMs + 350);
         }
         res.source.addEventListener('ended', () => {
           useVoiceStore.getState().finishSoundboardClip(sound.id);
+          useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
         });
       })
       .catch(() => {
         useVoiceStore.getState().finishSoundboardClip(sound.id);
+        useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
       });
   } else {
     const releaseMs = Math.max(400, Math.min(sound.durationMs > 0 ? sound.durationMs : 1500, 3000));
     setTimeout(() => {
       useVoiceStore.getState().finishSoundboardClip(sound.id);
+      if (sound.durationMs <= 0) {
+        useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+      }
     }, releaseMs);
   }
 

@@ -195,11 +195,86 @@
         "light-clean": "浅色纯净",
         "light-lavender": "浅色薰衣草",
         "light-paper": "浅色暖纸"
+      },
+      "activeBadge": "当前使用",
+      "darkPickerTitle": "深色模式主题",
+      "lightPickerTitle": "浅色模式主题",
+      "mode": {
+        "label": "色彩模式",
+        "dark": "深色",
+        "light": "浅色",
+        "system": "跟随系统",
+        "hint": "分别为深色模式和浅色模式选择主题；跟随系统时会自动切换。"
+      },
+      "custom": {
+        "createButton": "+ 创建主题",
+        "createTitle": "创建自定义主题",
+        "editTitle": "编辑自定义主题",
+        "newDark": "+ 自定义深色",
+        "newLight": "+ 自定义浅色",
+        "nameLabel": "主题名称",
+        "namePlaceholder": "我的自定义主题",
+        "defaultDarkName": "自定义深色",
+        "defaultLightName": "自定义浅色",
+        "previewSample": "主题预览",
+        "previewButton": "操作",
+        "edit": "编辑主题",
+        "delete": "删除主题",
+        "save": "保存主题",
+        "cancel": "取消",
+        "colors": {
+          "base": "基础背景",
+          "surface": "侧边面板",
+          "chat": "聊天区域",
+          "accent": "强调色",
+          "text": "主文字"
+        }
       }
     },
     "lowPower": {
       "title": "节省 CPU 和内存",
       "description": "禁用毛玻璃模糊与持续动画，并启用后台节流以降低资源占用。"
+    },
+    "wallpaper": {
+      "title": "背景图片（壁纸）",
+      "description": "为界面添加自定义背景图片，支持独立的模糊、变暗、分区控制与居中对齐。",
+      "lowPowerPaused": "开启省电与低内存模式时，背景图片和模糊效果将暂停。",
+      "uploadButton": "选择图片",
+      "resetAdjustments": "重置调节",
+      "removeButton": "移除图片",
+      "urlPlaceholder": "或粘贴图片链接 (https://...)",
+      "applyUrl": "应用链接",
+      "invalidUrl": "请输入有效的 http:// 或 https:// 图片链接。",
+      "previewPanels": "侧边区域",
+      "previewChat": "聊天区域",
+      "fitLabel": "图片适配",
+      "fit": {
+        "cover": "铺满",
+        "contain": "完整显示",
+        "zoom": "自定义缩放"
+      },
+      "zoomLabel": "图片缩放",
+      "positionLabel": "图片居中与对齐",
+      "positions": {
+        "topLeft": "左上",
+        "top": "顶部",
+        "topRight": "右上",
+        "left": "左侧",
+        "center": "居中",
+        "right": "右侧",
+        "bottomLeft": "左下",
+        "bottom": "底部",
+        "bottomRight": "右下"
+      },
+      "posXLabel": "水平位置 (X)",
+      "posYLabel": "垂直位置 (Y)",
+      "photoBlurLabel": "图片模糊",
+      "photoDimLabel": "图片变暗",
+      "panelsDimLabel": "其他区域变暗",
+      "panelsBlurLabel": "其他区域模糊",
+      "chatDimLabel": "聊天区域变暗",
+      "chatBlurLabel": "聊天区域模糊",
+      "pxValue": "{{value}} 像素"
     }
   },
   "account": {
@@ -639,7 +714,26 @@
         "topRight": "右上角",
         "bottomLeft": "左下角",
         "bottomRight": "右下角"
-      }
+      },
+      "soundboard": {
+        "label": "播放时持续显示音效板提示",
+        "description": "在音效完整播放期间持续显示于悬浮层，而不是短时间消失。"
+      },
+      "compactMode": {
+        "label": "紧凑模式",
+        "description": "以更精简的样式显示当前发言者和通知。"
+      },
+      "displayLabel": "悬浮层显示器",
+      "displayAuto": "自动（共享屏幕或主显示器）",
+      "styleLabel": "视觉样式",
+      "styles": {
+        "pill": "毛玻璃",
+        "solid": "实心",
+        "minimal": "极简"
+      },
+      "scaleLabel": "悬浮层大小",
+      "alertDurationLabel": "提示持续时间",
+      "alertDurationSeconds": "{{value}} 秒"
     }
   },
   "desktopDownload": {

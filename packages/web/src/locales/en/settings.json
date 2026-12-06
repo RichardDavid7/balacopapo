@@ -195,11 +195,86 @@
         "light-clean": "Light Clean",
         "light-lavender": "Light Lavender",
         "light-paper": "Light Paper"
+      },
+      "activeBadge": "Active",
+      "darkPickerTitle": "Theme for Dark mode",
+      "lightPickerTitle": "Theme for Light mode",
+      "mode": {
+        "label": "Color mode",
+        "dark": "Dark",
+        "light": "Light",
+        "system": "System auto",
+        "hint": "Pick one theme for Dark mode and another for Light mode; System auto switches between them automatically."
+      },
+      "custom": {
+        "createButton": "+ Create theme",
+        "createTitle": "Create custom theme",
+        "editTitle": "Edit custom theme",
+        "newDark": "+ Custom dark",
+        "newLight": "+ Custom light",
+        "nameLabel": "Theme name",
+        "namePlaceholder": "My custom theme",
+        "defaultDarkName": "Custom Dark",
+        "defaultLightName": "Custom Light",
+        "previewSample": "Theme preview",
+        "previewButton": "Action",
+        "edit": "Edit theme",
+        "delete": "Delete theme",
+        "save": "Save theme",
+        "cancel": "Cancel",
+        "colors": {
+          "base": "Base background",
+          "surface": "Side panels",
+          "chat": "Chat area",
+          "accent": "Accent color",
+          "text": "Main text"
+        }
       }
     },
     "lowPower": {
       "title": "Save CPU & RAM",
       "description": "Disables blur/glass effects and continuous animations, and enables background throttling to reduce resource usage."
+    },
+    "wallpaper": {
+      "title": "Background photo (Wallpaper)",
+      "description": "Use a custom photo behind the interface with separate blur, dimming, and centering controls.",
+      "lowPowerPaused": "Background photo and blur effects are paused while CPU & RAM saver mode is enabled.",
+      "uploadButton": "Choose photo",
+      "resetAdjustments": "Reset adjustments",
+      "removeButton": "Remove photo",
+      "urlPlaceholder": "Or paste an image URL (https://...)",
+      "applyUrl": "Apply URL",
+      "invalidUrl": "Enter a valid http:// or https:// image URL.",
+      "previewPanels": "Side panels",
+      "previewChat": "Chat area",
+      "fitLabel": "Photo fit",
+      "fit": {
+        "cover": "Fill (Cover)",
+        "contain": "Fit (Contain)",
+        "zoom": "Custom zoom"
+      },
+      "zoomLabel": "Photo zoom",
+      "positionLabel": "Photo centering & alignment",
+      "positions": {
+        "topLeft": "Top left",
+        "top": "Top",
+        "topRight": "Top right",
+        "left": "Left",
+        "center": "Center",
+        "right": "Right",
+        "bottomLeft": "Bottom left",
+        "bottom": "Bottom",
+        "bottomRight": "Bottom right"
+      },
+      "posXLabel": "Horizontal position (X)",
+      "posYLabel": "Vertical position (Y)",
+      "photoBlurLabel": "Photo blur",
+      "photoDimLabel": "Photo darkening",
+      "panelsDimLabel": "Side areas darkening",
+      "panelsBlurLabel": "Side areas blur",
+      "chatDimLabel": "Chat area darkening",
+      "chatBlurLabel": "Chat area blur",
+      "pxValue": "{{value}} px"
     }
   },
   "account": {
@@ -640,7 +715,26 @@
         "topRight": "Top right",
         "bottomLeft": "Bottom left",
         "bottomRight": "Bottom right"
-      }
+      },
+      "soundboard": {
+        "label": "Show playing soundboard effects",
+        "description": "Keep each soundboard effect visible on the overlay for its full playback duration."
+      },
+      "compactMode": {
+        "label": "Compact mode",
+        "description": "Show a slimmer, tighter layout for active speakers and notifications."
+      },
+      "displayLabel": "Overlay monitor",
+      "displayAuto": "Automatic (shared screen or primary display)",
+      "styleLabel": "Visual style",
+      "styles": {
+        "pill": "Glass",
+        "solid": "Solid",
+        "minimal": "Minimal"
+      },
+      "scaleLabel": "Overlay size",
+      "alertDurationLabel": "Quick alert duration",
+      "alertDurationSeconds": "{{value}} s"
     }
   },
   "desktopDownload": {

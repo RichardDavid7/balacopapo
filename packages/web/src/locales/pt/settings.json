@@ -195,11 +195,86 @@
         "light-clean": "Claro Padrão",
         "light-lavender": "Claro Lavanda",
         "light-paper": "Claro Papel"
+      },
+      "activeBadge": "Em uso",
+      "darkPickerTitle": "Tema para o modo Escuro",
+      "lightPickerTitle": "Tema para o modo Claro",
+      "mode": {
+        "label": "Modo de cor",
+        "dark": "Escuro",
+        "light": "Claro",
+        "system": "Automático (Sistema)",
+        "hint": "Escolha um tema para o modo Escuro e outro para o modo Claro; no modo Automático, a troca acompanha o sistema."
+      },
+      "custom": {
+        "createButton": "+ Criar tema",
+        "createTitle": "Criar tema personalizado",
+        "editTitle": "Editar tema personalizado",
+        "newDark": "+ Novo escuro",
+        "newLight": "+ Novo claro",
+        "nameLabel": "Nome do tema",
+        "namePlaceholder": "Meu tema personalizado",
+        "defaultDarkName": "Escuro Personalizado",
+        "defaultLightName": "Claro Personalizado",
+        "previewSample": "Prévia do tema",
+        "previewButton": "Ação",
+        "edit": "Editar tema",
+        "delete": "Excluir tema",
+        "save": "Salvar tema",
+        "cancel": "Cancelar",
+        "colors": {
+          "base": "Fundo base",
+          "surface": "Painéis laterais",
+          "chat": "Área do chat",
+          "accent": "Cor de destaque",
+          "text": "Texto principal"
+        }
       }
     },
     "lowPower": {
       "title": "Economizar CPU e RAM",
       "description": "Desativa efeitos de transparência/blur, animações contínuas e ativa throttling em segundo plano para reduzir o uso de recursos."
+    },
+    "wallpaper": {
+      "title": "Imagem de fundo (Papel de parede)",
+      "description": "Adicione uma foto no fundo com ajustes separados de centralização, blur e escurecimento por área.",
+      "lowPowerPaused": "A imagem de fundo e o blur ficam pausados enquanto o modo Economizar CPU e RAM estiver ativo.",
+      "uploadButton": "Escolher foto",
+      "resetAdjustments": "Redefinir ajustes",
+      "removeButton": "Remover foto",
+      "urlPlaceholder": "Ou cole a URL de uma imagem (https://...)",
+      "applyUrl": "Aplicar URL",
+      "invalidUrl": "Informe uma URL válida iniciada com http:// ou https://.",
+      "previewPanels": "Outras áreas",
+      "previewChat": "Área do chat",
+      "fitLabel": "Ajuste da foto",
+      "fit": {
+        "cover": "Preencher",
+        "contain": "Ajustar inteira",
+        "zoom": "Zoom livre"
+      },
+      "zoomLabel": "Zoom da foto",
+      "positionLabel": "Centralização e alinhamento da foto",
+      "positions": {
+        "topLeft": "Sup. esq.",
+        "top": "Topo",
+        "topRight": "Sup. dir.",
+        "left": "Esquerda",
+        "center": "Centro",
+        "right": "Direita",
+        "bottomLeft": "Inf. esq.",
+        "bottom": "Base",
+        "bottomRight": "Inf. dir."
+      },
+      "posXLabel": "Posição horizontal (X)",
+      "posYLabel": "Posição vertical (Y)",
+      "photoBlurLabel": "Blur da foto",
+      "photoDimLabel": "Escurecimento da foto",
+      "panelsDimLabel": "Escurecimento de outras áreas",
+      "panelsBlurLabel": "Blur em outras áreas",
+      "chatDimLabel": "Escurecimento do chat",
+      "chatBlurLabel": "Blur na área do chat",
+      "pxValue": "{{value}}px"
     }
   },
   "account": {
@@ -641,7 +716,26 @@
         "topRight": "Superior direito",
         "bottomLeft": "Inferior esquerdo",
         "bottomRight": "Inferior direito"
-      }
+      },
+      "soundboard": {
+        "label": "Mostrar efeitos do soundboard enquanto tocam",
+        "description": "Mantém cada efeito sonoro visível na sobreposição durante toda a reprodução do áudio."
+      },
+      "compactMode": {
+        "label": "Modo compacto",
+        "description": "Usa pílulas mais enxutas e compactas para falantes ativos e avisos."
+      },
+      "displayLabel": "Monitor da sobreposição",
+      "displayAuto": "Automático (monitor compartilhado ou principal)",
+      "styleLabel": "Estilo visual",
+      "styles": {
+        "pill": "Vidro",
+        "solid": "Sólido",
+        "minimal": "Minimalista"
+      },
+      "scaleLabel": "Tamanho da sobreposição",
+      "alertDurationLabel": "Duração dos avisos rápidos",
+      "alertDurationSeconds": "{{value}} seg"
     }
   },
   "desktopDownload": {

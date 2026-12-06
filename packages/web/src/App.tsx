@@ -135,6 +135,7 @@ export function App() {
 
   const inVoiceCall = useVoiceStore((s) => s.currentVoiceChannelId !== null || s.activeDmCall !== null);
   const lastOverlaySpeakersSigRef = useRef<string>('');
+  const lastOverlaySoundboardSigRef = useRef<string>('');
 
   // Inform Electron main process whether a voice call is active so background UI
   // unloading never interrupts live WebRTC audio or screen sharing.
@@ -186,6 +187,46 @@ export function App() {
 
     pushSpeakers();
     return useVoiceStore.subscribe(pushSpeakers);
+  }, []);
+
+  // Sync actively playing soundboard clips to the isolated OS overlay so each
+  // sound stays visible for its real playback duration instead of a short toast.
+  useEffect(() => {
+    const dispatch = window.backspace?.dispatchOverlayEvent;
+    if (typeof dispatch !== 'function') return;
+
+    const pushSoundboardClips = () => {
+      const voice = useVoiceStore.getState();
+      const activeCall = voice.currentVoiceChannelId !== null || voice.activeDmCall !== null;
+      const spaceMembers = useSpaceStore.getState().members;
+      const clips = activeCall
+        ? Array.from(voice.activeOverlaySoundboardClips.values()).map((clip) => {
+            const member = clip.senderUserId
+              ? spaceMembers.find((m) => m.userId === clip.senderUserId)
+              : undefined;
+            return {
+              id: clip.id,
+              soundId: clip.soundId,
+              name: clip.name,
+              emoji: clip.emoji || '🔊',
+              senderName:
+                member?.nickname
+                || member?.user.displayName
+                || member?.user.username
+                || clip.senderName,
+            };
+          })
+        : [];
+
+      const sig = clips.map((c) => `${c.id}:${c.name}:${c.senderName}`).join('|');
+      if (sig === lastOverlaySoundboardSigRef.current) return;
+      lastOverlaySoundboardSigRef.current = sig;
+
+      dispatch({ kind: 'soundboard_update', clips });
+    };
+
+    pushSoundboardClips();
+    return useVoiceStore.subscribe(pushSoundboardClips);
   }, []);
 
   // Notify on the in-game overlay when viewers join or leave our active screen share

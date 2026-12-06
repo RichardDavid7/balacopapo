@@ -37,7 +37,7 @@ import { resolveGameIcon } from './gameIcons';
 import { KeybindManager } from './keybindManager';
 import { RemoteInputInjector, type RemoteKeyInputEvent, type RemoteMouseInputEvent } from './remoteInputInjector';
 import { OverlayManager } from './overlay/OverlayManager';
-import type { OverlayConfig, OverlayEvent } from './overlay/types';
+import type { OverlayConfig, OverlayDisplayInfo, OverlayEvent } from './overlay/types';
 import { deriveStartMinimizedFromArgs, parseExecPathFromDesktopFile, shouldReapplyAppImage } from './autoLaunch';
 import {
   loadInstanceUrl,
@@ -2037,6 +2037,16 @@ if (!gotTheLock) {
     if (partial.enabled !== undefined) {
       refreshTrayMenus?.();
     }
+  });
+
+  ipcMain.handle('overlay:get-displays', (event): OverlayDisplayInfo[] => {
+    if (!isTrustedMainFrame(event)) return [];
+    const primaryId = screen.getPrimaryDisplay().id;
+    return screen.getAllDisplays().map((display, index) => ({
+      id: String(display.id),
+      label: display.label && display.label.trim() ? display.label.trim() : `Display ${index + 1}`,
+      isPrimary: display.id === primaryId,
+    }));
   });
 
   ipcMain.on('app:set-low-power', (event, enabled: boolean) => {

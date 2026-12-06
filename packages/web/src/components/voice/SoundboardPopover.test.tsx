@@ -1,0 +1,415 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { SoundboardListResponse, SoundboardSound } from '@backspace/shared';
+
+const mocks = vi.hoisted(() => ({
+  list: vi.fn<(params?: { spaceId?: string; includeHidden?: boolean }) => Promise<SoundboardListResponse>>(),
+  promote: vi.fn<(id: string) => Promise<SoundboardSound>>(),
+  playSoundUrl: vi.fn(),
+  setSoundboardVolume: vi.fn(),
+  publishData: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock('../../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/client')>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      soundboard: {
+        ...actual.api.soundboard,
+        list: (...args: Parameters<typeof actual.api.soundboard.list>) => mocks.list(...args),
+        promote: (...args: Parameters<typeof actual.api.soundboard.promote>) => mocks.promote(...args),
+      },
+    },
+  };
+});
+
+vi.mock('../../audio/AudioManager', () => ({
+  AudioManager: {
+    getInstance: () => ({
+      playSoundUrl: mocks.playSoundUrl,
+      setSoundboardVolume: mocks.setSoundboardVolume,
+    }),
+  },
+}));
+
+vi.mock('../../hooks/useLiveKit', () => ({
+  getActiveRoom: () => ({
+    localParticipant: {
+      identity: 'user-1:session',
+      publishData: mocks.publishData,
+    },
+  }),
+}));
+
+import { SoundboardPopover } from './SoundboardPopover';
+import { useVoiceStore } from '../../stores/voiceStore';
+import { useSpaceStore } from '../../stores/spaceStore';
+import { useUIStore } from '../../stores/uiStore';
+
+function makeSound(overrides: Partial<SoundboardSound> = {}): SoundboardSound {
+  return {
+    id: 'snd-1',
+    scopeType: 'instance',
+    scopeId: 'instance',
+    name: 'Bell',
+    emoji: '🔔',
+    folder: null,
+    fileUrl: '/api/soundboard/files/bell.wav',
+    durationMs: 1000,
+    position: 0,
+    uploadedBy: 'admin-1',
+    createdAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+const INSTANCE_SOUND = makeSound({
+  id: 'inst-1',
+  scopeType: 'instance',
+  scopeId: 'instance',
+  name: 'Instance Bell',
+  emoji: '🔔',
+  folder: null,
+  fileUrl: '/api/soundboard/files/bell.wav',
+});
+
+const SPACE_MEME_1 = makeSound({
+  id: 'space-m1',
+  scopeType: 'space',
+  scopeId: 'space-1',
+  name: 'Air:Horn / Test?',
+  emoji: '📯',
+  folder: 'Memes',
+  fileUrl: '/api/soundboard/files/horn.mp3',
+  position: 0,
+});
+
+const SPACE_MEME_2 = makeSound({
+  id: 'space-m2',
+  scopeType: 'space',
+  scopeId: 'space-1',
+  name: 'Rimshot',
+  emoji: '🥁',
+  folder: 'Memes',
+  fileUrl: '/api/soundboard/files/rimshot.ogg',
+  position: 1,
+});
+
+const SPACE_UNGROUPED = makeSound({
+  id: 'space-u1',
+  scopeType: 'space',
+  scopeId: 'space-1',
+  name: 'Applause',
+  emoji: '👏',
+  folder: null,
+  fileUrl: '/api/soundboard/files/applause.wav',
+  position: 2,
+});
+
+function buildListResponse(overrides: Partial<SoundboardListResponse> = {}): SoundboardListResponse {
+  return {
+    instanceSounds: [INSTANCE_SOUND],
+    scopedSounds: [SPACE_MEME_1, SPACE_MEME_2, SPACE_UNGROUPED],
+    canManageInstance: false,
+    canManageScope: false,
+    soundboardEnabled: true,
+    maxSoundsPerScope: 32,
+    maxConcurrentSounds: 3,
+    ...overrides,
+  };
+}
+
+let origCreateObjectURL: typeof URL.createObjectURL | undefined;
+let origRevokeObjectURL: typeof URL.revokeObjectURL | undefined;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  origCreateObjectURL = URL.createObjectURL;
+  origRevokeObjectURL = URL.revokeObjectURL;
+
+  mocks.playSoundUrl.mockResolvedValue({
+    source: { addEventListener: vi.fn() },
+  });
+  mocks.publishData.mockResolvedValue(undefined);
+  mocks.list.mockResolvedValue(buildListResponse());
+
+  useUIStore.setState({ toasts: [] });
+  useSpaceStore.setState({
+    channelToSpaceMap: new Map([['vc-1', 'space-1']]),
+    channelOriginMap: new Map([['vc-1', '']]),
+  });
+  useVoiceStore.setState({
+    currentVoiceChannelId: 'vc-1',
+    activeDmCall: null,
+    isDeafened: false,
+    soundboardVolume: 100,
+    soundboardMuted: false,
+    soundboardMutedSoundIds: new Set(),
+    activeSoundboardClips: new Map(),
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  if (origCreateObjectURL) {
+    URL.createObjectURL = origCreateObjectURL;
+  }
+  if (origRevokeObjectURL) {
+    URL.revokeObjectURL = origRevokeObjectURL;
+  }
+});
+
+describe('SoundboardPopover', () => {
+  it('keeps individual sound effect play buttons clean and uncluttered in normal mode', async () => {
+    mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true }));
+
+    render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+
+    const bellBtn = await screen.findByRole('button', { name: /Instance Bell/i });
+    const hornBtn = screen.getByRole('button', { name: /Air:Horn \/ Test\?/i });
+
+    // Only emoji + name spans inside the play button, no extra icons or nested buttons.
+    expect(bellBtn.querySelectorAll('svg')).toHaveLength(0);
+    expect(bellBtn.querySelectorAll('span')).toHaveLength(2);
+    expect(bellBtn.textContent).toBe('🔔Instance Bell');
+
+    expect(hornBtn.querySelectorAll('svg')).toHaveLength(0);
+    expect(hornBtn.querySelectorAll('span')).toHaveLength(2);
+    expect(hornBtn.textContent).toBe('📯Air:Horn / Test?');
+
+    // Normal click plays audio and broadcasts via DataChannel.
+    fireEvent.click(bellBtn);
+    await waitFor(() => {
+      expect(mocks.playSoundUrl).toHaveBeenCalledWith('/api/soundboard/files/bell.wav', { volume: 1 });
+      expect(mocks.publishData).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('R2: Download mode', () => {
+    it('places download toggle alongside block mode, enforces mutual exclusivity, and downloads audio as a Blob without playing', async () => {
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true }));
+
+      const audioBytes = new Uint8Array([1, 2, 3, 4]);
+      const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob([audioBytes], { type: 'audio/mpeg' }), { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const createObjectUrlMock = vi.fn(() => 'blob:mock-audio-url');
+      URL.createObjectURL = createObjectUrlMock;
+      URL.revokeObjectURL = vi.fn();
+
+      const clickedDownloads: Array<{ href: string; download: string }> = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        clickedDownloads.push({ href: this.href, download: this.download });
+      });
+
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Air:Horn \/ Test\?/i });
+
+      const blockToggle = screen.getByRole('button', { name: 'Block mode (mute individual sounds)' });
+      const downloadToggle = screen.getByRole('button', { name: 'Download mode (save sound files)' });
+      const importToggle = screen.getByRole('button', { name: 'Import mode (copy space sounds to instance)' });
+
+      // Top-bar buttons sit in the same header action group.
+      expect(blockToggle.parentElement).toBe(downloadToggle.parentElement);
+      expect(downloadToggle).toHaveAttribute('aria-pressed', 'false');
+
+      // Activate block mode first, then toggle download mode to verify mutual exclusivity.
+      fireEvent.click(blockToggle);
+      expect(blockToggle).toHaveAttribute('aria-pressed', 'true');
+
+      fireEvent.click(downloadToggle);
+      expect(downloadToggle).toHaveAttribute('aria-pressed', 'true');
+      expect(blockToggle).toHaveAttribute('aria-pressed', 'false');
+      expect(importToggle).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByText('Download mode: click a sound to save its audio')).toBeInTheDocument();
+
+      // Clicking a sound fetches fileUrl as Blob and triggers <a download="<sanitized>.<ext>"> without playing.
+      fireEvent.click(screen.getByRole('button', { name: /Air:Horn \/ Test\?/i }));
+
+      await waitFor(() => {
+        expect(clickedDownloads).toEqual([
+          { href: 'blob:mock-audio-url', download: 'Air_Horn _ Test_.mp3' },
+        ]);
+      });
+      expect(fetchMock).toHaveBeenCalledWith('/api/soundboard/files/horn.mp3');
+      expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+      expect(mocks.playSoundUrl).not.toHaveBeenCalled();
+      expect(mocks.publishData).not.toHaveBeenCalled();
+
+      // Toggling import mode clears download mode.
+      fireEvent.click(importToggle);
+      expect(importToggle).toHaveAttribute('aria-pressed', 'true');
+      expect(downloadToggle).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByText('Download mode: click a sound to save its audio')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('R3: Import-to-instance mode', () => {
+    it('hides the import button when user lacks canManageInstance, in DM calls, or when there are no space sounds', async () => {
+      // Case 1: non-admin in a space with space sounds
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: false }));
+      const { unmount } = render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Instance Bell/i });
+      expect(screen.queryByRole('button', { name: /Import mode/i })).not.toBeInTheDocument();
+      unmount();
+
+      // Case 2: admin in a DM call (spaceId === null)
+      useVoiceStore.setState({
+        currentVoiceChannelId: null,
+        activeDmCall: { dmChannelId: 'dm-1' },
+      });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true, scopedSounds: [] }));
+      const { unmount: unmountDm } = render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Instance Bell/i });
+      expect(screen.queryByRole('button', { name: /Import mode/i })).not.toBeInTheDocument();
+      unmountDm();
+
+      // Case 3: admin in a space with no custom space sounds
+      useVoiceStore.setState({
+        currentVoiceChannelId: 'vc-1',
+        activeDmCall: null,
+      });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true, scopedSounds: [] }));
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByText('No sounds added yet.');
+      expect(screen.queryByRole('button', { name: /Import mode/i })).not.toBeInTheDocument();
+    });
+
+    it('promotes a space sound without folder, disables instance sounds, refreshes catalog, and auto-resets if eligibility becomes false', async () => {
+      const promotedSound = makeSound({
+        id: 'inst-promoted',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Applause',
+        emoji: '👏',
+        folder: null,
+        fileUrl: '/api/soundboard/files/promoted.wav',
+      });
+
+      mocks.list
+        .mockResolvedValueOnce(buildListResponse({ canManageInstance: true }))
+        .mockResolvedValueOnce(buildListResponse({
+          canManageInstance: true,
+          instanceSounds: [INSTANCE_SOUND, promotedSound],
+        }));
+      mocks.promote.mockResolvedValue(promotedSound);
+
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Applause/i });
+
+      const importToggle = screen.getByRole('button', { name: 'Import mode (copy space sounds to instance)' });
+      fireEvent.click(importToggle);
+
+      expect(importToggle).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Import mode: click a space sound to copy it to the instance')).toBeInTheDocument();
+
+      // Instance sounds are disabled in import mode; space sounds remain enabled.
+      const instanceBtn = screen.getByRole('button', { name: /Instance Bell/i });
+      const applauseBtn = screen.getByRole('button', { name: /Applause/i });
+      expect(instanceBtn).toBeDisabled();
+      expect(applauseBtn).toBeEnabled();
+
+      // Clicking a space sound calls promote(id) and refreshes fetchSounds(true).
+      fireEvent.click(applauseBtn);
+      await waitFor(() => {
+        expect(mocks.promote).toHaveBeenCalledWith('space-u1');
+        expect(mocks.list).toHaveBeenCalledTimes(2);
+      });
+      expect(mocks.playSoundUrl).not.toHaveBeenCalled();
+      expect(useUIStore.getState().toasts.some((t) => t.message === 'Copied "Applause" to instance sounds.' && t.type === 'success')).toBe(true);
+
+      // Auto-reset: switching to a DM call while open disables eligibility and resets importMode.
+      mocks.list.mockResolvedValueOnce(buildListResponse({ canManageInstance: true, scopedSounds: [] }));
+      act(() => {
+        useVoiceStore.setState({
+          currentVoiceChannelId: null,
+          activeDmCall: { dmChannelId: 'dm-1' },
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByText('Import mode: click a space sound to copy it to the instance')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Import mode/i })).not.toBeInTheDocument();
+      });
+
+      // Returning to the space call must keep importMode reset (not stale-active).
+      mocks.list.mockResolvedValueOnce(buildListResponse({ canManageInstance: true }));
+      act(() => {
+        useVoiceStore.setState({
+          currentVoiceChannelId: 'vc-1',
+          activeDmCall: null,
+        });
+      });
+
+      const restoredToggle = await screen.findByRole('button', { name: 'Import mode (copy space sounds to instance)' });
+      expect(restoredToggle).toHaveAttribute('aria-pressed', 'false');
+    });
+  });
+
+  describe('R6: Folder sensitivity in block mode', () => {
+    it('renders sibling folder mute toggle in block mode, mutes/unmutes entire folder, preserves collapse/expand, and keeps normal mode clean', async () => {
+      mocks.list.mockResolvedValue(buildListResponse());
+
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Air:Horn \/ Test\?/i });
+
+      // Normal mode: no folder mute button, sound play buttons have no extra SVG.
+      expect(screen.queryByRole('button', { name: /Mute all sounds in Memes/i })).not.toBeInTheDocument();
+      const collapseBtn = screen.getByRole('button', { name: /Memes/i });
+      expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+
+      // Enter block mode.
+      fireEvent.click(screen.getByRole('button', { name: 'Block mode (mute individual sounds)' }));
+
+      const folderMuteBtn = screen.getByRole('button', { name: 'Mute all sounds in Memes' });
+      expect(folderMuteBtn).toHaveAttribute('aria-pressed', 'false');
+      // Dedicated sibling button (not nested inside the collapse/expand button).
+      expect(collapseBtn.contains(folderMuteBtn)).toBe(false);
+      expect(folderMuteBtn.contains(collapseBtn)).toBe(false);
+      expect(folderMuteBtn.parentElement).toBe(collapseBtn.parentElement);
+
+      // Click folder mute button -> mutes all sounds in Memes.
+      fireEvent.click(folderMuteBtn);
+      expect(useVoiceStore.getState().soundboardMutedSoundIds).toEqual(new Set(['space-m1', 'space-m2']));
+
+      const folderUnmuteBtn = screen.getByRole('button', { name: 'Unmute all sounds in Memes' });
+      expect(folderUnmuteBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(within(collapseBtn).getByText('2/2')).toBeInTheDocument();
+
+      // Folder collapse/expand still works in block mode.
+      fireEvent.click(collapseBtn);
+      expect(collapseBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: /Rimshot/i })).not.toBeInTheDocument();
+
+      fireEvent.click(collapseBtn);
+      expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: /Rimshot/i })).toBeInTheDocument();
+
+      // Exit block mode -> normal mode reflects mute state cleanly without cluttering play buttons.
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(screen.queryByRole('button', { name: /Unmute all sounds in Memes/i })).not.toBeInTheDocument();
+      expect(within(collapseBtn).getByText('2/2')).toBeInTheDocument();
+      const hornNormalBtn = screen.getByRole('button', { name: /Air:Horn \/ Test\?/i });
+      expect(hornNormalBtn.querySelectorAll('svg')).toHaveLength(0);
+
+      // Re-enter block mode, unmute one sound via individual click, verify partial state (1/2) then re-mute all.
+      fireEvent.click(screen.getByRole('button', { name: 'Block mode (mute individual sounds)' }));
+      fireEvent.click(screen.getByRole('button', { name: /Rimshot/i }));
+      expect(useVoiceStore.getState().soundboardMutedSoundIds).toEqual(new Set(['space-m1']));
+      expect(within(collapseBtn).getByText('1/2')).toBeInTheDocument();
+
+      const partialFolderBtn = screen.getByRole('button', { name: 'Mute all sounds in Memes' });
+      expect(partialFolderBtn).toHaveAttribute('aria-pressed', 'false');
+
+      // Clicking partial folder button mutes all folder sounds; clicking again unmutes all folder sounds.
+      fireEvent.click(partialFolderBtn);
+      expect(useVoiceStore.getState().soundboardMutedSoundIds).toEqual(new Set(['space-m1', 'space-m2']));
+      fireEvent.click(screen.getByRole('button', { name: 'Unmute all sounds in Memes' }));
+      expect(useVoiceStore.getState().soundboardMutedSoundIds).toEqual(new Set());
+      expect(within(collapseBtn).getByText('2')).toBeInTheDocument();
+    });
+  });
+});

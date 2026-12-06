@@ -451,7 +451,20 @@
     "enterBlockMode": "Sperrmodus (einzelne Sounds stummschalten)",
     "exitBlockMode": "Sperrmodus beenden",
     "blockModeHint": "Sperrmodus: Klicke auf Sounds zum Stumm- oder Lautschalten",
-    "blockModeDone": "Fertig"
+    "blockModeDone": "Fertig",
+    "enterDownloadMode": "Download-Modus (Audiodateien speichern)",
+    "exitDownloadMode": "Download-Modus beenden",
+    "downloadModeHint": "Download-Modus: Klicke auf einen Sound zum Herunterladen",
+    "downloadModeDone": "Fertig",
+    "downloadFailed": "Sound konnte nicht heruntergeladen werden.",
+    "enterImportMode": "Import-Modus (Space-Sounds in Instanz kopieren)",
+    "exitImportMode": "Import-Modus beenden",
+    "importModeHint": "Import-Modus: Klicke auf einen Space-Sound, um ihn in die Instanz zu kopieren",
+    "importModeDone": "Fertig",
+    "importedToInstance": "„{{name}}“ in Instanz-Sounds kopiert.",
+    "importFailed": "Sound konnte nicht in die Instanz importiert werden.",
+    "muteFolder": "Alle Sounds in {{folder}} stummschalten",
+    "unmuteFolder": "Stummschaltung für {{folder}} aufheben"
   },
   "p2p": {
     "openMeshTitle": "P2P-Mesh-Latenzkarte öffnen",

@@ -124,3 +124,167 @@ describe('buildVoiceModMenuItems role hierarchy', () => {
     expect(keysFor('senior')).toEqual(expect.arrayContaining(['space-mute', 'space-deafen', 'disconnect', 'move-to']));
   });
 });
+
+describe('buildVoiceModMenuItems move-to channel ordering', () => {
+  const voiceChannel = (
+    id: string,
+    name: string,
+    position: number,
+    categoryId: string | null = null,
+    spaceId = 'space-1',
+    createdAt = 1,
+  ) => ({
+    id,
+    spaceId,
+    name,
+    type: 'voice' as const,
+    topic: null,
+    position,
+    categoryId,
+    createdAt,
+  });
+
+  const textChannel = (
+    id: string,
+    name: string,
+    position: number,
+    categoryId: string | null = null,
+    spaceId = 'space-1',
+  ) => ({
+    id,
+    spaceId,
+    name,
+    type: 'text' as const,
+    topic: null,
+    position,
+    categoryId,
+    createdAt: 1,
+  });
+
+  const category = (
+    id: string,
+    name: string,
+    position: number,
+    spaceId = 'space-1',
+    createdAt = 1,
+  ) => ({
+    id,
+    spaceId,
+    name,
+    position,
+    createdAt,
+  });
+
+  const moveToChildren = (currentChannelId: string) => {
+    const moveItem = buildVoiceModMenuItems('target-user', currentChannelId).find((i) => i.key === 'move-to');
+    expect(moveItem).toBeDefined();
+    expect(moveItem?.type).toBe('submenu');
+    return moveItem?.type === 'submenu' ? moveItem.children : [];
+  };
+
+  beforeEach(() => {
+    const movePerms = bits(PermissionBits.VIEW_CHANNEL, PermissionBits.MOVE_MEMBERS);
+    useSpaceStore.setState({
+      currentSpaceId: null,
+      spaces: [],
+      members: [],
+      roles: [],
+      categories: [],
+      channels: [],
+      channelToSpaceMap: new Map(),
+      spacePermissions: new Map([['space-1', movePerms]]),
+      channelPermissions: new Map([
+        ['voice-cur', movePerms],
+        ['voice-a0', movePerms],
+      ]),
+    });
+  });
+
+  it('orders destination channels by uncategorized then category position, excluding current, text, and other-space channels', () => {
+    // Store channels sorted flat by per-category position (interleaving cat-b pos 0, cat-a pos 0, uncat pos 0...)
+    // and categories in unsorted array order (cat-b pos 1 before cat-a pos 0).
+    const channels = [
+      voiceChannel('voice-b0', 'Beta 0', 0, 'cat-b'),
+      voiceChannel('voice-a0', 'Alpha 0 (current)', 0, 'cat-a'),
+      voiceChannel('voice-u0', 'Uncat 0', 0, null),
+      voiceChannel('voice-other-space', 'Other Space Voice', 0, 'cat-other', 'space-2'),
+      textChannel('text-a0', 'Text Ignore', 0, 'cat-a'),
+      voiceChannel('voice-b1', 'Beta 1', 1, 'cat-b'),
+      voiceChannel('voice-a1', 'Alpha 1', 1, 'cat-a'),
+      voiceChannel('voice-u1', 'Uncat 1', 1, null),
+      voiceChannel('voice-a2', 'Alpha 2', 2, 'cat-a'),
+    ];
+    const categories = [
+      category('cat-b', 'Category B', 1),
+      category('cat-other', 'Other Space Cat', 0, 'space-2'),
+      category('cat-a', 'Category A', 0),
+    ];
+
+    useSpaceStore.setState({
+      channels,
+      categories,
+      channelToSpaceMap: new Map(channels.map((ch) => [ch.id, ch.spaceId])),
+    });
+
+    const destinations = moveToChildren('voice-a0').map((c) => ({ key: c.key, label: c.label }));
+    expect(destinations).toEqual([
+      { key: 'voice-u0', label: 'Uncat 0' },
+      { key: 'voice-u1', label: 'Uncat 1' },
+      { key: 'voice-a1', label: 'Alpha 1' },
+      { key: 'voice-a2', label: 'Alpha 2' },
+      { key: 'voice-b0', label: 'Beta 0' },
+      { key: 'voice-b1', label: 'Beta 1' },
+    ]);
+  });
+
+  it('breaks ties deterministically by position, createdAt, then id and falls back when categories are empty or unknown', () => {
+    // Case A: empty categories array -> all channels treated as uncategorized with deterministic tie-breaking
+    const emptyCatChannels = [
+      voiceChannel('voice-cur', 'Current', 99, null, 'space-1', 1),
+      voiceChannel('ch-id-b', 'Tie ID B', 1, 'cat-1', 'space-1', 100),
+      voiceChannel('ch-id-a', 'Tie ID A', 1, 'cat-2', 'space-1', 100),
+      voiceChannel('ch-earlier', 'Earlier Created', 1, null, 'space-1', 50),
+      voiceChannel('ch-pos-0', 'Pos 0', 0, 'cat-2', 'space-1', 200),
+    ];
+    useSpaceStore.setState({
+      channels: emptyCatChannels,
+      categories: [],
+      channelToSpaceMap: new Map(emptyCatChannels.map((ch) => [ch.id, ch.spaceId])),
+    });
+
+    expect(moveToChildren('voice-cur').map((c) => c.key)).toEqual([
+      'ch-pos-0',
+      'ch-earlier',
+      'ch-id-a',
+      'ch-id-b',
+    ]);
+
+    // Case B: unknown categoryId treated as uncategorized + tie-breaking on categories (position -> createdAt -> id)
+    const categoriesWithTies = [
+      category('cat-id-b', 'Cat Tie B', 0, 'space-1', 100),
+      category('cat-id-a', 'Cat Tie A', 0, 'space-1', 100),
+      category('cat-earlier', 'Cat Earlier', 0, 'space-1', 50),
+    ];
+    const channelsWithUnknownCat = [
+      voiceChannel('voice-cur', 'Current', 99, null, 'space-1', 1),
+      voiceChannel('ch-cat-b', 'In Cat B', 0, 'cat-id-b', 'space-1', 1),
+      voiceChannel('ch-cat-a', 'In Cat A', 0, 'cat-id-a', 'space-1', 1),
+      voiceChannel('ch-cat-earlier', 'In Cat Earlier', 0, 'cat-earlier', 'space-1', 1),
+      voiceChannel('ch-unknown-cat', 'Orphaned Cat', 1, 'cat-missing', 'space-1', 1),
+      voiceChannel('ch-uncat-0', 'Uncat 0', 0, null, 'space-1', 1),
+    ];
+    useSpaceStore.setState({
+      channels: channelsWithUnknownCat,
+      categories: categoriesWithTies,
+      channelToSpaceMap: new Map(channelsWithUnknownCat.map((ch) => [ch.id, ch.spaceId])),
+    });
+
+    expect(moveToChildren('voice-cur').map((c) => c.key)).toEqual([
+      'ch-uncat-0',
+      'ch-unknown-cat',
+      'ch-cat-earlier',
+      'ch-cat-a',
+      'ch-cat-b',
+    ]);
+  });
+});

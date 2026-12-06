@@ -8,26 +8,45 @@ import { useThemeStore } from '../../../stores/themeStore';
 import { useFormatters, type Formatters } from '../../../i18n/formatters';
 
 type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+type OverlayStyleVariant = 'pill' | 'solid' | 'minimal';
+
+interface OverlayDisplayOption {
+  id: string;
+  label: string;
+  isPrimary: boolean;
+}
 
 interface PersistedOverlaySettings {
   enabled: boolean;
+  compactMode: boolean;
   showSpeakers: boolean;
+  showSoundboard: boolean;
   showJoinLeave: boolean;
   showStreamJoinLeave: boolean;
   showMoved: boolean;
+  displayId: string | null;
   corner: OverlayCorner;
   opacity: number;
+  styleVariant: OverlayStyleVariant;
+  scale: number;
+  alertDurationMs: number;
 }
 
 const OVERLAY_STORAGE_KEY = 'balacopapo_overlay_config';
 const DEFAULT_OVERLAY_SETTINGS: PersistedOverlaySettings = {
   enabled: true,
+  compactMode: false,
   showSpeakers: true,
+  showSoundboard: true,
   showJoinLeave: true,
   showStreamJoinLeave: true,
   showMoved: true,
+  displayId: null,
   corner: 'top-left',
   opacity: 0.95,
+  styleVariant: 'pill',
+  scale: 1,
+  alertDurationMs: 3300,
 };
 
 function loadOverlaySettings(): PersistedOverlaySettings {
@@ -37,10 +56,13 @@ function loadOverlaySettings(): PersistedOverlaySettings {
     const parsed = JSON.parse(raw) as Partial<PersistedOverlaySettings>;
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      compactMode: typeof parsed.compactMode === 'boolean' ? parsed.compactMode : false,
       showSpeakers: typeof parsed.showSpeakers === 'boolean' ? parsed.showSpeakers : true,
+      showSoundboard: typeof parsed.showSoundboard === 'boolean' ? parsed.showSoundboard : true,
       showJoinLeave: typeof parsed.showJoinLeave === 'boolean' ? parsed.showJoinLeave : true,
       showStreamJoinLeave: typeof parsed.showStreamJoinLeave === 'boolean' ? parsed.showStreamJoinLeave : true,
       showMoved: typeof parsed.showMoved === 'boolean' ? parsed.showMoved : true,
+      displayId: typeof parsed.displayId === 'string' && parsed.displayId.trim() ? parsed.displayId.trim() : null,
       corner:
         parsed.corner === 'top-left'
         || parsed.corner === 'top-right'
@@ -49,8 +71,20 @@ function loadOverlaySettings(): PersistedOverlaySettings {
           ? parsed.corner
           : 'top-left',
       opacity: typeof parsed.opacity === 'number' && Number.isFinite(parsed.opacity)
-        ? Math.max(0.3, Math.min(1, parsed.opacity))
+        ? Math.max(0.2, Math.min(1, parsed.opacity))
         : 0.95,
+      styleVariant:
+        parsed.styleVariant === 'pill'
+        || parsed.styleVariant === 'solid'
+        || parsed.styleVariant === 'minimal'
+          ? parsed.styleVariant
+          : 'pill',
+      scale: typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
+        ? Math.max(0.75, Math.min(1.5, parsed.scale))
+        : 1,
+      alertDurationMs: typeof parsed.alertDurationMs === 'number' && Number.isFinite(parsed.alertDurationMs)
+        ? Math.round(Math.max(2000, Math.min(8000, parsed.alertDurationMs)))
+        : 3300,
     };
   } catch {
     return DEFAULT_OVERLAY_SETTINGS;
@@ -61,6 +95,7 @@ function OverlaySettings() {
   const { t } = useTranslation('settings');
   const formatters = useFormatters();
   const [cfg, setCfg] = useState<PersistedOverlaySettings>(loadOverlaySettings);
+  const [displays, setDisplays] = useState<OverlayDisplayOption[]>([]);
   const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
   const lowPowerMode = useThemeStore((s) => s.lowPowerMode);
@@ -69,6 +104,20 @@ function OverlaySettings() {
   useEffect(() => {
     window.backspace?.setOverlayConfig?.(cfg);
   }, [cfg]);
+
+  useEffect(() => {
+    let active = true;
+    window.backspace?.getOverlayDisplays?.()
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setDisplays(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const updateCfg = (patch: Partial<PersistedOverlaySettings>) => {
     setCfg((prev) => {
@@ -87,6 +136,12 @@ function OverlaySettings() {
     { id: 'top-right' as const, labelKey: 'desktop.overlay.corners.topRight' as const },
     { id: 'bottom-left' as const, labelKey: 'desktop.overlay.corners.bottomLeft' as const },
     { id: 'bottom-right' as const, labelKey: 'desktop.overlay.corners.bottomRight' as const },
+  ];
+
+  const styleVariants = [
+    { id: 'pill' as const, labelKey: 'desktop.overlay.styles.pill' as const },
+    { id: 'solid' as const, labelKey: 'desktop.overlay.styles.solid' as const },
+    { id: 'minimal' as const, labelKey: 'desktop.overlay.styles.minimal' as const },
   ];
 
   return (
@@ -155,6 +210,34 @@ function OverlaySettings() {
       <div className="flex items-center justify-between py-0.5">
         <div className="flex-1 mr-4">
           <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.soundboard.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.soundboard.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.showSoundboard}
+          onChange={(showSoundboard) => updateCfg({ showSoundboard })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
+            {t('desktop.overlay.compactMode.label')}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.compactMode.description')}</div>
+        </div>
+        <Toggle
+          enabled={cfg.compactMode}
+          onChange={(compactMode) => updateCfg({ compactMode })}
+          disabled={!cfg.enabled}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className={`text-sm ${cfg.enabled ? 'text-txt-primary' : 'text-txt-tertiary'}`}>
             {t('desktop.overlay.joinLeave.label')}
           </div>
           <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.overlay.joinLeave.description')}</div>
@@ -208,6 +291,57 @@ function OverlaySettings() {
         />
       </div>
 
+      {displays.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <label
+            htmlFor="overlay-display-select"
+            className={`block text-xs font-medium ${cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}`}
+          >
+            {t('desktop.overlay.displayLabel')}
+          </label>
+          <select
+            id="overlay-display-select"
+            disabled={!cfg.enabled}
+            value={cfg.displayId ?? ''}
+            onChange={(e) => updateCfg({ displayId: e.target.value || null })}
+            className="w-full input-standard text-xs disabled:opacity-40"
+          >
+            <option value="">{t('desktop.overlay.displayAuto')}</option>
+            {displays.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="space-y-1.5 pt-1">
+        <div className={`text-xs font-medium ${cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}`}>
+          {t('desktop.overlay.styleLabel')}
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {styleVariants.map((variant) => {
+            const active = cfg.styleVariant === variant.id;
+            return (
+              <button
+                key={variant.id}
+                type="button"
+                disabled={!cfg.enabled}
+                onClick={() => updateCfg({ styleVariant: variant.id })}
+                className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors disabled:opacity-40 ${
+                  active
+                    ? 'bg-accent-primary/20 border-accent-primary text-txt-primary font-medium'
+                    : 'bg-white/[0.03] border-white/[0.06] text-txt-secondary hover:bg-white/[0.06]'
+                }`}
+              >
+                {t(variant.labelKey)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="space-y-1.5 pt-1">
         <div className={`text-xs font-medium ${cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}`}>
           {t('desktop.overlay.cornerLabel')}
@@ -245,12 +379,56 @@ function OverlaySettings() {
         </div>
         <input
           type="range"
-          min={30}
+          min={20}
           max={100}
           step={5}
           disabled={!cfg.enabled}
           value={Math.round(cfg.opacity * 100)}
           onChange={(e) => updateCfg({ opacity: Number(e.target.value) / 100 })}
+          className="w-full accent-accent-primary h-1 disabled:opacity-40"
+        />
+      </div>
+
+      <div className="space-y-1 pt-1">
+        <div className="flex items-center justify-between text-xs">
+          <span className={cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}>
+            {t('desktop.overlay.scaleLabel')}
+          </span>
+          <span className="text-txt-secondary tabular-nums">
+            {formatters.formatPercent(Math.round(cfg.scale * 100))}
+          </span>
+        </div>
+        <input
+          type="range"
+          min={75}
+          max={150}
+          step={5}
+          disabled={!cfg.enabled}
+          value={Math.round(cfg.scale * 100)}
+          onChange={(e) => updateCfg({ scale: Number(e.target.value) / 100 })}
+          className="w-full accent-accent-primary h-1 disabled:opacity-40"
+        />
+      </div>
+
+      <div className="space-y-1 pt-1">
+        <div className="flex items-center justify-between text-xs">
+          <span className={cfg.enabled ? 'text-txt-secondary' : 'text-txt-tertiary'}>
+            {t('desktop.overlay.alertDurationLabel')}
+          </span>
+          <span className="text-txt-secondary tabular-nums">
+            {t('desktop.overlay.alertDurationSeconds', {
+              value: formatters.formatNumber(Math.round((cfg.alertDurationMs / 1000) * 10) / 10),
+            })}
+          </span>
+        </div>
+        <input
+          type="range"
+          min={2000}
+          max={8000}
+          step={500}
+          disabled={!cfg.enabled}
+          value={cfg.alertDurationMs}
+          onChange={(e) => updateCfg({ alertDurationMs: Number(e.target.value) })}
           className="w-full accent-accent-primary h-1 disabled:opacity-40"
         />
       </div>

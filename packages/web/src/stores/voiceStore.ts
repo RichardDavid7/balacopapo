@@ -40,6 +40,32 @@ export type ScreenShareAudioState = 'published' | 'held' | 'acquiring' | 'acquir
 
 export type VoiceConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
+export interface ActiveOverlaySoundboardClip {
+  id: string;
+  soundId: string;
+  name: string;
+  emoji: string;
+  senderUserId: string;
+  senderName: string;
+}
+
+const overlaySoundboardTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearOverlaySoundboardTimer(id: string): void {
+  const existing = overlaySoundboardTimers.get(id);
+  if (existing) {
+    clearTimeout(existing);
+    overlaySoundboardTimers.delete(id);
+  }
+}
+
+function clearAllOverlaySoundboardTimers(): void {
+  for (const timer of overlaySoundboardTimers.values()) {
+    clearTimeout(timer);
+  }
+  overlaySoundboardTimers.clear();
+}
+
 /**
  * How this client names one DM call and reaches it. Every call slot carries
  * its own, so a ring for another call never changes the call the client is
@@ -181,11 +207,16 @@ export interface VoiceState {
   setUserSoundboardMuted: (userId: string, muted: boolean) => void;
   soundboardMutedSoundIds: Set<string>;
   setSoundboardSoundMuted: (soundId: string, muted: boolean) => void;
+  setSoundboardSoundsMuted: (soundIds: readonly string[], muted: boolean) => void;
   activeSoundboardUsers: Map<string, { emoji: string; name: string; until: number }>;
   markUserPlayingSoundboard: (userId: string, emoji: string, name: string, durationMs: number) => void;
   activeSoundboardClips: Map<string, number>;
   tryStartSoundboardClip: (soundId: string, durationMs: number, maxConcurrent: number) => boolean;
   finishSoundboardClip: (soundId: string) => void;
+  activeOverlaySoundboardClips: Map<string, ActiveOverlaySoundboardClip>;
+  startOverlaySoundboardClip: (clip: ActiveOverlaySoundboardClip, fallbackDurationMs: number) => void;
+  extendOverlaySoundboardClip: (clipInstanceId: string, durationMs: number) => void;
+  stopOverlaySoundboardClip: (clipInstanceId: string) => void;
   messageSoundAllChannels: boolean;          // false (default) = DM + mention only; true = every channel
   setMessageSoundAllChannels: (allChannels: boolean) => void;
   pipEnabled: boolean;                       // true (default) = floating window shows while browsing other channels
@@ -417,6 +448,17 @@ export const useVoiceStore = create<VoiceState>()(
           return { soundboardMutedSoundIds: next };
         });
       },
+      setSoundboardSoundsMuted: (soundIds, muted) => {
+        if (soundIds.length === 0) return;
+        set((state) => {
+          const next = new Set(state.soundboardMutedSoundIds);
+          for (const soundId of soundIds) {
+            if (muted) next.add(soundId);
+            else next.delete(soundId);
+          }
+          return { soundboardMutedSoundIds: next };
+        });
+      },
       activeSoundboardUsers: new Map(),
       markUserPlayingSoundboard: (userId, emoji, name, durationMs) => {
         const clampedMs = Math.max(600, Math.min(15_000, Math.round(durationMs || 2000)));
@@ -473,6 +515,54 @@ export const useVoiceStore = create<VoiceState>()(
           const next = new Map(state.activeSoundboardClips);
           next.delete(soundId);
           return { activeSoundboardClips: next };
+        });
+      },
+      activeOverlaySoundboardClips: new Map(),
+      startOverlaySoundboardClip: (clip, fallbackDurationMs) => {
+        const safeMs = Math.max(800, Math.min(fallbackDurationMs > 0 ? fallbackDurationMs : 6000, 120_000));
+        clearOverlaySoundboardTimer(clip.id);
+        set((state) => {
+          const next = new Map(state.activeOverlaySoundboardClips);
+          next.set(clip.id, clip);
+          return { activeOverlaySoundboardClips: next };
+        });
+        overlaySoundboardTimers.set(
+          clip.id,
+          setTimeout(() => {
+            overlaySoundboardTimers.delete(clip.id);
+            set((state) => {
+              if (!state.activeOverlaySoundboardClips.has(clip.id)) return state;
+              const next = new Map(state.activeOverlaySoundboardClips);
+              next.delete(clip.id);
+              return { activeOverlaySoundboardClips: next };
+            });
+          }, safeMs),
+        );
+      },
+      extendOverlaySoundboardClip: (clipInstanceId, durationMs) => {
+        if (!get().activeOverlaySoundboardClips.has(clipInstanceId)) return;
+        const safeMs = Math.max(400, Math.min(durationMs > 0 ? durationMs : 6000, 120_000));
+        clearOverlaySoundboardTimer(clipInstanceId);
+        overlaySoundboardTimers.set(
+          clipInstanceId,
+          setTimeout(() => {
+            overlaySoundboardTimers.delete(clipInstanceId);
+            set((state) => {
+              if (!state.activeOverlaySoundboardClips.has(clipInstanceId)) return state;
+              const next = new Map(state.activeOverlaySoundboardClips);
+              next.delete(clipInstanceId);
+              return { activeOverlaySoundboardClips: next };
+            });
+          }, safeMs),
+        );
+      },
+      stopOverlaySoundboardClip: (clipInstanceId) => {
+        clearOverlaySoundboardTimer(clipInstanceId);
+        set((state) => {
+          if (!state.activeOverlaySoundboardClips.has(clipInstanceId)) return state;
+          const next = new Map(state.activeOverlaySoundboardClips);
+          next.delete(clipInstanceId);
+          return { activeOverlaySoundboardClips: next };
         });
       },
       messageSoundAllChannels: false,
@@ -879,6 +969,10 @@ export const useVoiceStore = create<VoiceState>()(
         watchingStreams: new Set(),
         unwatchedCameras: new Set(),
         streamWatchers: new Map(),
+        activeOverlaySoundboardClips: (() => {
+          clearAllOverlaySoundboardTimers();
+          return new Map();
+        })(),
         // Space-enforced restrictions
         spaceMutedUserIds: new Set(),
         spaceDeafenedUserIds: new Set(),
@@ -943,6 +1037,10 @@ export const useVoiceStore = create<VoiceState>()(
             watchingStreams: new Set(),
             unwatchedCameras: new Set(),
             streamWatchers: new Map(),
+            activeOverlaySoundboardClips: (() => {
+              clearAllOverlaySoundboardTimers();
+              return new Map();
+            })(),
             voiceUsers,
             voiceChannelElapsedSeconds,
             // Reset mic permission flag on leave so the next join attempts a
@@ -990,6 +1088,10 @@ export const useVoiceStore = create<VoiceState>()(
           streamWatchers: new Map(),
           activeSoundboardUsers: new Map(),
           activeSoundboardClips: new Map(),
+          activeOverlaySoundboardClips: (() => {
+            clearAllOverlaySoundboardTimers();
+            return new Map();
+          })(),
           micPermissionDenied: false,
         });
       },
@@ -1035,6 +1137,10 @@ export const useVoiceStore = create<VoiceState>()(
         streamWatchers: new Map(),
         activeSoundboardUsers: new Map(),
         activeSoundboardClips: new Map(),
+        activeOverlaySoundboardClips: (() => {
+          clearAllOverlaySoundboardTimers();
+          return new Map();
+        })(),
         spaceMutedUserIds: new Set(),
         spaceDeafenedUserIds: new Set(),
         permissionMutedUserIds: new Set(),
@@ -1195,6 +1301,7 @@ export const useVoiceStore = create<VoiceState>()(
         merged.unwatchedCameras = currentState.unwatchedCameras;
         merged.activeSoundboardUsers = currentState.activeSoundboardUsers;
         merged.activeSoundboardClips = currentState.activeSoundboardClips;
+        merged.activeOverlaySoundboardClips = currentState.activeOverlaySoundboardClips;
         if (typeof merged.soundboardVolume === 'number') {
           merged.soundboardVolume = Math.max(0, Math.min(100, Math.round(merged.soundboardVolume)));
         }

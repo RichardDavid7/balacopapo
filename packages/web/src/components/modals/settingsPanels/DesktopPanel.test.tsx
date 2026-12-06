@@ -80,6 +80,9 @@ describe('DesktopPanel auto-launch capability', () => {
     await waitFor(() => expect(host.isSandboxed).toHaveBeenCalledOnce());
 
     expect(screen.getByText('Show stream viewer join & leave')).toBeInTheDocument();
+    expect(screen.getByText('Show playing soundboard effects')).toBeInTheDocument();
+    expect(screen.getByText('Compact mode')).toBeInTheDocument();
+    expect(screen.getByText('Visual style')).toBeInTheDocument();
     const alphaBtn = screen.getByRole('button', { name: 'Alpha (Early access)' });
     alphaBtn.click();
     expect(store.setChannel).toHaveBeenCalledWith('alpha');

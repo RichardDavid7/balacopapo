@@ -1,10 +1,11 @@
 /**
  * Self-contained HTML/CSS/JS shell for the isolated OS click-through overlay.
  *
- * Hosts three independent DOM layers inside a single transparent BrowserWindow:
- *  - `#layer-pointers` — temporary stream pointer pings (x, y, senderName, color)
- *  - `#layer-speakers` — persistent speaking-participant badges (Phase D2)
- *  - `#layer-toasts`   — transient join/leave notifications (Phase D2)
+ * Hosts four independent DOM layers inside a single transparent BrowserWindow:
+ *  - `#layer-pointers`   — temporary stream pointer pings (x, y, senderName, color)
+ *  - `#layer-speakers`   — persistent speaking-participant badges (Phase D2)
+ *  - `#layer-soundboard` — active soundboard playback pills (real playback duration)
+ *  - `#layer-toasts`     — transient join/leave notifications (Phase D2)
  */
 export const OVERLAY_SHELL_HTML = `<!doctype html>
 <html>
@@ -75,7 +76,7 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   }
 
-  /* ── Layer 2 & 3 Unified Corner Stack: Speakers + Transient Toasts ── */
+  /* ── Layer 2, 3 & 4 Unified Corner Stack: Speakers + Soundboard + Transient Toasts ── */
   #overlay-corner-stack {
     position: fixed;
     display: flex;
@@ -83,20 +84,24 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     gap: 8px;
     padding: 16px;
     max-width: 280px;
+    transform-origin: top left;
+    will-change: transform;
   }
-  #overlay-corner-stack[data-corner="top-left"] { top: 0; left: 0; align-items: flex-start; }
-  #overlay-corner-stack[data-corner="top-right"] { top: 0; right: 0; align-items: flex-end; }
-  #overlay-corner-stack[data-corner="bottom-left"] { bottom: 0; left: 0; align-items: flex-start; flex-direction: column-reverse; }
-  #overlay-corner-stack[data-corner="bottom-right"] { bottom: 0; right: 0; align-items: flex-end; flex-direction: column-reverse; }
+  #overlay-corner-stack[data-corner="top-left"] { top: 0; left: 0; align-items: flex-start; transform-origin: top left; }
+  #overlay-corner-stack[data-corner="top-right"] { top: 0; right: 0; align-items: flex-end; transform-origin: top right; }
+  #overlay-corner-stack[data-corner="bottom-left"] { bottom: 0; left: 0; align-items: flex-start; flex-direction: column-reverse; transform-origin: bottom left; }
+  #overlay-corner-stack[data-corner="bottom-right"] { bottom: 0; right: 0; align-items: flex-end; flex-direction: column-reverse; transform-origin: bottom right; }
   #overlay-corner-stack[data-compact="true"] {
     padding: 10px;
     gap: 4px;
     max-width: 240px;
   }
-  #overlay-corner-stack[data-compact="true"] #layer-speakers {
+  #overlay-corner-stack[data-compact="true"] #layer-speakers,
+  #overlay-corner-stack[data-compact="true"] #layer-soundboard {
     gap: 4px;
   }
-  #overlay-corner-stack[data-compact="true"] .speaker-pill {
+  #overlay-corner-stack[data-compact="true"] .speaker-pill,
+  #overlay-corner-stack[data-compact="true"] .soundboard-pill {
     gap: 5px;
     padding: 2px 8px 2px 6px;
     font-size: 11px;
@@ -104,7 +109,8 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     background: rgba(15, 17, 23, 0.78);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   }
-  #overlay-corner-stack[data-compact="true"] .speaker-dot {
+  #overlay-corner-stack[data-compact="true"] .speaker-dot,
+  #overlay-corner-stack[data-compact="true"] .soundboard-dot {
     width: 7px;
     height: 7px;
   }
@@ -113,6 +119,30 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
   }
   #overlay-corner-stack[data-compact="true"] #layer-toasts {
     display: none;
+  }
+
+  /* Style variants */
+  #overlay-corner-stack[data-style="solid"] .speaker-pill,
+  #overlay-corner-stack[data-style="solid"] .soundboard-pill,
+  #overlay-corner-stack[data-style="solid"] .toast-item,
+  #overlay-corner-stack[data-style="solid"] .rc-pill {
+    background: #0b0d13;
+    border-radius: 8px;
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.68);
+  }
+  #overlay-corner-stack[data-style="solid"] .speaker-pill {
+    border-color: rgba(52, 211, 153, 0.72);
+  }
+  #overlay-corner-stack[data-style="solid"] .soundboard-pill {
+    border-color: rgba(129, 140, 248, 0.72);
+  }
+  #overlay-corner-stack[data-style="minimal"] .speaker-pill,
+  #overlay-corner-stack[data-style="minimal"] .soundboard-pill,
+  #overlay-corner-stack[data-style="minimal"] .toast-item {
+    background: rgba(15, 17, 23, 0.56);
+    border-color: transparent;
+    box-shadow: none;
   }
 
   #layer-speakers {
@@ -168,6 +198,62 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     transition: opacity 280ms ease-out, box-shadow 280ms ease-out;
   }
 
+  /* ── Layer 2.5: Persistent Soundboard Playback Indicators ── */
+  #layer-soundboard {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    align-items: inherit;
+    width: 100%;
+  }
+  .soundboard-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    background: rgba(15, 17, 23, 0.86);
+    border: 1px solid rgba(129, 140, 248, 0.55);
+    color: #f3f4f6;
+    border-radius: 999px;
+    padding: 5px 12px 5px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transform: translateY(-3px);
+    transition: opacity 150ms ease-out, transform 150ms ease-out;
+    will-change: opacity, transform;
+  }
+  .soundboard-pill.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .soundboard-pill.fading-out {
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity 220ms ease-out, transform 220ms ease-out;
+  }
+  .soundboard-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #818cf8;
+    box-shadow: 0 0 8px rgba(129, 140, 248, 0.85);
+    flex-shrink: 0;
+    animation: sbPulse 1.1s ease-in-out infinite;
+  }
+  .soundboard-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .soundboard-sender {
+    font-weight: 500;
+    opacity: 0.72;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
   .rc-pill {
     display: inline-flex;
     align-items: center;
@@ -210,6 +296,10 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     animation: fadeout 3.2s ease-out forwards;
   }
 
+  @keyframes sbPulse {
+    0%, 100% { transform: scale(0.9); opacity: 0.75; }
+    50% { transform: scale(1.2); opacity: 1; }
+  }
   @keyframes ripple {
     0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0.95; }
     100% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
@@ -223,15 +313,19 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
 <body>
   <div id="overlay-root">
     <div id="layer-pointers"></div>
-    <div id="overlay-corner-stack" data-corner="top-left" data-compact="false">
+    <div id="overlay-corner-stack" data-corner="top-left" data-compact="false" data-style="pill">
       <div id="layer-remote-control"></div>
       <div id="layer-speakers"></div>
+      <div id="layer-soundboard"></div>
       <div id="layer-toasts"></div>
     </div>
   </div>
 <script>
   var speakerEntries = {};
+  var soundboardEntries = {};
   var compactMode = false;
+  var showSoundboard = true;
+  var alertDurationMs = 3300;
 
   window.__overlaySetConfig = function(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
@@ -242,6 +336,34 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
     var stack = document.getElementById('overlay-corner-stack');
     if (stack && cfg.corner) {
       stack.setAttribute('data-corner', String(cfg.corner));
+    }
+    if (stack && (cfg.styleVariant === 'pill' || cfg.styleVariant === 'solid' || cfg.styleVariant === 'minimal')) {
+      stack.setAttribute('data-style', cfg.styleVariant);
+    }
+    if (stack && typeof cfg.scale === 'number' && Number.isFinite(cfg.scale)) {
+      var clampedScale = Math.max(0.75, Math.min(1.5, cfg.scale));
+      stack.style.transform = 'scale(' + clampedScale + ')';
+    }
+    if (typeof cfg.alertDurationMs === 'number' && Number.isFinite(cfg.alertDurationMs)) {
+      alertDurationMs = Math.round(Math.max(2000, Math.min(8000, cfg.alertDurationMs)));
+    }
+    if (typeof cfg.showSoundboard === 'boolean') {
+      showSoundboard = cfg.showSoundboard;
+      var sbLayer = document.getElementById('layer-soundboard');
+      if (sbLayer) {
+        sbLayer.style.display = showSoundboard ? '' : 'none';
+      }
+      if (!showSoundboard) {
+        var sbKeys = Object.keys(soundboardEntries);
+        for (var sbi = 0; sbi < sbKeys.length; sbi++) {
+          var sbEntry = soundboardEntries[sbKeys[sbi]];
+          if (sbEntry) {
+            if (sbEntry.removeTimer) clearTimeout(sbEntry.removeTimer);
+            sbEntry.el.remove();
+            delete soundboardEntries[sbKeys[sbi]];
+          }
+        }
+      }
     }
     if (stack && typeof cfg.compactMode === 'boolean') {
       compactMode = cfg.compactMode;
@@ -395,6 +517,75 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       return;
     }
 
+    if (ev.kind === 'soundboard_update') {
+      var sbLayer = document.getElementById('layer-soundboard');
+      if (!sbLayer || !showSoundboard) return;
+      var clips = Array.isArray(ev.clips) ? ev.clips : [];
+      var activeClipIds = {};
+
+      for (var ci = 0; ci < clips.length; ci++) {
+        var clip = clips[ci];
+        if (!clip) continue;
+        var cid = String(clip.id || ('sb-' + ci));
+        activeClipIds[cid] = true;
+        var titleText = (clip.emoji ? String(clip.emoji) + ' ' : '') + String(clip.name || '');
+        var senderText = clip.senderName ? ('· ' + String(clip.senderName)) : '';
+        var existingSb = soundboardEntries[cid];
+
+        if (existingSb) {
+          if (existingSb.removeTimer) { clearTimeout(existingSb.removeTimer); existingSb.removeTimer = null; }
+          existingSb.titleEl.textContent = titleText;
+          existingSb.senderEl.textContent = senderText;
+          existingSb.senderEl.style.display = senderText ? '' : 'none';
+          existingSb.el.classList.remove('fading-out');
+          existingSb.el.classList.add('visible');
+        } else {
+          var sbPill = document.createElement('div');
+          sbPill.className = 'soundboard-pill';
+          var sbDot = document.createElement('span');
+          sbDot.className = 'soundboard-dot';
+          var sbTitle = document.createElement('span');
+          sbTitle.className = 'soundboard-title';
+          sbTitle.textContent = titleText;
+          var sbSender = document.createElement('span');
+          sbSender.className = 'soundboard-sender';
+          sbSender.textContent = senderText;
+          if (!senderText) sbSender.style.display = 'none';
+
+          sbPill.appendChild(sbDot);
+          sbPill.appendChild(sbTitle);
+          sbPill.appendChild(sbSender);
+          sbLayer.appendChild(sbPill);
+          soundboardEntries[cid] = { el: sbPill, titleEl: sbTitle, senderEl: sbSender, removeTimer: null };
+          (function(targetSbEl) {
+            requestAnimationFrame(function() {
+              targetSbEl.classList.add('visible');
+            });
+          })(sbPill);
+        }
+      }
+
+      var sbKeys = Object.keys(soundboardEntries);
+      for (var sk = 0; sk < sbKeys.length; sk++) {
+        var sbKey = sbKeys[sk];
+        if (!activeClipIds[sbKey]) {
+          var sbEntry = soundboardEntries[sbKey];
+          if (sbEntry && !sbEntry.removeTimer) {
+            sbEntry.el.classList.remove('visible');
+            sbEntry.el.classList.add('fading-out');
+            (function(targetSbKey, targetSbEntry) {
+              targetSbEntry.removeTimer = setTimeout(function() {
+                targetSbEntry.removeTimer = null;
+                targetSbEntry.el.remove();
+                delete soundboardEntries[targetSbKey];
+              }, 220);
+            })(sbKey, sbEntry);
+          }
+        }
+      }
+      return;
+    }
+
     if (ev.kind === 'toast') {
       var toasts = document.getElementById('layer-toasts');
       if (!toasts) return;
@@ -403,6 +594,8 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       item.style.display = 'inline-flex';
       item.style.alignItems = 'center';
       item.style.gap = '7px';
+      var toastDuration = Math.max(2000, Math.min(8000, Number(alertDurationMs) || 3300));
+      item.style.animation = 'fadeout ' + toastDuration + 'ms ease-out forwards';
 
       var badge = document.createElement('span');
       badge.style.display = 'inline-flex';
@@ -431,7 +624,7 @@ export const OVERLAY_SHELL_HTML = `<!doctype html>
       item.appendChild(badge);
       item.appendChild(text);
       toasts.appendChild(item);
-      setTimeout(function() { item.remove(); }, 3300);
+      setTimeout(function() { item.remove(); }, toastDuration + 50);
     }
   };
 </script>

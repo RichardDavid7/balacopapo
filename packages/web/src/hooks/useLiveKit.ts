@@ -1043,19 +1043,22 @@ export function useLiveKit() {
         ) {
           return;
         }
+        const senderLabel = resolveParticipantDisplayName(participant);
+        const clipInstanceId = `${sb.soundId}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+        const fallbackOverlayMs = Math.max(1200, (sb.durationMs > 0 ? sb.durationMs : 4000) + 1500);
         if (vs.isDeafened || vs.soundboardVolume <= 0) {
           vs.markUserPlayingSoundboard(senderUserId, sb.emoji, sb.name, sb.durationMs);
-        if (window.backspace?.dispatchOverlayEvent) {
-          const senderLabel = resolveParticipantDisplayName(participant);
-          window.backspace.dispatchOverlayEvent({
-            kind: 'toast',
-            icon: sb.emoji || '🔊',
-            title: sb.name,
-            subtitle: senderLabel,
-            tone: 'info',
-            category: 'general',
-          });
-        }
+          vs.startOverlaySoundboardClip(
+            {
+              id: clipInstanceId,
+              soundId: sb.soundId,
+              name: sb.name,
+              emoji: sb.emoji || '🔊',
+              senderUserId,
+              senderName: senderLabel,
+            },
+            Math.max(1200, sb.durationMs > 0 ? sb.durationMs : 3000),
+          );
           return;
         }
         const maxConcurrent = limits?.maxConcurrentSoundboardSounds ?? 3;
@@ -1063,17 +1066,17 @@ export function useLiveKit() {
           return;
         }
         vs.markUserPlayingSoundboard(senderUserId, sb.emoji, sb.name, sb.durationMs);
-        if (window.backspace?.dispatchOverlayEvent) {
-          const senderLabel = resolveParticipantDisplayName(participant);
-          window.backspace.dispatchOverlayEvent({
-            kind: 'toast',
-            icon: sb.emoji || '🔊',
-            title: sb.name,
-            subtitle: senderLabel,
-            tone: 'info',
-            category: 'general',
-          });
-        }
+        vs.startOverlaySoundboardClip(
+          {
+            id: clipInstanceId,
+            soundId: sb.soundId,
+            name: sb.name,
+            emoji: sb.emoji || '🔊',
+            senderUserId,
+            senderName: senderLabel,
+          },
+          fallbackOverlayMs,
+        );
         const resolvedUrl = origin ? `${origin}${sb.fileUrl}` : sb.fileUrl;
         const clipScale = sb.volumeScale ?? 1;
         const audioManager = AudioManager.getInstance();
@@ -1083,14 +1086,21 @@ export function useLiveKit() {
           .then((res) => {
             if (!res) {
               useVoiceStore.getState().finishSoundboardClip(sb.soundId);
+              useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
               return;
+            }
+            const realDurationMs = res.source.buffer ? Math.ceil(res.source.buffer.duration * 1000) : sb.durationMs;
+            if (realDurationMs > 0) {
+              useVoiceStore.getState().extendOverlaySoundboardClip(clipInstanceId, realDurationMs + 350);
             }
             res.source.addEventListener('ended', () => {
               useVoiceStore.getState().finishSoundboardClip(sb.soundId);
+              useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
             });
           })
           .catch(() => {
             useVoiceStore.getState().finishSoundboardClip(sb.soundId);
+            useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
           });
         return;
       }

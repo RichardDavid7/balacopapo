@@ -2,12 +2,66 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useFormatters } from '../../i18n/formatters';
+import type { Channel, ChannelCategory } from '@backspace/shared';
 import type { ContextMenuItem } from '../../stores/contextMenuStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
 import { wsSend } from '../../hooks/useWebSocket';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { viewerCanActOnUserInSpace } from '../../utils/roleHierarchy';
+
+function byLayoutOrder(
+  a: { position: number; createdAt: number; id: string },
+  b: { position: number; createdAt: number; id: string },
+): number {
+  return (a.position - b.position) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id);
+}
+
+/**
+ * Order destination voice channels for a space to match the Space sidebar:
+ * uncategorized channels first, then each category in category order,
+ * with channels sorted by per-category position (then createdAt, then id).
+ */
+export function orderSpaceVoiceChannels(
+  channels: readonly Channel[],
+  categories: readonly ChannelCategory[],
+  currentChannelId: string,
+  spaceId?: string | null,
+): Channel[] {
+  const candidateChannels = channels.filter(
+    c => c.type === 'voice' && c.id !== currentChannelId && (!spaceId || c.spaceId === spaceId),
+  );
+  const sortedCategories = categories
+    .filter(cat => !spaceId || cat.spaceId === spaceId)
+    .sort(byLayoutOrder);
+  const knownCategoryIds = new Set(sortedCategories.map(cat => cat.id));
+
+  const uncategorized: Channel[] = [];
+  const byCategory = new Map<string, Channel[]>();
+
+  for (const ch of candidateChannels) {
+    if (!ch.categoryId || !knownCategoryIds.has(ch.categoryId)) {
+      uncategorized.push(ch);
+    } else {
+      let bucket = byCategory.get(ch.categoryId);
+      if (!bucket) {
+        bucket = [];
+        byCategory.set(ch.categoryId, bucket);
+      }
+      bucket.push(ch);
+    }
+  }
+
+  uncategorized.sort(byLayoutOrder);
+  for (const bucket of byCategory.values()) {
+    bucket.sort(byLayoutOrder);
+  }
+
+  return [
+    ...uncategorized,
+    ...sortedCategories.flatMap(cat => byCategory.get(cat.id) ?? []),
+  ];
+}
 
 /**
  * Build moderation context menu items for a voice user.
@@ -20,7 +74,7 @@ import { viewerCanActOnUserInSpace } from '../../utils/roleHierarchy';
  * viewer in the role hierarchy.
  */
 export function buildVoiceModMenuItems(targetUserId: string, channelId: string): ContextMenuItem[] {
-  const { channelPermissions, channels, channelToSpaceMap } = useSpaceStore.getState();
+  const { channelPermissions, channels, categories, channelToSpaceMap } = useSpaceStore.getState();
   const { spaceMutedUserIds, spaceDeafenedUserIds } = useVoiceStore.getState();
 
   // Derive spaceId from the voice channel, NOT from UI navigation state.
@@ -41,7 +95,7 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
   const spaceId = derivedSpaceId;
   const isSpaceMuted = spaceMutedUserIds.has(`${spaceId}:${targetUserId}`);
   const isSpaceDeafened = spaceDeafenedUserIds.has(`${spaceId}:${targetUserId}`);
-  const otherVoiceChannels = channels.filter(c => c.type === 'voice' && c.id !== channelId);
+  const otherVoiceChannels = orderSpaceVoiceChannels(channels, categories, channelId, derivedSpaceId);
 
   const items: ContextMenuItem[] = [];
 

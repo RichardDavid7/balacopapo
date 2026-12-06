@@ -1,7 +1,7 @@
 import { BrowserWindow, screen } from 'electron';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import { NativePointerOverlay, toPhysicalDisplayBounds } from './NativePointerOverlay';
-import type { OverlayConfig, OverlayCorner, OverlayEvent } from './types';
+import type { OverlayConfig, OverlayCorner, OverlayEvent, OverlayStyleVariant } from './types';
 
 const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
   'top-left',
@@ -10,16 +10,26 @@ const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
   'bottom-right',
 ]);
 
+const VALID_STYLE_VARIANTS: ReadonlySet<OverlayStyleVariant> = new Set([
+  'pill',
+  'solid',
+  'minimal',
+]);
+
 const DEFAULT_CONFIG: OverlayConfig = {
   enabled: true,
   compactMode: false,
   showSpeakers: true,
+  showSoundboard: true,
   showJoinLeave: true,
   showStreamJoinLeave: true,
   showMoved: true,
   displayId: null,
   corner: 'top-left',
   opacity: 0.95,
+  styleVariant: 'pill',
+  scale: 1,
+  alertDurationMs: 3300,
 };
 
 /**
@@ -37,9 +47,13 @@ export class OverlayManager {
   private pendingEvents: OverlayEvent[] = [];
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private speakerHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private toastHideDeadline = 0;
   private hasPersistentSpeakers = false;
+  private hasActiveSoundboard = false;
   private hasRemoteController = false;
   private hasActiveToast = false;
+  private userDisplayId: string | null = null;
+  private shareDisplayId: string | null = null;
   private lastBounds: Electron.Rectangle | null = null;
   private readonly nativePointer = new NativePointerOverlay();
 
@@ -58,11 +72,14 @@ export class OverlayManager {
     if (typeof partial.enabled === 'boolean') next.enabled = partial.enabled;
     if (typeof partial.compactMode === 'boolean') next.compactMode = partial.compactMode;
     if (typeof partial.showSpeakers === 'boolean') next.showSpeakers = partial.showSpeakers;
+    if (typeof partial.showSoundboard === 'boolean') next.showSoundboard = partial.showSoundboard;
     if (typeof partial.showJoinLeave === 'boolean') next.showJoinLeave = partial.showJoinLeave;
     if (typeof partial.showStreamJoinLeave === 'boolean') next.showStreamJoinLeave = partial.showStreamJoinLeave;
     if (typeof partial.showMoved === 'boolean') next.showMoved = partial.showMoved;
-    if (partial.displayId === null || typeof partial.displayId === 'string') {
-      next.displayId = partial.displayId && partial.displayId.trim() ? partial.displayId.trim() : null;
+    if (partial.displayId !== undefined && (partial.displayId === null || typeof partial.displayId === 'string')) {
+      const normalized = partial.displayId && partial.displayId.trim() ? partial.displayId.trim() : null;
+      this.userDisplayId = normalized;
+      next.displayId = normalized;
     }
     if (partial.corner && VALID_CORNERS.has(partial.corner)) {
       next.corner = partial.corner;
@@ -70,8 +87,38 @@ export class OverlayManager {
     if (typeof partial.opacity === 'number' && Number.isFinite(partial.opacity)) {
       next.opacity = Math.max(0.2, Math.min(1, partial.opacity));
     }
+    if (partial.styleVariant && VALID_STYLE_VARIANTS.has(partial.styleVariant)) {
+      next.styleVariant = partial.styleVariant;
+    }
+    if (typeof partial.scale === 'number' && Number.isFinite(partial.scale)) {
+      next.scale = Math.max(0.75, Math.min(1.5, partial.scale));
+    }
+    if (typeof partial.alertDurationMs === 'number' && Number.isFinite(partial.alertDurationMs)) {
+      next.alertDurationMs = Math.round(Math.max(2000, Math.min(8000, partial.alertDurationMs)));
+    }
+    if (next.showSoundboard === false) {
+      this.hasActiveSoundboard = false;
+      this.pendingEvents = this.pendingEvents.filter((ev) => ev.kind !== 'soundboard_update');
+    }
+    if (next.showSpeakers === false) {
+      this.hasPersistentSpeakers = false;
+      this.pendingEvents = this.pendingEvents.filter((ev) => ev.kind !== 'speaking_update');
+    }
     this.config = next;
     this.syncNativePointerState();
+    if (this.win && !this.win.isDestroyed()) {
+      const nextBounds = this.resolveTargetBounds();
+      if (
+        !this.lastBounds
+        || this.lastBounds.x !== nextBounds.x
+        || this.lastBounds.y !== nextBounds.y
+        || this.lastBounds.width !== nextBounds.width
+        || this.lastBounds.height !== nextBounds.height
+      ) {
+        this.lastBounds = nextBounds;
+        this.win.setBounds(nextBounds);
+      }
+    }
     if (!this.config.enabled) {
       if (this.win && !this.win.isDestroyed()) {
         this.win.hide();
@@ -80,18 +127,35 @@ export class OverlayManager {
     }
     if (this.win && !this.win.isDestroyed() && this.ready) {
       this.applyConfigToWindow();
-      if ((this.hasPersistentSpeakers || this.hasRemoteController || this.hasActiveToast) && !this.win.isVisible()) {
+      const shouldBeVisible =
+        this.hasPersistentSpeakers
+        || this.hasActiveSoundboard
+        || this.hasRemoteController
+        || this.hasActiveToast;
+      if (shouldBeVisible && !this.win.isVisible()) {
         this.win.showInactive();
         this.win.setAlwaysOnTop(true, 'pop-up-menu');
+      } else if (!shouldBeVisible && this.win.isVisible() && !this.speakerHideTimer) {
+        this.win.hide();
       }
     }
   }
 
   setTargetDisplayId(displayId: string | null): void {
-    this.config.displayId = displayId && displayId.trim() ? displayId.trim() : null;
+    this.shareDisplayId = displayId && displayId.trim() ? displayId.trim() : null;
     this.syncNativePointerState();
     if (this.win && !this.win.isDestroyed()) {
-      this.win.setBounds(this.resolveTargetBounds());
+      const nextBounds = this.resolveTargetBounds();
+      if (
+        !this.lastBounds
+        || this.lastBounds.x !== nextBounds.x
+        || this.lastBounds.y !== nextBounds.y
+        || this.lastBounds.width !== nextBounds.width
+        || this.lastBounds.height !== nextBounds.height
+      ) {
+        this.lastBounds = nextBounds;
+        this.win.setBounds(nextBounds);
+      }
     }
   }
 
@@ -115,7 +179,13 @@ export class OverlayManager {
 
     if (sanitized.kind === 'remote_control_status') {
       this.hasRemoteController = Boolean(sanitized.label);
-      if (!this.hasRemoteController && !this.hasPersistentSpeakers && !this.hasActiveToast && (!this.win || this.win.isDestroyed())) {
+      if (
+        !this.hasRemoteController
+        && !this.hasPersistentSpeakers
+        && !this.hasActiveSoundboard
+        && !this.hasActiveToast
+        && (!this.win || this.win.isDestroyed())
+      ) {
         return;
       }
     }
@@ -123,13 +193,52 @@ export class OverlayManager {
     if (sanitized.kind === 'speaking_update') {
       if (this.config.showSpeakers === false) {
         this.hasPersistentSpeakers = false;
-        if (!this.hasActiveToast && !this.hasRemoteController && this.win && !this.win.isDestroyed()) {
+        if (
+          !this.hasActiveToast
+          && !this.hasRemoteController
+          && !this.hasActiveSoundboard
+          && this.win
+          && !this.win.isDestroyed()
+        ) {
           this.win.hide();
         }
         return;
       }
       this.hasPersistentSpeakers = sanitized.speakers.length > 0;
-      if (!this.hasPersistentSpeakers && !this.hasActiveToast && !this.hasRemoteController && (!this.win || this.win.isDestroyed())) {
+      if (
+        !this.hasPersistentSpeakers
+        && !this.hasActiveSoundboard
+        && !this.hasActiveToast
+        && !this.hasRemoteController
+        && (!this.win || this.win.isDestroyed())
+      ) {
+        return;
+      }
+    }
+
+    if (sanitized.kind === 'soundboard_update') {
+      if (this.config.showSoundboard === false) {
+        this.hasActiveSoundboard = false;
+        if (
+          !this.hasActiveToast
+          && !this.hasRemoteController
+          && !this.hasPersistentSpeakers
+          && !this.speakerHideTimer
+          && this.win
+          && !this.win.isDestroyed()
+        ) {
+          this.win.hide();
+        }
+        return;
+      }
+      this.hasActiveSoundboard = sanitized.clips.length > 0;
+      if (
+        !this.hasActiveSoundboard
+        && !this.hasPersistentSpeakers
+        && !this.hasActiveToast
+        && !this.hasRemoteController
+        && (!this.win || this.win.isDestroyed())
+      ) {
         return;
       }
     }
@@ -174,19 +283,25 @@ export class OverlayManager {
     this.win = null;
     this.ready = false;
     this.pendingEvents = [];
+    this.toastHideDeadline = 0;
     this.hasPersistentSpeakers = false;
+    this.hasActiveSoundboard = false;
     this.hasRemoteController = false;
     this.hasActiveToast = false;
     this.lastBounds = null;
   }
 
-  private resolveTargetDisplay(): Electron.Display {
+  private findDisplayById(displayId: string | null): Electron.Display {
     const displays = screen.getAllDisplays();
-    if (this.config.displayId) {
-      const match = displays.find((d) => String(d.id) === this.config.displayId);
+    if (displayId) {
+      const match = displays.find((d) => String(d.id) === displayId);
       if (match) return match;
     }
     return screen.getPrimaryDisplay();
+  }
+
+  private resolveTargetDisplay(): Electron.Display {
+    return this.findDisplayById(this.userDisplayId ?? this.shareDisplayId);
   }
 
   private resolveTargetBounds(): Electron.Rectangle {
@@ -203,7 +318,7 @@ export class OverlayManager {
 
   private syncNativePointerState(): void {
     if (!this.nativePointer.isAvailable()) return;
-    const display = this.resolveTargetDisplay();
+    const display = this.findDisplayById(this.shareDisplayId ?? this.userDisplayId);
     const physical = toPhysicalDisplayBounds(display.bounds, display.scaleFactor ?? 1);
     this.nativePointer.updateState(this.config.enabled, physical);
   }
@@ -273,12 +388,19 @@ export class OverlayManager {
       corner: this.config.corner,
       opacity: this.config.opacity,
       compactMode: Boolean(this.config.compactMode),
+      showSoundboard: this.config.showSoundboard !== false,
+      styleVariant: this.config.styleVariant ?? 'pill',
+      scale: this.config.scale ?? 1,
+      alertDurationMs: this.config.alertDurationMs ?? 3300,
     })});`;
     void this.win.webContents.executeJavaScript(js).catch(() => {});
   }
 
   private sendEventToWindow(event: OverlayEvent): void {
     if (!this.win || this.win.isDestroyed()) return;
+    if (event.kind === 'soundboard_update' && this.config.showSoundboard === false) {
+      return;
+    }
 
     if (event.kind === 'toast' || event.kind === 'pointer_ping') {
       this.hasActiveToast = true;
@@ -288,6 +410,7 @@ export class OverlayManager {
       event.kind === 'pointer_ping'
       || event.kind === 'toast'
       || this.hasPersistentSpeakers
+      || this.hasActiveSoundboard
       || this.hasRemoteController
       || this.hasActiveToast;
 
@@ -305,22 +428,53 @@ export class OverlayManager {
     }
 
     if (event.kind === 'remote_control_status' && !this.hasRemoteController) {
-      if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasActiveToast && !this.speakerHideTimer) {
+      if (
+        this.win
+        && !this.win.isDestroyed()
+        && !this.hasPersistentSpeakers
+        && !this.hasActiveSoundboard
+        && !this.hasActiveToast
+        && !this.speakerHideTimer
+      ) {
+        this.win.hide();
+      }
+    }
+
+    if (event.kind === 'soundboard_update' && !this.hasActiveSoundboard) {
+      if (
+        this.win
+        && !this.win.isDestroyed()
+        && !this.hasPersistentSpeakers
+        && !this.hasRemoteController
+        && !this.hasActiveToast
+        && !this.speakerHideTimer
+      ) {
         this.win.hide();
       }
     }
 
     if (event.kind === 'toast' || event.kind === 'pointer_ping') {
+      const durationMs = event.kind === 'pointer_ping' ? 3600 : (this.config.alertDurationMs ?? 3300) + 300;
+      const nextDeadline = Date.now() + durationMs;
+      this.toastHideDeadline = Math.max(this.toastHideDeadline, nextDeadline);
       if (this.hideTimer) {
         clearTimeout(this.hideTimer);
       }
       this.hideTimer = setTimeout(() => {
         this.hasActiveToast = false;
+        this.toastHideDeadline = 0;
         this.hideTimer = null;
-        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasRemoteController && !this.speakerHideTimer) {
+        if (
+          this.win
+          && !this.win.isDestroyed()
+          && !this.hasPersistentSpeakers
+          && !this.hasActiveSoundboard
+          && !this.hasRemoteController
+          && !this.speakerHideTimer
+        ) {
           this.win.hide();
         }
-      }, 3600);
+      }, Math.max(0, this.toastHideDeadline - Date.now()));
     } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers) {
       // Keep the overlay window visible long enough for the hold + fade-out
       // animation to finish cleanly (compact mode skips the lingering hold).
@@ -330,7 +484,14 @@ export class OverlayManager {
       const hideDelayMs = this.config.compactMode ? 350 : 2100;
       this.speakerHideTimer = setTimeout(() => {
         this.speakerHideTimer = null;
-        if (this.win && !this.win.isDestroyed() && !this.hasPersistentSpeakers && !this.hasRemoteController && !this.hasActiveToast) {
+        if (
+          this.win
+          && !this.win.isDestroyed()
+          && !this.hasPersistentSpeakers
+          && !this.hasActiveSoundboard
+          && !this.hasRemoteController
+          && !this.hasActiveToast
+        ) {
           this.win.hide();
         }
       }, hideDelayMs);
@@ -363,6 +524,16 @@ export class OverlayManager {
         deafened: Boolean(s.deafened),
       }));
       return { kind: 'speaking_update', speakers };
+    }
+    if (event.kind === 'soundboard_update') {
+      const clips = (Array.isArray(event.clips) ? event.clips : []).slice(0, 10).map((c) => ({
+        id: String(c?.id || '').slice(0, 64),
+        soundId: String(c?.soundId || '').slice(0, 64),
+        name: String(c?.name || '').slice(0, 48),
+        emoji: String(c?.emoji || '').slice(0, 16),
+        senderName: String(c?.senderName || '').slice(0, 48),
+      }));
+      return { kind: 'soundboard_update', clips };
     }
     if (event.kind === 'remote_control_status') {
       const label = event.label ? String(event.label).slice(0, 96) : null;

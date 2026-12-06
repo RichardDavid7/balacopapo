@@ -29,6 +29,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const setSoundboardMuted = useVoiceStore((s) => s.setSoundboardMuted);
   const soundboardMutedSoundIds = useVoiceStore((s) => s.soundboardMutedSoundIds);
   const setSoundboardSoundMuted = useVoiceStore((s) => s.setSoundboardSoundMuted);
+  const setSoundboardSoundsMuted = useVoiceStore((s) => s.setSoundboardSoundsMuted);
   const markUserPlayingSoundboard = useVoiceStore((s) => s.markUserPlayingSoundboard);
   const activeSoundboardClips = useVoiceStore((s) => s.activeSoundboardClips);
   const tryStartSoundboardClip = useVoiceStore((s) => s.tryStartSoundboardClip);
@@ -45,10 +46,15 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const [maxConcurrentSounds, setMaxConcurrentSounds] = useState(3);
   const [soundboardEnabledInSpace, setSoundboardEnabledInSpace] = useState(true);
   const [allowInstanceSounds, setAllowInstanceSounds] = useState(true);
+  const [canManageInstance, setCanManageInstance] = useState(false);
   const [loading, setLoading] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [blockMode, setBlockMode] = useState(false);
+  const [downloadMode, setDownloadMode] = useState(false);
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+  const [importMode, setImportMode] = useState(false);
+  const [importingIds, setImportingIds] = useState<Set<string>>(() => new Set());
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
   const lastFetchedRef = useRef<{ key: string; at: number } | null>(null);
@@ -70,6 +76,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
       setMaxConcurrentSounds(data.maxConcurrentSounds ?? 3);
       setSoundboardEnabledInSpace(data.soundboardEnabled ?? true);
       setAllowInstanceSounds(data.spaceSettings?.allowInstanceSounds ?? true);
+      setCanManageInstance(data.canManageInstance ?? false);
       cacheSoundboardCatalog(
         origin,
         spaceId,
@@ -84,13 +91,23 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
     }
   }, [origin, spaceId, addToast, t]);
 
+  const canImportToInstance = canManageInstance && Boolean(spaceId) && scopeSounds.length > 0;
+
   useEffect(() => {
     if (!isOpen) {
       setBlockMode(false);
+      setDownloadMode(false);
+      setImportMode(false);
       return;
     }
     void fetchSounds();
   }, [isOpen, fetchSounds]);
+
+  useEffect(() => {
+    if (!canImportToInstance) {
+      setImportMode(false);
+    }
+  }, [canImportToInstance]);
 
   if (!isOpen) return null;
 
@@ -191,23 +208,103 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
       });
   };
 
+  const handleDownload = async (sound: SoundboardSound) => {
+    if (downloadingIds.has(sound.id)) return;
+    setDownloadingIds((prev) => new Set(prev).add(sound.id));
+    try {
+      const resolvedUrl = sound.fileUrl.startsWith('/') && origin
+        ? `${origin}${sound.fileUrl}`
+        : sound.fileUrl;
+      const res = await fetch(resolvedUrl);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const extMatch = sound.fileUrl.match(/\.([a-zA-Z0-9]+)(?:$|\?)/);
+      const ext = extMatch?.[1]?.toLowerCase() ?? 'wav';
+      const sanitized = Array.from(sound.name)
+        .map((ch) => (ch.charCodeAt(0) < 32 ? '_' : ch))
+        .join('')
+        .replace(/[<>:"/\\|?*]/g, '_')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const safeName = sanitized || 'sound';
+      const fileName = `${safeName}.${ext}`;
+
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch {
+      addToast(t('soundboard.downloadFailed'), 'warning');
+    } finally {
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(sound.id);
+        return next;
+      });
+    }
+  };
+
+  const handleImportToInstance = async (sound: SoundboardSound) => {
+    if (importingIds.has(sound.id)) return;
+    setImportingIds((prev) => new Set(prev).add(sound.id));
+    try {
+      const client = getApiForOrigin(origin);
+      const promoted = await client.soundboard.promote(sound.id);
+      setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
+      await fetchSounds(true);
+      addToast(t('soundboard.importedToInstance', { name: promoted.name }), 'success');
+    } catch {
+      addToast(t('soundboard.importFailed'), 'warning');
+    } finally {
+      setImportingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(sound.id);
+        return next;
+      });
+    }
+  };
+
   const atConcurrencyLimit = activeSoundboardClips.size >= maxConcurrentSounds;
 
-  const renderSoundGrid = (items: SoundboardSound[]) => (
+  const renderSoundGrid = (items: SoundboardSound[], scopeType: SoundboardScopeType) => (
     <div className="grid grid-cols-2 gap-1.5">
       {items.map((sound) => {
         const isPlaying = activeSoundboardClips.has(sound.id);
         const isPreviewing = previewingId === sound.id;
-        const isBlocked = !blockMode && !isPlaying && atConcurrencyLimit;
+        const isDownloading = downloadingIds.has(sound.id);
+        const isImporting = importingIds.has(sound.id);
+        const isInstanceInImportMode = importMode && scopeType === 'instance';
+        const isNormalMode = !blockMode && !downloadMode && !importMode;
+        const isBlocked = isNormalMode && !isPlaying && atConcurrencyLimit;
         const isMutedLocally = soundboardMutedSoundIds.has(sound.id);
+        const isDisabled = blockMode
+          ? false
+          : downloadMode
+            ? isDownloading
+            : importMode
+              ? isInstanceInImportMode || isImporting
+              : isPlaying || isBlocked;
         return (
           <button
             key={sound.id}
             type="button"
-            disabled={!blockMode && (isPlaying || isBlocked)}
+            disabled={isDisabled}
             onClick={() => {
               if (blockMode) {
                 setSoundboardSoundMuted(sound.id, !isMutedLocally);
+              } else if (downloadMode) {
+                void handleDownload(sound);
+              } else if (importMode) {
+                if (scopeType === 'space') {
+                  void handleImportToInstance(sound);
+                }
               } else {
                 void handlePlay(sound);
               }
@@ -221,15 +318,25 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
                 ? isMutedLocally
                   ? 'bg-accent-rose/15 border-accent-rose/50 text-txt-danger hover:bg-accent-rose/20 cursor-pointer'
                   : 'bg-surface-channel border-white/[0.08] hover:border-accent-rose/40 hover:bg-accent-rose/10 text-txt-primary cursor-pointer'
-                : isPlaying
-                  ? 'bg-accent-primary/20 border-accent-primary/60 text-txt-primary cursor-default'
-                  : isPreviewing
-                    ? 'bg-surface-elevated border-white/25 text-txt-primary cursor-pointer'
-                    : isBlocked
-                      ? 'bg-surface-channel border-white/[0.04] text-txt-primary opacity-45 cursor-not-allowed'
-                      : isMutedLocally
-                        ? 'bg-surface-channel/60 border-accent-rose/30 text-txt-tertiary hover:bg-interactive-hover cursor-pointer'
-                        : 'bg-surface-channel border-white/[0.06] hover:bg-interactive-hover hover:border-white/10 text-txt-primary cursor-pointer'
+                : downloadMode
+                  ? isDownloading
+                    ? 'bg-accent-sky/20 border-accent-sky/50 text-txt-primary opacity-70 cursor-wait'
+                    : 'bg-surface-channel border-white/[0.08] hover:border-accent-sky/40 hover:bg-accent-sky/10 text-txt-primary cursor-pointer'
+                  : importMode
+                    ? isInstanceInImportMode
+                      ? 'bg-surface-channel border-white/[0.04] text-txt-tertiary opacity-45 cursor-default'
+                      : isImporting
+                        ? 'bg-accent-mint/20 border-accent-mint/50 text-txt-primary opacity-70 cursor-wait'
+                        : 'bg-surface-channel border-white/[0.08] hover:border-accent-mint/40 hover:bg-accent-mint/10 text-txt-primary cursor-pointer'
+                    : isPlaying
+                      ? 'bg-accent-primary/20 border-accent-primary/60 text-txt-primary cursor-default'
+                      : isPreviewing
+                        ? 'bg-surface-elevated border-white/25 text-txt-primary cursor-pointer'
+                        : isBlocked
+                          ? 'bg-surface-channel border-white/[0.04] text-txt-primary opacity-45 cursor-not-allowed'
+                          : isMutedLocally
+                            ? 'bg-surface-channel/60 border-accent-rose/30 text-txt-tertiary hover:bg-interactive-hover cursor-pointer'
+                            : 'bg-surface-channel border-white/[0.06] hover:bg-interactive-hover hover:border-white/10 text-txt-primary cursor-pointer'
             }`}
             title={
               blockMode
@@ -286,41 +393,78 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           </div>
         ) : (
           <div className="space-y-2">
-            {ungrouped.length > 0 && renderSoundGrid(ungrouped)}
+            {ungrouped.length > 0 && renderSoundGrid(ungrouped, scopeType)}
 
             {Array.from(folderMap.entries()).map(([folderName, folderSounds]) => {
               const folderKey = `${scopeType}:${scopeIdVal ?? 'instance'}:${folderName}`;
               const isCollapsed = !normalizedQuery && collapsedFolders.has(folderKey);
+              const mutedCount = folderSounds.reduce(
+                (acc, s) => acc + (soundboardMutedSoundIds.has(s.id) ? 1 : 0),
+                0,
+              );
+              const allMuted = folderSounds.length > 0 && mutedCount === folderSounds.length;
+              const someMuted = mutedCount > 0 && !allMuted;
               return (
                 <div
                   key={folderKey}
                   className="rounded-lg bg-white/[0.02] border border-white/[0.06] p-2 space-y-2"
                 >
-                  <button
-                    type="button"
-                    onClick={() => toggleFolder(folderKey)}
-                    className="w-full flex items-center gap-1.5 text-left text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors cursor-pointer"
-                  >
-                    <svg
-                      className={`w-3.5 h-3.5 shrink-0 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      aria-hidden="true"
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleFolder(folderKey)}
+                      aria-expanded={!isCollapsed}
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors cursor-pointer"
                     >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
-                    </svg>
-                    <svg className="w-3.5 h-3.5 shrink-0 text-accent-primary/80" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
-                    </svg>
-                    <span className="truncate flex-1">{folderName}</span>
-                    <span className="text-[10px] text-txt-tertiary shrink-0">
-                      {folderSounds.length}
-                    </span>
-                  </button>
+                      <svg
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        aria-hidden="true"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+                      </svg>
+                      <svg
+                        className={`w-3.5 h-3.5 shrink-0 text-accent-primary/80 ${allMuted ? 'opacity-50' : ''}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+                      </svg>
+                      <span className={`truncate flex-1 ${allMuted ? 'line-through text-txt-tertiary' : ''}`}>
+                        {folderName}
+                      </span>
+                      <span className={`text-[10px] shrink-0 ${allMuted || someMuted ? 'text-txt-danger' : 'text-txt-tertiary'}`}>
+                        {allMuted || someMuted ? `${mutedCount}/${folderSounds.length}` : folderSounds.length}
+                      </span>
+                    </button>
+                    {blockMode && (
+                      <button
+                        type="button"
+                        onClick={() => setSoundboardSoundsMuted(folderSounds.map((s) => s.id), !allMuted)}
+                        aria-pressed={allMuted}
+                        aria-label={allMuted ? t('soundboard.unmuteFolder', { folder: folderName }) : t('soundboard.muteFolder', { folder: folderName })}
+                        title={allMuted ? t('soundboard.unmuteFolder', { folder: folderName }) : t('soundboard.muteFolder', { folder: folderName })}
+                        className={`p-1 rounded-md border transition-colors cursor-pointer shrink-0 ${
+                          allMuted
+                            ? 'text-txt-danger bg-accent-rose/15 border-accent-rose/35'
+                            : someMuted
+                              ? 'text-txt-danger bg-accent-rose/10 border-accent-rose/25'
+                              : 'text-txt-tertiary hover:text-txt-danger hover:bg-accent-rose/10 border-transparent'
+                        }`}
+                      >
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" />
+                          <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
 
-                  {!isCollapsed && renderSoundGrid(folderSounds)}
+                  {!isCollapsed && renderSoundGrid(folderSounds, scopeType)}
                 </div>
               );
             })}
@@ -346,7 +490,14 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setBlockMode((v) => !v)}
+            onClick={() => setBlockMode((v) => {
+              const next = !v;
+              if (next) {
+                setDownloadMode(false);
+                setImportMode(false);
+              }
+              return next;
+            })}
             aria-pressed={blockMode}
             aria-label={blockMode ? t('soundboard.exitBlockMode') : t('soundboard.enterBlockMode')}
             title={blockMode ? t('soundboard.exitBlockMode') : t('soundboard.enterBlockMode')}
@@ -361,6 +512,54 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
               <line x1="5.64" y1="5.64" x2="18.36" y2="18.36" strokeLinecap="round" />
             </svg>
           </button>
+          <button
+            type="button"
+            onClick={() => setDownloadMode((v) => {
+              const next = !v;
+              if (next) {
+                setBlockMode(false);
+                setImportMode(false);
+              }
+              return next;
+            })}
+            aria-pressed={downloadMode}
+            aria-label={downloadMode ? t('soundboard.exitDownloadMode') : t('soundboard.enterDownloadMode')}
+            title={downloadMode ? t('soundboard.exitDownloadMode') : t('soundboard.enterDownloadMode')}
+            className={`p-1 rounded-md border transition-colors cursor-pointer ${
+              downloadMode
+                ? 'text-accent-sky bg-accent-sky/15 border-accent-sky/35'
+                : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover border-transparent'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+            </svg>
+          </button>
+          {canImportToInstance && (
+            <button
+              type="button"
+              onClick={() => setImportMode((v) => {
+                const next = !v;
+                if (next) {
+                  setBlockMode(false);
+                  setDownloadMode(false);
+                }
+                return next;
+              })}
+              aria-pressed={importMode}
+              aria-label={importMode ? t('soundboard.exitImportMode') : t('soundboard.enterImportMode')}
+              title={importMode ? t('soundboard.exitImportMode') : t('soundboard.enterImportMode')}
+              className={`p-1 rounded-md border transition-colors cursor-pointer ${
+                importMode
+                  ? 'text-accent-mint bg-accent-mint/15 border-accent-mint/35'
+                  : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover border-transparent'
+              }`}
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -441,6 +640,34 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
             className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
           >
             {t('soundboard.blockModeDone')}
+          </button>
+        </div>
+      )}
+
+      {/* Download Mode Banner */}
+      {downloadMode && (
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-accent-sky/10 border border-accent-sky/25 text-[11px] text-accent-sky">
+          <span>{t('soundboard.downloadModeHint')}</span>
+          <button
+            type="button"
+            onClick={() => setDownloadMode(false)}
+            className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
+          >
+            {t('soundboard.downloadModeDone')}
+          </button>
+        </div>
+      )}
+
+      {/* Import-to-Instance Mode Banner */}
+      {importMode && (
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-accent-mint/10 border border-accent-mint/25 text-[11px] text-accent-mint">
+          <span>{t('soundboard.importModeHint')}</span>
+          <button
+            type="button"
+            onClick={() => setImportMode(false)}
+            className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
+          >
+            {t('soundboard.importModeDone')}
           </button>
         </div>
       )}

@@ -229,6 +229,9 @@ contextBridge.exposeInMainWorld('backspace', {
   setOverlayConfig: (config: unknown): void => {
     ipcRenderer.send('overlay:set-config', config);
   },
+  getOverlayDisplays: (): Promise<import('./overlay/types').OverlayDisplayInfo[]> => {
+    return ipcRenderer.invoke('overlay:get-displays');
+  },
   setLowPowerMode: (enabled: boolean): void => {
     ipcRenderer.send('app:set-low-power', Boolean(enabled));
   },

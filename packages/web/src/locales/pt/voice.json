@@ -453,7 +453,20 @@
     "enterBlockMode": "Modo bloqueio (silenciar sons individuais)",
     "exitBlockMode": "Sair do modo bloqueio",
     "blockModeHint": "Modo bloqueio: clique nos sons para bloquear ou desbloquear",
-    "blockModeDone": "Concluir"
+    "blockModeDone": "Concluir",
+    "enterDownloadMode": "Modo download (baixar arquivos de som)",
+    "exitDownloadMode": "Sair do modo download",
+    "downloadModeHint": "Modo download: clique em um som para baixar o áudio",
+    "downloadModeDone": "Concluir",
+    "downloadFailed": "Não foi possível baixar o som.",
+    "enterImportMode": "Modo importar (copiar sons do grupo para a instância)",
+    "exitImportMode": "Sair do modo importar",
+    "importModeHint": "Modo importar: clique em um som do grupo para copiar à instância",
+    "importModeDone": "Concluir",
+    "importedToInstance": "\"{{name}}\" copiado para os padrões da instância.",
+    "importFailed": "Não foi possível importar o som para a instância.",
+    "muteFolder": "Silenciar todos os sons de {{folder}}",
+    "unmuteFolder": "Reativar todos os sons de {{folder}}"
   },
   "p2p": {
     "openMeshTitle": "Abrir mapa da malha P2P",

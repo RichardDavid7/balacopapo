@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import multipart from '@fastify/multipart';
 import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   SoundboardScopeType,
@@ -349,6 +349,100 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
     const created = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, id)).get();
     if (!created) return sendError(reply, 500, 'internal_error');
+    return reply.code(201).send(rowToSound(created));
+  });
+
+  // POST /api/soundboard/:id/promote — copy an existing space sound to the instance (without folder)
+  app.post<{ Params: { id: string } }>('/api/soundboard/:id/promote', {
+    preHandler: authenticate,
+  }, async (request, reply) => {
+    if (!isInstanceAdmin(request.userId)) {
+      return sendError(reply, 403, 'forbidden');
+    }
+
+    const db = getDb();
+    const source = db
+      .select()
+      .from(schema.soundboardSounds)
+      .where(eq(schema.soundboardSounds.id, request.params.id))
+      .get();
+    if (!source) {
+      return sendError(reply, 404, 'not_found');
+    }
+    if (source.scopeType !== 'space') {
+      return sendError(reply, 400, 'validation_failed');
+    }
+    if (!SAFE_FILE_NAME.test(source.fileName)) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+
+    const baseDir = path.resolve(soundboardDir());
+    const srcPath = path.resolve(baseDir, path.basename(source.fileName));
+    if (!srcPath.startsWith(baseDir + path.sep)) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+
+    const ext = path.extname(srcPath).toLowerCase().replace(/^\./, '');
+    if (!ext || !EXT_TO_MIME[ext]) {
+      return sendError(reply, 400, 'validation_failed');
+    }
+
+    const newFileName = `${randomUUID()}.${ext}`;
+    const destPath = path.join(baseDir, newFileName);
+
+    await mkdir(baseDir, { recursive: true });
+    try {
+      await copyFile(srcPath, destPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return sendError(reply, 404, 'not_found');
+      }
+      throw err;
+    }
+
+    const existingInstance = db
+      .select({ position: schema.soundboardSounds.position })
+      .from(schema.soundboardSounds)
+      .where(and(
+        eq(schema.soundboardSounds.scopeType, 'instance'),
+        eq(schema.soundboardSounds.scopeId, 'instance'),
+      ))
+      .all();
+    const nextPos = existingInstance.length > 0
+      ? Math.max(...existingInstance.map((r) => r.position)) + 1
+      : 0;
+
+    const id = generateSnowflake();
+    const name = source.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound';
+    try {
+      db.insert(schema.soundboardSounds).values({
+        id,
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name,
+        emoji: source.emoji,
+        folder: null,
+        fileName: newFileName,
+        mimeType: source.mimeType,
+        durationMs: source.durationMs,
+        position: nextPos,
+        uploadedBy: request.userId,
+        createdAt: Date.now(),
+      }).run();
+    } catch (err) {
+      await unlink(destPath).catch(() => {});
+      throw err;
+    }
+
+    const created = db
+      .select()
+      .from(schema.soundboardSounds)
+      .where(eq(schema.soundboardSounds.id, id))
+      .get();
+    if (!created) {
+      await unlink(destPath).catch(() => {});
+      return sendError(reply, 500, 'internal_error');
+    }
     return reply.code(201).send(rowToSound(created));
   });
 

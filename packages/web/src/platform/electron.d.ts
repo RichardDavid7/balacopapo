@@ -218,15 +218,31 @@ interface BackspaceElectronAPI {
   onRecoveryStateChanged: (cb: (state: RecoveryState) => void) => () => void;
   recoveryAction: (action: RecoveryAction) => void;
 
-  // Isolated OS click-through overlay (stream pointer pings, speaking badges, toasts)
+  // Isolated OS click-through overlay (stream pointer pings, speaking badges, soundboard clips, toasts)
   dispatchOverlayEvent?: (event:
     | { kind: 'pointer_ping'; x: number; y: number; senderName: string; color: string }
     | { kind: 'pointer_clear' }
     | { kind: 'speaking_update'; speakers: Array<{ id: string; name: string; avatarColor?: string; muted?: boolean; deafened?: boolean }> }
+    | { kind: 'soundboard_update'; clips: Array<{ id: string; soundId: string; name: string; emoji: string; senderName: string }> }
     | { kind: 'remote_control_status'; label: string | null }
     | { kind: 'toast'; title: string; subtitle?: string; icon?: string; tone?: 'info' | 'join' | 'leave'; category?: 'join_leave' | 'stream_join_leave' | 'moved' | 'general' }
   ) => void;
-  setOverlayConfig?: (config: { enabled?: boolean; showSpeakers?: boolean; showJoinLeave?: boolean; showStreamJoinLeave?: boolean; showMoved?: boolean; displayId?: string | null; corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'; opacity?: number }) => void;
+  setOverlayConfig?: (config: {
+    enabled?: boolean;
+    compactMode?: boolean;
+    showSpeakers?: boolean;
+    showSoundboard?: boolean;
+    showJoinLeave?: boolean;
+    showStreamJoinLeave?: boolean;
+    showMoved?: boolean;
+    displayId?: string | null;
+    corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    opacity?: number;
+    styleVariant?: 'pill' | 'solid' | 'minimal';
+    scale?: number;
+    alertDurationMs?: number;
+  }) => void;
+  getOverlayDisplays?: () => Promise<Array<{ id: string; label: string; isPrimary: boolean }>>;
   setLowPowerMode?: (enabled: boolean) => void;
   showStreamPointerOverlay?: (payload: { x: number; y: number; senderName: string; color: string }) => void;
 
