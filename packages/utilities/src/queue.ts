@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { MusicLoopMode, MusicTrack } from '@backspace/shared';
 
 /**
@@ -11,13 +12,17 @@ export class TrackQueue {
   loopMode: MusicLoopMode = 'off';
 
   /** Retorna true se a faixa começou a tocar imediatamente. */
-  add(track: MusicTrack): boolean {
+  add(track: MusicTrack, playNext = false): boolean {
     if (this.current?.id === track.id || this.queue.some((t) => t.id === track.id)) return false;
     if (!this.current) {
       this.current = track;
       return true;
     }
-    this.queue.push(track);
+    if (playNext) {
+      this.queue.unshift(track);
+    } else {
+      this.queue.push(track);
+    }
     return false;
   }
 
@@ -53,6 +58,47 @@ export class TrackQueue {
     if (fromIdx === clamped) return;
     const [item] = this.queue.splice(fromIdx, 1);
     if (item) this.queue.splice(clamped, 0, item);
+  }
+
+  /** Move a faixa para o topo da fila (próxima a tocar). Retorna true se o índice 0 mudou. */
+  moveToFront(trackId: string): boolean {
+    const idx = this.queue.findIndex((t) => t.id === trackId);
+    if (idx <= 0) return false;
+    const [item] = this.queue.splice(idx, 1);
+    if (!item) return false;
+    this.queue.unshift(item);
+    return true;
+  }
+
+  /** Reordena a fila segundo `orderIds`, preservando faixas restantes ao final. */
+  reorder(orderIds: string[]): void {
+    if (this.queue.length <= 1 || orderIds.length === 0) return;
+    const byId = new Map(this.queue.map((t) => [t.id, t]));
+    const next: MusicTrack[] = [];
+    for (const id of orderIds) {
+      const track = byId.get(id);
+      if (track) {
+        next.push(track);
+        byId.delete(id);
+      }
+    }
+    for (const remaining of byId.values()) {
+      next.push(remaining);
+    }
+    this.queue = next;
+  }
+
+  /** Embaralha a fila in-place usando Fisher-Yates com CSPRNG (`crypto.randomInt`). */
+  shuffle(): void {
+    for (let i = this.queue.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(0, i + 1);
+      const a = this.queue[i];
+      const b = this.queue[j];
+      if (a && b) {
+        this.queue[i] = b;
+        this.queue[j] = a;
+      }
+    }
   }
 
   clear(): void {

@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import type {
   MusicBotCommand,
   MusicBotCommandType,
+  MusicControlAction,
   MusicLoopMode,
   MusicPlaybackStatus,
   MusicPlayerState,
   MusicSourceKind,
   MusicTrack,
+  MusicVoteAction,
 } from '@backspace/shared';
 
 interface ChannelMusicSession {
@@ -50,6 +52,7 @@ function getOrCreateSession(channelId: string, listenerCount: number): ChannelMu
         skipVotes: [],
         pauseVotes: [],
         stopVotes: [],
+        playNextVotes: {},
         listenerCount: Math.max(0, listenerCount),
       },
       commands: [],
@@ -80,6 +83,27 @@ function pushCommand(
   }
 }
 
+function prunePlayNextVotes(state: MusicPlayerState): void {
+  if (!state.playNextVotes) {
+    state.playNextVotes = {};
+    return;
+  }
+  const firstId = state.queue[0]?.id ?? null;
+  const eligibleIds = new Set<string>();
+  for (let i = 1; i < state.queue.length; i++) {
+    const track = state.queue[i];
+    if (track && track.id !== firstId) {
+      eligibleIds.add(track.id);
+    }
+  }
+  for (const trackId of Object.keys(state.playNextVotes)) {
+    const voters = state.playNextVotes[trackId];
+    if (!eligibleIds.has(trackId) || !Array.isArray(voters) || voters.length === 0) {
+      delete state.playNextVotes[trackId];
+    }
+  }
+}
+
 function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): void {
   const { state } = session;
   const previous = state.currentTrack;
@@ -95,12 +119,16 @@ function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): voi
   const next = state.queue.shift() ?? null;
   state.currentTrack = next;
   state.status = next ? 'playing' : 'idle';
+  prunePlayNextVotes(state);
   state.updatedAt = Date.now();
   pushCommand(session, 'skip', issuedByUserId, next ? { nextTrackId: next.id, url: next.url } : undefined);
 }
 
 export function inferMusicSource(url: string, explicit?: MusicSourceKind): MusicSourceKind {
   if (explicit) return explicit;
+  if (/^ytsearch\d*:/i.test(url)) {
+    return 'youtube';
+  }
   try {
     const parsed = new URL(url);
     const protocol = parsed.protocol.toLowerCase();
@@ -122,12 +150,17 @@ export function inferMusicSource(url: string, explicit?: MusicSourceKind): Music
 
 export function getMusicState(channelId: string, listenerCount: number): MusicPlayerState {
   const session = getOrCreateSession(channelId, listenerCount);
+  const playNextVotes: Record<string, string[]> = {};
+  for (const [trackId, voters] of Object.entries(session.state.playNextVotes ?? {})) {
+    playNextVotes[trackId] = [...voters];
+  }
   return {
     ...session.state,
     queue: [...session.state.queue],
     skipVotes: [...session.state.skipVotes],
     pauseVotes: [...(session.state.pauseVotes ?? [])],
     stopVotes: [...(session.state.stopVotes ?? [])],
+    playNextVotes,
   };
 }
 
@@ -140,6 +173,7 @@ export function enqueueMusicTrack(
     source?: MusicSourceKind;
     durationSec?: number | null;
     thumbnailUrl?: string | null;
+    playNext?: boolean;
     requestedByUserId: string;
     requestedByName: string;
   },
@@ -172,10 +206,15 @@ export function enqueueMusicTrack(
     state.pauseVotes = [];
     state.stopVotes = [];
   } else if (state.queue.length < MAX_QUEUE_LENGTH) {
-    state.queue.push(track);
+    if (input.playNext) {
+      state.queue.unshift(track);
+    } else {
+      state.queue.push(track);
+    }
   }
+  prunePlayNextVotes(state);
   state.updatedAt = Date.now();
-  pushCommand(session, 'play', input.requestedByUserId, { track });
+  pushCommand(session, 'play', input.requestedByUserId, { track, playNext: Boolean(input.playNext) });
 
   return getMusicState(channelId, listenerCount);
 }
@@ -183,12 +222,51 @@ export function enqueueMusicTrack(
 export function toggleMusicVote(
   channelId: string,
   userId: string,
-  action: 'skip' | 'pause' | 'stop',
+  action: MusicVoteAction,
   listenerCount: number,
+  trackId?: string,
 ): { state: MusicPlayerState; triggered: boolean; requiredVotes: number } {
   const session = getOrCreateSession(channelId, listenerCount);
   const { state } = session;
   const required = requiredSkipVotes(listenerCount, state.voteSkipThresholdPct);
+
+  if (action === 'play_next') {
+    if (!trackId) {
+      return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
+    }
+    const queueIdx = state.queue.findIndex((t) => t.id === trackId);
+    if (queueIdx <= 0) {
+      return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
+    }
+
+    state.playNextVotes ??= {};
+    const voters = state.playNextVotes[trackId] ?? [];
+    const voterIdx = voters.indexOf(userId);
+    if (voterIdx >= 0) {
+      voters.splice(voterIdx, 1);
+    } else {
+      voters.push(userId);
+    }
+    if (voters.length === 0) {
+      delete state.playNextVotes[trackId];
+    } else {
+      state.playNextVotes[trackId] = voters;
+    }
+    state.updatedAt = Date.now();
+
+    if (voters.length >= required) {
+      const [promoted] = state.queue.splice(queueIdx, 1);
+      if (promoted) {
+        state.queue.unshift(promoted);
+      }
+      prunePlayNextVotes(state);
+      state.updatedAt = Date.now();
+      pushCommand(session, 'queue_play_next', userId, { trackId, toIndex: 0 });
+      return { state: getMusicState(channelId, listenerCount), triggered: true, requiredVotes: required };
+    }
+
+    return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
+  }
 
   if (!state.currentTrack) {
     return { state: getMusicState(channelId, listenerCount), triggered: false, requiredVotes: required };
@@ -230,6 +308,7 @@ export function toggleMusicVote(
       state.skipVotes = [];
       state.pauseVotes = [];
       state.stopVotes = [];
+      state.playNextVotes = {};
       state.positionSec = 0;
       state.status = 'idle';
       state.updatedAt = Date.now();
@@ -261,12 +340,35 @@ export function updateMusicSettings(
   state.voteSkipThresholdPct = clampVoteSkipPct(voteSkipThresholdPct);
   state.updatedAt = Date.now();
 
+  const required = requiredSkipVotes(listenerCount, state.voteSkipThresholdPct);
   let skipped = false;
-  if (state.currentTrack) {
-    const required = requiredSkipVotes(listenerCount, state.voteSkipThresholdPct);
-    if (state.skipVotes.length >= required) {
-      advanceTrack(session, issuedByUserId);
-      skipped = true;
+  if (state.currentTrack && state.skipVotes.length >= required) {
+    advanceTrack(session, issuedByUserId);
+    skipped = true;
+  }
+
+  prunePlayNextVotes(state);
+  let bestTrackId: string | null = null;
+  let bestCount = 0;
+  for (const [trackId, voters] of Object.entries(state.playNextVotes ?? {})) {
+    if (voters.length >= required && voters.length > bestCount) {
+      const idx = state.queue.findIndex((t) => t.id === trackId);
+      if (idx > 0) {
+        bestTrackId = trackId;
+        bestCount = voters.length;
+      }
+    }
+  }
+  if (bestTrackId) {
+    const idx = state.queue.findIndex((t) => t.id === bestTrackId);
+    if (idx > 0) {
+      const [promoted] = state.queue.splice(idx, 1);
+      if (promoted) {
+        state.queue.unshift(promoted);
+      }
+      prunePlayNextVotes(state);
+      state.updatedAt = Date.now();
+      pushCommand(session, 'queue_play_next', issuedByUserId, { trackId: bestTrackId, toIndex: 0 });
     }
   }
 
@@ -276,7 +378,7 @@ export function updateMusicSettings(
 export function applyMusicControl(
   channelId: string,
   issuedByUserId: string,
-  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_move' | 'queue_clear',
+  action: MusicControlAction,
   value: number | string | undefined,
   listenerCount: number,
 ): MusicPlayerState {
@@ -301,6 +403,7 @@ export function applyMusicControl(
       state.skipVotes = [];
       state.pauseVotes = [];
       state.stopVotes = [];
+      state.playNextVotes = {};
       state.positionSec = 0;
       state.status = 'idle';
       pushCommand(session, 'stop', issuedByUserId);
@@ -328,6 +431,7 @@ export function applyMusicControl(
     case 'queue_remove': {
       if (typeof value === 'string') {
         state.queue = state.queue.filter((t) => t.id !== value);
+        prunePlayNextVotes(state);
         pushCommand(session, 'queue_remove', issuedByUserId, { trackId: value });
       }
       break;
@@ -344,6 +448,7 @@ export function applyMusicControl(
             if (fromIdx !== toIdx) {
               const [item] = state.queue.splice(fromIdx, 1);
               if (item) state.queue.splice(toIdx, 0, item);
+              prunePlayNextVotes(state);
               pushCommand(session, 'queue_move', issuedByUserId, { trackId, toIndex: toIdx });
             }
           }
@@ -351,8 +456,62 @@ export function applyMusicControl(
       }
       break;
     }
+    case 'queue_play_next': {
+      if (typeof value === 'string') {
+        const fromIdx = state.queue.findIndex((t) => t.id === value);
+        if (fromIdx > 0) {
+          const [item] = state.queue.splice(fromIdx, 1);
+          if (item) state.queue.unshift(item);
+          prunePlayNextVotes(state);
+          pushCommand(session, 'queue_play_next', issuedByUserId, { trackId: value, toIndex: 0 });
+        }
+      }
+      break;
+    }
+    case 'queue_jump': {
+      if (typeof value === 'string') {
+        const idx = state.queue.findIndex((t) => t.id === value);
+        if (idx >= 0) {
+          const [track] = state.queue.splice(idx, 1);
+          if (track) {
+            if (state.loopMode === 'queue' && state.currentTrack) {
+              state.queue.push(state.currentTrack);
+            }
+            state.currentTrack = track;
+            state.status = 'playing';
+            state.positionSec = 0;
+            state.skipVotes = [];
+            state.pauseVotes = [];
+            state.stopVotes = [];
+            prunePlayNextVotes(state);
+            pushCommand(session, 'queue_jump', issuedByUserId, {
+              trackId: track.id,
+              nextTrackId: track.id,
+              url: track.url,
+            });
+          }
+        }
+      }
+      break;
+    }
+    case 'queue_shuffle': {
+      if (state.queue.length > 1) {
+        for (let i = state.queue.length - 1; i > 0; i--) {
+          const j = crypto.randomInt(0, i + 1);
+          const tmp = state.queue[i]!;
+          state.queue[i] = state.queue[j]!;
+          state.queue[j] = tmp;
+        }
+        prunePlayNextVotes(state);
+        pushCommand(session, 'queue_shuffle', issuedByUserId, {
+          orderIds: state.queue.map((t) => t.id),
+        });
+      }
+      break;
+    }
     case 'queue_clear':
       state.queue = [];
+      prunePlayNextVotes(state);
       pushCommand(session, 'queue_clear', issuedByUserId);
       break;
   }
@@ -378,22 +537,33 @@ export function applyBotStateReport(
   const session = getOrCreateSession(channelId, listenerCount);
   const { state } = session;
   const prevTrackId = state.currentTrack?.id ?? null;
+  const hasPendingCommands = session.commands.length > 0;
 
   if (typeof patch.botConnected === 'boolean') state.botConnected = patch.botConnected;
   if (typeof patch.botName === 'string' && patch.botName.trim()) state.botName = patch.botName.trim().slice(0, 64);
-  if (patch.status === 'idle' || patch.status === 'playing' || patch.status === 'paused') state.status = patch.status;
-  if (patch.currentTrack !== undefined) state.currentTrack = patch.currentTrack;
-  if (typeof patch.positionSec === 'number' && Number.isFinite(patch.positionSec)) {
+
+  if (!hasPendingCommands) {
+    if (patch.status === 'idle' || patch.status === 'playing' || patch.status === 'paused') state.status = patch.status;
+    if (patch.currentTrack !== undefined) state.currentTrack = patch.currentTrack;
+    if (typeof patch.positionSec === 'number' && Number.isFinite(patch.positionSec)) {
+      state.positionSec = Math.max(0, Math.floor(patch.positionSec));
+    }
+    if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) {
+      state.volume = Math.max(0, Math.min(100, Math.round(patch.volume)));
+    }
+    if (patch.loopMode === 'off' || patch.loopMode === 'track' || patch.loopMode === 'queue') {
+      state.loopMode = patch.loopMode;
+    }
+    if (Array.isArray(patch.queue)) {
+      state.queue = patch.queue.slice(0, MAX_QUEUE_LENGTH);
+    }
+  } else if (
+    typeof patch.positionSec === 'number'
+    && Number.isFinite(patch.positionSec)
+    && state.currentTrack !== null
+    && (patch.currentTrack === undefined || patch.currentTrack?.id === state.currentTrack.id)
+  ) {
     state.positionSec = Math.max(0, Math.floor(patch.positionSec));
-  }
-  if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) {
-    state.volume = Math.max(0, Math.min(100, Math.round(patch.volume)));
-  }
-  if (patch.loopMode === 'off' || patch.loopMode === 'track' || patch.loopMode === 'queue') {
-    state.loopMode = patch.loopMode;
-  }
-  if (Array.isArray(patch.queue)) {
-    state.queue = patch.queue.slice(0, MAX_QUEUE_LENGTH);
   }
 
   // Clear track votes automatically whenever the current track changes.
@@ -402,6 +572,7 @@ export function applyBotStateReport(
     state.pauseVotes = [];
     state.stopVotes = [];
   }
+  prunePlayNextVotes(state);
   state.updatedAt = Date.now();
   return getMusicState(channelId, listenerCount);
 }

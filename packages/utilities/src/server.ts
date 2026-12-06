@@ -446,6 +446,7 @@ export function startUiServer(controller: Controller, home: string | undefined, 
             artist: typeof body.artist === 'string' ? body.artist : undefined,
             durationSec: typeof body.durationSec === 'number' && Number.isFinite(body.durationSec) ? body.durationSec : undefined,
             thumbnailUrl: typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl : undefined,
+            playNext: body.playNext === true ? true : undefined,
           },
         );
         return send(res, 200, { ok: true });

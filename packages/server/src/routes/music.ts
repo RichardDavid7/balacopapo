@@ -1,7 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
-import type { MusicControlRequest, MusicQueueAddRequest, MusicSettingsRequest, MusicVoteAction } from '@backspace/shared';
+import type {
+  MusicControlAction,
+  MusicControlRequest,
+  MusicQueueAddRequest,
+  MusicSettingsRequest,
+  MusicSourceKind,
+  MusicVoteRequest,
+} from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
@@ -23,6 +30,86 @@ import {
   toggleVoteSkip,
   updateMusicSettings,
 } from '../utils/musicState.js';
+
+const VALID_CONTROL_ACTIONS = new Set<MusicControlAction>([
+  'pause',
+  'resume',
+  'skip',
+  'stop',
+  'volume',
+  'loop',
+  'seek',
+  'queue_remove',
+  'queue_move',
+  'queue_play_next',
+  'queue_jump',
+  'queue_shuffle',
+  'queue_clear',
+]);
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function normalizeMusicQueueInput(
+  rawUrl: unknown,
+  rawTitle: string | undefined,
+  rawSource: MusicSourceKind | undefined,
+): { url: string; title?: string; source?: MusicSourceKind } | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('-') || hasControlChars(trimmed)) {
+    return null;
+  }
+
+  const hasUrlScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+  if (hasUrlScheme) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return null;
+      }
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      if (
+        host === 'localhost'
+        || host === '0.0.0.0'
+        || host === '::1'
+        || host.startsWith('127.')
+        || host.startsWith('10.')
+        || host.startsWith('169.254.')
+        || host.startsWith('192.168.')
+        || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+        || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+        || host.endsWith('.local')
+        || (host.includes(':') && (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')))
+      ) {
+        return null;
+      }
+      return { url: trimmed, title: rawTitle, source: rawSource };
+    } catch {
+      return null;
+    }
+  }
+
+  if (
+    trimmed.startsWith('/')
+    || trimmed.startsWith('\\')
+    || /^[a-zA-Z]:[\\/]/.test(trimmed)
+    || trimmed.length > 185
+  ) {
+    return null;
+  }
+
+  return {
+    url: `ytsearch1:${trimmed}`,
+    title: rawTitle?.trim() || trimmed,
+    source: 'youtube',
+  };
+}
 
 function countVoiceListeners(channelId: string): number {
   const room = connectionManager.getRoom(channelId);
@@ -95,31 +182,9 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: authenticate },
     async (request, reply) => {
       const { channelId } = request.params;
-      const { url, title, artist, source, durationSec, thumbnailUrl } = request.body ?? {};
-      if (!url || typeof url !== 'string' || !url.trim() || url.trim().startsWith('-')) {
-        return sendError(reply, 400, 'validation_failed');
-      }
-      const trimmedUrl = url.trim();
-      try {
-        const parsed = new URL(trimmedUrl);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          return sendError(reply, 400, 'validation_failed');
-        }
-        const host = parsed.hostname.toLowerCase();
-        if (
-          host === 'localhost'
-          || host === '0.0.0.0'
-          || host === '::1'
-          || host.startsWith('127.')
-          || host.startsWith('10.')
-          || host.startsWith('169.254.')
-          || host.startsWith('192.168.')
-          || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-          || host.endsWith('.local')
-        ) {
-          return sendError(reply, 400, 'validation_failed');
-        }
-      } catch {
+      const { url, title, artist, source, durationSec, thumbnailUrl, playNext } = request.body ?? {};
+      const normalized = normalizeMusicQueueInput(url, title, source);
+      if (!normalized) {
         return sendError(reply, 400, 'validation_failed');
       }
 
@@ -135,6 +200,11 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
+      const canManageMusic =
+        hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
+        || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE);
+      const effectivePlayNext = Boolean(playNext) && canManageMusic;
+
       const user = db.select({ displayName: schema.users.displayName, username: schema.users.username })
         .from(schema.users)
         .where(eq(schema.users.id, request.userId))
@@ -143,12 +213,13 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       const state = enqueueMusicTrack(
         channelId,
         {
-          url,
-          title,
+          url: normalized.url,
+          title: normalized.title,
           artist,
-          source,
+          source: normalized.source,
           durationSec,
           thumbnailUrl,
+          playNext: effectivePlayNext,
           requestedByUserId: request.userId,
           requestedByName: user?.displayName || user?.username || 'User',
         },
@@ -183,13 +254,17 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.post<{ Params: { channelId: string }; Body: { action?: MusicVoteAction } }>(
+  app.post<{ Params: { channelId: string }; Body: Partial<MusicVoteRequest> }>(
     '/api/channels/:channelId/music/vote',
     { preHandler: authenticate },
     async (request, reply) => {
       const { channelId } = request.params;
       const action = request.body?.action;
-      if (action !== 'skip' && action !== 'pause' && action !== 'stop') {
+      const trackId = typeof request.body?.trackId === 'string' ? request.body.trackId.trim() : undefined;
+      if (action !== 'skip' && action !== 'pause' && action !== 'stop' && action !== 'play_next') {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      if (action === 'play_next' && !trackId) {
         return sendError(reply, 400, 'validation_failed');
       }
       const db = getDb();
@@ -204,7 +279,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
-      const result = toggleMusicVote(channelId, request.userId, action, countVoiceListeners(channelId));
+      const result = toggleMusicVote(channelId, request.userId, action, countVoiceListeners(channelId), trackId);
       connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
       return reply.code(200).send(result);
     },
@@ -216,7 +291,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { channelId } = request.params;
       const { action, value } = request.body ?? {};
-      if (!action) {
+      if (!action || !VALID_CONTROL_ACTIONS.has(action)) {
         return sendError(reply, 400, 'validation_failed');
       }
 
@@ -229,8 +304,9 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
-      // Direct playback controls and queue management require MANAGE_MUSIC (or MANAGE_SPACE).
-      // Users without MANAGE_MUSIC use /music/vote (skip, pause, stop) and /music/queue (add),
+      // Direct playback controls and queue management (queue_play_next, queue_jump, queue_shuffle,
+      // queue_move, queue_clear) require MANAGE_MUSIC (or MANAGE_SPACE).
+      // Users without MANAGE_MUSIC use /music/vote (skip, pause, stop, play_next) and /music/queue (add),
       // and may also remove tracks they personally added to the queue.
       const canManageMusic =
         hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)

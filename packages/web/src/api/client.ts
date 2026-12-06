@@ -98,6 +98,7 @@ import type {
   SpaceSoundboardSettings,
   SpaceSoundboardSoundOverride,
   MusicPlayerState,
+  MusicVoteAction,
   MusicQueueAddRequest,
   MusicControlRequest,
   MusicSettingsRequest,
@@ -541,7 +542,7 @@ export class BackspaceApiClient {
     getState: (channelId: string) => Promise<MusicPlayerState>;
     enqueue: (channelId: string, data: MusicQueueAddRequest) => Promise<MusicPlayerState>;
     voteSkip: (channelId: string) => Promise<{ state: MusicPlayerState; skipped: boolean; requiredVotes: number }>;
-    vote: (channelId: string, action: 'skip' | 'pause' | 'stop') => Promise<{ state: MusicPlayerState; triggered: boolean; requiredVotes: number }>;
+    vote: (channelId: string, action: MusicVoteAction, trackId?: string) => Promise<{ state: MusicPlayerState; triggered: boolean; requiredVotes: number }>;
     control: (channelId: string, data: MusicControlRequest) => Promise<MusicPlayerState>;
     updateSettings: (channelId: string, data: MusicSettingsRequest) => Promise<MusicPlayerState>;
   };
@@ -1262,11 +1263,11 @@ export class BackspaceApiClient {
           'POST',
           `/channels/${encodeURIComponent(channelId)}/music/vote-skip`,
         ),
-      vote: (channelId, action) =>
+      vote: (channelId, action, trackId) =>
         request<{ state: MusicPlayerState; triggered: boolean; requiredVotes: number }>(
           'POST',
           `/channels/${encodeURIComponent(channelId)}/music/vote`,
-          { action },
+          { action, ...(trackId ? { trackId } : {}) },
         ),
       control: (channelId, data) =>
         request<MusicPlayerState>('POST', `/channels/${encodeURIComponent(channelId)}/music/control`, data),

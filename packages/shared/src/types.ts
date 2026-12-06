@@ -1539,11 +1539,18 @@ export interface MusicPlayerState {
   pauseVotes?: string[];
   /** User IDs that voted to stop playback and clear the queue. */
   stopVotes?: string[];
+  /** Map of queued trackId -> user IDs that voted to promote that track to play next (index 0). */
+  playNextVotes?: Record<string, string[]>;
   /** Active human listeners in the voice channel. */
   listenerCount: number;
 }
 
-export type MusicVoteAction = 'skip' | 'pause' | 'stop';
+export type MusicVoteAction = 'skip' | 'pause' | 'stop' | 'play_next';
+
+export interface MusicVoteRequest {
+  action: MusicVoteAction;
+  trackId?: string;
+}
 
 export type MusicBotCommandType =
   | 'play'
@@ -1556,6 +1563,9 @@ export type MusicBotCommandType =
   | 'seek'
   | 'queue_remove'
   | 'queue_move'
+  | 'queue_play_next'
+  | 'queue_jump'
+  | 'queue_shuffle'
   | 'queue_clear';
 
 export interface MusicBotCommand {
@@ -1574,10 +1584,27 @@ export interface MusicQueueAddRequest {
   source?: MusicSourceKind;
   durationSec?: number;
   thumbnailUrl?: string;
+  /** When true (and caller has MANAGE_MUSIC / MANAGE_SPACE), insert at the front of the queue. */
+  playNext?: boolean;
 }
 
+export type MusicControlAction =
+  | 'pause'
+  | 'resume'
+  | 'skip'
+  | 'stop'
+  | 'volume'
+  | 'loop'
+  | 'seek'
+  | 'queue_remove'
+  | 'queue_move'
+  | 'queue_play_next'
+  | 'queue_jump'
+  | 'queue_shuffle'
+  | 'queue_clear';
+
 export interface MusicControlRequest {
-  action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'seek' | 'queue_remove' | 'queue_move' | 'queue_clear';
+  action: MusicControlAction;
   value?: number | string;
 }
 

@@ -247,4 +247,245 @@ describe('music routes — normal voting commands vs bypass controls', () => {
     expect(djSkip.statusCode).toBe(200);
     expect((djSkip.json() as { currentTrack: { title: string } | null }).currentTrack?.title).toBe('Other Track');
   });
+
+  it('supports plain-text search queries (ytsearch1:), validates unsafe inputs, and restricts playNext to managers', async () => {
+    // Plain-text search query becomes ytsearch1:... with youtube source
+    currentUserId = 'member';
+    const searchRes = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'Daft Punk Get Lucky' },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    const firstState = searchRes.json() as { currentTrack: { url: string; title: string; source: string } | null };
+    expect(firstState.currentTrack).toMatchObject({
+      url: 'ytsearch1:Daft Punk Get Lucky',
+      title: 'Daft Punk Get Lucky',
+      source: 'youtube',
+    });
+
+    // Regular member queues track 2
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/second', title: 'Second' },
+    });
+
+    // Regular member passing playNext: true is accepted, but playNext is NOT applied (appended to end)
+    const memberPlayNext = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'lofi chill beats', playNext: true },
+    });
+    expect(memberPlayNext.statusCode).toBe(200);
+    expect((memberPlayNext.json() as { queue: Array<{ title: string }> }).queue.map((t) => t.title)).toEqual([
+      'Second',
+      'lofi chill beats',
+    ]);
+
+    // DJ (MANAGE_MUSIC) passing playNext: true inserts at index 0
+    currentUserId = 'dj';
+    const djPlayNext = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'synthwave night drive', title: 'Synthwave', playNext: true },
+    });
+    expect(djPlayNext.statusCode).toBe(200);
+    const djState = djPlayNext.json() as { queue: Array<{ title: string; url: string; source: string }> };
+    expect(djState.queue.map((t) => t.title)).toEqual(['Synthwave', 'Second', 'lofi chill beats']);
+    expect(djState.queue[0]).toMatchObject({
+      url: 'ytsearch1:synthwave night drive',
+      title: 'Synthwave',
+      source: 'youtube',
+    });
+
+    // Boundary: 185-char query is allowed, 186-char query is rejected
+    const ok185 = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'a'.repeat(185) },
+    });
+    expect(ok185.statusCode).toBe(200);
+
+    const invalidInputs = [
+      '',
+      '   ',
+      '--exec=id',
+      '/etc/passwd',
+      '\\\\fileserver\\share\\song.mp3',
+      'C:\\Users\\song.mp3',
+      'file:///etc/passwd',
+      'ftp://example.com/song.mp3',
+      'javascript:alert(1)',
+      'song\n--exec',
+      'song\x7fname',
+      'a'.repeat(186),
+      'http://127.0.0.1/stream.mp3',
+      'http://localhost:8080/stream.mp3',
+      'http://[::1]/stream.mp3',
+      'http://192.168.1.50/stream.mp3',
+      'https://nas.local/stream.mp3',
+    ];
+    for (const badUrl of invalidInputs) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+        payload: { url: badUrl },
+      });
+      expect(res.statusCode, `expected 400 for ${JSON.stringify(badUrl)}`).toBe(400);
+    }
+  });
+
+  it('supports play_next voting via /music/vote and requires non-empty trackId', async () => {
+    currentUserId = 'member';
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/now', title: 'Now' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/q0', title: 'Up Next' },
+    });
+    const q1Res = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/q1', title: 'Candidate' },
+    });
+    const candidateId = (q1Res.json() as { queue: Array<{ id: string }> }).queue[1]!.id;
+
+    // Missing trackId returns 400
+    const missingTrack = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/vote`,
+      payload: { action: 'play_next' },
+    });
+    expect(missingTrack.statusCode).toBe(400);
+
+    const blankTrack = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/vote`,
+      payload: { action: 'play_next', trackId: '   ' },
+    });
+    expect(blankTrack.statusCode).toBe(400);
+
+    // 4 listeners, 50% threshold => 2 votes needed. Admin casts normal vote (no bypass).
+    currentUserId = 'admin';
+    const v1 = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/vote`,
+      payload: { action: 'play_next', trackId: candidateId },
+    });
+    expect(v1.statusCode).toBe(200);
+    const v1Body = v1.json() as {
+      triggered: boolean;
+      requiredVotes: number;
+      state: { queue: Array<{ id: string }>; playNextVotes?: Record<string, string[]> };
+    };
+    expect(v1Body.triggered).toBe(false);
+    expect(v1Body.requiredVotes).toBe(2);
+    expect(v1Body.state.playNextVotes?.[candidateId]).toEqual(['admin']);
+
+    // Second vote from regular member promotes Candidate to index 0
+    currentUserId = 'member';
+    const v2 = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/vote`,
+      payload: { action: 'play_next', trackId: candidateId },
+    });
+    expect(v2.statusCode).toBe(200);
+    const v2Body = v2.json() as {
+      triggered: boolean;
+      state: { queue: Array<{ id: string; title: string }>; playNextVotes?: Record<string, string[]> };
+    };
+    expect(v2Body.triggered).toBe(true);
+    expect(v2Body.state.queue[0]?.id).toBe(candidateId);
+    expect(v2Body.state.playNextVotes).toEqual({});
+  });
+
+  it('guards queue_play_next, queue_jump, queue_shuffle, queue_move, and queue_clear behind MANAGE_MUSIC / MANAGE_SPACE', async () => {
+    currentUserId = 'member';
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/t0', title: 'T0' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/t1', title: 'T1' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/t2', title: 'T2' },
+    });
+    const lastRes = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/t3', title: 'T3' },
+    });
+    const [t1, t2, t3] = (lastRes.json() as { queue: Array<{ id: string }> }).queue;
+
+    // Regular member is forbidden from all queue management bypass actions
+    for (const payload of [
+      { action: 'queue_play_next', value: t3!.id },
+      { action: 'queue_jump', value: t2!.id },
+      { action: 'queue_shuffle' },
+      { action: 'queue_move', value: `${t3!.id}:0` },
+      { action: 'queue_clear' },
+    ]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+        payload,
+      });
+      expect(res.statusCode, `expected 403 for ${payload.action}`).toBe(403);
+    }
+
+    // Invalid action returns 400
+    const badAction = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'not_a_real_action' },
+    });
+    expect(badAction.statusCode).toBe(400);
+
+    // DJ (MANAGE_MUSIC) can bypass play next, shuffle, and jump
+    currentUserId = 'dj';
+    const playNextRes = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'queue_play_next', value: t3!.id },
+    });
+    expect(playNextRes.statusCode).toBe(200);
+    expect((playNextRes.json() as { queue: Array<{ id: string }> }).queue.map((t) => t.id)).toEqual([
+      t3!.id,
+      t1!.id,
+      t2!.id,
+    ]);
+
+    const shuffleRes = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'queue_shuffle' },
+    });
+    expect(shuffleRes.statusCode).toBe(200);
+    expect([...(shuffleRes.json() as { queue: Array<{ id: string }> }).queue.map((t) => t.id)].sort()).toEqual(
+      [t1!.id, t2!.id, t3!.id].sort(),
+    );
+
+    // Owner (MANAGE_SPACE) can bypass queue_jump
+    currentUserId = 'owner';
+    const jumpRes = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'queue_jump', value: t2!.id },
+    });
+    expect(jumpRes.statusCode).toBe(200);
+    const jumped = jumpRes.json() as { currentTrack: { id: string } | null; queue: Array<{ id: string }> };
+    expect(jumped.currentTrack?.id).toBe(t2!.id);
+    expect(jumped.queue.some((t) => t.id === t2!.id)).toBe(false);
+  });
 });

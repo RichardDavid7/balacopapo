@@ -234,6 +234,10 @@ describe('ui server', () => {
     const match = UI_HTML.match(/<script>([\s\S]*?)<\/script>/);
     expect(match?.[1]).toBeTruthy();
     expect(() => new vm.Script(match![1]!)).not.toThrow();
+    expect(UI_HTML).toContain('id="btnShuffleQueue"');
+    expect(UI_HTML).toContain("sendControl('queue_shuffle')");
+    expect(UI_HTML).toContain("sendControl('queue_jump'");
+    expect(UI_HTML).toContain("sendControl('queue_play_next'");
 
     // Extract and syntax-check BRIDGE_WORKLET_SOURCE as standalone JS too
     const ctx = vm.createContext({});
@@ -389,8 +393,26 @@ describe('controller scopes, queue_move, and enqueue', () => {
         payload: { trackId: 'track:with:colons', toIndex: 2 },
       });
 
-      await controller.enqueue('vc-1', 'daft punk around the world');
+      await controller.control('vc-1', 'queue_play_next', 'trk-9');
       expect(received[1]).toMatchObject({
+        type: 'queue_play_next',
+        payload: { trackId: 'trk-9' },
+      });
+
+      await controller.control('vc-1', 'queue_jump', 'trk-7');
+      expect(received[2]).toMatchObject({
+        type: 'queue_jump',
+        payload: { trackId: 'trk-7', nextTrackId: 'trk-7' },
+      });
+
+      await controller.control('vc-1', 'queue_shuffle');
+      expect(received[3]).toMatchObject({
+        type: 'queue_shuffle',
+        payload: {},
+      });
+
+      await controller.enqueue('vc-1', 'daft punk around the world');
+      expect(received[4]).toMatchObject({
         type: 'play',
         payload: {
           track: {
@@ -401,10 +423,15 @@ describe('controller scopes, queue_move, and enqueue', () => {
         },
       });
 
-      await controller.enqueue('vc-1', 'dlna://srv1/track42', 'Minha Faixa', { artist: 'Artista', durationSec: 180 });
-      expect(received[2]).toMatchObject({
+      await controller.enqueue('vc-1', 'dlna://srv1/track42', 'Minha Faixa', {
+        artist: 'Artista',
+        durationSec: 180,
+        playNext: true,
+      });
+      expect(received[5]).toMatchObject({
         type: 'play',
         payload: {
+          playNext: true,
           track: {
             source: 'dlna',
             url: 'dlna://srv1/track42',

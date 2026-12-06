@@ -508,8 +508,9 @@
     "stop": "Stop",
     "voteSkipTitle": "Vote to skip ({{votes}}/{{required}} — {{pct}}%)",
     "togglePanel": "Toggle music controls",
-    "addPlaceholder": "Paste YouTube, Navidrome, or audio URL...",
+    "addPlaceholder": "Search song name or paste URL...",
     "add": "Add",
+    "addNext": "Next",
     "voteSkipThreshold": "Vote-skip threshold",
     "volume": "Volume",
     "queueHeading": "Queue ({{total}})",
@@ -533,7 +534,13 @@
     "pauseNow": "Pause now",
     "playNow": "Play now",
     "stopNow": "Stop now",
-    "requestedBy": "Requested by {{name}}"
+    "requestedBy": "Requested by {{name}}",
+    "upNextBadge": "Up next",
+    "votePlayNextTitle": "Vote to play \"{{title}}\" next ({{votes}}/{{required}} — {{pct}}%)",
+    "bypassPlayNextTitle": "Play \"{{title}}\" next (Bypass)",
+    "playTrackNowTitle": "Play \"{{title}}\" now (Bypass)",
+    "shuffleQueue": "Shuffle",
+    "queueEmptyHint": "Queue is empty — search a song or paste a URL above."
   },
   "cameraPreview": {
     "title": "Camera Preview",

@@ -196,7 +196,10 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
         <div class="card">
           <div class="row-between" style="margin-bottom:8px">
             <b>Fila (<span id="queueCount">0</span>)</b>
-            <button class="sec" id="btnClearQueue" style="padding:5px 10px;font-size:12px">Limpar fila</button>
+            <div class="row">
+              <button class="sec" id="btnShuffleQueue" style="padding:5px 10px;font-size:12px" title="Embaralhar fila">🔀 Embaralhar</button>
+              <button class="sec" id="btnClearQueue" style="padding:5px 10px;font-size:12px">Limpar fila</button>
+            </div>
           </div>
           <div id="queueList" class="muted">A fila está vazia.</div>
         </div>
@@ -1389,12 +1392,15 @@ function renderStatus(s) {
 
     const q = p.queue || [];
     $('queueCount').textContent = String(q.length);
+    $('btnShuffleQueue').disabled = q.length < 2;
     $('queueList').innerHTML = q.length ? q.map((t, i) =>
       '<div class="queue-item">' +
         '<div class="queue-num">' + (i + 1) + '</div>' +
         '<div class="queue-meta"><div class="queue-title">' + esc(t.title) + '</div>' +
         '<div class="queue-sub">' + esc(t.artist || t.source.toUpperCase()) + (t.durationSec ? ' · ' + fmt(t.durationSec) : '') + '</div></div>' +
         '<div class="queue-actions">' +
+          '<button class="sec sm" title="Tocar agora" data-jump="' + esc(t.id) + '">▶</button>' +
+          (i > 0 ? '<button class="sec sm" title="Tocar como próxima" data-play-next="' + esc(t.id) + '">⏭</button>' : '') +
           '<button class="sec sm" title="Mover para cima" data-move-up="' + esc(t.id) + '" data-idx="' + i + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
           '<button class="sec sm" title="Mover para baixo" data-move-down="' + esc(t.id) + '" data-idx="' + i + '"' + (i === q.length - 1 ? ' disabled' : '') + '>↓</button>' +
           '<button class="sec sm" title="Remover da fila" data-remove="' + esc(t.id) + '">×</button>' +
@@ -1402,6 +1408,12 @@ function renderStatus(s) {
       '</div>'
     ).join('') : '<span class="muted">A fila está vazia.</span>';
 
+    $('queueList').querySelectorAll('[data-jump]').forEach(btn => {
+      btn.onclick = () => sendControl('queue_jump', btn.getAttribute('data-jump'));
+    });
+    $('queueList').querySelectorAll('[data-play-next]').forEach(btn => {
+      btn.onclick = () => sendControl('queue_play_next', btn.getAttribute('data-play-next'));
+    });
     $('queueList').querySelectorAll('[data-move-up]').forEach(btn => {
       btn.onclick = () => {
         const id = btn.getAttribute('data-move-up');
@@ -1463,6 +1475,7 @@ $('btnPlayPause').onclick = () => {
 };
 $('btnSkip').onclick = () => sendControl('skip');
 $('btnStop').onclick = () => sendControl('stop');
+$('btnShuffleQueue').onclick = () => sendControl('queue_shuffle');
 $('btnClearQueue').onclick = () => sendControl('queue_clear');
 $('btnLoop').onclick = () => {
   const cur = activeChannelObj()?.player?.loopMode || 'off';

@@ -506,8 +506,9 @@
     "stop": "停止",
     "voteSkipTitle": "投票跳过 ({{votes}}/{{required}} — {{pct}}%)",
     "togglePanel": "展开或收起音乐控制",
-    "addPlaceholder": "粘贴 YouTube、Navidrome 或音频链接...",
+    "addPlaceholder": "搜索歌曲名称或粘贴链接...",
     "add": "添加",
+    "addNext": "下一首",
     "voteSkipThreshold": "投票跳过比例",
     "volume": "音量",
     "queueHeading": "播放队列 ({{total}})",
@@ -531,7 +532,13 @@
     "pauseNow": "立即暂停",
     "playNow": "立即播放",
     "stopNow": "立即停止",
-    "requestedBy": "点歌人：{{name}}"
+    "requestedBy": "点歌人：{{name}}",
+    "upNextBadge": "即将播放",
+    "votePlayNextTitle": "投票让“{{title}}”下一首播放（{{votes}}/{{required}} — {{pct}}%）",
+    "bypassPlayNextTitle": "让“{{title}}”下一首播放（管理员绕过）",
+    "playTrackNowTitle": "立即播放“{{title}}”（管理员绕过）",
+    "shuffleQueue": "随机排序",
+    "queueEmptyHint": "队列为空 — 在上方搜索歌曲或粘贴链接即可添加。"
   },
   "cameraPreview": {
     "title": "摄像头预览",

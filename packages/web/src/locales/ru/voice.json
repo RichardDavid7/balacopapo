@@ -512,8 +512,9 @@
     "stop": "Стоп",
     "voteSkipTitle": "Голосовать за пропуск ({{votes}}/{{required}} — {{pct}}%)",
     "togglePanel": "Переключить панель музыки",
-    "addPlaceholder": "Вставьте ссылку YouTube, Navidrome или аудио...",
+    "addPlaceholder": "Введите название трека или вставьте ссылку...",
     "add": "Добавить",
+    "addNext": "Следующим",
     "voteSkipThreshold": "Порог голосования за пропуск",
     "volume": "Громкость",
     "queueHeading": "Очередь ({{total}})",
@@ -537,7 +538,13 @@
     "pauseNow": "Пауза сейчас",
     "playNow": "Играть сейчас",
     "stopNow": "Стоп сейчас",
-    "requestedBy": "Добавил(а) {{name}}"
+    "requestedBy": "Добавил(а) {{name}}",
+    "upNextBadge": "Далее",
+    "votePlayNextTitle": "Голосовать за «{{title}}» следующим ({{votes}}/{{required}} — {{pct}}%)",
+    "bypassPlayNextTitle": "Поставить «{{title}}» следующим (Обход)",
+    "playTrackNowTitle": "Включить «{{title}}» сейчас (Обход)",
+    "shuffleQueue": "Перемешать",
+    "queueEmptyHint": "Очередь пуста — введите название трека или вставьте ссылку выше."
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",

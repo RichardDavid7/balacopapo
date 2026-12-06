@@ -508,8 +508,9 @@
     "stop": "Stoppen",
     "voteSkipTitle": "Zum Überspringen abstimmen ({{votes}}/{{required}} — {{pct}}%)",
     "togglePanel": "Musiksteuerung umschalten",
-    "addPlaceholder": "YouTube-, Navidrome- oder Audio-URL einfügen...",
+    "addPlaceholder": "Songnamen suchen oder URL einfügen...",
     "add": "Hinzufügen",
+    "addNext": "Nächster",
     "voteSkipThreshold": "Vote-Skip-Schwelle",
     "volume": "Lautstärke",
     "queueHeading": "Warteschlange ({{total}})",
@@ -533,7 +534,13 @@
     "pauseNow": "Sofort pausieren",
     "playNow": "Sofort abspielen",
     "stopNow": "Sofort stoppen",
-    "requestedBy": "Gewünscht von {{name}}"
+    "requestedBy": "Gewünscht von {{name}}",
+    "upNextBadge": "Als Nächstes",
+    "votePlayNextTitle": "Dafür stimmen, „{{title}}“ als Nächstes zu spielen ({{votes}}/{{required}} — {{pct}}%)",
+    "bypassPlayNextTitle": "„{{title}}“ als Nächstes abspielen (Bypass)",
+    "playTrackNowTitle": "„{{title}}“ sofort abspielen (Bypass)",
+    "shuffleQueue": "Mischen",
+    "queueEmptyHint": "Die Warteschlange ist leer — suche einen Song oder füge oben eine URL ein."
   },
   "cameraPreview": {
     "title": "Kameravorschau",

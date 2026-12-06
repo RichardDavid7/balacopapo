@@ -66,7 +66,7 @@ export class ChannelPlayer {
       case 'play': {
         const track = p.track as MusicTrack | undefined;
         if (!track?.url) return;
-        if (this.queue.add(track)) this.startCurrent(0);
+        if (this.queue.add(track, Boolean(p.playNext))) this.startCurrent(0);
         else this.prefetchNext();
         break;
       }
@@ -102,12 +102,44 @@ export class ChannelPlayer {
         if (this.queue.current && typeof p.positionSec === 'number') this.startCurrent(p.positionSec);
         break;
       case 'queue_remove':
-        if (typeof p.trackId === 'string') this.queue.remove(p.trackId);
+        if (typeof p.trackId === 'string') {
+          const prevNextId = this.queue.queue[0]?.id;
+          this.queue.remove(p.trackId);
+          if (this.queue.queue[0]?.id !== prevNextId) this.prefetchNext();
+        }
         break;
       case 'queue_move':
         if (typeof p.trackId === 'string' && typeof p.toIndex === 'number') {
+          const prevNextId = this.queue.queue[0]?.id;
           this.queue.move(p.trackId, p.toIndex);
+          if (p.toIndex === 0 || this.queue.queue[0]?.id !== prevNextId) this.prefetchNext();
         }
+        break;
+      case 'queue_play_next':
+        if (typeof p.trackId === 'string' && this.queue.moveToFront(p.trackId)) {
+          this.prefetchNext();
+        }
+        break;
+      case 'queue_jump': {
+        const targetId =
+          typeof p.nextTrackId === 'string'
+            ? p.nextTrackId
+            : typeof p.trackId === 'string'
+              ? p.trackId
+              : undefined;
+        if (targetId) {
+          const next = this.queue.advance(targetId);
+          if (next) this.startCurrent(0);
+        }
+        break;
+      }
+      case 'queue_shuffle':
+        if (Array.isArray(p.orderIds)) {
+          this.queue.reorder(p.orderIds.filter((x): x is string => typeof x === 'string'));
+        } else {
+          this.queue.shuffle();
+        }
+        this.prefetchNext();
         break;
       case 'queue_clear':
         this.queue.clear();

@@ -510,8 +510,9 @@
     "stop": "Parar",
     "voteSkipTitle": "Votar para pular ({{votes}}/{{required}} — {{pct}}%)",
     "togglePanel": "Abrir ou recolher controles de música",
-    "addPlaceholder": "Cole link do YouTube, Navidrome ou áudio...",
+    "addPlaceholder": "Busque o nome da música ou cole uma URL...",
     "add": "Adicionar",
+    "addNext": "Próxima",
     "voteSkipThreshold": "Votos para pular",
     "volume": "Volume",
     "queueHeading": "Fila ({{total}})",
@@ -535,7 +536,13 @@
     "pauseNow": "Pausar agora",
     "playNow": "Tocar agora",
     "stopNow": "Parar agora",
-    "requestedBy": "Pedido por {{name}}"
+    "requestedBy": "Pedido por {{name}}",
+    "upNextBadge": "A seguir",
+    "votePlayNextTitle": "Votar para tocar \"{{title}}\" a seguir ({{votes}}/{{required}} — {{pct}}%)",
+    "bypassPlayNextTitle": "Tocar \"{{title}}\" a seguir (Bypass)",
+    "playTrackNowTitle": "Tocar \"{{title}}\" agora (Bypass)",
+    "shuffleQueue": "Embaralhar",
+    "queueEmptyHint": "A fila está vazia — busque uma música ou cole uma URL acima."
   },
   "cameraPreview": {
     "title": "Prévia da Câmera",

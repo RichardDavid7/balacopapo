@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { MusicControlAction, MusicVoteAction } from '@backspace/shared';
 import { useMusicStore } from '../../stores/musicStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -11,8 +12,12 @@ const VOTE_SKIP_PCT_OPTIONS = [25, 50, 60, 75, 100] as const;
 
 function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
-  const mins = Math.floor(safe / 60);
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
   const rem = safe % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
@@ -75,14 +80,18 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   const hasVotedPause = Boolean(myUserId && pauseVotes.includes(myUserId));
   const hasVotedStop = Boolean(myUserId && stopVotes.includes(myUserId));
   const loopMode = state?.loopMode ?? 'off';
+  const totalQueueDurationSec = (state?.queue ?? []).reduce(
+    (sum, track) => sum + (typeof track.durationSec === 'number' && track.durationSec > 0 ? track.durationSec : 0),
+    0,
+  );
 
-  const handleEnqueue = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitEnqueue = async (playNext = false) => {
     const trimmed = urlInput.trim();
     if (!trimmed) return;
     setBusy(true);
     try {
-      const updated = await client.music.enqueue(channelId, { url: trimmed });
+      const payload = playNext ? { url: trimmed, playNext: true } : { url: trimmed };
+      const updated = await client.music.enqueue(channelId, payload);
       setChannelState(updated);
       setUrlInput('');
     } catch {
@@ -92,10 +101,17 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
     }
   };
 
-  const handleVote = async (action: 'skip' | 'pause' | 'stop') => {
+  const handleEnqueue = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitEnqueue(false);
+  };
+
+  const handleVote = async (action: MusicVoteAction, trackId?: string) => {
     setBusy(true);
     try {
-      const res = await client.music.vote(channelId, action);
+      const res = trackId !== undefined
+        ? await client.music.vote(channelId, action, trackId)
+        : await client.music.vote(channelId, action);
       setChannelState(res.state);
     } catch {
       addToast(t('voice:music.actionFailed'), 'warning');
@@ -105,7 +121,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   };
 
   const handleControl = async (
-    action: 'pause' | 'resume' | 'skip' | 'stop' | 'volume' | 'loop' | 'queue_remove' | 'queue_move' | 'queue_clear',
+    action: MusicControlAction,
     value?: number | string,
   ) => {
     if (!canManageMusic) return;
@@ -285,8 +301,8 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
             </div>
           )}
 
-          {/* Add track URL */}
-          <form onSubmit={(e) => { void handleEnqueue(e); }} className="flex items-center gap-1.5">
+          {/* Add track by song name or URL */}
+          <form onSubmit={handleEnqueue} className="flex items-center gap-1.5">
             <input
               type="text"
               value={urlInput}
@@ -294,6 +310,17 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
               placeholder={t('voice:music.addPlaceholder')}
               className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-base border border-border-soft text-[11px] text-txt-primary placeholder:text-txt-tertiary focus:outline-none focus:border-accent-primary"
             />
+            {canManageMusic && currentTrack && (
+              <button
+                type="button"
+                disabled={busy || !urlInput.trim()}
+                onClick={() => void submitEnqueue(true)}
+                title={t('voice:music.addNext')}
+                className="px-2 py-1.5 rounded-lg bg-accent-amber/15 hover:bg-accent-amber/25 text-accent-amber text-[11px] font-semibold transition-colors disabled:opacity-40 shrink-0"
+              >
+                {t('voice:music.addNext')}
+              </button>
+            )}
             <button
               type="submit"
               disabled={busy || !urlInput.trim()}
@@ -503,25 +530,55 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
             </div>
           )}
 
-          {/* Upcoming Queue — managers can reorder/remove/clear; regular members can remove their own queued tracks */}
+          {/* Upcoming Queue — everyone can vote Play Next (idx > 0); managers also get bypass #1, Play Now, Shuffle, reorder, clear */}
           {state && state.queue.length > 0 && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] text-txt-tertiary uppercase font-semibold">
-                <span>{t('voice:music.queueHeading', { total: state.queue.length })}</span>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-txt-tertiary uppercase font-semibold">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span>{t('voice:music.queueHeading', { total: state.queue.length })}</span>
+                  {totalQueueDurationSec > 0 && (
+                    <span className="tabular-nums font-medium normal-case text-txt-secondary">
+                      · {formatDuration(totalQueueDurationSec)}
+                    </span>
+                  )}
+                </div>
                 {canManageMusic && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleControl('queue_clear')}
-                    className="text-accent-rose hover:underline normal-case font-medium disabled:opacity-40"
-                  >
-                    {t('voice:music.clearQueue')}
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {state.queue.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleControl('queue_shuffle')}
+                        title={t('voice:music.shuffleQueue')}
+                        className="text-accent-primary hover:underline normal-case font-medium disabled:opacity-40"
+                      >
+                        {t('voice:music.shuffleQueue')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleControl('queue_clear')}
+                      className="text-accent-rose hover:underline normal-case font-medium disabled:opacity-40"
+                    >
+                      {t('voice:music.clearQueue')}
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="max-h-40 overflow-y-auto scrollbar-thin space-y-1">
                 {state.queue.map((track, idx) => {
                   const canRemoveTrack = canManageMusic || (myUserId !== null && track.requestedByUserId === myUserId);
+                  const playNextVoters = state.playNextVotes?.[track.id] ?? [];
+                  const playNextVoteCount = playNextVoters.length;
+                  const hasVotedPlayNext = Boolean(myUserId && playNextVoters.includes(myUserId));
+                  const votePlayNextLabel = t('voice:music.votePlayNextTitle', {
+                    title: track.title,
+                    votes: playNextVoteCount,
+                    required: requiredVotes,
+                    pct: thresholdPct,
+                  });
+                  const showActions = idx > 0 || canManageMusic || canRemoveTrack;
                   return (
                     <div
                       key={track.id}
@@ -542,21 +599,66 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
                         canManageMusic ? 'cursor-grab active:cursor-grabbing' : ''
                       } ${dragTrackId === track.id ? 'opacity-50' : ''}`}
                     >
-                      <div className="truncate flex-1 min-w-0">
-                        <span className="text-txt-secondary">
-                          <span className="text-txt-tertiary tabular-nums mr-1">{idx + 1}.</span>
-                          {track.title}
-                        </span>
-                        {track.requestedByName && (
-                          <span className="text-[10px] text-txt-tertiary ml-1.5">
-                            · {track.requestedByName}
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                        <div className="truncate min-w-0">
+                          <span className="text-txt-secondary">
+                            <span className="text-txt-tertiary tabular-nums mr-1">{idx + 1}.</span>
+                            {track.title}
+                          </span>
+                          {track.requestedByName && (
+                            <span className="text-[10px] text-txt-tertiary ml-1.5">
+                              · {track.requestedByName}
+                            </span>
+                          )}
+                        </div>
+                        {idx === 0 && (
+                          <span className="px-1 py-0.5 rounded bg-accent-mint/15 text-accent-mint text-[9px] font-semibold uppercase shrink-0">
+                            {t('voice:music.upNextBadge')}
                           </span>
                         )}
                       </div>
-                      {(canManageMusic || canRemoveTrack) && (
+                      {showActions && (
                         <div className="flex items-center gap-0.5 shrink-0">
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleVote('play_next', track.id)}
+                              title={votePlayNextLabel}
+                              aria-label={votePlayNextLabel}
+                              className={`h-5 px-1.5 rounded-full flex items-center justify-center gap-0.5 text-[10px] font-semibold tabular-nums transition-colors disabled:opacity-40 ${
+                                hasVotedPlayNext
+                                  ? 'bg-accent-mint/20 text-accent-mint'
+                                  : 'bg-white/[0.07] hover:bg-white/[0.14] text-txt-secondary hover:text-txt-primary'
+                              }`}
+                            >
+                              <span>⏭ {playNextVoteCount}/{requiredVotes}</span>
+                            </button>
+                          )}
+                          {canManageMusic && idx > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleControl('queue_play_next', track.id)}
+                              title={t('voice:music.bypassPlayNextTitle', { title: track.title })}
+                              aria-label={t('voice:music.bypassPlayNextTitle', { title: track.title })}
+                              className="h-5 px-1.5 rounded bg-accent-amber/15 text-accent-amber hover:bg-accent-amber/25 text-[10px] font-semibold tabular-nums flex items-center justify-center transition-colors disabled:opacity-40"
+                            >
+                              #1
+                            </button>
+                          )}
                           {canManageMusic && (
                             <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleControl('queue_jump', track.id)}
+                                title={t('voice:music.playTrackNowTitle', { title: track.title })}
+                                aria-label={t('voice:music.playTrackNowTitle', { title: track.title })}
+                                className="w-5 h-5 rounded bg-accent-primary/15 text-accent-primary hover:bg-accent-primary/25 text-[10px] font-semibold flex items-center justify-center transition-colors disabled:opacity-40"
+                              >
+                                ▶
+                              </button>
                               <button
                                 type="button"
                                 disabled={busy || idx === 0}
@@ -597,6 +699,12 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {currentTrack && (!state || state.queue.length === 0) && (
+            <div className="text-[10px] text-txt-tertiary bg-white/[0.03] rounded-md px-2 py-1.5 text-center">
+              {t('voice:music.queueEmptyHint')}
             </div>
           )}
 

@@ -349,6 +349,7 @@ export class Controller {
       durationSec?: number | null;
       source?: MusicSourceKind;
       thumbnailUrl?: string | null;
+      playNext?: boolean;
     },
   ): Promise<void> {
     const player = this.players.get(channelId);
@@ -418,7 +419,7 @@ export class Controller {
       id: crypto.randomBytes(6).toString('hex'),
       channelId,
       type: 'play',
-      payload: { track },
+      payload: meta?.playNext ? { track, playNext: true } : { track },
       issuedByUserId: 'local-app',
       createdAt: Date.now(),
     });
@@ -464,7 +465,7 @@ export class Controller {
     await this.enqueue(channelId, dest, cleanTitle);
   }
 
-  /** Executa um controle (pause/resume/skip/stop/volume/loop/seek/queue_remove/queue_move/queue_clear) pela UI local. */
+  /** Executa um controle (pause/resume/skip/stop/volume/loop/seek/queue_remove/queue_move/queue_play_next/queue_jump/queue_shuffle/queue_clear) pela UI local. */
   async control(channelId: string, action: MusicBotCommandType, value?: number | string): Promise<void> {
     const player = this.players.get(channelId);
     if (!player) throw new Error('Canal não está ativo no bot');
@@ -474,6 +475,11 @@ export class Controller {
     if (action === 'loop' && typeof value === 'string') payload.loopMode = value;
     if (action === 'seek' && typeof value === 'number') payload.positionSec = value;
     if (action === 'queue_remove' && typeof value === 'string') payload.trackId = value;
+    if (action === 'queue_play_next' && typeof value === 'string') payload.trackId = value;
+    if (action === 'queue_jump' && typeof value === 'string') {
+      payload.trackId = value;
+      payload.nextTrackId = value;
+    }
     if (action === 'queue_move' && typeof value === 'string') {
       const sep = value.lastIndexOf(':');
       if (sep > 0) {
@@ -485,6 +491,7 @@ export class Controller {
         }
       }
     }
+    // `queue_shuffle` embaralha a fila localmente via CSPRNG sem exigir payload adicional.
 
     await player.handleCommand({
       id: crypto.randomBytes(6).toString('hex'),

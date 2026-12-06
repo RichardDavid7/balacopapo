@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { MusicChannelState } from '@backspace/shared';
+import type { MusicPlayerState } from '@backspace/shared';
 import { MusicMiniPlayer } from './MusicMiniPlayer';
 import { useMusicStore } from '../../stores/musicStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -34,7 +34,7 @@ vi.mock('../../api/client', async (importOriginal) => {
   };
 });
 
-function makeMusicState(overrides: Partial<MusicChannelState> = {}): MusicChannelState {
+function makeMusicState(overrides: Partial<MusicPlayerState> = {}): MusicPlayerState {
   return {
     channelId: 'ch-music',
     botConnected: true,
@@ -47,6 +47,7 @@ function makeMusicState(overrides: Partial<MusicChannelState> = {}): MusicChanne
     skipVotes: [],
     pauseVotes: [],
     stopVotes: [],
+    playNextVotes: {},
     currentTrack: {
       id: 'trk-now',
       url: 'https://example.com/now',
@@ -88,10 +89,18 @@ function makeMusicState(overrides: Partial<MusicChannelState> = {}): MusicChanne
   };
 }
 
-function resetStores(opts: { isAdmin?: boolean; channelPerms?: string; spacePerms?: string } = {}) {
-  const state = makeMusicState();
+function resetStores(
+  opts: {
+    isAdmin?: boolean;
+    channelPerms?: string;
+    spacePerms?: string;
+    stateOverrides?: Partial<MusicPlayerState>;
+  } = {},
+) {
+  const state = makeMusicState(opts.stateOverrides);
   mocks.getState.mockResolvedValue(state);
-  mocks.vote.mockResolvedValue({ triggered: false, votes: 1, required: 2, state });
+  mocks.enqueue.mockResolvedValue(state);
+  mocks.vote.mockResolvedValue({ triggered: false, requiredVotes: 2, state });
   mocks.control.mockResolvedValue(state);
   mocks.updateSettings.mockResolvedValue(state);
 
@@ -149,6 +158,23 @@ describe('MusicMiniPlayer', () => {
     expect(removeOwnBtn).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Delete Someone Else Song/i })).not.toBeInTheDocument();
 
+    // Index 0 has "Up next" badge and no Vote Play Next button; total duration (180 + 190 = 6:10) is shown
+    expect(screen.getByText('Up next')).toBeInTheDocument();
+    expect(screen.getByText(/6:10/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Vote to play "My Own Song" next/i })).not.toBeInTheDocument();
+
+    // Index 1 shows normal Vote Play Next pill for regular listeners
+    const votePlayNextBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next/i });
+    expect(votePlayNextBtn).toHaveTextContent('⏭ 0/2');
+    await userEvent.click(votePlayNextBtn);
+    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other'));
+
+    // Regular listeners do NOT see manager bypass buttons (Add Next, Shuffle, #1, Play Now)
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Play "Someone Else Song" next \(Bypass\)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Play "Someone Else Song" now \(Bypass\)/i })).not.toBeInTheDocument();
+
     await userEvent.click(removeOwnBtn);
     await waitFor(() => {
       expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_remove', value: 'trk-own' });
@@ -173,5 +199,66 @@ describe('MusicMiniPlayer', () => {
     const bypassSkipBtn = screen.getByRole('button', { name: 'Skip now' });
     await userEvent.click(bypassSkipBtn);
     await waitFor(() => expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'skip', value: undefined }));
+
+    // Manager STILL sees normal Vote Play Next on index 1 alongside bypass #1 and ▶
+    const votePlayNextBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next/i });
+    await userEvent.click(votePlayNextBtn);
+    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other'));
+
+    const bypassPlayNextBtn = screen.getByRole('button', { name: 'Play "Someone Else Song" next (Bypass)' });
+    expect(bypassPlayNextBtn).toHaveTextContent('#1');
+    await userEvent.click(bypassPlayNextBtn);
+    await waitFor(() => {
+      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_play_next', value: 'trk-other' });
+    });
+
+    const playNowBtn = screen.getByRole('button', { name: 'Play "Someone Else Song" now (Bypass)' });
+    expect(playNowBtn).toHaveTextContent('▶');
+    await userEvent.click(playNowBtn);
+    await waitFor(() => {
+      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_jump', value: 'trk-other' });
+    });
+
+    // Manager can shuffle queue
+    const shuffleBtn = screen.getByRole('button', { name: 'Shuffle' });
+    await userEvent.click(shuffleBtn);
+    await waitFor(() => {
+      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_shuffle', value: undefined });
+    });
+
+    // Manager can add a track directly as Next (playNext: true) using search query or URL
+    const input = screen.getByPlaceholderText('Search song name or paste URL...');
+    await userEvent.type(input, 'Daft Punk Around the World');
+    const addNextBtn = screen.getByRole('button', { name: 'Next' });
+    await userEvent.click(addNextBtn);
+    await waitFor(() => {
+      expect(mocks.enqueue).toHaveBeenCalledWith('ch-music', {
+        url: 'Daft Punk Around the World',
+        playNext: true,
+      });
+    });
+  });
+
+  it('highlights voted play-next tracks and shows empty-queue hint when no upcoming tracks exist', () => {
+    resetStores({
+      isAdmin: false,
+      stateOverrides: {
+        playNextVotes: { 'trk-other': ['user-me'] },
+      },
+    });
+    const { unmount } = render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+
+    const votedBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next \(1\/2/i });
+    expect(votedBtn).toHaveTextContent('⏭ 1/2');
+    expect(votedBtn.className).toContain('bg-accent-mint/20');
+    expect(votedBtn.className).toContain('text-accent-mint');
+    unmount();
+
+    resetStores({
+      isAdmin: false,
+      stateOverrides: { queue: [] },
+    });
+    render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+    expect(screen.getByText('Queue is empty — search a song or paste a URL above.')).toBeInTheDocument();
   });
 });
