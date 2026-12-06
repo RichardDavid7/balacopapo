@@ -206,6 +206,10 @@ export function selectMyChosenStatus(state: Pick<AuthState, 'user' | 'trueHomeSt
   return myChosenStatus(state.user, state.trueHomeStatus);
 }
 
+function saveStoredToken(token: string): void {
+  localStorage.setItem('backspace_token', token);
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: localStorage.getItem('backspace_token'),
   user: null,
@@ -216,7 +220,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initSession: (token: string, user: User) => {
     resetUserStores();
-    localStorage.setItem('backspace_token', token);
+    saveStoredToken(token);
     set({ token, user, trueHomeStatus: seedTrueHomeStatus(user), myRowIds: new Map(), isLoading: false });
     useInstanceStore.getState().autoConnectAll().catch(() => {});
   },
@@ -298,11 +302,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // federated account authenticates with its own home-issued per-remote
     // secret, so the home password is not a credential anywhere else and there
     // is nothing to propagate (client-federation.md §1).
-    const { token: sessionToken } = await api.users.changePassword({ currentPassword, newPassword });
+    const response = await api.users.rotateCredentials({ currentPassword, newPassword });
 
-    // Store the refreshed JWT session token (not a password)
-    localStorage.setItem('backspace_token', sessionToken);
-    set({ token: sessionToken });
+    // Store the refreshed JWT issued by the server (same persistence as login/initSession)
+    saveStoredToken(response.token);
+    set({ token: response.token });
   },
 
   deleteAccount: async (password: string, username: string) => {

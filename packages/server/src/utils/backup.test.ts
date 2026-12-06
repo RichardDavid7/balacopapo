@@ -16,7 +16,7 @@ vi.mock('../config.js', () => ({
   },
 }));
 
-import { createSnapshot, pruneSnapshots, listSnapshots } from './backup.js';
+import { createSnapshot, pruneSnapshots, listSnapshots, parseOffsiteCommand } from './backup.js';
 
 function seededDb(): Database.Database {
   const db = new Database(':memory:');
@@ -58,5 +58,22 @@ describe('pruneSnapshots', () => {
     pruneSnapshots();
     const remaining = listSnapshots().filter(s => s.reason === 'manual');
     expect(remaining.length).toBe(2); // keepManual = 2
+  });
+});
+
+describe('parseOffsiteCommand', () => {
+  it('splits executable + args without a shell and appends snapshotPath when $1 is omitted', () => {
+    expect(parseOffsiteCommand('/usr/local/bin/upload-backup.sh --quiet', '/data/snap.db')).toEqual({
+      executable: '/usr/local/bin/upload-backup.sh',
+      args: ['--quiet', '/data/snap.db'],
+    });
+  });
+
+  it('substitutes explicit $1 tokens and honors quoted arguments', () => {
+    expect(parseOffsiteCommand('rclone copy "$1" "remote:my backups"', '/data/snap 1.db')).toEqual({
+      executable: 'rclone',
+      args: ['copy', '/data/snap 1.db', 'remote:my backups'],
+    });
+    expect(parseOffsiteCommand('   ', '/data/snap.db')).toBeNull();
   });
 });

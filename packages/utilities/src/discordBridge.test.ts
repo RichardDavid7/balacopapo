@@ -4,12 +4,14 @@ import prism from 'prism-media';
 import {
   BoundedPcmOutput,
   DISCORD_GATEWAY_INTENTS,
+  DISCORD_GATEWAY_URL,
   DiscordVoiceBridge,
   MAX_OUTBOUND_BACKLOG_BYTES,
   PCM_CHANNELS,
   PCM_FRAME_BYTES,
   PCM_FRAME_SAMPLES,
   PCM_SAMPLE_RATE,
+  buildGatewayUrl,
   listDiscordGuilds,
   listDiscordVoiceChannels,
   mixPcmFrames,
@@ -52,6 +54,17 @@ describe('PCM constants and gateway intents', () => {
     expect(PCM_FRAME_BYTES).toBe(3840);
     expect(MAX_OUTBOUND_BACKLOG_BYTES).toBe(3840 * 25);
     expect(DISCORD_GATEWAY_INTENTS).toBe(129);
+  });
+
+  it('restricts Discord Gateway URLs to the official wss allowlist', () => {
+    expect(buildGatewayUrl('wss://gateway.discord.gg')).toBe(DISCORD_GATEWAY_URL);
+    expect(buildGatewayUrl('wss://gateway-us-east1-b.discord.gg/')).toBe(
+      'wss://gateway-us-east1-b.discord.gg/?v=10&encoding=json',
+    );
+    expect(buildGatewayUrl('ws://gateway.discord.gg')).toBe(DISCORD_GATEWAY_URL);
+    expect(buildGatewayUrl('wss://evil.example.com/?v=10')).toBe(DISCORD_GATEWAY_URL);
+    expect(buildGatewayUrl('wss://user:pass@gateway.discord.gg')).toBe(DISCORD_GATEWAY_URL);
+    expect(buildGatewayUrl('not-a-url')).toBe(DISCORD_GATEWAY_URL);
   });
 });
 

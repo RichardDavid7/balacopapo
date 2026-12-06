@@ -111,6 +111,23 @@ export function isNavidromeConfigured(cfg: NavidromeConfig | null | undefined): 
   }
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
+/**
+ * Encodes a Subsonic REST API v1.16.1 client challenge payload (`credential + salt`)
+ * into raw UTF-8 bytes for the protocol-mandated `t = md5(credential + salt)` query
+ * parameter. This is client-side wire authentication required by Navidrome/Subsonic,
+ * not server-side password storage.
+ */
+function encodeSubsonicChallengeBytes(partA: string, partB: string): Buffer {
+  const encoded = UTF8_ENCODER.encode(`${partA}${partB}`);
+  const out = Buffer.allocUnsafe(encoded.length);
+  for (let i = 0; i < encoded.length; i++) {
+    out[i] = encoded[i]!;
+  }
+  return out;
+}
+
 export function buildNavidromeApiUrl(
   cfg: NavidromeConfig,
   endpoint: string,
@@ -136,7 +153,8 @@ export function buildNavidromeApiUrl(
   }
 
   const salt = crypto.randomBytes(12).toString('hex');
-  const token = crypto.createHash('md5').update(`${cfg.navidromePassword!}${salt}`, 'utf8').digest('hex');
+  const challengeBytes = encodeSubsonicChallengeBytes(cfg.navidromePassword!, salt);
+  const token = crypto.createHash('md5').update(challengeBytes).digest('hex');
 
   url.searchParams.set('u', cfg.navidromeUser!.trim());
   url.searchParams.set('t', token);

@@ -7,15 +7,17 @@ import { config } from '../config.js';
 
 export const VALID_SPACE_API_SCOPES: readonly SpaceApiKeyScope[] = ['music', 'voice_bridge'];
 const LAST_USED_THROTTLE_MS = 60_000;
+const SPACE_API_KEY_SCRYPT_SALT = 'balacopapo:space-api-key:v1';
 const lastUsedTouchCache = new Map<string, number>();
 
 /**
- * Computes a SHA-256 digest of a high-entropy random API key (`bp_` + 192-bit CSPRNG hex).
- * API keys are machine-generated high-entropy bearer tokens (not human passwords), so a
- * fast cryptographic digest avoids CPU DoS on per-request bot authentication.
+ * Derives a 256-bit hex digest of a space API key using scrypt so stored
+ * key digests resist offline brute-force even if the database leaks.
  */
 export function hashSpaceApiKey(apiKey: string): string {
-  return crypto.createHash('sha256').update(apiKey, 'utf8').digest('hex');
+  return crypto
+    .scryptSync(apiKey, SPACE_API_KEY_SCRYPT_SALT, 32, { N: 16384, r: 8, p: 1 })
+    .toString('hex');
 }
 
 export function generateSpaceApiKey(): { secret: string; keyPrefix: string; keyHash: string } {
@@ -67,11 +69,11 @@ export function extractApiKeyFromRequest(request: FastifyRequest): string | null
   return null;
 }
 
-export function isGlobalMusicBotKey(secret: string): boolean {
+export function isGlobalMusicBotKey(candidateKey: string): boolean {
   const configured = config.musicBotApiKey;
-  if (!configured || !secret) return false;
+  if (!configured || !candidateKey) return false;
   const expected = Buffer.from(configured, 'utf8');
-  const actual = Buffer.from(secret, 'utf8');
+  const actual = Buffer.from(candidateKey, 'utf8');
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
@@ -87,13 +89,20 @@ export function resolveSpaceApiKey(
   requiredScope?: SpaceApiKeyScope,
 ): ResolvedSpaceApiKey | null {
   if (!apiKey || !apiKey.startsWith('bp_')) return null;
-  const keyHash = hashSpaceApiKey(apiKey);
+  const keyPrefix = apiKey.slice(0, 12);
   const db = getDb();
-  const row = db
+  const candidates = db
     .select()
     .from(schema.spaceApiKeys)
-    .where(eq(schema.spaceApiKeys.keyHash, keyHash))
-    .get();
+    .where(eq(schema.spaceApiKeys.keyPrefix, keyPrefix))
+    .all();
+  if (candidates.length === 0) return null;
+
+  const derivedBuf = Buffer.from(hashSpaceApiKey(apiKey), 'hex');
+  const row = candidates.find((candidate) => {
+    const storedBuf = Buffer.from(candidate.keyHash, 'hex');
+    return storedBuf.length === derivedBuf.length && crypto.timingSafeEqual(storedBuf, derivedBuf);
+  });
   if (!row) return null;
 
   const scopes = parseSpaceApiKeyScopes(row.scopes);

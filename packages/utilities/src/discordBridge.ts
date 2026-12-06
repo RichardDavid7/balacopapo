@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import {
   AudioPlayerStatus,
@@ -42,7 +43,33 @@ const GATEWAY_READY_TIMEOUT_MS = 15_000;
 const VOICE_READY_TIMEOUT_MS = 20_000;
 const SPEAKER_SILENCE_MS = 200;
 const MIXER_INTERVAL_MS = 20;
+const MIN_HEARTBEAT_INTERVAL_MS = 5_000;
+const MAX_HEARTBEAT_INTERVAL_MS = 120_000;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 41_250;
 const DISCORD_USER_AGENT = 'Balacopapo-Utilidades (https://github.com/RichardDavid7/balacopapo, 1.3.0)';
+
+const DISCORD_GATEWAY_ENDPOINTS: Readonly<Record<string, string>> = {
+  'gateway.discord.gg': DISCORD_GATEWAY_URL,
+  'gateway-us-east1-b.discord.gg': 'wss://gateway-us-east1-b.discord.gg/?v=10&encoding=json',
+  'gateway-us-east1-c.discord.gg': 'wss://gateway-us-east1-c.discord.gg/?v=10&encoding=json',
+  'gateway-us-east1-d.discord.gg': 'wss://gateway-us-east1-d.discord.gg/?v=10&encoding=json',
+  'gateway-us-central1-a.discord.gg': 'wss://gateway-us-central1-a.discord.gg/?v=10&encoding=json',
+  'gateway-us-central1-b.discord.gg': 'wss://gateway-us-central1-b.discord.gg/?v=10&encoding=json',
+  'gateway-us-central1-c.discord.gg': 'wss://gateway-us-central1-c.discord.gg/?v=10&encoding=json',
+  'gateway-us-central1-f.discord.gg': 'wss://gateway-us-central1-f.discord.gg/?v=10&encoding=json',
+  'gateway-us-west1-a.discord.gg': 'wss://gateway-us-west1-a.discord.gg/?v=10&encoding=json',
+  'gateway-us-west1-b.discord.gg': 'wss://gateway-us-west1-b.discord.gg/?v=10&encoding=json',
+  'gateway-us-west1-c.discord.gg': 'wss://gateway-us-west1-c.discord.gg/?v=10&encoding=json',
+  'gateway-europe-west1-b.discord.gg': 'wss://gateway-europe-west1-b.discord.gg/?v=10&encoding=json',
+  'gateway-europe-west1-c.discord.gg': 'wss://gateway-europe-west1-c.discord.gg/?v=10&encoding=json',
+  'gateway-europe-west1-d.discord.gg': 'wss://gateway-europe-west1-d.discord.gg/?v=10&encoding=json',
+  'gateway-asia-east1-a.discord.gg': 'wss://gateway-asia-east1-a.discord.gg/?v=10&encoding=json',
+  'gateway-asia-east1-b.discord.gg': 'wss://gateway-asia-east1-b.discord.gg/?v=10&encoding=json',
+  'gateway-asia-east1-c.discord.gg': 'wss://gateway-asia-east1-c.discord.gg/?v=10&encoding=json',
+  'gateway-southamerica-east1-a.discord.gg': 'wss://gateway-southamerica-east1-a.discord.gg/?v=10&encoding=json',
+  'gateway-southamerica-east1-b.discord.gg': 'wss://gateway-southamerica-east1-b.discord.gg/?v=10&encoding=json',
+  'gateway-southamerica-east1-c.discord.gg': 'wss://gateway-southamerica-east1-c.discord.gg/?v=10&encoding=json',
+};
 
 const FATAL_GATEWAY_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 
@@ -468,12 +495,17 @@ interface RawMemberInfo {
   };
 }
 
-function buildGatewayUrl(baseUrl: string): string {
+export function buildGatewayUrl(baseUrl: string): string {
   try {
-    const u = new URL(baseUrl);
-    if (!u.searchParams.has('v')) u.searchParams.set('v', '10');
-    if (!u.searchParams.has('encoding')) u.searchParams.set('encoding', 'json');
-    return u.toString();
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== 'wss:' || parsed.username || parsed.password || parsed.port) {
+      return DISCORD_GATEWAY_URL;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(DISCORD_GATEWAY_ENDPOINTS, host)) {
+      return DISCORD_GATEWAY_ENDPOINTS[host]!;
+    }
+    return DISCORD_GATEWAY_URL;
   } catch {
     return DISCORD_GATEWAY_URL;
   }
@@ -702,10 +734,15 @@ export class DiscordGatewayClient {
       case 10: {
         // Hello
         const d = (payload.d ?? {}) as { heartbeat_interval?: unknown };
-        const intervalMs =
-          typeof d.heartbeat_interval === 'number' && d.heartbeat_interval >= 1000
-            ? d.heartbeat_interval
-            : 41_250;
+        let intervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS;
+        if (
+          typeof d.heartbeat_interval === 'number' &&
+          Number.isFinite(d.heartbeat_interval) &&
+          d.heartbeat_interval >= MIN_HEARTBEAT_INTERVAL_MS &&
+          d.heartbeat_interval <= MAX_HEARTBEAT_INTERVAL_MS
+        ) {
+          intervalMs = Math.trunc(d.heartbeat_interval);
+        }
         this.startHeartbeat(intervalMs);
         this.identifyOrResume();
         break;
@@ -857,9 +894,18 @@ export class DiscordGatewayClient {
     });
   }
 
-  private startHeartbeat(intervalMs: number): void {
+  private startHeartbeat(rawIntervalMs: number): void {
     this.clearHeartbeatTimers();
     this.heartbeatAcked = true;
+
+    let intervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS;
+    if (
+      Number.isFinite(rawIntervalMs) &&
+      rawIntervalMs >= MIN_HEARTBEAT_INTERVAL_MS &&
+      rawIntervalMs <= MAX_HEARTBEAT_INTERVAL_MS
+    ) {
+      intervalMs = Math.trunc(rawIntervalMs);
+    }
 
     const sendPulse = () => {
       if (this.destroyed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
@@ -873,7 +919,7 @@ export class DiscordGatewayClient {
       this.sendJson({ op: 1, d: this.seq });
     };
 
-    const jitterMs = Math.max(100, Math.floor(intervalMs * Math.random()));
+    const jitterMs = crypto.randomInt(100, intervalMs);
     this.heartbeatJitterTimer = setTimeout(() => {
       this.heartbeatJitterTimer = null;
       sendPulse();

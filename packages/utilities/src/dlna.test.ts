@@ -331,6 +331,28 @@ describe('parseDeviceDescriptionXml and fetchDlnaServerDescription', () => {
     expect(parseDeviceDescriptionXml(makeDeviceXml(), 'http://127.0.0.1:8200/rootDesc.xml')).toBeNull();
   });
 
+  it('strips split and nested XML comments completely before parsing device metadata', () => {
+    const xml = `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <!<!--inner-->--<friendlyName>Fake Commented Name</friendlyName>-->
+    <friendlyName>Real LAN Server</friendlyName>
+    <manufacturer>HomeNAS</manufacturer>
+    <UDN>uuid:clean-xml-1</UDN>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>
+        <controlURL>/ctl/ContentDir</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>`;
+
+    const server = parseDeviceDescriptionXml(xml, LAN_LOCATION);
+    expect(server?.name).toBe('Real LAN Server');
+    expect(server?.manufacturer).toBe('HomeNAS');
+  });
+
   it('fetchDlnaServerDescription enforces LAN SSRF guard, marks manual servers, and rejects non-MediaServers', async () => {
     const fetchMock = vi.fn(async (input: string | URL) => {
       const url = String(input);

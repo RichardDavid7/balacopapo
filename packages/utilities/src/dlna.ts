@@ -282,7 +282,18 @@ function extractTagContent(xml: string, localTagName: string): string | null {
 }
 
 function stripXmlComments(xml: string): string {
-  return xml.replace(/<!--[\s\S]*?-->/g, '');
+  let current = xml;
+  while (true) {
+    const start = current.indexOf('<!--');
+    if (start === -1) break;
+    const end = current.indexOf('-->', start + 4);
+    if (end === -1) {
+      current = current.slice(0, start);
+      break;
+    }
+    current = current.slice(0, start) + current.slice(end + 3);
+  }
+  return current;
 }
 
 function findEnclosingDeviceBlock(xml: string, serviceIndex: number): string {
@@ -317,9 +328,15 @@ function findEnclosingDeviceBlock(xml: string, serviceIndex: number): string {
 }
 
 function removeNestedLists(deviceXml: string): string {
-  return deviceXml
-    .replace(/<(?:[a-zA-Z_][\w.-]*:)?deviceList(?:\s[^>]*)?>[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?deviceList>/gi, '')
-    .replace(/<(?:[a-zA-Z_][\w.-]*:)?serviceList(?:\s[^>]*)?>[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?serviceList>/gi, '');
+  let prev: string;
+  let current = deviceXml;
+  do {
+    prev = current;
+    current = current
+      .replace(/<(?:[a-zA-Z_][\w.-]*:)?deviceList(?:\s[^>]*)?>[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?deviceList>/gi, '')
+      .replace(/<(?:[a-zA-Z_][\w.-]*:)?serviceList(?:\s[^>]*)?>[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?serviceList>/gi, '');
+  } while (current !== prev);
+  return current;
 }
 
 export function parseSsdpLocations(messages: string[]): string[] {

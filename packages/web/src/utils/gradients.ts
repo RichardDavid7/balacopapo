@@ -3,7 +3,7 @@
  * Deterministic color assignment based on entity ID (snowflake) or name.
  */
 
-import type { AvatarColor } from '@backspace/shared';
+import { AVATAR_COLORS, type AvatarColor } from '@backspace/shared';
 
 export interface GradientEntry {
   from: string;      // hex start color
@@ -86,6 +86,13 @@ export function getSpaceGradient(id?: string | null, name?: string, avatarColor?
   }
   const key = id || name || 'unknown';
   return SPACE_GRADIENTS[hashString(key) % SPACE_GRADIENTS.length]!;
+}
+
+/** Picks an initial preset avatar/space color using Web Crypto CSPRNG instead of Math.random(). */
+export function pickInitialAvatarColor(): AvatarColor {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return AVATAR_COLORS[buf[0]! % AVATAR_COLORS.length] ?? 'mint';
 }
 
 /** Banner-color presets: 7 families × 3 shades (deep, vibrant, soft). */

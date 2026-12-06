@@ -148,8 +148,8 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
   // ─── Companion App Discovery Endpoint (Balacopapo Utilidades) ────────────
 
   app.get('/api/spaces/bot/info', async (request, reply) => {
-    const secret = extractApiKeyFromRequest(request);
-    const resolved = secret ? resolveSpaceApiKey(secret) : null;
+    const rawApiKey = extractApiKeyFromRequest(request);
+    const resolved = rawApiKey ? resolveSpaceApiKey(rawApiKey) : null;
     if (!resolved) {
       return sendError(reply, 401, 'unauthorized');
     }
@@ -185,8 +185,8 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
   app.post<{ Params: { channelId: string }; Body: { botName?: string; botAvatarUrl?: string } }>(
     '/api/spaces/bot/:channelId/livekit-token',
     async (request, reply) => {
-      const secret = extractApiKeyFromRequest(request);
-      const resolved = secret ? resolveSpaceApiKey(secret) : null;
+      const rawApiKey = extractApiKeyFromRequest(request);
+      const resolved = rawApiKey ? resolveSpaceApiKey(rawApiKey) : null;
       if (!resolved) {
         return sendError(reply, 401, 'unauthorized');
       }

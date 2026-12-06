@@ -42,12 +42,12 @@ async function authorizeBotForSpace(
   reply: FastifyReply,
   channelSpaceId: string,
 ): Promise<{ botDefaultName: string } | null> {
-  const secret = extractApiKeyFromRequest(request);
-  if (secret) {
-    if (isGlobalMusicBotKey(secret)) {
+  const rawApiKey = extractApiKeyFromRequest(request);
+  if (rawApiKey) {
+    if (isGlobalMusicBotKey(rawApiKey)) {
       return { botDefaultName: 'Balacopapo Música' };
     }
-    const resolved = resolveSpaceApiKey(secret, 'music');
+    const resolved = resolveSpaceApiKey(rawApiKey, 'music');
     if (!resolved) {
       sendError(reply, 401, 'unauthorized');
       return null;

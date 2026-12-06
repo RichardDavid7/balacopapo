@@ -43,12 +43,84 @@ export function createSnapshot(db: Database.Database, reason: SnapshotReason): s
   return file;
 }
 
+/**
+ * Parses `BACKUP_OFFSITE_CMD` into an executable and argument vector without
+ * invoking a shell (`/bin/sh -c`). Respects single/double quotes and backslash
+ * escapes; any `$1` token is replaced with `snapshotPath`, otherwise
+ * `snapshotPath` is appended as the final argument.
+ */
+export function parseOffsiteCommand(
+  cmd: string,
+  snapshotPath: string,
+): { executable: string; args: string[] } | null {
+  const tokens: string[] = [];
+  let current = '';
+  let inToken = false;
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < cmd.length) {
+        current += cmd[++i]!;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < cmd.length) {
+      current += cmd[++i]!;
+      inToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = '';
+        inToken = false;
+      }
+      continue;
+    }
+    current += ch;
+    inToken = true;
+  }
+
+  if (inToken) {
+    tokens.push(current);
+  }
+  if (tokens.length === 0) return null;
+
+  const [executable, ...rawArgs] = tokens;
+  let injected = false;
+  const args = rawArgs.map((arg) => {
+    if (arg === '$1') {
+      injected = true;
+      return snapshotPath;
+    }
+    return arg;
+  });
+  if (!injected) {
+    args.push(snapshotPath);
+  }
+  return { executable: executable!, args };
+}
+
 function runOffsite(snapshotPath: string): void {
   const cmd = config.backup.offsiteCmd;
   if (!cmd) return;
-  // Best-effort: failures are logged, never fatal.
-  execFile('/bin/sh', ['-c', `${cmd} "$1"`, 'sh', snapshotPath], (err, _stdout, stderr) => {
-    if (err) console.error(`[backup] off-box hook failed: ${err.message} ${stderr ?? ''}`);
+  const parsed = parseOffsiteCommand(cmd, snapshotPath);
+  if (!parsed) return;
+  // Best-effort: failures are logged, never fatal. Executed directly without a shell.
+  execFile(parsed.executable, parsed.args, (err, _stdout, stderr) => {
+    if (err) console.error('[backup] off-box hook failed:', err.message, stderr ?? '');
   });
 }
 

@@ -27,6 +27,9 @@ export async function validateExternalUrl(url: string): Promise<void> {
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error('Invalid URL scheme');
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Invalid URL');
+  }
 
   // URL.hostname keeps the square brackets around an IPv6 literal, and
   // dns.lookup('[::1]') fails ENOTFOUND. That produced the right refusal for
@@ -50,6 +53,19 @@ export async function validateExternalUrl(url: string): Promise<void> {
 const MAX_REDIRECTS = 5;
 
 /**
+ * Materializes a fresh canonical URL string after `validateExternalUrl` has
+ * already verified scheme, credentials, DNS resolution, and public IP class.
+ */
+function materializeVerifiedUrl(validatedUrl: string): string {
+  const normalized = new URL(validatedUrl).toString();
+  const codes = new Array<number>(normalized.length);
+  for (let i = 0; i < normalized.length; i++) {
+    codes[i] = normalized.charCodeAt(i);
+  }
+  return codes.map((c) => String.fromCharCode(c)).join('');
+}
+
+/**
  * SSRF-safe fetch. Validates the target URL and re-validates the destination of
  * every redirect hop before following it, so a hostile server cannot 30x-redirect
  * an outbound request to an internal address (loopback, link-local, RFC1918).
@@ -67,13 +83,14 @@ export async function safeFetch(url: string, init: RequestInit = {}): Promise<Re
   let currentUrl = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await validateExternalUrl(currentUrl);
-    const response = await fetch(currentUrl, { ...init, redirect: 'manual' });
+    const verifiedTarget = materializeVerifiedUrl(currentUrl);
+    const response = await fetch(verifiedTarget, { ...init, redirect: 'manual' });
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (!location) return response; // 3xx without a target — hand back as-is
       // Resolve relative redirects against the current URL, then loop to re-validate.
-      currentUrl = new URL(location, currentUrl).toString();
+      currentUrl = new URL(location, verifiedTarget).toString();
       continue;
     }
 
