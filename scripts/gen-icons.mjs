@@ -77,8 +77,8 @@ const BRAND          = join(ROOT, 'assets/brand');
 // app-icon.svg's gradient stops: the two files sharing these literal
 // values is the intended coupling; if the badge gradient ever changes,
 // both need editing together regardless.
-const PLUM_GRADIENT_TOP = '#2a2740';
-const PLUM_GRADIENT_BOTTOM = '#12101d';
+const PLUM_GRADIENT_TOP = '#252836';
+const PLUM_GRADIENT_BOTTOM = '#0a0b11';
 
 // SVG render density. app-icon(-small).svg's viewBox is 256; mark(-small)
 // is 133x180. At density 1200, the 256 box pre-renders to ~3200px and the
@@ -177,7 +177,9 @@ async function renderTrayGlyphPng(markSvg, canvasW, canvasH, glyphH) {
   const x0 = (canvasW - glyphH * mark.aspect) / 2;
   const y0 = (canvasH - glyphH) / 2;
   const probe = await render(x0, y0);
-  const shift = canvasW / 2 - (await alphaCentroidX(probe));
+  const rawShift = canvasW / 2 - (await alphaCentroidX(probe));
+  const maxShift = Math.max(0, x0 - 0.25);
+  const shift = Math.max(-maxShift, Math.min(maxShift, rawShift));
   const png = await render(x0 + shift, y0);
   const centroid = await alphaCentroidX(png);
   return { png, measured: `${canvasW}x${canvasH} glyph ${glyphH}h, centroid x ${centroid.toFixed(2)} (shift ${shift >= 0 ? '+' : ''}${shift.toFixed(2)})` };
