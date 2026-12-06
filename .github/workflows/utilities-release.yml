@@ -84,7 +84,7 @@ jobs:
           BUILD_SHA: ${{ github.sha }}
         run: |
           mkdir -p dist/pkg/app dist/pkg/runtime
-          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('packages/utilities/package.json','utf8'));delete p.devDependencies;fs.writeFileSync('dist/pkg/app/package.json',JSON.stringify(p,null,2));"
+          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('packages/utilities/package.json','utf8'));delete p.devDependencies;p.overrides={...(p.overrides||{}),'prism-media':{opusscript:p.dependencies.opusscript||'^0.1.1'}};fs.writeFileSync('dist/pkg/app/package.json',JSON.stringify(p,null,2)+'\n');"
           cp -r packages/utilities/dist dist/pkg/app/dist
           node -e "
             const fs = require('fs');
@@ -100,8 +100,8 @@ jobs:
             fs.writeFileSync('dist/pkg/app/dist/build-info.json', JSON.stringify(info, null, 2) + '\n');
           "
 
-          # Usa npm install --omit=dev para gerar node_modules plano (sem symlinks do pnpm que quebram no .zip)
-          (cd dist/pkg/app && npm install --omit=dev --no-audit --no-fund)
+          # Usa npm install --omit=dev --legacy-peer-deps (+ overrides acima) para gerar node_modules plano sem symlinks do pnpm nem conflito peerOptional (prism-media vs opusscript@0.1.1)
+          (cd dist/pkg/app && npm install --omit=dev --legacy-peer-deps --no-audit --no-fund)
 
           NODE_VERSION=$(node -p "process.versions.node")
           NODE_NAME="node-v${NODE_VERSION}-${{ matrix.node-os }}-x64"

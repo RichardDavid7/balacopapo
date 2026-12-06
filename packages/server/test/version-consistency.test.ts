@@ -139,6 +139,18 @@ describe('dependency and workflow monotonic version floors', () => {
     }
 
     expect(violations, `Workflow action version regressions:\n${violations.join('\n')}`).toEqual([]);
+
+    const utilitiesWorkflow = readFileSync(path.join(workflowsDir, 'utilities-release.yml'), 'utf8');
+    const npmInstallLines = utilitiesWorkflow
+      .split(/\r?\n/)
+      .filter((line) => /\bnpm install\b/.test(line) && !line.trim().startsWith('#'));
+    expect(npmInstallLines.length).toBeGreaterThan(0);
+    for (const line of npmInstallLines) {
+      expect(
+        line,
+        'utilities-release.yml npm install must pass --legacy-peer-deps to avoid prism-media/opusscript ERESOLVE',
+      ).toContain('--legacy-peer-deps');
+    }
   });
 
   it('enforces monotonic minimum version floors for critical JS dependencies and overrides', () => {
