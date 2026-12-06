@@ -206,6 +206,12 @@ describe('dependency and workflow monotonic version floors', () => {
         `pnpm.overrides["${key}"] should use a caret floor (^), got "${overrides[key]}"`,
       ).toBe(true);
     }
+
+    // Keep strict lint enforcement while preventing CI exit-code-2 failures whenever
+    // code cleanups make legacy entries in eslint-suppressions.json obsolete.
+    const rootScripts = (rootPkg.scripts ?? {}) as Record<string, string>;
+    expect(rootScripts.lint).toContain('--max-warnings 0');
+    expect(rootScripts.lint).toContain('--pass-on-unpruned-suppressions');
   });
 
   it('enforces monotonic minimum version floors for Rust desktop and Android manifests', () => {
