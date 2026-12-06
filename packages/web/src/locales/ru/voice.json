@@ -527,7 +527,17 @@
     "skipNow": "Пропустить сейчас",
     "voteSkipShort": "Пропустить",
     "votePauseTitle": "Голосовать за паузу/возобновление ({{votes}}/{{required}} — {{pct}}%)",
-    "voteStopTitle": "Голосовать за остановку ({{votes}}/{{required}} — {{pct}}%)"
+    "voteStopTitle": "Голосовать за остановку ({{votes}}/{{required}} — {{pct}}%)",
+    "normalControlsHeading": "Обычное управление (Голосование)",
+    "bypassHeading": "Прямое управление (Обход)",
+    "myLocalVolume": "Моя громкость",
+    "muteLocal": "Отключить музыку для меня",
+    "unmuteLocal": "Включить музыку для меня",
+    "botGlobalVolume": "Общая громкость бота",
+    "pauseNow": "Пауза сейчас",
+    "playNow": "Играть сейчас",
+    "stopNow": "Стоп сейчас",
+    "requestedBy": "Добавил(а) {{name}}"
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",

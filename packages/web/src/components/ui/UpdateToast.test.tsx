@@ -9,6 +9,7 @@ interface HostStubs {
   dismissUpdate: ReturnType<typeof vi.fn>;
   installUpdate: ReturnType<typeof vi.fn>;
   openReleasePage: ReturnType<typeof vi.fn>;
+  checkForUpdates: ReturnType<typeof vi.fn>;
 }
 
 let push: ((snapshot: unknown) => void) | null = null;
@@ -23,6 +24,7 @@ function installHost(initial: unknown, omit: string[] = []): void {
     dismissUpdate: vi.fn(),
     installUpdate: vi.fn(),
     openReleasePage: vi.fn(),
+    checkForUpdates: vi.fn(),
   };
   const api: Record<string, unknown> = {
     platform: 'darwin',
@@ -35,7 +37,7 @@ function installHost(initial: unknown, omit: string[] = []): void {
     dismissUpdate: stubs.dismissUpdate,
     installUpdate: stubs.installUpdate,
     openReleasePage: stubs.openReleasePage,
-    checkForUpdates: vi.fn(),
+    checkForUpdates: stubs.checkForUpdates,
     onUpdateDownloaded: vi.fn(),
     onUpdateError: vi.fn(),
   };
@@ -143,7 +145,10 @@ describe('UpdateToast, latest event wins', () => {
     });
 
     expect(await screen.findByText('Update could not be installed')).toBeInTheDocument();
+    expect(screen.getByText('Squirrel refused the update')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(stubs.checkForUpdates).toHaveBeenCalledOnce();
   });
 });
 

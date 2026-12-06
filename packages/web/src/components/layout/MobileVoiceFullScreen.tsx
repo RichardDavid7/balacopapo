@@ -18,6 +18,7 @@ import {
 } from '../../utils/voiceActions';
 import { VoiceGrid } from '../voice/VoiceGrid';
 import { SoundboardPopover } from '../voice/SoundboardPopover';
+import { VoiceHeaderMusicButton } from '../voice/VoiceHeaderMusicButton';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { deriveGridTiles } from '../../hooks/useLiveKit';
 import { requestMicPermission } from '../../utils/voice';
@@ -351,6 +352,9 @@ export function MobileVoiceFullScreen() {
             )}
           </svg>
         </button>
+        {!isDmCall && currentVoiceChannelId && (
+          <VoiceHeaderMusicButton channelId={currentVoiceChannelId} />
+        )}
         {!isDmCall && (
           <button
             onClick={() => pushMobileScreen('members')}

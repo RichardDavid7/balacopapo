@@ -17,6 +17,9 @@
     },
     "restartNow": "Restart now",
     "download": "Download",
-    "later": "Later"
+    "later": "Later",
+    "downloadingTitle": "Downloading Balacopapo {{version}} ({{percent}}%) — click to open details",
+    "failedPill": "Update failed",
+    "retry": "Try again"
   }
 }

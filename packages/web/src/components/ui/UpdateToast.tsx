@@ -30,6 +30,7 @@ export function UpdateToast() {
   const dismiss = useUpdateStore((s) => s.dismiss);
   const install = useUpdateStore((s) => s.install);
   const openDownloadPage = useUpdateStore((s) => s.openDownloadPage);
+  const checkNow = useUpdateStore((s) => s.checkNow);
   const addToast = useUIStore((s) => s.addToast);
 
   useEffect(() => initialize(), [initialize]);
@@ -94,6 +95,11 @@ export function UpdateToast() {
             {/* Deliberately wraps. The previous version truncated this line
                 mid-word inside a fixed-width pill. */}
             <p className="text-xs text-txt-secondary mt-1 leading-relaxed">{body}</p>
+            {failed && snapshot.status.phase === 'failed' && snapshot.status.message && (
+              <p className="text-[11px] text-accent-rose/90 bg-accent-rose/[0.08] border border-accent-rose/20 rounded-lg px-2.5 py-1.5 mt-2 break-words">
+                {snapshot.status.message}
+              </p>
+            )}
           </div>
 
           <button
@@ -121,6 +127,14 @@ export function UpdateToast() {
               className="px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-primary hover:bg-accent-primary/80 text-white transition-colors"
             >
               {t('desktop:update.download')}
+            </button>
+          )}
+          {failed && (
+            <button
+              onClick={checkNow}
+              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-txt-primary transition-colors"
+            >
+              {t('desktop:update.retry')}
             </button>
           )}
           <button

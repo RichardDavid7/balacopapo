@@ -17,6 +17,9 @@
     },
     "restartNow": "Перезапустить сейчас",
     "download": "Скачать",
-    "later": "Позже"
+    "later": "Позже",
+    "downloadingTitle": "Загрузка Balacopapo {{version}} ({{percent}}%) — нажмите для подробностей",
+    "failedPill": "Ошибка обновления",
+    "retry": "Повторить"
   }
 }

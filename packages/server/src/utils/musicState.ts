@@ -122,7 +122,13 @@ export function inferMusicSource(url: string, explicit?: MusicSourceKind): Music
 
 export function getMusicState(channelId: string, listenerCount: number): MusicPlayerState {
   const session = getOrCreateSession(channelId, listenerCount);
-  return { ...session.state, queue: [...session.state.queue], skipVotes: [...session.state.skipVotes] };
+  return {
+    ...session.state,
+    queue: [...session.state.queue],
+    skipVotes: [...session.state.skipVotes],
+    pauseVotes: [...(session.state.pauseVotes ?? [])],
+    stopVotes: [...(session.state.stopVotes ?? [])],
+  };
 }
 
 export function enqueueMusicTrack(
@@ -163,6 +169,8 @@ export function enqueueMusicTrack(
     state.status = 'playing';
     state.positionSec = 0;
     state.skipVotes = [];
+    state.pauseVotes = [];
+    state.stopVotes = [];
   } else if (state.queue.length < MAX_QUEUE_LENGTH) {
     state.queue.push(track);
   }
@@ -388,9 +396,11 @@ export function applyBotStateReport(
     state.queue = patch.queue.slice(0, MAX_QUEUE_LENGTH);
   }
 
-  // Clear skip votes automatically whenever the current track changes.
+  // Clear track votes automatically whenever the current track changes.
   if ((state.currentTrack?.id ?? null) !== prevTrackId) {
     state.skipVotes = [];
+    state.pauseVotes = [];
+    state.stopVotes = [];
   }
   state.updatedAt = Date.now();
   return getMusicState(channelId, listenerCount);

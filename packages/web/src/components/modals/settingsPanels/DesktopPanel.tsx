@@ -564,6 +564,7 @@ function UpdateSettings() {
             rate: formatRate(t, formatters, status.bytesPerSecond),
           })
         : t('desktop.updates.downloading', { version: status.version, percent });
+      action = { label: t('desktop.updates.download'), onClick: openDownloadPage };
       break;
     }
     case 'up-to-date':
@@ -591,6 +592,7 @@ function UpdateSettings() {
       } else {
         detail = t('desktop.updates.checkFailed');
         tone = 'text-accent-rose';
+        action = { label: t('desktop.updates.download'), onClick: openDownloadPage };
       }
       break;
     default:
@@ -611,6 +613,11 @@ function UpdateSettings() {
             {currentVersion ? t('desktop.updates.versionLabel', { version: currentVersion }) : t('desktop.updates.appName')}
           </div>
           <div className={`text-xs mt-0.5 ${tone}`}>{detail}</div>
+          {status.phase === 'failed' && status.message && (
+            <div className="text-[11px] text-accent-rose/90 bg-accent-rose/[0.06] border border-accent-rose/20 rounded-lg px-2.5 py-1.5 mt-1.5 break-words font-mono">
+              {status.message}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {action && (

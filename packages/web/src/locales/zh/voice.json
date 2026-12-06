@@ -521,7 +521,17 @@
     "skipNow": "立即跳过",
     "voteSkipShort": "跳过",
     "votePauseTitle": "投票暂停/继续（{{votes}}/{{required}} — {{pct}}%）",
-    "voteStopTitle": "投票停止（{{votes}}/{{required}} — {{pct}}%）"
+    "voteStopTitle": "投票停止（{{votes}}/{{required}} — {{pct}}%）",
+    "normalControlsHeading": "常规控制（投票）",
+    "bypassHeading": "直接控制（管理员绕过）",
+    "myLocalVolume": "我的音量",
+    "muteLocal": "仅对我静音音乐",
+    "unmuteLocal": "取消对我静音音乐",
+    "botGlobalVolume": "机器人全局音量",
+    "pauseNow": "立即暂停",
+    "playNow": "立即播放",
+    "stopNow": "立即停止",
+    "requestedBy": "点歌人：{{name}}"
   },
   "cameraPreview": {
     "title": "摄像头预览",

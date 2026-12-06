@@ -107,3 +107,8 @@ nsis:
   # the per-arch file by process.arch, and the Desktop tab in the web client
   # picks by client hint, so the combined installer had no reader left.
   buildUniversalInstaller: false
+  installerIcon: ./build/icon.ico
+  uninstallerIcon: ./build/icon.ico
+  installerSidebar: ./build/installerSidebar.bmp
+  uninstallerSidebar: ./build/uninstallerSidebar.bmp
+  include: ./build/installer.nsh

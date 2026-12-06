@@ -523,7 +523,17 @@
     "skipNow": "Sofort überspringen",
     "voteSkipShort": "Überspringen",
     "votePauseTitle": "Für Pause/Fortsetzen stimmen ({{votes}}/{{required}} — {{pct}}%)",
-    "voteStopTitle": "Für Stopp stimmen ({{votes}}/{{required}} — {{pct}}%)"
+    "voteStopTitle": "Für Stopp stimmen ({{votes}}/{{required}} — {{pct}}%)",
+    "normalControlsHeading": "Normale Steuerung (Abstimmung)",
+    "bypassHeading": "Direktsteuerung (Bypass)",
+    "myLocalVolume": "Meine Lautstärke",
+    "muteLocal": "Musik für mich stummschalten",
+    "unmuteLocal": "Musik für mich aktivieren",
+    "botGlobalVolume": "Globale Bot-Lautstärke",
+    "pauseNow": "Sofort pausieren",
+    "playNow": "Sofort abspielen",
+    "stopNow": "Sofort stoppen",
+    "requestedBy": "Gewünscht von {{name}}"
   },
   "cameraPreview": {
     "title": "Kameravorschau",

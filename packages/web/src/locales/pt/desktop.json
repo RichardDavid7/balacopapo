@@ -17,6 +17,9 @@
     },
     "restartNow": "Reiniciar agora",
     "download": "Baixar",
-    "later": "Depois"
+    "later": "Depois",
+    "downloadingTitle": "Baixando Balacopapo {{version}} ({{percent}}%) — clique para ver detalhes",
+    "failedPill": "Falha ao atualizar",
+    "retry": "Tentar novamente"
   }
 }

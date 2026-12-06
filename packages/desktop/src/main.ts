@@ -79,6 +79,7 @@ import {
   setAutoUpdater,
   setMainWindow,
   setOnQuitRequested,
+  setOnInstallUpdateRequested,
   handleRendererReady,
   handleRecoveryAction,
   isValidRecoveryAction,
@@ -899,51 +900,31 @@ function registerIpcHandlers(): void {
 
   // Auto-update IPC
   ipcMain.on('install-update', () => {
-    const store = getUpdateStore();
-    const snapshot = store.get();
-
-    // A build that cannot install in place has no in-place install to run. Send
-    // the user to the download instead of calling a method that returns without
-    // doing anything, which is the defect this whole path exists to remove.
-    if (snapshot.capability === 'external') return;
-    if (snapshot.capability === 'manual') {
-      void shell.openExternal(releasesUrlForChannel(snapshot.channel));
-      return;
-    }
-
-    try {
-      const autoUpdater = loadElectronUpdater();
-      // Silent NSIS install + auto-relaunch so clicking the update button needs zero wizard clicks.
-      autoUpdater.quitAndInstall(true, true);
-    } catch {
-      store.setStatus({
-        phase: 'failed',
-        version: statusVersion(snapshot.status),
-        message: 'The updater is not available in this build.',
-      });
-      return;
-    }
-
-    // If the install started, the app is gone before this fires. If it did not,
-    // the user is still looking at a Restart button that appears to have done
-    // nothing, and now the app says so instead of leaving them guessing.
-    setTimeout(() => {
-      const current = getUpdateStore().get();
-      if (current.status.phase !== 'ready') return;
-      getUpdateStore().setStatus({
-        phase: 'failed',
-        version: statusVersion(current.status),
-        message: 'Restarting to install the update did not start.',
-      });
-    }, INSTALL_WATCHDOG_MS);
+    runUpdaterQuitAndInstall();
   });
 
   ipcMain.on('check-for-updates', () => {
     if (getUpdateCapability() === 'external') return;
+    const store = getUpdateStore();
+    if (!app.isPackaged) {
+      store.setStatus({
+        phase: 'failed',
+        version: null,
+        message: 'Auto-update checks require a packaged release build.',
+      });
+      return;
+    }
     try {
-      loadElectronUpdater().checkForUpdates().catch(() => {});
-    } catch {
-      // Auto-updater not available
+      const autoUpdater = loadElectronUpdater();
+      autoUpdater.checkForUpdates().catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        if (store.get().status.phase !== 'failed') {
+          store.setStatus({ phase: 'failed', version: null, message });
+        }
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'The updater is not available in this build.';
+      store.setStatus({ phase: 'failed', version: null, message });
     }
   });
 
@@ -1326,7 +1307,62 @@ function registerIpcHandlers(): void {
  * exactly the dead button this watchdog exists to catch on any platform where
  * the same thing can happen.
  */
-const INSTALL_WATCHDOG_MS = 4_000;
+const INSTALL_WATCHDOG_MS = 5_000;
+const DOWNLOAD_STALL_MS = 60_000;
+
+function runUpdaterQuitAndInstall(): void {
+  const store = getUpdateStore();
+  const snapshot = store.get();
+
+  if (snapshot.capability === 'external') return;
+  if (snapshot.capability === 'manual') {
+    void shell.openExternal(releasesUrlForChannel(snapshot.channel));
+    return;
+  }
+
+  try {
+    const autoUpdater = loadElectronUpdater();
+    // Mark quitting BEFORE calling quitAndInstall so mainWindow's close handler
+    // does not call event.preventDefault() + hide() and abort electron-updater's exit.
+    isQuitting = true;
+    overlayManager.destroy();
+    backgroundUnload.dispose();
+    setVoicePowerSaveBlocker(false);
+    // Silent NSIS install + auto-relaunch so clicking the update button needs zero wizard clicks.
+    autoUpdater.quitAndInstall(true, true);
+  } catch (err: unknown) {
+    isQuitting = false;
+    const message = err instanceof Error ? err.message : 'The updater is not available in this build.';
+    recoveryStore.update({
+      updateState: 'error',
+      lastUpdateError: { message, code: extractErrorCode(err), at: Date.now() },
+      lastCheckResult: 'failed',
+    });
+    store.setStatus({
+      phase: 'failed',
+      version: statusVersion(snapshot.status),
+      message,
+    });
+    return;
+  }
+
+  setTimeout(() => {
+    const current = getUpdateStore().get();
+    if (current.status.phase !== 'ready') return;
+    isQuitting = false;
+    const msg = 'Restarting to install the update did not start. Please download and run the installer manually.';
+    recoveryStore.update({
+      updateState: 'error',
+      lastUpdateError: { message: msg, code: 'INSTALL_TIMEOUT', at: Date.now() },
+      lastCheckResult: 'failed',
+    });
+    getUpdateStore().setStatus({
+      phase: 'failed',
+      version: statusVersion(current.status),
+      message: msg,
+    });
+  }, INSTALL_WATCHDOG_MS);
+}
 
 let updateStore: UpdateStatusStore | null = null;
 
@@ -1382,10 +1418,7 @@ function applyUpdaterChannel(
  * install" when the build physically cannot install is the same lie as the dead
  * Restart button, just delivered by the OS instead of the app.
  */
-function notifyAboutUpdate(
-  snapshot: UpdateSnapshot,
-  updater: { quitAndInstall: () => void },
-): void {
+function notifyAboutUpdate(snapshot: UpdateSnapshot): void {
   if (!shouldPromptForUpdate(snapshot)) return;
   // A focused user can see the in-app toast. Notifying as well is noise.
   if (mainWindow?.isFocused()) return;
@@ -1395,15 +1428,15 @@ function notifyAboutUpdate(
 
   if (snapshot.status.phase === 'ready' && snapshot.capability === 'auto') {
     showNotification(
-      'Backspace update ready',
+      'Balacopapo update ready',
       `Click to restart and install version ${version}.`,
-      () => updater.quitAndInstall(),
+      () => runUpdaterQuitAndInstall(),
     );
     return;
   }
 
   showNotification(
-    `Backspace ${version} is available`,
+    `Balacopapo ${version} is available`,
     'Click to open the download page.',
     () => { void shell.openExternal(releasesUrlForChannel(snapshot.channel)); },
   );
@@ -1451,8 +1484,37 @@ function initAutoUpdater(): void {
     // Last percent pushed to the renderer. download-progress fires per chunk;
     // only whole-percent changes are worth an IPC message.
     let lastPercent = -1;
+    let downloadStallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearDownloadStallTimer = () => {
+      if (downloadStallTimer) {
+        clearTimeout(downloadStallTimer);
+        downloadStallTimer = null;
+      }
+    };
+
+    const armDownloadStallTimer = (version: string) => {
+      clearDownloadStallTimer();
+      downloadStallTimer = setTimeout(() => {
+        downloadStallTimer = null;
+        if (store.get().status.phase !== 'downloading') return;
+        const message = 'Update download timed out with no progress.';
+        console.warn('[updater] download stalled for version:', version);
+        recoveryStore.update({
+          updateState: 'error',
+          lastUpdateError: { message, code: 'DOWNLOAD_STALL', at: Date.now() },
+          lastCheckResult: 'failed',
+        });
+        store.setStatus({ phase: 'failed', version, message });
+        mainWindow?.webContents.send('update-error', {
+          message,
+          releaseUrl: releasesUrlForChannel(store.get().channel),
+        });
+      }, DOWNLOAD_STALL_MS);
+    };
 
     autoUpdater.on('checking-for-update', () => {
+      clearDownloadStallTimer();
       recoveryStore.update({ updateState: 'checking', lastCheckResult: null });
       store.setStatus({ phase: 'checking' });
       updateConfirmed = false;
@@ -1469,6 +1531,7 @@ function initAutoUpdater(): void {
       if (capability === 'auto') {
         recoveryStore.update({ updateState: 'downloading', updateVersion: version });
         store.setStatus({ phase: 'downloading', version, percent: 0, bytesPerSecond: 0 });
+        armDownloadStallTimer(version);
       } else {
         recoveryStore.update({ updateState: 'available-manual', updateVersion: version });
         store.setStatus({ phase: 'available', version });
@@ -1479,11 +1542,12 @@ function initAutoUpdater(): void {
       // In manual mode this is the end of the line, so this is the moment to
       // tell the user. In auto mode the notification waits for the download.
       if (capability === 'manual') {
-        notifyAboutUpdate(store.get(), autoUpdater);
+        notifyAboutUpdate(store.get());
       }
     });
 
     autoUpdater.on('update-not-available', () => {
+      clearDownloadStallTimer();
       updateConfirmed = false;
       pendingVersion = null;
       recoveryStore.update({ updateState: 'idle', lastCheckResult: 'up-to-date' });
@@ -1500,6 +1564,7 @@ function initAutoUpdater(): void {
 
     autoUpdater.on('download-progress', (progress: { percent?: number; bytesPerSecond?: number }) => {
       if (pendingVersion === null) return;
+      armDownloadStallTimer(pendingVersion);
       const percent = Math.max(0, Math.min(100, Math.round(progress.percent ?? 0)));
       if (percent === lastPercent) return;
       lastPercent = percent;
@@ -1512,17 +1577,20 @@ function initAutoUpdater(): void {
     });
 
     autoUpdater.on('update-downloaded', (info: { version: string }) => {
+      clearDownloadStallTimer();
       const version = info.version.slice(0, 32);
       pendingVersion = version;
       recoveryStore.update({ updateState: 'downloaded', updateVersion: version });
       store.setStatus({ phase: 'ready', version });
       mainWindow?.webContents.send('update-downloaded', { version });
-      notifyAboutUpdate(store.get(), autoUpdater);
+      notifyAboutUpdate(store.get());
     });
 
     autoUpdater.on('error', (err: unknown) => {
+      clearDownloadStallTimer();
       const message = err instanceof Error ? err.message : String(err);
       const code = extractErrorCode(err);
+      console.warn('[updater] error:', code ?? 'unknown', message);
       recoveryStore.update({
         updateState: 'error',
         lastUpdateError: { message, code, at: Date.now() },
@@ -1541,15 +1609,14 @@ function initAutoUpdater(): void {
           message,
           releaseUrl: releasesUrlForChannel(store.get().channel),
         });
-        notifyAboutUpdate(store.get(), autoUpdater);
+        notifyAboutUpdate(store.get());
         return;
       }
 
       // A check-phase failure: nothing was attempted, so there is nothing for
       // the user to act on. Recorded with no version, which keeps it out of the
-      // toast (see shouldPromptForUpdate) while the settings panel still shows
-      // it. Interrupting someone because a background poll hit a flaky network
-      // is exactly the kind of noise this rewrite is removing.
+      // toast (see shouldPromptForUpdate) while the settings panel and titlebar
+      // pill still surface the failure reason clearly.
       store.setStatus({ phase: 'failed', version: null, message });
     });
 
@@ -1817,6 +1884,7 @@ if (!gotTheLock) {
     // createWindow so a synchronous did-fail-load on first load finds a wired
     // Quit handler. requestQuit is a function declaration and is hoisted.
     setOnQuitRequested(() => requestQuit());
+    setOnInstallUpdateRequested(() => runUpdaterQuitAndInstall());
     createWindow();
     createTray();
 

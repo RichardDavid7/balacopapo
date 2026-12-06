@@ -230,15 +230,24 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       // Direct playback controls and queue management require MANAGE_MUSIC (or MANAGE_SPACE).
-      // Users without MANAGE_MUSIC use /music/vote (skip, pause, stop) and /music/queue (add).
+      // Users without MANAGE_MUSIC use /music/vote (skip, pause, stop) and /music/queue (add),
+      // and may also remove tracks they personally added to the queue.
       const canManageMusic =
         hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
         || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE);
+      const listeners = countVoiceListeners(channelId);
       if (!canManageMusic) {
-        return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MUSIC' });
+        const canRemoveOwnTrack =
+          action === 'queue_remove'
+          && typeof value === 'string'
+          && getMusicState(channelId, listeners).queue.some(
+            (track) => track.id === value && track.requestedByUserId === request.userId,
+          );
+        if (!canRemoveOwnTrack) {
+          return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MUSIC' });
+        }
       }
 
-      const listeners = countVoiceListeners(channelId);
       const state = applyMusicControl(channelId, request.userId, action, value, listeners);
       connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);

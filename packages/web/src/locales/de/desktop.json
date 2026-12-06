@@ -17,6 +17,9 @@
     },
     "restartNow": "Jetzt neu starten",
     "download": "Herunterladen",
-    "later": "Später"
+    "later": "Später",
+    "downloadingTitle": "Balacopapo {{version}} wird heruntergeladen ({{percent}} %) — für Details klicken",
+    "failedPill": "Update fehlgeschlagen",
+    "retry": "Erneut versuchen"
   }
 }

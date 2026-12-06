@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useLocation } from 'react-router-dom';
 import type { Channel } from '@backspace/shared';
-import { useSpaceStore, getChannelOrigin, getMyUserIdForOrigin } from '../../stores/spaceStore';
+import { useSpaceStore, getApiForOrigin, getChannelOrigin, getMyUserIdForOrigin } from '../../stores/spaceStore';
+import { useMusicStore } from '../../stores/musicStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -10,6 +11,7 @@ import { useShownStatus } from '../../hooks/useShownStatus';
 import { useInstanceStore } from '../../stores/instanceStore';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { VoiceControls } from '../voice/VoiceControls';
+import { MusicMiniPlayer } from '../voice/MusicMiniPlayer';
 import { useRichPresenceSync } from '../presence/RichPresenceCard';
 import { useAutoIdle } from '../../hooks/useAutoIdle';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -539,6 +541,8 @@ export function ChannelSidebar() {
   const floatingPanel = user ? (
     <div ref={setFloatingPanelEl} data-pip-obstacle="bottom" className="fixed bottom-0 left-0 right-0 z-[105] p-2 desktop:right-auto desktop:w-[296px] desktop:bottom-[10px] desktop:left-[10px] desktop:p-0">
       <div className="glass-bubble rounded-[14px]">
+        {/* Music bot dock (shows whenever the music bot is active in this voice channel) */}
+        {currentVoiceChannelId && !activeDmCall && <SidebarMusicDock channelId={currentVoiceChannelId} />}
         {/* Voice controls (expands when connected) */}
         {(currentVoiceChannelId || activeDmCall) && <VoiceControls />}
         {/* Separator between voice and user area */}
@@ -1047,6 +1051,26 @@ export function ChannelSidebar() {
     />
     </>
   );
+}
+
+function SidebarMusicDock({ channelId }: { channelId: string }) {
+  const state = useMusicStore((s) => s.byChannel[channelId] ?? null);
+  const setChannelState = useMusicStore((s) => s.setChannelState);
+
+  useEffect(() => {
+    let cancelled = false;
+    const client = getApiForOrigin(getChannelOrigin(channelId));
+    client.music?.getState?.(channelId)
+      ?.then((s) => { if (!cancelled && s) setChannelState(s); })
+      ?.catch(() => { /* Older server or test mock without music API */ });
+    return () => { cancelled = true; };
+  }, [channelId, setChannelState]);
+
+  if (!state || (!state.botConnected && state.currentTrack === null && state.queue.length === 0)) {
+    return null;
+  }
+
+  return <MusicMiniPlayer channelId={channelId} />;
 }
 
 /* ─── User Area Panel ──────────────────────────────────────────────────────── */

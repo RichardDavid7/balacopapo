@@ -364,6 +364,7 @@ export function handleRendererReady(): void {
 let mainWindowRef: BrowserWindow | null = null;
 let autoUpdaterRef: AppUpdater | null = null;
 let onQuitRequestedCallback: (() => void) | null = null;
+let onInstallUpdateRequestedCallback: (() => void) | null = null;
 
 export function setMainWindow(win: BrowserWindow | null): void {
   mainWindowRef = win;
@@ -379,6 +380,15 @@ export function setAutoUpdater(au: AppUpdater | null): void {
  */
 export function setOnQuitRequested(cb: (() => void) | null): void {
   onQuitRequestedCallback = cb;
+}
+
+/**
+ * Wired by main.ts to run its clean quit-and-install routine (which marks
+ * isQuitting=true and closes auxiliary overlay windows before calling
+ * autoUpdater.quitAndInstall so the window close handler never blocks exit).
+ */
+export function setOnInstallUpdateRequested(cb: (() => void) | null): void {
+  onInstallUpdateRequestedCallback = cb;
 }
 
 // ---------------------------------------------------------------------------
@@ -472,9 +482,11 @@ export function handleRecoveryAction(action: RecoveryAction): void {
       // recovery.html UI hides the Restart button unless updateState='downloaded',
       // but a buggy/malicious renderer could send this action at any time.
       if (recoveryStore.get().updateState !== 'downloaded') return;
-      // Direct quitAndInstall — does NOT rely on autoInstallOnAppQuit.
-      // Force-kill-fix: if user reaches recovery and clicks here, install
-      // happens cleanly even if the on-quit hook would otherwise be bypassed.
+      if (onInstallUpdateRequestedCallback) {
+        onInstallUpdateRequestedCallback();
+        return;
+      }
+      // Fallback for isolated unit tests where main.ts did not register a callback.
       autoUpdaterRef?.quitAndInstall();
       return;
     }
