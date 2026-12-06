@@ -4,7 +4,8 @@ import { verifyJwt } from '../utils/auth.js';
 import { getDb, schema } from '../db/index.js';
 import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
 import { handleClientEvent } from './events.js';
-import { recordSocketAddress } from './socketAddress.js';
+import { recordSocketAddress, socketAddressOf } from './socketAddress.js';
+import { isUserSourceOfActiveIpBan, recordUserClientIp } from '../utils/ipBans.js';
 import { computeChannelPermissionsBatch, computePermissions, PermissionBits, permissionsToString } from '../utils/permissions.js';
 import { idsHiddenFromEveryone } from '@backspace/shared/src/permissions.js';
 import type {
@@ -378,6 +379,17 @@ class ConnectionManager implements ReplicaSessionHost {
 
   getUserConnections(userId: string): Set<WebSocket> {
     return this.connections.get(userId) ?? new Set();
+  }
+
+  getUserClientAddresses(userId: string): string[] {
+    const conns = this.connections.get(userId);
+    if (!conns || conns.size === 0) return [];
+    const addresses = new Set<string>();
+    for (const ws of conns) {
+      const addr = socketAddressOf(ws)?.trim();
+      if (addr) addresses.add(addr);
+    }
+    return Array.from(addresses);
   }
 
   isUserOnline(userId: string): boolean {
@@ -2165,6 +2177,11 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
             ws.close();
             return;
           }
+          if (isUserSourceOfActiveIpBan(userId)) {
+            ws.send(JSON.stringify({ type: 'error', message: 'This account has been banned from this instance' }));
+            ws.close();
+            return;
+          }
           // Token revocation: reject tokens issued before last password change
           if (userRow.passwordChangedAt && payload.iat) {
             if (payload.iat < Math.floor(userRow.passwordChangedAt / 1000)) {
@@ -2177,6 +2194,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           authenticated = true;
           isFederated = !!userRow.homeInstance;
           clearTimeout(authTimeout);
+          recordUserClientIp(userId, socketAddressOf(ws));
 
           // Publish the user's live presence: for a native row its
           // chosen_status (idle and dnd survive reconnects and restarts), for a

@@ -119,7 +119,7 @@ import com.backspace.core.voice.BackspaceVoiceEngine
 import com.backspace.core.voice.VoiceConnectionStatus
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SpacesScreen(
     instanceUrl: String,
@@ -172,6 +172,11 @@ fun SpacesScreen(
     var showReorderStructure by remember { mutableStateOf(false) }
     var memberPendingKick by remember { mutableStateOf<MemberWithUser?>(null) }
     var memberPendingBan by remember { mutableStateOf<MemberWithUser?>(null) }
+    var memberPendingInstanceBan by remember { mutableStateOf<MemberWithUser?>(null) }
+    var instanceBanReason by remember { mutableStateOf("") }
+    var instanceBanDurationDays by remember { mutableStateOf<Int?>(null) }
+    var instanceBanDeleteAccount by remember { mutableStateOf(false) }
+    var isSubmittingInstanceBan by remember { mutableStateOf(false) }
     var memberPendingReport by remember { mutableStateOf<MemberWithUser?>(null) }
     var reportReason by remember { mutableStateOf("spam") }
     var reportDetails by remember { mutableStateOf("") }
@@ -184,6 +189,7 @@ fun SpacesScreen(
         PermissionBits.hasPermission(selectedSpace.myPermissions, PermissionBits.ADMINISTRATOR) ||
             selectedSpace.ownerId == snapshot.currentUser?.id
         )
+    val isInstanceAdmin = snapshot.currentUser?.isAdmin == true
 
     // Telas dedicadas em tela cheia (Fase 2) — substituindo diálogos apertados
     if (showSpaceAdminDialog && selectedSpace != null) {
@@ -292,6 +298,7 @@ fun SpacesScreen(
             member = member,
             isMe = member.userId == snapshot.currentUser?.id,
             canModerate = isSpaceAdmin && member.userId != snapshot.currentUser?.id,
+            isInstanceAdmin = isInstanceAdmin,
             sendDmLabel = sendDmLabel,
             onSendDm = {
                 selectedProfileMember = null
@@ -318,6 +325,13 @@ fun SpacesScreen(
                 reportReason = "spam"
                 reportDetails = ""
                 memberPendingReport = member
+            },
+            onBanFromInstance = {
+                selectedProfileMember = null
+                instanceBanReason = ""
+                instanceBanDurationDays = null
+                instanceBanDeleteAccount = false
+                memberPendingInstanceBan = member
             },
             onDismiss = { selectedProfileMember = null },
         )
@@ -497,6 +511,135 @@ fun SpacesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { memberPendingBan = null }) {
+                    Text(cancelLabel, color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val targetInstanceBanMember = memberPendingInstanceBan
+    if (targetInstanceBanMember != null) {
+        val banDurationOptions = remember {
+            listOf(
+                null to "Permanente",
+                7 to "7 dias",
+                30 to "30 dias",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSubmittingInstanceBan) memberPendingInstanceBan = null },
+            containerColor = colors.bgChannel,
+            title = { Text("Banir ${targetInstanceBanMember.label} da Instância", color = colors.textPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Bloqueia a conta e impede novos acessos nesta instância.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = instanceBanReason,
+                        onValueChange = { instanceBanReason = it.take(300) },
+                        label = { Text("Motivo (opcional)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        enabled = !isSubmittingInstanceBan,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Duração",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        banDurationOptions.forEach { (days, label) ->
+                            FilterChip(
+                                selected = instanceBanDurationDays == days,
+                                enabled = !isSubmittingInstanceBan,
+                                onClick = { instanceBanDurationDays = days },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Excluir conta permanentemente",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = instanceBanDeleteAccount,
+                            enabled = !isSubmittingInstanceBan,
+                            onCheckedChange = { instanceBanDeleteAccount = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSubmittingInstanceBan,
+                    onClick = {
+                        val sid = selectedSpace?.id
+                        val targetUserId = targetInstanceBanMember.user?.id?.takeIf { it.isNotBlank() }
+                            ?: targetInstanceBanMember.userId
+                        val reasonVal = instanceBanReason.trim().ifBlank { null }
+                        val durationVal = instanceBanDurationDays
+                        val deleteVal = instanceBanDeleteAccount
+                        isSubmittingInstanceBan = true
+                        scope.launch {
+                            runCatching {
+                                restClient.banAdminUser(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    userId = targetUserId,
+                                    reason = reasonVal,
+                                    durationDays = durationVal,
+                                    deleteAccount = deleteVal,
+                                )
+                            }.onSuccess {
+                                isSubmittingInstanceBan = false
+                                memberPendingInstanceBan = null
+                                Toast.makeText(
+                                    context,
+                                    "${targetInstanceBanMember.label} banido da instância.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                if (sid != null) {
+                                    runCatching { wsClient.refreshSpaceDetail(sid) }
+                                }
+                            }.onFailure { err ->
+                                isSubmittingInstanceBan = false
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Erro ao banir usuário da instância.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isSubmittingInstanceBan) "Banindo..." else "Banir da Instância",
+                        color = colors.accentPeach,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingInstanceBan,
+                    onClick = { memberPendingInstanceBan = null },
+                ) {
                     Text(cancelLabel, color = colors.textSecondary)
                 }
             },
@@ -1501,11 +1644,13 @@ private fun UserProfileDialog(
     member: MemberWithUser,
     isMe: Boolean,
     canModerate: Boolean,
+    isInstanceAdmin: Boolean,
     sendDmLabel: String,
     onSendDm: () -> Unit,
     onKick: () -> Unit,
     onBan: () -> Unit,
     onReport: () -> Unit,
+    onBanFromInstance: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = AetherTheme.colors
@@ -1760,6 +1905,15 @@ private fun UserProfileDialog(
                     }
                     OutlinedButton(onClick = onBan, modifier = Modifier.fillMaxWidth()) {
                         Text("Banir do Grupo", color = colors.accentPeach)
+                    }
+                }
+                if (isInstanceAdmin && !isMe) {
+                    OutlinedButton(
+                        onClick = onBanFromInstance,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.55f)),
+                    ) {
+                        Text("Banir da Instância", color = colors.accentPeach)
                     }
                 }
             }

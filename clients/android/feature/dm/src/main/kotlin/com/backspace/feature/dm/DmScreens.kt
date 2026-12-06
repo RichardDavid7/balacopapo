@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -110,6 +111,7 @@ fun DmListScreen(
     val scope = rememberCoroutineScope()
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
     val myUserId = snapshot.currentUser?.id
+    val isInstanceAdmin = snapshot.currentUser?.isAdmin == true
     val sortedDms = remember(snapshot.dmChannels, snapshot.messagesByChannel) {
         snapshot.dmChannels.sortedByDescending { dm ->
             val latestLoaded = snapshot.messagesByChannel[dm.id]?.maxOfOrNull { it.createdAt } ?: 0L
@@ -144,6 +146,11 @@ fun DmListScreen(
     var reportReason by remember { mutableStateOf("spam") }
     var reportDetails by remember { mutableStateOf("") }
     var isSubmittingReport by remember { mutableStateOf(false) }
+    var banningUser by remember { mutableStateOf<User?>(null) }
+    var banReason by remember { mutableStateOf("") }
+    var banDurationDays by remember { mutableStateOf<Int?>(null) }
+    var banDeleteAccount by remember { mutableStateOf(false) }
+    var isSubmittingBan by remember { mutableStateOf(false) }
 
     fun reloadSocial() {
         scope.launch {
@@ -714,6 +721,22 @@ fun DmListScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Denunciar usuário", color = colors.accentAmber)
                         }
+                        if (isInstanceAdmin) {
+                            OutlinedButton(
+                                enabled = !openingProfileDm,
+                                onClick = {
+                                    selectedProfileUser = null
+                                    banReason = ""
+                                    banDurationDays = null
+                                    banDeleteAccount = false
+                                    banningUser = profileUser
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.55f)),
+                            ) {
+                                Text("Banir da Instância", color = colors.accentPeach)
+                            }
+                        }
                     }
                     }
                 }
@@ -855,6 +878,125 @@ fun DmListScreen(
                 TextButton(
                     enabled = !isSubmittingReport,
                     onClick = { reportingUser = null },
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val targetBanUser = banningUser
+    if (targetBanUser != null) {
+        val banDurationOptions = remember {
+            listOf(
+                null to "Permanente",
+                7 to "7 dias",
+                30 to "30 dias",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSubmittingBan) banningUser = null },
+            containerColor = colors.bgChannel,
+            title = { Text("Banir ${targetBanUser.label} da Instância", color = colors.textPrimary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Bloqueia a conta e impede novos acessos nesta instância.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = banReason,
+                        onValueChange = { banReason = it.take(300) },
+                        label = { Text("Motivo (opcional)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        enabled = !isSubmittingBan,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Duração",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        banDurationOptions.forEach { (days, label) ->
+                            FilterChip(
+                                selected = banDurationDays == days,
+                                enabled = !isSubmittingBan,
+                                onClick = { banDurationDays = days },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Excluir conta permanentemente",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = banDeleteAccount,
+                            enabled = !isSubmittingBan,
+                            onCheckedChange = { banDeleteAccount = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSubmittingBan,
+                    onClick = {
+                        val reasonVal = banReason.trim().ifBlank { null }
+                        val durationVal = banDurationDays
+                        val deleteVal = banDeleteAccount
+                        isSubmittingBan = true
+                        scope.launch {
+                            runCatching {
+                                restClient.banAdminUser(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    userId = targetBanUser.id,
+                                    reason = reasonVal,
+                                    durationDays = durationVal,
+                                    deleteAccount = deleteVal,
+                                )
+                            }.onSuccess {
+                                isSubmittingBan = false
+                                banningUser = null
+                                val msg = "${targetBanUser.label} banido da instância."
+                                socialFeedback = msg
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                isSubmittingBan = false
+                                val errMsg = err.message ?: "Erro ao banir usuário da instância."
+                                socialFeedback = errMsg
+                                Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isSubmittingBan) "Banindo..." else "Banir da Instância",
+                        color = colors.accentPeach,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmittingBan,
+                    onClick = { banningUser = null },
                 ) {
                     Text("Cancelar", color = colors.textSecondary)
                 }

@@ -74,6 +74,9 @@ class VoiceAudioRouter(context: Context) {
     }
 
     fun setOutputRoute(route: AudioOutputRoute) {
+        if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+            runCatching { audioManager.mode = AudioManager.MODE_IN_COMMUNICATION }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = runCatching { audioManager.availableCommunicationDevices }.getOrDefault(emptyList())
             val target = when (route) {
@@ -117,6 +120,14 @@ class VoiceAudioRouter(context: Context) {
                     audioManager.isBluetoothScoOn = false
                     audioManager.isSpeakerphoneOn = false
                 }
+            }
+        }
+    }
+
+    fun ensureHardwareMicUnmuted() {
+        runCatching {
+            if (audioManager.isMicrophoneMute) {
+                audioManager.isMicrophoneMute = false
             }
         }
     }

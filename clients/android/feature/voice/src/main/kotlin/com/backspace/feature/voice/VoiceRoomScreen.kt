@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.projection.MediaProjectionManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +27,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Fullscreen
@@ -184,6 +185,7 @@ fun VoiceRoomScreen(
     var selectedParticipantId by remember { mutableStateOf<String?>(null) }
     var moveTargetParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
+    var showOutputRouteSheet by remember { mutableStateOf(false) }
     var showP2PDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
     var statusDraft by remember { mutableStateOf("") }
@@ -245,6 +247,19 @@ fun VoiceRoomScreen(
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             isLandscapeForced = false
         }
+    }
+
+    if (showOutputRouteSheet) {
+        AudioOutputRouteSheet(
+            currentRoute = state.outputRoute,
+            isWiredHeadsetConnected = state.isWiredHeadsetConnected,
+            isBluetoothConnected = state.isBluetoothConnected,
+            onSelectRoute = { route ->
+                voiceEngine.setOutputRoute(route)
+                showOutputRouteSheet = false
+            },
+            onDismiss = { showOutputRouteSheet = false },
+        )
     }
 
     if (fullscreenTile != null) {
@@ -799,8 +814,13 @@ fun VoiceRoomScreen(
                             label = fsSpeakerLabel,
                             tint = fsSpeakerTint,
                             bg = fsSpeakerBg,
-                            labelColor = if (state.outputRoute == AudioOutputRoute.SPEAKER) colors.accentPrimary else Color.White,
-                            onClick = { voiceEngine.toggleSpeakerphone() },
+                            labelColor = when (state.outputRoute) {
+                                AudioOutputRoute.SPEAKER -> colors.accentPrimary
+                                AudioOutputRoute.BLUETOOTH -> colors.accentSky
+                                AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
+                                else -> Color.White
+                            },
+                            onClick = { showOutputRouteSheet = true },
                         )
                         DockControlButton(
                             icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
@@ -863,6 +883,7 @@ fun VoiceRoomScreen(
             screenShareBadge = screenShareBadge,
             onBack = safeBack,
             onOpenFullscreen = { tileId -> fullscreenTileId = tileId },
+            onOpenOutputSelector = { showOutputRouteSheet = true },
             onToggleScreenShare = {
                 if (state.isScreenSharing) {
                     voiceEngine.stopScreenShare()
@@ -1700,22 +1721,30 @@ fun VoiceRoomScreen(
                         }
                     }
                     // Botão rápido de ocultar/mostrar participantes sem vídeo direto no topo!
-                    IconButton(
-                        onClick = {
-                            voiceEngine.updateUserAudioPreferences {
-                                it.copy(hideNonVideoParticipants = !it.hideNonVideoParticipants)
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (state.userPrefs.hideNonVideoParticipants) {
-                                Icons.Default.VisibilityOff
-                            } else {
-                                Icons.Default.Visibility
+                    if (state.videoTiles.isNotEmpty() || state.availableRemoteStreams.isNotEmpty() || state.userPrefs.hideNonVideoParticipants) {
+                        IconButton(
+                            onClick = {
+                                val nextHidden = !state.userPrefs.hideNonVideoParticipants
+                                voiceEngine.updateUserAudioPreferences {
+                                    it.copy(hideNonVideoParticipants = nextHidden)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (nextHidden) "Ocultando participantes sem vídeo" else "Mostrando todos os participantes",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             },
-                            contentDescription = hideNonVideoLabel,
-                            tint = if (state.userPrefs.hideNonVideoParticipants) colors.accentPrimary else colors.textSecondary,
-                        )
+                        ) {
+                            Icon(
+                                imageVector = if (state.userPrefs.hideNonVideoParticipants) {
+                                    Icons.Default.VisibilityOff
+                                } else {
+                                    Icons.Default.Visibility
+                                },
+                                contentDescription = hideNonVideoLabel,
+                                tint = if (state.userPrefs.hideNonVideoParticipants) colors.accentPrimary else colors.textSecondary,
+                            )
+                        }
                     }
                     // Botão rápido de Opus & Telemetria no topo
                     IconButton(onClick = { showAudioDialog = true }) {
@@ -1860,10 +1889,11 @@ fun VoiceRoomScreen(
                             bg = speakerBg,
                             labelColor = when (state.outputRoute) {
                                 AudioOutputRoute.SPEAKER -> colors.accentPrimary
+                                AudioOutputRoute.BLUETOOTH -> colors.accentSky
                                 AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
                                 else -> colors.textSecondary
                             },
-                            onClick = { voiceEngine.toggleSpeakerphone() },
+                            onClick = { showOutputRouteSheet = true },
                         )
                         DockControlButton(
                             icon = if (state.isCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
@@ -1961,29 +1991,6 @@ fun VoiceRoomScreen(
                 OutgoingRingingCard(
                     targetName = state.channelName.ifBlank { "contato" },
                 )
-            }
-
-            // Chips de saída de áudio (incluindo Fone com fio P2/USB)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val wiredLabel = if (state.isWiredHeadsetConnected) "Fone com fio ●" else "Fone com fio"
-                val btLabel = if (state.isBluetoothConnected) "Bluetooth ●" else "Bluetooth"
-                listOf(
-                    AudioOutputRoute.BLUETOOTH to btLabel,
-                    AudioOutputRoute.WIRED_HEADSET to wiredLabel,
-                    AudioOutputRoute.SPEAKER to "Viva-voz",
-                    AudioOutputRoute.EARPIECE to "Ouvido",
-                ).forEach { (route, label) ->
-                    FilterChip(
-                        selected = state.outputRoute == route,
-                        onClick = { voiceEngine.setOutputRoute(route) },
-                        label = { Text(label) },
-                    )
-                }
             }
 
             // Controle de Volume da Chamada (0% – 250% com Boost) em ligações diretas
@@ -2799,6 +2806,175 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private data class AudioOutputOption(
+    val route: AudioOutputRoute,
+    val title: String,
+    val subtitle: String,
+    val subtitleColor: Color,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val connectedDotColor: Color? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudioOutputRouteSheet(
+    currentRoute: AudioOutputRoute,
+    isWiredHeadsetConnected: Boolean,
+    isBluetoothConnected: Boolean,
+    onSelectRoute: (AudioOutputRoute) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val options = listOf(
+        AudioOutputOption(
+            route = AudioOutputRoute.SPEAKER,
+            title = "Viva-voz",
+            subtitle = "Alto-falante principal",
+            subtitleColor = colors.textSecondary,
+            icon = Icons.Default.VolumeUp,
+            accentColor = colors.accentPrimary,
+        ),
+        AudioOutputOption(
+            route = AudioOutputRoute.EARPIECE,
+            title = "Ouvido",
+            subtitle = "Auricular superior",
+            subtitleColor = colors.textSecondary,
+            icon = Icons.Default.PhoneInTalk,
+            accentColor = colors.accentPrimary,
+        ),
+        AudioOutputOption(
+            route = AudioOutputRoute.WIRED_HEADSET,
+            title = "Fone com fio",
+            subtitle = if (isWiredHeadsetConnected) "Conectado (P2 / USB)" else "Não conectado",
+            subtitleColor = if (isWiredHeadsetConnected) colors.accentMint else colors.textTertiary,
+            icon = Icons.Default.Headset,
+            accentColor = colors.accentMint,
+            connectedDotColor = if (isWiredHeadsetConnected) colors.accentMint else null,
+        ),
+        AudioOutputOption(
+            route = AudioOutputRoute.BLUETOOTH,
+            title = "Bluetooth",
+            subtitle = if (isBluetoothConnected) "Conectado" else "Não conectado",
+            subtitleColor = if (isBluetoothConnected) colors.accentSky else colors.textTertiary,
+            icon = Icons.Default.BluetoothAudio,
+            accentColor = colors.accentSky,
+            connectedDotColor = if (isBluetoothConnected) colors.accentSky else null,
+        ),
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.bgChannel,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Saída de áudio",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Fechar", color = colors.accentPrimary)
+                }
+            }
+
+            options.forEach { option ->
+                val isSelected = currentRoute == option.route
+                val dotColor = option.connectedDotColor
+                Surface(
+                    onClick = { onSelectRoute(option.route) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) option.accentColor.copy(alpha = 0.14f) else colors.bgElevated,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) option.accentColor.copy(alpha = 0.7f) else colors.borderSoft,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) option.accentColor.copy(alpha = 0.22f) else colors.bgChannel,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = option.icon,
+                                contentDescription = null,
+                                tint = if (isSelected) option.accentColor else colors.textPrimary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = option.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) option.accentColor else colors.textPrimary,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (dotColor != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor),
+                                    )
+                                }
+                                Text(
+                                    text = option.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = option.subtitleColor,
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selecionado",
+                                tint = option.accentColor,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
 @Composable
 private fun EasyModeDmCallScreen(
     state: VoiceSessionState,
@@ -2806,18 +2982,31 @@ private fun EasyModeDmCallScreen(
     screenShareBadge: String,
     onBack: () -> Unit,
     onOpenFullscreen: (String) -> Unit,
+    onOpenOutputSelector: () -> Unit,
     onToggleScreenShare: () -> Unit,
     onHangUp: () -> Unit,
 ) {
     val colors = AetherTheme.colors
     val dmVol = state.userPrefs.dmCallVolume.coerceIn(0f, 2.5f)
     val dmVolPct = (dmVol * 100).toInt()
-    val speakerOn = state.outputRoute == AudioOutputRoute.SPEAKER
     val speakerIcon = when (state.outputRoute) {
         AudioOutputRoute.SPEAKER -> Icons.Default.VolumeUp
         AudioOutputRoute.BLUETOOTH -> Icons.Default.BluetoothAudio
         AudioOutputRoute.WIRED_HEADSET -> Icons.Default.Headset
         AudioOutputRoute.EARPIECE -> Icons.Default.PhoneInTalk
+    }
+    val outputLabel = when (state.outputRoute) {
+        AudioOutputRoute.SPEAKER -> "Viva-voz"
+        AudioOutputRoute.BLUETOOTH -> "Bluetooth"
+        AudioOutputRoute.WIRED_HEADSET -> "Fone com fio"
+        AudioOutputRoute.EARPIECE -> "Ouvido"
+    }
+    val outputActive = state.outputRoute != AudioOutputRoute.EARPIECE
+    val outputActiveColor = when (state.outputRoute) {
+        AudioOutputRoute.SPEAKER -> colors.accentPrimary
+        AudioOutputRoute.BLUETOOTH -> colors.accentSky
+        AudioOutputRoute.WIRED_HEADSET -> colors.accentMint
+        AudioOutputRoute.EARPIECE -> colors.textPrimary
     }
 
     Scaffold(
@@ -3061,11 +3250,11 @@ private fun EasyModeDmCallScreen(
                     )
                     EasyModeActionTile(
                         icon = speakerIcon,
-                        label = if (speakerOn) "Viva-voz Ligado" else "Viva-voz",
-                        active = speakerOn,
-                        activeColor = colors.accentPrimary,
+                        label = outputLabel,
+                        active = outputActive,
+                        activeColor = outputActiveColor,
                         inactiveColor = colors.textPrimary,
-                        onClick = { voiceEngine.toggleSpeakerphone() },
+                        onClick = onOpenOutputSelector,
                         modifier = Modifier.weight(1f),
                     )
                 }

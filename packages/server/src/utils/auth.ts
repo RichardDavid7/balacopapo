@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { eq } from 'drizzle-orm';
 import { config } from '../config.js';
 import { getDb, schema } from '../db/index.js';
+import { isUserSourceOfActiveIpBan, recordUserClientIp } from './ipBans.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { ErrorCode } from '@backspace/shared/src/errors';
 
@@ -81,6 +82,10 @@ export async function verifyJwtAndUser(token: string): Promise<{
     throw new AuthError('This account has been deleted', 401, 'account_deleted');
   }
 
+  if (isUserSourceOfActiveIpBan(payload.userId)) {
+    throw new AuthError('This account has been banned from this instance', 403, 'forbidden');
+  }
+
   // Reject tokens issued before the last password change (token revocation).
   // JWT `iat` is in seconds; passwordChangedAt is in milliseconds.
   if (user.passwordChangedAt && payload.iat) {
@@ -109,6 +114,7 @@ export async function authenticate(
   const token = authHeader.slice(7);
   try {
     const identity = await verifyJwtAndUser(token);
+    recordUserClientIp(identity.userId, request.ip);
     (request as FastifyRequest & { userId: string; username: string }).userId = identity.userId;
     (request as FastifyRequest & { userId: string; username: string }).username = identity.username;
     (request as FastifyRequest & { userId: string; username: string }).homeInstance = identity.homeInstance;

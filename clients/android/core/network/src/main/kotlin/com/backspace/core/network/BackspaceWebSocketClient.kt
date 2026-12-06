@@ -1700,7 +1700,9 @@ class BackspaceWebSocketClient(
         val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull
             ?: (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull
             ?: return
-        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["dmMessageId"] as? JsonPrimitive)?.contentOrNull
+            ?: return
         val embedsElem = obj["embeds"] ?: return
         val embeds = runCatching { json.decodeFromJsonElement<List<MessageEmbed>>(embedsElem) }.getOrNull() ?: return
         _snapshot.update { current ->

@@ -1,5 +1,6 @@
 package com.backspace.core.model
 
+import java.net.URI
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -68,15 +69,257 @@ data class MessageReaction(
 @Serializable
 data class MessageEmbed(
     val id: String = "",
-    val type: String = "generic",
+    val messageId: String? = null,
+    val dmMessageId: String? = null,
     val url: String = "",
+    val embedType: String = "",
+    val type: String = "generic",
+    val provider: String? = null,
+    val siteName: String? = null,
     val title: String? = null,
     val description: String? = null,
-    val siteName: String? = null,
+    val image: String? = null,
     val imageUrl: String? = null,
     val thumbnailUrl: String? = null,
+    val embedUrl: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
     val color: String? = null,
-)
+    val createdAt: Long = 0L,
+) {
+    val effectiveType: String
+        get() = embedType.ifBlank { type.ifBlank { "generic" } }.lowercase()
+    val effectiveProvider: String?
+        get() = provider?.takeIf { it.isNotBlank() } ?: siteName?.takeIf { it.isNotBlank() }
+    val effectiveImage: String?
+        get() = image?.takeIf { it.isNotBlank() }
+            ?: imageUrl?.takeIf { it.isNotBlank() }
+            ?: thumbnailUrl?.takeIf { it.isNotBlank() }
+}
+
+object LinkEmbedHelper {
+    private val httpUrlRegex = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+    private val youtubeIdRegex = Regex("""^[A-Za-z0-9_-]{11}$""")
+    private val allowedIframeHosts = setOf(
+        "www.youtube-nocookie.com",
+        "www.youtube.com",
+        "youtube.com",
+        "player.vimeo.com",
+        "open.spotify.com",
+    )
+    private val imageExtensions = listOf(".png", ".jpg", ".jpeg", ".gif", ".webp")
+    private val videoExtensions = listOf(".mp4", ".webm", ".mov", ".m4v")
+    private val audioExtensions = listOf(".mp3", ".ogg", ".wav", ".m4a", ".opus")
+
+    fun extractHttpUrls(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val results = mutableListOf<String>()
+        val seen = LinkedHashSet<String>()
+        for (match in httpUrlRegex.findAll(text)) {
+            val cleaned = stripTrailingPunctuation(match.value)
+            val sanitized = sanitizeHttpUrl(cleaned)
+            if (sanitized != null && seen.add(sanitized)) {
+                results.add(sanitized)
+            }
+        }
+        return results
+    }
+
+    fun extractYouTubeVideoId(url: String): String? {
+        val safe = sanitizeHttpUrl(url) ?: return null
+        val uri = runCatching { URI(safe) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
+        val segments = uri.path
+            .orEmpty()
+            .split('/')
+            .filter { it.isNotEmpty() }
+
+        val candidate: String? = when (host) {
+            "youtu.be" -> segments.firstOrNull()
+            "youtube.com", "m.youtube.com", "music.youtube.com" -> {
+                when (segments.firstOrNull()?.lowercase()) {
+                    "watch" -> extractQueryParam(uri.rawQuery, "v")
+                    "shorts", "live", "embed" -> segments.getOrNull(1)
+                    else -> null
+                }
+            }
+            "youtube-nocookie.com" -> {
+                if (segments.firstOrNull()?.equals("embed", ignoreCase = true) == true) {
+                    segments.getOrNull(1)
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+        return candidate?.takeIf { youtubeIdRegex.matches(it) }
+    }
+
+    fun sanitizeHttpUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (host.any { it.isWhitespace() }) return null
+        return trimmed
+    }
+
+    fun sanitizeIframeEmbedUrl(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        if (uri.userInfo != null) return null
+        val host = uri.host?.lowercase() ?: return null
+        if (host !in allowedIframeHosts) return null
+        return trimmed
+    }
+
+    fun resolveEmbedsForMessage(content: String?, serverEmbeds: List<MessageEmbed>): List<MessageEmbed> {
+        val normalized = mutableListOf<MessageEmbed>()
+        val coveredUrls = HashSet<String>()
+        val coveredYouTubeIds = HashSet<String>()
+
+        for (embed in serverEmbeds) {
+            val ytId = extractYouTubeVideoId(embed.url)
+                ?: embed.embedUrl?.let { extractYouTubeVideoId(it) }
+            val processed = if (ytId != null) {
+                embed.copy(
+                    embedType = "video",
+                    type = "video",
+                    provider = "youtube",
+                    embedUrl = embed.embedUrl?.takeIf { it.isNotBlank() }
+                        ?: "https://www.youtube-nocookie.com/embed/$ytId",
+                    image = embed.effectiveImage
+                        ?: "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
+                )
+            } else {
+                embed
+            }
+            normalized.add(processed)
+            if (processed.url.isNotBlank()) {
+                coveredUrls.add(normalizeUrlForCompare(processed.url))
+            }
+            if (ytId != null) {
+                coveredYouTubeIds.add(ytId)
+            }
+        }
+
+        val urls = extractHttpUrls(content.orEmpty())
+        for (url in urls) {
+            if (url.contains("/invite/", ignoreCase = true)) {
+                continue
+            }
+            val normKey = normalizeUrlForCompare(url)
+            val ytId = extractYouTubeVideoId(url)
+            if (normKey in coveredUrls || (ytId != null && ytId in coveredYouTubeIds)) {
+                continue
+            }
+
+            if (ytId != null) {
+                normalized.add(
+                    MessageEmbed(
+                        id = "yt:$ytId",
+                        url = url,
+                        embedType = "video",
+                        type = "video",
+                        provider = "youtube",
+                        title = "YouTube",
+                        image = "https://i.ytimg.com/vi/$ytId/hqdefault.jpg",
+                        embedUrl = "https://www.youtube-nocookie.com/embed/$ytId",
+                    ),
+                )
+                coveredUrls.add(normKey)
+                coveredYouTubeIds.add(ytId)
+            } else {
+                val pathLower = runCatching { URI(url).path }
+                    .getOrNull()
+                    .orEmpty()
+                    .substringBefore('?')
+                    .substringBefore('#')
+                    .lowercase()
+                when {
+                    imageExtensions.any { pathLower.endsWith(it) } -> {
+                        normalized.add(
+                            MessageEmbed(
+                                id = "img:$url",
+                                url = url,
+                                embedType = "image",
+                                type = "image",
+                                image = url,
+                            ),
+                        )
+                        coveredUrls.add(normKey)
+                    }
+                    videoExtensions.any { pathLower.endsWith(it) } -> {
+                        normalized.add(
+                            MessageEmbed(
+                                id = "vid:$url",
+                                url = url,
+                                embedType = "video",
+                                type = "video",
+                            ),
+                        )
+                        coveredUrls.add(normKey)
+                    }
+                    audioExtensions.any { pathLower.endsWith(it) } -> {
+                        val audioTitle = url
+                            .substringBefore('#')
+                            .substringBefore('?')
+                            .substringAfterLast('/')
+                            .ifBlank { "Áudio" }
+                        normalized.add(
+                            MessageEmbed(
+                                id = "aud:$url",
+                                url = url,
+                                embedType = "audio",
+                                type = "audio",
+                                title = audioTitle,
+                            ),
+                        )
+                        coveredUrls.add(normKey)
+                    }
+                }
+            }
+        }
+
+        return normalized
+    }
+
+    private fun stripTrailingPunctuation(raw: String): String {
+        var s = raw
+        var stripping = true
+        while (s.isNotEmpty() && stripping) {
+            val last = s.last()
+            val shouldStrip = when (last) {
+                '.', ',', ';', '>', '!', '?' -> true
+                ')' -> s.count { it == ')' } > s.count { it == '(' }
+                ']' -> s.count { it == ']' } > s.count { it == '[' }
+                else -> false
+            }
+            if (shouldStrip) {
+                s = s.dropLast(1)
+            } else {
+                stripping = false
+            }
+        }
+        return s
+    }
+
+    private fun extractQueryParam(rawQuery: String?, key: String): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        for (pair in rawQuery.split('&')) {
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx > 0 && pair.substring(0, eqIdx) == key) {
+                return pair.substring(eqIdx + 1)
+            }
+        }
+        return null
+    }
+
+    private fun normalizeUrlForCompare(url: String): String =
+        url.trim().substringBefore('#').trimEnd('/').lowercase()
+}
 
 @Serializable
 data class Message(
@@ -166,6 +409,7 @@ data class DmMessage(
     val replyTo: DmMessage? = null,
     val user: User? = null,
     val attachments: List<MessageAttachment> = emptyList(),
+    val embeds: List<MessageEmbed> = emptyList(),
     val reactions: List<MessageReaction> = emptyList(),
     val mentionEveryone: Boolean = false,
     val mentionRoleIds: List<String> = emptyList(),
@@ -185,6 +429,7 @@ data class DmMessage(
         replyTo = replyTo?.toChannelMessage(),
         user = user,
         attachments = attachments,
+        embeds = embeds,
         reactions = reactions,
     )
 }

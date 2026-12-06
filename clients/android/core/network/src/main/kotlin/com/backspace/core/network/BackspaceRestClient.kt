@@ -213,6 +213,13 @@ data class ApiErrorResponse(
     val statusCode: Int = 0,
 )
 
+@Serializable
+data class InstanceBanUserResponse(
+    val ok: Boolean = true,
+    val bannedIpsCount: Int = 0,
+    val deletedAccount: Boolean = false,
+)
+
 class BackspaceApiException(
     val statusCode: Int,
     val code: String?,
@@ -1875,6 +1882,58 @@ class BackspaceRestClient(
     ) {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         executeDeleteVoid("$base/api/admin/users/$userId", token = token)
+    }
+
+    suspend fun banAdminUser(
+        instanceUrl: String,
+        token: String,
+        userId: String,
+        reason: String? = null,
+        durationDays: Int? = null,
+        deleteAccount: Boolean = false,
+    ): InstanceBanUserResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        val payload = buildJsonObject {
+            val trimmedReason = reason?.trim()?.ifBlank { null }
+            if (trimmedReason != null) {
+                put("reason", JsonPrimitive(trimmedReason))
+            } else {
+                put("reason", JsonNull)
+            }
+            if (durationDays != null && durationDays > 0) {
+                put("durationDays", JsonPrimitive(durationDays))
+            } else {
+                put("durationDays", JsonNull)
+            }
+            put("deleteAccount", JsonPrimitive(deleteAccount))
+        }.toString()
+        return try {
+            executePost<InstanceBanUserResponse>(
+                url = "$base/api/admin/users/$userId/ban",
+                body = payload,
+                token = token,
+            )
+        } catch (err: BackspaceApiException) {
+            if (err.statusCode == 404) {
+                deleteAdminUser(instanceUrl, token, userId)
+                InstanceBanUserResponse(
+                    ok = true,
+                    bannedIpsCount = 0,
+                    deletedAccount = true,
+                )
+            } else {
+                throw err
+            }
+        }
+    }
+
+    suspend fun unbanAdminUser(
+        instanceUrl: String,
+        token: String,
+        userId: String,
+    ) {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        executeDeleteVoid("$base/api/admin/users/$userId/ban", token = token)
     }
 
     // ── Atualizações & Telemetria (Admin) ──

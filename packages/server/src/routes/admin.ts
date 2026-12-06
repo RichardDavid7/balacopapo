@@ -11,6 +11,13 @@ import { deleteUploadFile, deleteAttachmentFiles } from '../utils/fileCleanup.js
 import { markDirectoryDirty } from '../directory/state.js';
 import { sanitizeUser } from '../utils/sanitize.js';
 import { sendError, ERROR_MESSAGES } from '../utils/httpErrors.js';
+import {
+  banIp,
+  getLastKnownUserIp,
+  isValidIpOrCidr,
+  normalizeClientIp,
+  unbanUserBySourceId,
+} from '../utils/ipBans.js';
 import type { AdminUser, AdminUserListResponse, AdminResetPasswordResponse, Space } from '@backspace/shared';
 
 function reasonOf(err: unknown): string {
@@ -30,6 +37,53 @@ function toAdminUser(row: typeof schema.users.$inferSelect): AdminUser {
     homeInstance: row.homeInstance,
     createdAt: row.createdAt,
   };
+}
+
+function deleteSpaceWithAssets(space: typeof schema.spaces.$inferSelect): void {
+  const db = getDb();
+  const spaceId = space.id;
+
+  const channelIds = db.select({ id: schema.channels.id })
+    .from(schema.channels)
+    .where(eq(schema.channels.spaceId, spaceId))
+    .all()
+    .map((c) => c.id);
+
+  let attachmentRows: { filename: string }[] = [];
+  if (channelIds.length > 0) {
+    const messageIds = db.select({ id: schema.messages.id })
+      .from(schema.messages)
+      .where(inArray(schema.messages.channelId, channelIds))
+      .all()
+      .map((m) => m.id);
+    if (messageIds.length > 0) {
+      attachmentRows = db.select({ filename: schema.attachments.filename })
+        .from(schema.attachments)
+        .where(inArray(schema.attachments.messageId, messageIds))
+        .all();
+    }
+  }
+
+  const spaceIcon = space.icon;
+  const spaceBanner = space.banner;
+
+  db.transaction((tx) => {
+    if (channelIds.length > 0) {
+      tx.delete(schema.readStates).where(inArray(schema.readStates.channelId, channelIds)).run();
+    }
+    tx.delete(schema.channels).where(eq(schema.channels.spaceId, spaceId)).run();
+    tx.delete(schema.spaceMembers).where(eq(schema.spaceMembers.spaceId, spaceId)).run();
+    tx.delete(schema.spaceFolderMembers).where(eq(schema.spaceFolderMembers.spaceId, spaceId)).run();
+    tx.delete(schema.spaces).where(eq(schema.spaces.id, spaceId)).run();
+  });
+
+  if (space.directoryListed === 1) {
+    markDirectoryDirty(getRawDb());
+  }
+
+  deleteAttachmentFiles(attachmentRows);
+  if (spaceIcon && !spaceIcon.startsWith('http')) deleteUploadFile(spaceIcon);
+  if (spaceBanner && !spaceBanner.startsWith('http')) deleteUploadFile(spaceBanner);
 }
 
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
@@ -379,6 +433,138 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // POST /api/admin/users/:id/ban — ban user from instance (IPs + account sentinel, optional tombstone)
+  app.post<{
+    Params: { id: string };
+    Body: { reason?: string | null; durationDays?: number | null; deleteAccount?: boolean };
+  }>(
+    '/api/admin/users/:id/ban',
+    { preHandler: [authenticate, requireAdmin] },
+    async (request, reply) => {
+      const { id: targetId } = request.params;
+      const { reason, durationDays, deleteAccount } = request.body ?? {};
+      const db = getDb();
+
+      if (targetId === request.userId) {
+        return sendError(reply, 400, 'cannot_target_self');
+      }
+
+      const target = db.select().from(schema.users).where(eq(schema.users.id, targetId)).get();
+      if (!target) {
+        return sendError(reply, 404, 'user_not_found');
+      }
+      if (target.isAdmin === 1) {
+        return reply.code(400).send({
+          error: 'Cannot ban another instance admin. Demote them first.',
+          code: 'validation_failed',
+          statusCode: 400,
+        });
+      }
+
+      if (
+        durationDays !== undefined
+        && durationDays !== null
+        && (typeof durationDays !== 'number' || !Number.isFinite(durationDays) || durationDays < 0 || durationDays > 3650)
+      ) {
+        return sendError(reply, 400, 'validation_failed', { field: 'durationDays', reason: 'must be between 0 and 3650' });
+      }
+
+      const normalizedReason = typeof reason === 'string' && reason.trim().length > 0
+        ? reason.trim().slice(0, 300)
+        : null;
+      const normalizedDurationDays = durationDays && durationDays > 0 ? durationDays : null;
+
+      // Collect all known client IPs BEFORE force-disconnecting active sockets
+      const rawAddresses: Array<string | null> = [
+        ...connectionManager.getUserClientAddresses(targetId),
+        getLastKnownUserIp(targetId),
+      ];
+      const uniqueIps = new Set<string>();
+      for (const raw of rawAddresses) {
+        const ip = normalizeClientIp(raw);
+        if (!ip || ip === '127.0.0.1' || ip === '::1' || !isValidIpOrCidr(ip)) continue;
+        uniqueIps.add(ip);
+      }
+
+      for (const ip of uniqueIps) {
+        banIp({
+          ip,
+          reason: normalizedReason,
+          bannedBy: request.userId,
+          sourceUserId: targetId,
+          durationDays: normalizedDurationDays,
+        });
+      }
+      const bannedIpsCount = uniqueIps.size;
+
+      // Always register the account sentinel so offline users are blocked too
+      banIp({
+        ip: `user:${targetId}`,
+        reason: normalizedReason,
+        bannedBy: request.userId,
+        sourceUserId: targetId,
+        durationDays: normalizedDurationDays,
+      });
+
+      // Revoke active JWTs and kick live WS sessions immediately
+      db.update(schema.users)
+        .set({ passwordChangedAt: Date.now() })
+        .where(eq(schema.users.id, targetId))
+        .run();
+      connectionManager.forceDisconnectUser(targetId);
+
+      if (deleteAccount === true && target.isDeleted === 0) {
+        const ownedSpaces = db.select()
+          .from(schema.spaces)
+          .where(eq(schema.spaces.ownerId, targetId))
+          .all();
+        for (const ownedSpace of ownedSpaces) {
+          deleteSpaceWithAssets(ownedSpace);
+        }
+
+        const { memberSpaceIds, targetUserIds } = collectDeletionBroadcastTargets(targetId);
+        const filesToDelete = tombstoneUser(targetId);
+        for (const filename of filesToDelete) {
+          deleteUploadFile(filename);
+        }
+
+        for (const spaceId of memberSpaceIds) {
+          connectionManager.sendToSpace(spaceId, {
+            type: 'member_left',
+            spaceId,
+            userId: targetId,
+          });
+        }
+
+        const deletedRow = db.select().from(schema.users).where(eq(schema.users.id, targetId)).get();
+        if (deletedRow) {
+          const deletedUser = sanitizeUser(deletedRow);
+          const userUpdatedEvent = { type: 'user_updated' as const, user: deletedUser };
+          for (const uid of targetUserIds) {
+            connectionManager.sendToUser(uid, userUpdatedEvent);
+          }
+        }
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        bannedIpsCount,
+        deletedAccount: Boolean(deleteAccount),
+      });
+    },
+  );
+
+  // DELETE /api/admin/users/:id/ban — remove all instance bans associated with this user
+  app.delete<{ Params: { id: string } }>(
+    '/api/admin/users/:id/ban',
+    { preHandler: [authenticate, requireAdmin] },
+    async (request, reply) => {
+      const { id: targetId } = request.params;
+      const removedCount = unbanUserBySourceId(targetId);
+      return reply.code(200).send({ ok: true, removedCount });
+    },
+  );
+
   // Test-only: seed federation_peers row directly. STRICTLY gated by NODE_ENV='test'
   // AND ENABLE_TEST_ROUTES='1'. Returns 404 in any other configuration. Used by
   // the two-instance integration harness to wire up matching HMAC secrets between
@@ -484,47 +670,7 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 404, 'space_not_found');
       }
 
-      const channelIds = db.select({ id: schema.channels.id })
-        .from(schema.channels)
-        .where(eq(schema.channels.spaceId, spaceId))
-        .all()
-        .map((c) => c.id);
-
-      let attachmentRows: { filename: string }[] = [];
-      if (channelIds.length > 0) {
-        const messageIds = db.select({ id: schema.messages.id })
-          .from(schema.messages)
-          .where(inArray(schema.messages.channelId, channelIds))
-          .all()
-          .map((m) => m.id);
-        if (messageIds.length > 0) {
-          attachmentRows = db.select({ filename: schema.attachments.filename })
-            .from(schema.attachments)
-            .where(inArray(schema.attachments.messageId, messageIds))
-            .all();
-        }
-      }
-
-      const spaceIcon = space.icon;
-      const spaceBanner = space.banner;
-
-      db.transaction((tx) => {
-        if (channelIds.length > 0) {
-          tx.delete(schema.readStates).where(inArray(schema.readStates.channelId, channelIds)).run();
-        }
-        tx.delete(schema.channels).where(eq(schema.channels.spaceId, spaceId)).run();
-        tx.delete(schema.spaceMembers).where(eq(schema.spaceMembers.spaceId, spaceId)).run();
-        tx.delete(schema.spaceFolderMembers).where(eq(schema.spaceFolderMembers.spaceId, spaceId)).run();
-        tx.delete(schema.spaces).where(eq(schema.spaces.id, spaceId)).run();
-      });
-
-      if (space.directoryListed === 1) {
-        markDirectoryDirty(getRawDb());
-      }
-
-      deleteAttachmentFiles(attachmentRows);
-      if (spaceIcon && !spaceIcon.startsWith('http')) deleteUploadFile(spaceIcon);
-      if (spaceBanner && !spaceBanner.startsWith('http')) deleteUploadFile(spaceBanner);
+      deleteSpaceWithAssets(space);
 
       return reply.code(200).send({ success: true });
     },

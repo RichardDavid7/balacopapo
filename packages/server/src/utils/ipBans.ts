@@ -8,6 +8,32 @@ const DEFAULT_EVASION_BAN_DAYS = Math.max(
   1,
   Number.parseInt(process.env.IP_BAN_DEFAULT_DAYS || '7', 10) || 7,
 );
+const MAX_LAST_KNOWN_USER_IPS = 10_000;
+const lastKnownIpByUser = new Map<string, string>();
+
+/**
+ * Records the last known non-loopback client IP for a user in memory.
+ * Capped at 10,000 entries, evicting the oldest entry when full.
+ */
+export function recordUserClientIp(userId: string, rawIp: string | undefined | null): void {
+  if (!userId) return;
+  const ip = normalizeClientIp(rawIp);
+  if (!ip || ip === '127.0.0.1' || ip === '::1' || !isValidIpOrCidr(ip)) return;
+  if (lastKnownIpByUser.has(userId)) {
+    lastKnownIpByUser.delete(userId);
+  } else if (lastKnownIpByUser.size >= MAX_LAST_KNOWN_USER_IPS) {
+    const oldestKey = lastKnownIpByUser.keys().next().value;
+    if (oldestKey !== undefined) lastKnownIpByUser.delete(oldestKey);
+  }
+  lastKnownIpByUser.set(userId, ip);
+}
+
+/**
+ * Returns the last recorded client IP for a user, or null if none is known.
+ */
+export function getLastKnownUserIp(userId: string): string | null {
+  return lastKnownIpByUser.get(userId) ?? null;
+}
 
 function ipv4ToBigInt(ip: string): bigint | null {
   const parts = ip.split('.');
@@ -286,10 +312,19 @@ export function unbanIpById(id: string): boolean {
 }
 
 /**
+ * Deletes all active IP and account-sentinel bans associated with a source user ID.
+ */
+export function unbanUserBySourceId(userId: string): number {
+  const db = getDb();
+  const res = db.delete(schema.ipBans).where(eq(schema.ipBans.sourceUserId, userId)).run();
+  return res.changes;
+}
+
+/**
  * Formats active IP bans for OPNsense Firewall Alias ("URL Table (IPs)") — one IP/CIDR per line.
  */
 export function formatIpBansForOpnsense(): string {
-  const bans = listActiveIpBans();
+  const bans = listActiveIpBans().filter((b) => isValidIpOrCidr(b.ip));
   const lines = [
     '# Balacopapo active IP bans (OPNsense URL Table Alias format)',
     ...bans.map((b) => b.ip),
@@ -301,7 +336,7 @@ export function formatIpBansForOpnsense(): string {
  * Formats active IP bans for Nginx (`include` block) — `deny <ip>;` per line.
  */
 export function formatIpBansForNginx(): string {
-  const bans = listActiveIpBans();
+  const bans = listActiveIpBans().filter((b) => isValidIpOrCidr(b.ip));
   const lines = [
     '# Balacopapo active IP bans (Nginx deny rules)',
     ...bans.map((b) => `deny ${b.ip};`),

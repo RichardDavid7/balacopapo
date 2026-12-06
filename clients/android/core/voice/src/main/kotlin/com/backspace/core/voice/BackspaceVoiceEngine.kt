@@ -1071,6 +1071,42 @@ class BackspaceVoiceEngine(
                 isBluetoothConnected = audioRouter.hasBluetoothHeadset(),
             )
         }
+        scope.launch {
+            val before = _state.value
+            if (before.status != VoiceConnectionStatus.CONNECTED || before.isMuted || before.isDeafened) {
+                return@launch
+            }
+            delay(80L)
+            val after = _state.value
+            if (after.status != VoiceConnectionStatus.CONNECTED || after.isMuted || after.isDeafened) {
+                return@launch
+            }
+            audioRouter.ensureHardwareMicUnmuted()
+            if (after.isIdleSuspended) return@launch
+            val lkRoom = room ?: return@launch
+            val desiredEnabled = computeDesiredMicEnabled(after)
+            val micEntry = lkRoom.localParticipant.audioTrackPublications
+                .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+            val micPub = micEntry?.first
+            val localAudio = micEntry?.second as? LocalAudioTrack
+            val needsReactivate = localAudio == null ||
+                micPub == null ||
+                micPub.muted ||
+                (desiredEnabled && !localAudio.enabled)
+            if (needsReactivate) {
+                runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                val postState = _state.value
+                val refreshedTrack = lkRoom.localParticipant.audioTrackPublications
+                    .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                    ?.second as? LocalAudioTrack
+                refreshedTrack?.enabled = computeDesiredMicEnabled(postState)
+                if (postState.isMuted || postState.isDeafened) {
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(false) }
+                }
+            } else {
+                localAudio?.enabled = desiredEnabled
+            }
+        }
     }
 
     fun toggleSpeakerphone() {
@@ -2293,19 +2329,40 @@ class BackspaceVoiceEngine(
         if (!stateNow.userPrefs.idleSuspendEnabled || stateNow.status != VoiceConnectionStatus.CONNECTED) {
             return
         }
+        if (stateNow.isOutgoingRinging) {
+            return
+        }
         val aloneInChannel = (room?.remoteParticipants?.isEmpty() == true)
-        if (!aloneInChannel && !stateNow.isMuted) {
+        if (!aloneInChannel && !stateNow.isMuted && !stateNow.isDeafened) {
             if (stateNow.isIdleSuspended) {
                 _state.update { it.copy(isIdleSuspended = false) }
                 syncVadProcessorState(_state.value)
+                scope.launch {
+                    val cur = _state.value
+                    if (cur.status != VoiceConnectionStatus.CONNECTED || cur.isMuted || cur.isDeafened || cur.isIdleSuspended) {
+                        return@launch
+                    }
+                    val lkRoom = room ?: return@launch
+                    audioRouter.ensureHardwareMicUnmuted()
+                    runCatching { lkRoom.localParticipant.setMicrophoneEnabled(true) }
+                    val localAudio = lkRoom.localParticipant.audioTrackPublications
+                        .firstOrNull { (pub, _) -> pub.source == Track.Source.MICROPHONE }
+                        ?.second as? LocalAudioTrack
+                    localAudio?.enabled = computeDesiredMicEnabled(_state.value)
+                    refreshParticipants(lkRoom)
+                }
             }
             return
         }
         idleSuspendJob = scope.launch {
             delay(stateNow.userPrefs.idleSuspendTimeoutSeconds * 1000L)
             val lkRoom = room ?: return@launch
-            if (lkRoom.remoteParticipants.isEmpty() || _state.value.isMuted) {
-                lkRoom.localParticipant.setMicrophoneEnabled(false)
+            val latest = _state.value
+            if (latest.status != VoiceConnectionStatus.CONNECTED || latest.isOutgoingRinging) {
+                return@launch
+            }
+            if (lkRoom.remoteParticipants.isEmpty() || latest.isMuted) {
+                runCatching { lkRoom.localParticipant.setMicrophoneEnabled(false) }
                 _state.update { it.copy(isIdleSuspended = true) }
                 syncVadProcessorState(_state.value)
             }
@@ -2373,7 +2430,7 @@ class BackspaceVoiceEngine(
                 userId = localUserId,
                 username = localName,
                 isSpeaking = local.isSpeaking || prev.isVadGateOpen,
-                isMuted = prev.isMuted || prev.isIdleSuspended,
+                isMuted = prev.isMuted,
                 isDeafened = prev.isDeafened,
                 hasVideo = tiles.any { it.isLocal },
                 hasCamera = actualLocalCamera,

@@ -189,6 +189,127 @@ private fun AdminBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InstanceBanUserDialog(
+    targetKey: String,
+    targetLabel: String,
+    initialReason: String = "",
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (reason: String?, durationDays: Int?, deleteAccount: Boolean) -> Unit,
+) {
+    val colors = LocalAetherColors.current
+    var reasonInput by remember(targetKey) { mutableStateOf(initialReason.take(300)) }
+    var durationDays by remember(targetKey) { mutableStateOf<Int?>(null) }
+    var deleteAccount by remember(targetKey) { mutableStateOf(false) }
+
+    val durationOptions = remember {
+        listOf(
+            null to "Permanente",
+            7 to "7 dias",
+            30 to "30 dias",
+            90 to "90 dias",
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        containerColor = colors.bgChannel,
+        title = {
+            Text(
+                text = "Banir da Instância — $targetLabel",
+                color = colors.textPrimary,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Bloqueia a conta e impede novos acessos nesta instância.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                OutlinedTextField(
+                    value = reasonInput,
+                    onValueChange = { reasonInput = it.take(300) },
+                    label = { Text("Motivo (opcional)") },
+                    supportingText = {
+                        Text(
+                            text = "${reasonInput.length}/300",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textTertiary,
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 4,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Duração do banimento",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textSecondary,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    durationOptions.forEach { (days, label) ->
+                        FilterChip(
+                            selected = durationDays == days,
+                            enabled = !isBusy,
+                            onClick = { durationDays = days },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Excluir conta e remover de todos os Grupos",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = deleteAccount,
+                        enabled = !isBusy,
+                        onCheckedChange = { deleteAccount = it },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isBusy,
+                onClick = {
+                    val normalizedReason = reasonInput.trim().ifBlank { null }
+                    onConfirm(normalizedReason, durationDays, deleteAccount)
+                },
+            ) {
+                Text(
+                    text = if (isBusy) "Banindo..." else "Banir da Instância",
+                    color = colors.accentPeach,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isBusy,
+                onClick = onDismiss,
+            ) {
+                Text("Cancelar", color = colors.textSecondary)
+            }
+        },
+    )
+}
+
 @Composable
 private fun MissingInitialDataCard(
     isLoading: Boolean,
@@ -2970,10 +3091,12 @@ fun InstanceUsersSubScreen(
 
     var pageData by remember { mutableStateOf(AdminUsersPageResponse()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isBusy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
     var tempPasswordDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var userToDelete by remember { mutableStateOf<AdminUserItem?>(null) }
+    var userToBan by remember { mutableStateOf<AdminUserItem?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(instanceUrl, token, appliedQuery, roleFilter, showDeleted, currentPage, reloadKey) {
@@ -3190,7 +3313,40 @@ fun InstanceUsersSubScreen(
                                             Text("Redefinir Senha")
                                         }
 
+                                        if (!user.isAdmin) {
+                                            OutlinedButton(
+                                                enabled = !isBusy,
+                                                border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.55f)),
+                                                onClick = { userToBan = user },
+                                            ) {
+                                                Text("Banir da Instância", color = colors.accentPeach)
+                                            }
+
+                                            OutlinedButton(
+                                                enabled = !isBusy,
+                                                border = BorderStroke(1.dp, colors.accentMint.copy(alpha = 0.55f)),
+                                                onClick = {
+                                                    scope.launch {
+                                                        isBusy = true
+                                                        feedback = null
+                                                        runCatching {
+                                                            restClient.unbanAdminUser(instanceUrl, token, user.id)
+                                                        }.onSuccess {
+                                                            feedback = "Banimento removido para @${user.username}." to false
+                                                            reloadKey++
+                                                        }.onFailure { err ->
+                                                            feedback = "Erro ao desbanir @${user.username}: ${err.message ?: "desconhecido"}" to true
+                                                        }
+                                                        isBusy = false
+                                                    }
+                                                },
+                                            ) {
+                                                Text("Desbanir", color = colors.accentMint)
+                                            }
+                                        }
+
                                         OutlinedButton(
+                                            enabled = !isBusy,
                                             onClick = { userToDelete = user },
                                         ) {
                                             Text("Excluir", color = colors.accentPeach)
@@ -3308,6 +3464,44 @@ fun InstanceUsersSubScreen(
             dismissButton = {
                 TextButton(onClick = { userToDelete = null }) {
                     Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val confirmBanUser = userToBan
+    if (confirmBanUser != null) {
+        InstanceBanUserDialog(
+            targetKey = confirmBanUser.id,
+            targetLabel = "@${confirmBanUser.username}",
+            initialReason = "",
+            isBusy = isBusy,
+            onDismiss = { userToBan = null },
+            onConfirm = { reason, durationDays, deleteAccount ->
+                scope.launch {
+                    isBusy = true
+                    feedback = null
+                    runCatching {
+                        restClient.banAdminUser(
+                            instanceUrl = instanceUrl,
+                            token = token,
+                            userId = confirmBanUser.id,
+                            reason = reason,
+                            durationDays = durationDays,
+                            deleteAccount = deleteAccount,
+                        )
+                    }.onSuccess {
+                        userToBan = null
+                        feedback = if (deleteAccount) {
+                            "@${confirmBanUser.username} banido da instância e conta excluída." to false
+                        } else {
+                            "@${confirmBanUser.username} banido da instância." to false
+                        }
+                        reloadKey++
+                    }.onFailure { err ->
+                        feedback = "Erro ao banir @${confirmBanUser.username}: ${err.message ?: "desconhecido"}" to true
+                    }
+                    isBusy = false
                 }
             },
         )
@@ -4236,6 +4430,12 @@ fun InstanceIpBansSubScreen(
                         } else {
                             colors.accentAmber
                         }
+                        val isAccountBan = ban.ip.startsWith("user:")
+                        val displayTarget = if (isAccountBan) {
+                            "Conta banida (ID: ${ban.ip.removePrefix("user:")})"
+                        } else {
+                            ban.ip
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
@@ -4246,11 +4446,15 @@ fun InstanceIpBansSubScreen(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    if (isAccountBan) {
+                                        AdminBadge(text = "CONTA", color = colors.accentPeach)
+                                    }
                                     Text(
-                                        text = ban.ip,
+                                        text = displayTarget,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = if (isAccountBan) FontFamily.Default else FontFamily.Monospace,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.textPrimary,
                                         modifier = Modifier.weight(1f),
@@ -4493,13 +4697,28 @@ fun InstanceIpBansSubScreen(
 
     val confirmRemoveBan = banToDelete
     if (confirmRemoveBan != null) {
+        val isAccountBan = confirmRemoveBan.ip.startsWith("user:")
+        val displayTarget = if (isAccountBan) {
+            "Conta banida (ID: ${confirmRemoveBan.ip.removePrefix("user:")})"
+        } else {
+            confirmRemoveBan.ip
+        }
         AlertDialog(
             onDismissRequest = { if (!isBusy) banToDelete = null },
             containerColor = colors.bgChannel,
-            title = { Text("Remover ban de IP", color = colors.textPrimary) },
+            title = {
+                Text(
+                    text = if (isAccountBan) "Remover banimento de conta" else "Remover ban de IP",
+                    color = colors.textPrimary,
+                )
+            },
             text = {
                 Text(
-                    text = "Deseja remover o ban do endereço ${confirmRemoveBan.ip}?",
+                    text = if (isAccountBan) {
+                        "Deseja remover o banimento de $displayTarget?"
+                    } else {
+                        "Deseja remover o ban do endereço ${confirmRemoveBan.ip}?"
+                    },
                     color = colors.textSecondary,
                 )
             },
@@ -4514,7 +4733,7 @@ fun InstanceIpBansSubScreen(
                                 restClient.deleteAdminIpBan(instanceUrl, token, confirmRemoveBan.id)
                             }.onSuccess {
                                 banToDelete = null
-                                feedback = "Ban removido para ${confirmRemoveBan.ip}." to false
+                                feedback = "Ban removido para $displayTarget." to false
                                 reloadKey++
                             }.onFailure { err ->
                                 feedback = "Erro ao remover ban: ${err.message ?: "desconhecido"}" to true
@@ -4574,6 +4793,7 @@ fun InstanceReportsSubScreen(
     var pendingResolution by remember { mutableStateOf<Pair<InstanceReport, String>?>(null) }
     var resolutionNoteInput by remember { mutableStateOf("") }
     var reportToDelete by remember { mutableStateOf<InstanceReport?>(null) }
+    var reportToBan by remember { mutableStateOf<InstanceReport?>(null) }
 
     LaunchedEffect(instanceUrl, token, selectedStatus, reloadKey) {
         isLoading = true
@@ -4832,6 +5052,15 @@ fun InstanceReportsSubScreen(
                                 Text("Reabrir", color = colors.accentSky)
                             }
                         }
+                        if (!r.targetUserId.isNullOrBlank()) {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.55f)),
+                                onClick = { reportToBan = r },
+                            ) {
+                                Text("Banir da Instância", color = colors.accentPeach)
+                            }
+                        }
                         OutlinedButton(
                             enabled = !isBusy,
                             onClick = { reportToDelete = r },
@@ -4969,6 +5198,74 @@ fun InstanceReportsSubScreen(
                     onClick = { reportToDelete = null },
                 ) {
                     Text("Cancelar", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val targetReportForBan = reportToBan
+    val targetBanUserId = targetReportForBan?.targetUserId?.takeIf { it.isNotBlank() }
+    if (targetReportForBan != null && targetBanUserId != null) {
+        val banTargetLabel = targetReportForBan.targetUser?.label?.takeIf { it.isNotBlank() }
+            ?: targetBanUserId
+        val initialBanReason = buildString {
+            append(reportReasonLabel(targetReportForBan.reason))
+            val extraDetails = targetReportForBan.details?.trim()
+            if (!extraDetails.isNullOrBlank()) {
+                append(": ")
+                append(extraDetails)
+            }
+        }.take(300)
+
+        InstanceBanUserDialog(
+            targetKey = "report:${targetReportForBan.id}",
+            targetLabel = banTargetLabel,
+            initialReason = initialBanReason,
+            isBusy = isBusy,
+            onDismiss = { reportToBan = null },
+            onConfirm = { reason, durationDays, deleteAccount ->
+                scope.launch {
+                    isBusy = true
+                    feedback = null
+                    runCatching {
+                        restClient.banAdminUser(
+                            instanceUrl = instanceUrl,
+                            token = token,
+                            userId = targetBanUserId,
+                            reason = reason,
+                            durationDays = durationDays,
+                            deleteAccount = deleteAccount,
+                        )
+                    }.onSuccess {
+                        var resolvedOk = true
+                        var resolveErrMsg: String? = null
+                        if (targetReportForBan.status == "open") {
+                            runCatching {
+                                restClient.updateAdminReport(
+                                    instanceUrl = instanceUrl,
+                                    token = token,
+                                    reportId = targetReportForBan.id,
+                                    status = "resolved",
+                                    resolutionNote = "Usuário banido da instância.",
+                                )
+                            }.onFailure { err ->
+                                resolvedOk = false
+                                resolveErrMsg = err.message
+                            }
+                        }
+                        reportToBan = null
+                        feedback = if (targetReportForBan.status == "open" && resolvedOk) {
+                            "Usuário banido da instância e denúncia marcada como resolvida." to false
+                        } else if (targetReportForBan.status == "open") {
+                            "Usuário banido da instância, mas falhou ao resolver denúncia: ${resolveErrMsg ?: "desconhecido"}" to true
+                        } else {
+                            "Usuário banido da instância com sucesso." to false
+                        }
+                        reloadKey++
+                    }.onFailure { err ->
+                        feedback = "Erro ao banir usuário da instância: ${err.message ?: "desconhecido"}" to true
+                    }
+                    isBusy = false
                 }
             },
         )

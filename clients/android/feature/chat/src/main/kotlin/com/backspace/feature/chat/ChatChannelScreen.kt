@@ -62,6 +62,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -144,6 +145,7 @@ import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.FriendItem
 import com.backspace.core.model.GifItem
 import com.backspace.core.model.LastFmNowPlayingResponse
+import com.backspace.core.model.LinkEmbedHelper
 import com.backspace.core.model.Message
 import com.backspace.core.model.MessageAttachment
 import com.backspace.core.model.PendingAttachmentPayload
@@ -427,6 +429,7 @@ fun ChatChannelScreen(
         snapshot.queuedMessages.filter { it.channelId == channelId }
     }
     val myUserId = snapshot.currentUser?.id
+    val isInstanceAdmin = snapshot.currentUser?.isAdmin == true
 
     // Mapeia cores dos cargos e membros do Grupo deste canal (para cores + autocomplete @)
     val currentSpace = remember(snapshot.spaces, channelId) {
@@ -487,6 +490,7 @@ fun ChatChannelScreen(
     var showComposerMenu by remember { mutableStateOf(false) }
     var expandChannelTopic by remember { mutableStateOf(false) }
     var reportTarget by remember { mutableStateOf<ReportDraft?>(null) }
+    var instanceBanTarget by remember { mutableStateOf<User?>(null) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var lastTypingSentMs by remember { mutableStateOf(0L) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -528,7 +532,12 @@ fun ChatChannelScreen(
         if (localIdx >= 0) {
             val targetListIndex = localIdx + if (hasLoadOlderItem) 1 else 0
             highlightedMessageId = targetMessageId
-            scope.launch { listState.animateScrollToItem(targetListIndex) }
+            scope.launch {
+                listState.animateScrollToItem(
+                    index = targetListIndex,
+                    scrollOffset = -160,
+                )
+            }
             return
         }
         scope.launch {
@@ -565,7 +574,10 @@ fun ChatChannelScreen(
         val idx = messages.indexOfFirst { it.id == targetId }
         if (idx >= 0) {
             val targetIndex = idx + if (hasLoadOlderItem) 1 else 0
-            listState.scrollToItem(targetIndex)
+            listState.scrollToItem(
+                index = targetIndex,
+                scrollOffset = -160,
+            )
             highlightedMessageId = targetId
             pendingJumpHighlightId = null
         }
@@ -1549,6 +1561,38 @@ fun ChatChannelScreen(
                                 )
                             }
                         }
+                        if (isInstanceAdmin) {
+                            Surface(
+                                color = colors.accentPeach.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, colors.accentPeach.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedProfileTarget = null
+                                        instanceBanTarget = profileUser
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Block,
+                                        contentDescription = null,
+                                        tint = colors.accentPeach,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Banir da Instância",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.accentPeach,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -2155,6 +2199,150 @@ fun ChatChannelScreen(
                 TextButton(
                     enabled = !submittingReport,
                     onClick = { reportTarget = null },
+                ) {
+                    Text(cancelLabel, color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    val banUser = instanceBanTarget
+    if (banUser != null) {
+        var banReason by remember(banUser.id) { mutableStateOf("") }
+        var banDurationDays by remember(banUser.id) { mutableStateOf<Int?>(null) }
+        var deleteAccount by remember(banUser.id) { mutableStateOf(false) }
+        var submittingBan by remember(banUser.id) { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!submittingBan) instanceBanTarget = null },
+            containerColor = colors.bgChannel,
+            title = {
+                Text(
+                    text = "Banir da Instância",
+                    color = colors.accentPeach,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Usuário: ${banUser.label} (@${banUser.username})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Desconecta imediatamente o usuário e bloqueia o acesso à instância.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = banReason,
+                        onValueChange = { banReason = it.take(300) },
+                        label = { Text("Motivo (opcional)") },
+                        enabled = !submittingBan,
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Duração",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val banDurations = listOf<Pair<Int?, String>>(
+                            null to "Permanente",
+                            7 to "7 dias",
+                            30 to "30 dias",
+                        )
+                        banDurations.forEach { (days, label) ->
+                            FilterChip(
+                                selected = banDurationDays == days,
+                                onClick = { if (!submittingBan) banDurationDays = days },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Excluir conta permanentemente",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = deleteAccount,
+                            onCheckedChange = { deleteAccount = it },
+                            enabled = !submittingBan,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !submittingBan,
+                    onClick = {
+                        submittingBan = true
+                        val targetId = banUser.id
+                        val targetLabel = banUser.label
+                        val reasonPayload = banReason.trim().ifBlank { null }
+                        val durationPayload = banDurationDays
+                        val deletePayload = deleteAccount
+                        val activeSpaceId = currentSpace?.id
+                        scope.launch {
+                            runCatching {
+                                restClient.banAdminUser(
+                                    instanceUrl = instanceUrl,
+                                    token = jwtToken,
+                                    userId = targetId,
+                                    reason = reasonPayload,
+                                    durationDays = durationPayload,
+                                    deleteAccount = deletePayload,
+                                )
+                            }.onSuccess { res ->
+                                submittingBan = false
+                                instanceBanTarget = null
+                                if (!isDm && activeSpaceId != null) {
+                                    runCatching { wsClient.refreshSpaceDetail(activeSpaceId) }
+                                }
+                                val suffix = if (res.deletedAccount) " (conta excluída)" else ""
+                                Toast.makeText(
+                                    context,
+                                    "$targetLabel banido da instância$suffix.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { err ->
+                                submittingBan = false
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Erro ao banir usuário da instância.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (submittingBan) "Banindo..." else "Banir",
+                        color = colors.accentPeach,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !submittingBan,
+                    onClick = { instanceBanTarget = null },
                 ) {
                     Text(cancelLabel, color = colors.textSecondary)
                 }
@@ -2831,57 +3019,41 @@ fun ChatChannelScreen(
                                                     }
                                                 }
 
-                                                if (msg.embeds.isNotEmpty()) {
-                                                    Spacer(Modifier.height(6.dp))
-                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                        msg.embeds.forEach { embed ->
-                                                            val siteName = embed.siteName
-                                                            val embedTitle = embed.title
-                                                            val embedDesc = embed.description
-                                                            Surface(
-                                                                color = colors.bgElevated,
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                modifier = Modifier
-                                                                    .fillMaxWidth()
-                                                                    .clickable(enabled = embed.url.isNotBlank()) {
-                                                                        runCatching {
-                                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(embed.url)))
-                                                                        }
-                                                                    },
-                                                            ) {
-                                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                                    if (!siteName.isNullOrBlank()) {
-                                                                        Text(siteName, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
-                                                                    }
-                                                                    if (!embedTitle.isNullOrBlank()) {
-                                                                        Text(embedTitle, style = MaterialTheme.typography.titleSmall, color = colors.accentSky)
-                                                                    }
-                                                                    if (!embedDesc.isNullOrBlank()) {
-                                                                        Text(
-                                                                            embedDesc,
-                                                                            style = MaterialTheme.typography.bodySmall,
-                                                                            color = colors.textSecondary,
-                                                                            maxLines = 3,
-                                                                            overflow = TextOverflow.Ellipsis,
-                                                                        )
-                                                                    }
-                                                                    val img = embed.imageUrl?.takeIf { it.isNotBlank() }
-                                                                        ?: embed.thumbnailUrl?.takeIf { it.isNotBlank() }
-                                                                    if (img != null) {
-                                                                        AsyncImage(
-                                                                            model = ImageRequest.Builder(context).data(img).crossfade(true).build(),
-                                                                            contentDescription = embedTitle,
-                                                                            contentScale = ContentScale.Crop,
-                                                                            modifier = Modifier
-                                                                                .fillMaxWidth()
-                                                                                .height(140.dp)
-                                                                                .clip(RoundedCornerShape(8.dp)),
-                                                                        )
-                                                                    }
-                                                                }
+                                                val resolvedEmbeds = remember(msg.safeContent, msg.embeds, pollId, stickerImgUrl) {
+                                                    val contentForEmbeds = if (pollId == null && stickerImgUrl == null) msg.safeContent else null
+                                                    LinkEmbedHelper.resolveEmbedsForMessage(contentForEmbeds, msg.embeds)
+                                                }
+                                                val unembeddedLinks = remember(msg.safeContent, resolvedEmbeds, pollId, stickerImgUrl) {
+                                                    if (pollId != null || stickerImgUrl != null || msg.safeContent.isBlank()) {
+                                                        emptyList()
+                                                    } else {
+                                                        val embeddedUrls = resolvedEmbeds.mapNotNull {
+                                                            LinkEmbedHelper.sanitizeHttpUrl(it.url)?.lowercase()
+                                                        }.toSet()
+                                                        val embeddedYtIds = resolvedEmbeds.mapNotNull {
+                                                            LinkEmbedHelper.extractYouTubeVideoId(it.url)
+                                                        }.toSet()
+                                                        LinkEmbedHelper.extractHttpUrls(msg.safeContent)
+                                                            .mapNotNull { LinkEmbedHelper.sanitizeHttpUrl(it) }
+                                                            .filter { url ->
+                                                                val lower = url.lowercase()
+                                                                val ytId = LinkEmbedHelper.extractYouTubeVideoId(url)
+                                                                !lower.contains("/invite/") &&
+                                                                    lower !in embeddedUrls &&
+                                                                    (ytId == null || ytId !in embeddedYtIds)
                                                             }
-                                                        }
                                                     }
+                                                }
+                                                if (resolvedEmbeds.isNotEmpty()) {
+                                                    Spacer(Modifier.height(6.dp))
+                                                    ChatLinkEmbedsList(
+                                                        embeds = resolvedEmbeds,
+                                                        onOpenFullscreenImage = { imgUrl -> fullscreenImageUrl = imgUrl },
+                                                    )
+                                                }
+                                                if (unembeddedLinks.isNotEmpty()) {
+                                                    Spacer(Modifier.height(6.dp))
+                                                    UnembeddedLinkChipsRow(urls = unembeddedLinks)
                                                 }
 
                                                 // Anexos: imagem, vídeo inline/fullscreen, áudio inline ou arquivo com download
@@ -3280,17 +3452,30 @@ fun ChatChannelScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { jumpToMessage(reply.id) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = "$replyingToPrefix ${reply.authorLabel}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.accentPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Reply,
+                                contentDescription = "Ir para mensagem original",
+                                tint = colors.accentPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "$replyingToPrefix ${reply.authorLabel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accentPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = replyPreview,
                             style = MaterialTheme.typography.bodySmall,

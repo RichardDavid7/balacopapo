@@ -10,7 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import * as schema from '../db/schema.js';
 import { setWorkerId } from '../utils/snowflake.js';
-import { signJwt } from '../utils/auth.js';
+import { authenticate, signJwt, verifyJwtAndUser } from '../utils/auth.js';
+import {
+  formatIpBansForNginx,
+  formatIpBansForOpnsense,
+  getLastKnownUserIp,
+  isUserSourceOfActiveIpBan,
+  recordUserClientIp,
+} from '../utils/ipBans.js';
 
 setWorkerId(11);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +63,9 @@ async function buildApp(): Promise<FastifyInstance> {
   const { adminRoutes } = await import('./admin.js');
   const f = Fastify();
   await f.register(adminRoutes);
+  f.get('/api/test/auth-ping', { preHandler: [authenticate] }, async (request, reply) => {
+    return reply.code(200).send({ ok: true, userId: request.userId });
+  });
   return f;
 }
 
@@ -336,5 +346,223 @@ describe('error codes on the admin routes', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ code: 'cleanup_age_invalid', details: { field: 'maxAgeDays' } });
+  });
+});
+
+describe('POST /api/admin/users/:id/ban and DELETE /api/admin/users/:id/ban', () => {
+  it('rejects unauthenticated and non-admin callers', async () => {
+    const unauthBan = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${USER_ID}/ban`,
+      payload: {},
+    });
+    expect(unauthBan.statusCode).toBe(401);
+
+    const nonAdminBan = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${USER_ID}/ban`,
+      headers: { Authorization: `Bearer ${userToken()}` },
+      payload: {},
+    });
+    expect(nonAdminBan.statusCode).toBe(403);
+
+    const nonAdminUnban = await app.inject({
+      method: 'DELETE',
+      url: `/api/admin/users/${USER_ID}/ban`,
+      headers: { Authorization: `Bearer ${userToken()}` },
+    });
+    expect(nonAdminUnban.statusCode).toBe(403);
+  });
+
+  it('refuses self-ban, banning another admin, unknown users, and invalid durationDays', async () => {
+    const secondAdminId = 'admin-2';
+    testDb.insert(schema.users).values({
+      id: secondAdminId,
+      username: 'admin2',
+      passwordHash: 'x',
+      isAdmin: 1,
+      createdAt: Date.now(),
+    }).run();
+
+    const selfBan = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${ADMIN_ID}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { reason: 'oops' },
+    });
+    expect(selfBan.statusCode).toBe(400);
+
+    const otherAdminBan = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${secondAdminId}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { reason: 'power struggle' },
+    });
+    expect(otherAdminBan.statusCode).toBe(400);
+    expect(otherAdminBan.json().error).toMatch(/demote/i);
+
+    const unknownBan = await app.inject({
+      method: 'POST',
+      url: '/api/admin/users/does-not-exist/ban',
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: {},
+    });
+    expect(unknownBan.statusCode).toBe(404);
+    expect(unknownBan.json().code).toBe('user_not_found');
+
+    const negativeDuration = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${USER_ID}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { durationDays: -5 },
+    });
+    expect(negativeDuration.statusCode).toBe(400);
+
+    const hugeDuration = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${USER_ID}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { durationDays: 9999 },
+    });
+    expect(hugeDuration.statusCode).toBe(400);
+  });
+
+  it('bans a user with recorded IP, blocks existing JWT, keeps sentinel out of OPNsense/Nginx feeds, and restores access on unban', async () => {
+    const targetId = 'user-ban-ip';
+    const targetUsername = 'banipuser';
+    testDb.insert(schema.users).values({
+      id: targetId,
+      username: targetUsername,
+      passwordHash: 'x',
+      isAdmin: 0,
+      createdAt: Date.now(),
+    }).run();
+
+    const existingToken = signJwt({ userId: targetId, username: targetUsername });
+
+    // Authenticated request records the user's client IP in memory
+    const pingBefore = await app.inject({
+      method: 'GET',
+      url: '/api/test/auth-ping',
+      headers: { Authorization: `Bearer ${existingToken}` },
+      remoteAddress: '203.0.113.42',
+    });
+    expect(pingBefore.statusCode).toBe(200);
+    expect(getLastKnownUserIp(targetId)).toBe('203.0.113.42');
+
+    // Ban the user from the instance
+    const banRes = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${targetId}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { reason: 'Spamming instance', durationDays: 7 },
+    });
+    expect(banRes.statusCode).toBe(200);
+    expect(banRes.json()).toEqual({
+      ok: true,
+      bannedIpsCount: 1,
+      deletedAccount: false,
+    });
+
+    expect(isUserSourceOfActiveIpBan(targetId)).toBe(true);
+
+    // Existing JWT must be rejected immediately with 403 forbidden
+    const pingWhileBanned = await app.inject({
+      method: 'GET',
+      url: '/api/test/auth-ping',
+      headers: { Authorization: `Bearer ${existingToken}` },
+      remoteAddress: '198.51.100.7',
+    });
+    expect(pingWhileBanned.statusCode).toBe(403);
+    expect(pingWhileBanned.json()).toMatchObject({
+      code: 'forbidden',
+      statusCode: 403,
+      error: 'This account has been banned from this instance',
+    });
+
+    // OPNsense and Nginx feeds must contain the real IP and never leak the sentinel `user:<id>`
+    const opnsenseFeed = formatIpBansForOpnsense();
+    const nginxFeed = formatIpBansForNginx();
+    expect(opnsenseFeed).toContain('203.0.113.42');
+    expect(opnsenseFeed).not.toContain(`user:${targetId}`);
+    expect(nginxFeed).toContain('deny 203.0.113.42;');
+    expect(nginxFeed).not.toContain(`user:${targetId}`);
+
+    // Unban removes both real IP and sentinel entries and restores access
+    const unbanRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/admin/users/${targetId}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+    });
+    expect(unbanRes.statusCode).toBe(200);
+    expect(unbanRes.json()).toEqual({ ok: true, removedCount: 2 });
+    expect(isUserSourceOfActiveIpBan(targetId)).toBe(false);
+
+    const freshToken = signJwt({ userId: targetId, username: targetUsername });
+    const identity = await verifyJwtAndUser(freshToken);
+    expect(identity.userId).toBe(targetId);
+
+    const pingAfterUnban = await app.inject({
+      method: 'GET',
+      url: '/api/test/auth-ping',
+      headers: { Authorization: `Bearer ${freshToken}` },
+      remoteAddress: '198.51.100.7',
+    });
+    expect(pingAfterUnban.statusCode).toBe(200);
+  });
+
+  it('bans an offline user via sentinel without leaking to feeds and supports deleteAccount with owned spaces', async () => {
+    const offlineId = 'user-offline-ban';
+    const offlineUsername = 'offlineban';
+    testDb.insert(schema.users).values({
+      id: offlineId,
+      username: offlineUsername,
+      passwordHash: 'x',
+      isAdmin: 0,
+      createdAt: Date.now(),
+    }).run();
+    testDb.insert(schema.spaces).values({
+      id: 'owned-space-ban',
+      name: 'Owned By Banned',
+      ownerId: offlineId,
+      createdAt: Date.now(),
+    }).run();
+    testDb.insert(schema.channels).values({
+      id: 'owned-chan-ban',
+      spaceId: 'owned-space-ban',
+      name: 'general',
+      type: 'text',
+      createdAt: Date.now(),
+    }).run();
+
+    // Loopback IPs must be ignored by recordUserClientIp
+    recordUserClientIp(offlineId, '127.0.0.1');
+    recordUserClientIp(offlineId, '::1');
+    expect(getLastKnownUserIp(offlineId)).toBeNull();
+
+    const banRes = await app.inject({
+      method: 'POST',
+      url: `/api/admin/users/${offlineId}/ban`,
+      headers: { Authorization: `Bearer ${adminToken()}` },
+      payload: { reason: 'Abuse', deleteAccount: true },
+    });
+    expect(banRes.statusCode).toBe(200);
+    expect(banRes.json()).toEqual({
+      ok: true,
+      bannedIpsCount: 0,
+      deletedAccount: true,
+    });
+
+    // Sentinel is active but absent from firewall/nginx feeds
+    expect(isUserSourceOfActiveIpBan(offlineId)).toBe(true);
+    expect(formatIpBansForOpnsense()).not.toContain(`user:${offlineId}`);
+    expect(formatIpBansForNginx()).not.toContain(`user:${offlineId}`);
+
+    // Owned space deleted and user tombstoned
+    const spaceAfter = testDb.select().from(schema.spaces).where(eq(schema.spaces.id, 'owned-space-ban')).get();
+    expect(spaceAfter).toBeUndefined();
+    const userAfter = testDb.select().from(schema.users).where(eq(schema.users.id, offlineId)).get();
+    expect(userAfter?.isDeleted).toBe(1);
+    expect(userAfter?.username).toBe(`!deleted:${offlineId}`);
   });
 });
