@@ -107,7 +107,8 @@ class BalacopapoBackgroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_balacopapo)
+            .setColor(0xFF2DD4BF.toInt())
             .setContentTitle("Balacopapo")
             .setContentText("Conectado para mensagens e chamadas")
             .setOngoing(true)

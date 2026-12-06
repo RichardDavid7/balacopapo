@@ -30,7 +30,7 @@
  * against a committed copy, expect to need a tolerance, not exact bytes.
  */
 
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -56,13 +56,59 @@ const HEIGHT = 640;
 // The template's flat ground colour — used only as the flatten
 // background for any stray transparent pixel Chrome's screenshot might
 // carry; the page itself paints opaque all the way to its own edges.
-const FLATTEN_BG = '#0b0b10';
+const FLATTEN_BG = '#0a0b11';
 
-const DEFAULT_CHROME_MAC =
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const BROWSER_CANDIDATES = [
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
 
 function findChrome() {
-  return process.env.CHROME || DEFAULT_CHROME_MAC;
+  if (process.env.CHROME && existsSync(process.env.CHROME)) {
+    return process.env.CHROME;
+  }
+  return BROWSER_CANDIDATES.find((candidate) => existsSync(candidate)) || null;
+}
+
+async function renderFallbackWithSharp() {
+  const appIconSvg = readFileSync(join(ROOT, 'assets/brand/app-icon.svg'));
+  const badgeBuf = await sharp(appIconSvg, { density: 1200 })
+    .resize(236, 236, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer();
+
+  const canvasSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}">` +
+      `<defs>` +
+      `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="${HEIGHT}" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="#141620"/>` +
+      `<stop offset="100%" stop-color="#0a0b11"/>` +
+      `</linearGradient>` +
+      `<radialGradient id="glow" cx="640" cy="240" r="360" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="#67E8F9" stop-opacity="0.16"/>` +
+      `<stop offset="65%" stop-color="#6EE7B7" stop-opacity="0.05"/>` +
+      `<stop offset="100%" stop-color="#0a0b11" stop-opacity="0"/>` +
+      `</radialGradient>` +
+      `</defs>` +
+      `<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#bg)"/>` +
+      `<rect width="${WIDTH}" height="${HEIGHT}" fill="url(#glow)"/>` +
+      `<text x="640" y="454" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="82" font-weight="700" fill="#f5f5f7" letter-spacing="-1.5">Balacopapo</text>` +
+      `<text x="640" y="514" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#b7b7c3">Voz, vídeo e chat livre no seu próprio servidor.</text>` +
+      `</svg>`,
+  );
+
+  return sharp(canvasSvg)
+    .composite([{ input: badgeBuf, left: Math.round((WIDTH - 236) / 2), top: 112 }])
+    .flatten({ background: FLATTEN_BG })
+    .removeAlpha()
+    .png({ compressionLevel: 9, palette: false })
+    .toBuffer();
 }
 
 function requireFile(path, label) {
@@ -77,99 +123,79 @@ function dataUri(path, mime) {
 }
 
 async function main() {
-  const chrome = findChrome();
-  if (!existsSync(chrome)) {
-    console.log(
-      `gen-social-preview: skipping — Chrome not found at "${chrome}". ` +
-        'Install Google Chrome, or point CHROME at a chrome/chromium binary, and re-run.',
-    );
-    return;
-  }
-
   requireFile(TEMPLATE, 'template');
   requireFile(MARK_SVG, 'mark SVG');
   requireFile(FABIO_FONT, 'Fabio XM font');
   requireFile(DM_SANS_FONT, 'DM Sans font');
 
-  const template = readFileSync(TEMPLATE, 'utf8');
-  const markSvg = readFileSync(MARK_SVG, 'utf8').trim();
-  const fabioDataUri = dataUri(FABIO_FONT, 'font/ttf');
-  const dmSansDataUri = dataUri(DM_SANS_FONT, 'font/woff2');
+  const chrome = findChrome();
+  let flattened = null;
 
-  const html = template
-    .replaceAll('{{MARK_SVG}}', markSvg)
-    .replaceAll('{{FABIO_XM_DATA_URI}}', fabioDataUri)
-    .replaceAll('{{DM_SANS_DATA_URI}}', dmSansDataUri);
+  if (chrome) {
+    const template = readFileSync(TEMPLATE, 'utf8');
+    const markSvg = readFileSync(MARK_SVG, 'utf8').trim();
+    const fabioDataUri = dataUri(FABIO_FONT, 'font/ttf');
+    const dmSansDataUri = dataUri(DM_SANS_FONT, 'font/woff2');
 
-  const tmpDir = mkdtempSync(join(tmpdir(), 'backspace-social-preview-'));
-  const tmpHtml = join(tmpDir, 'social-preview.html');
-  const tmpPng = join(tmpDir, 'social-preview.png');
+    const html = template
+      .replaceAll('{{MARK_SVG}}', markSvg)
+      .replaceAll('{{FABIO_XM_DATA_URI}}', fabioDataUri)
+      .replaceAll('{{DM_SANS_DATA_URI}}', dmSansDataUri);
 
-  try {
-    writeFileSync(tmpHtml, html);
+    const tmpDir = mkdtempSync(join(tmpdir(), 'backspace-social-preview-'));
+    const tmpHtml = join(tmpDir, 'social-preview.html');
+    const tmpPng = join(tmpDir, 'social-preview.png');
 
-    const args = [
-      '--headless=new',
-      '--disable-gpu',
-      '--hide-scrollbars',
-      `--window-size=${WIDTH},${HEIGHT}`,
-      '--force-device-scale-factor=1',
-      // Advances Chrome's virtual clock so pending loads and timers run
-      // to completion before the screenshot is taken; it is a heuristic
-      // for font readiness, not wall-clock time. There is no network
-      // fetch to wait on (everything is a data: URI), but font parsing
-      // is asynchronous relative to first paint and there is no JS hook
-      // available through the bare --screenshot flag to await
-      // document.fonts.ready explicitly.
-      '--virtual-time-budget=5000',
-      `--screenshot=${tmpPng}`,
-      `file://${tmpHtml}`,
-    ];
+    try {
+      writeFileSync(tmpHtml, html);
 
-    const result = spawnSync(chrome, args, { stdio: 'inherit' });
-    if (result.error) {
-      throw new Error(`Failed to launch Chrome: ${result.error.message}`);
+      const args = [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu',
+        '--hide-scrollbars',
+        `--window-size=${WIDTH},${HEIGHT}`,
+        '--force-device-scale-factor=1',
+        '--virtual-time-budget=5000',
+        `--screenshot=${tmpPng}`,
+        pathToFileURL(tmpHtml).href,
+      ];
+
+      const result = spawnSync(chrome, args, { stdio: 'inherit', timeout: 15000 });
+      if (!result.error && result.status === 0 && existsSync(tmpPng)) {
+        const renderMeta = await sharp(tmpPng).metadata();
+        if (renderMeta.width === WIDTH && renderMeta.height === HEIGHT) {
+          flattened = await sharp(tmpPng)
+            .flatten({ background: FLATTEN_BG })
+            .removeAlpha()
+            .png({ compressionLevel: 9, palette: false })
+            .toBuffer();
+        }
+      }
+    } catch {
+      // Fallback to sharp renderer below
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
     }
-    if (result.status !== 0) {
-      throw new Error(`Chrome exited with status ${result.status}`);
-    }
-    if (!existsSync(tmpPng)) {
-      throw new Error('Chrome did not produce a screenshot');
-    }
+  }
 
-    const renderMeta = await sharp(tmpPng).metadata();
-    if (renderMeta.width !== WIDTH || renderMeta.height !== HEIGHT) {
-      throw new Error(
-        `Unexpected render size ${renderMeta.width}x${renderMeta.height}, expected ${WIDTH}x${HEIGHT}`,
-      );
-    }
+  if (!flattened) {
+    console.log('gen-social-preview: headless browser unavailable/blocked — rendering via sharp SVG fallback.');
+    flattened = await renderFallbackWithSharp();
+  }
 
-    // Chrome's screenshot PNG carries an alpha channel even though the
-    // page paints opaque edge to edge; flatten onto the ground's own
-    // bottom colour (belt-and-suspenders — there should be nothing
-    // transparent to flatten) and strip the channel so the output stays
-    // 3-channel RGB, matching the committed files today.
-    const flattened = await sharp(tmpPng)
-      .flatten({ background: FLATTEN_BG })
-      .removeAlpha()
-      .png({ compressionLevel: 9, palette: false })
-      .toBuffer();
+  for (const outPath of OUT_PATHS) {
+    writeFileSync(outPath, flattened);
+  }
 
-    for (const outPath of OUT_PATHS) {
-      writeFileSync(outPath, flattened);
-    }
-
-    const outMeta = await sharp(flattened).metadata();
-    console.log(
-      `gen-social-preview: wrote ${outMeta.width}x${outMeta.height} ` +
-        `${outMeta.channels}ch${outMeta.hasAlpha ? '+a' : ''} ` +
-        `(${(flattened.length / 1024).toFixed(1)} KB) to:`,
-    );
-    for (const outPath of OUT_PATHS) {
-      console.log(`  ${relative(ROOT, outPath)}`);
-    }
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+  const outMeta = await sharp(flattened).metadata();
+  console.log(
+    `gen-social-preview: wrote ${outMeta.width}x${outMeta.height} ` +
+      `${outMeta.channels}ch${outMeta.hasAlpha ? '+a' : ''} ` +
+      `(${(flattened.length / 1024).toFixed(1)} KB) to:`,
+  );
+  for (const outPath of OUT_PATHS) {
+    console.log(`  ${relative(ROOT, outPath)}`);
   }
 }
 

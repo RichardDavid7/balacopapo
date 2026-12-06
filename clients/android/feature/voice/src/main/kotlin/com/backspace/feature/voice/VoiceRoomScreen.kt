@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.CallEnd
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
@@ -606,12 +608,23 @@ fun VoiceRoomScreen(
                                 shape = RoundedCornerShape(20.dp),
                                 color = if (pointerModeEnabled) colors.accentPrimary else Color.Black.copy(alpha = 0.6f),
                             ) {
-                                Text(
-                                    text = if (pointerModeEnabled) "🎯 Apontando" else "🎯 Apontar",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
+                                Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MyLocation,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (pointerModeEnabled) "Apontando" else "Apontar",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                         if (pipTile != null && !showLocalPipPreview) {
@@ -1231,12 +1244,23 @@ fun VoiceRoomScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "🔊 ${ch.name}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colors.textPrimary,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VolumeUp,
+                                            contentDescription = null,
+                                            tint = colors.accentSky,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = ch.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.textPrimary,
+                                        )
+                                    }
                                     if (!catName.isNullOrBlank()) {
                                         Text(
                                             text = catName,
@@ -2302,11 +2326,22 @@ fun VoiceRoomScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 if (!p.isLocal && sbMuted) {
-                                    Text(
-                                        text = "🔇SB",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textTertiary,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.VolumeOff,
+                                            contentDescription = "Soundboard silenciado",
+                                            tint = colors.textTertiary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "SB",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textTertiary,
+                                        )
+                                    }
                                 }
                                 if (!p.isLocal && (localMuted || volPct != 100)) {
                                     Text(

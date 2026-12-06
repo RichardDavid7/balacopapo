@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.backspace.core.designsystem.AetherPrimaryButton
 import com.backspace.core.designsystem.AetherSurfaceCard
+import com.backspace.core.designsystem.BalacopapoBrandBadge
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.User
 import com.backspace.core.network.BackspaceRestClient
@@ -324,12 +326,26 @@ fun AppAboutSettingsSubScreen(
     ) {
         // ── Sobre o Aplicativo ──
         AetherSurfaceCard {
-            Text(
-                text = "Sobre o Balacopapo",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-            )
-            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BalacopapoBrandBadge(size = 46.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sobre o Balacopapo",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Voz, vídeo e chat livre",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Text(
                 text = "Instância conectada",
                 style = MaterialTheme.typography.bodySmall,

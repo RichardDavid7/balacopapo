@@ -151,7 +151,8 @@ class VoiceForegroundService : Service() {
         }
 
         val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_voice_wave)
+            .setColor(0xFF2DD4BF.toInt())
             .setContentTitle(channelName)
             .setContentText(statusSummary)
             .setOngoing(true)

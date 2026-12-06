@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -21,6 +23,18 @@ class BalacopapoNotificationManager(
     private val context: Context,
 ) {
     private val nextNotificationId = AtomicInteger(1000)
+
+    private val brandLargeIcon: Bitmap? by lazy {
+        runCatching {
+            val drawable = ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round) ?: return@runCatching null
+            val sizePx = (48f * context.resources.displayMetrics.density).toInt().coerceIn(64, 192)
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            bitmap
+        }.getOrNull()
+    }
 
     init {
         ensureChannels()
@@ -109,8 +123,16 @@ class BalacopapoNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val largeIcon = brandLargeIcon
+
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_balacopapo)
+            .setColor(0xFF6366F1.toInt())
+            .apply {
+                if (largeIcon != null) {
+                    setLargeIcon(largeIcon)
+                }
+            }
             .setContentTitle(event.title)
             .setContentText(event.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.body))

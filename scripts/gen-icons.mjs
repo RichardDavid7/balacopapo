@@ -66,6 +66,10 @@ const DESKTOP_BUILD = join(ROOT, 'packages/desktop/build');
 const DESKTOP_RES   = join(ROOT, 'packages/desktop/resources');
 const WEB_ICONS      = join(ROOT, 'packages/web/public/icons');
 const BRAND          = join(ROOT, 'assets/brand');
+const ANDROID_APP_RES   = join(ROOT, 'clients/android/app/src/main/res');
+const ANDROID_VOICE_RES = join(ROOT, 'clients/android/core/voice/src/main/res');
+const UTILITIES_ICONS   = join(ROOT, 'packages/utilities/src-tauri/icons');
+const NATIVE_DESKTOP_ICONS = join(ROOT, 'clients/desktop/icons');
 
 // app-icon.svg's badge ground: a vertical gradient from plum to
 // near-black, matching the badge's own `paint0_linear` gradient exactly.
@@ -361,6 +365,56 @@ async function writeMaskableIcon(path, markSvg, canvas, heightScale) {
   writeFileSync(path, composed);
 }
 
+async function writeAndroidRoundIcon(path, markSvg, size) {
+  const r = size / 2;
+  const strokeW = Math.max(1, Number((size * 0.012).toFixed(2)));
+  const bgSvg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+      `<defs>` +
+      `<linearGradient id="bg" x1="${r}" y1="0" x2="${r}" y2="${size}" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="${PLUM_GRADIENT_TOP}"/>` +
+      `<stop offset="56%" stop-color="#141620"/>` +
+      `<stop offset="100%" stop-color="${PLUM_GRADIENT_BOTTOM}"/>` +
+      `</linearGradient>` +
+      `<radialGradient id="glow" cx="${(size * 0.48).toFixed(2)}" cy="${(size * 0.51).toFixed(2)}" r="${(size * 0.44).toFixed(2)}" gradientUnits="userSpaceOnUse">` +
+      `<stop offset="0%" stop-color="#67E8F9" stop-opacity="0.16"/>` +
+      `<stop offset="68%" stop-color="#67E8F9" stop-opacity="0.04"/>` +
+      `<stop offset="100%" stop-color="#67E8F9" stop-opacity="0"/>` +
+      `</radialGradient>` +
+      `</defs>` +
+      `<circle cx="${r}" cy="${r}" r="${r}" fill="url(#bg)"/>` +
+      `<circle cx="${r}" cy="${r}" r="${r}" fill="url(#glow)"/>` +
+      `<circle cx="${r}" cy="${r}" r="${(r - strokeW / 2).toFixed(2)}" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="${strokeW}"/>` +
+      `</svg>`,
+  );
+  const innerSize = Math.round(size * 0.70);
+  const inner = await renderPng(markSvg, innerSize);
+  mkdirSync(dirname(path), { recursive: true });
+  const composed = await sharp(bgSvg)
+    .composite([{ input: inner, gravity: 'center' }])
+    .png({ compressionLevel: 9, palette: false })
+    .toBuffer();
+  writeFileSync(path, composed);
+}
+
+async function writeCenteredMarkPng(path, markSvg, canvasSize, markRatio) {
+  const innerSize = Math.max(1, Math.round(canvasSize * markRatio));
+  const inner = await renderPng(markSvg, innerSize);
+  mkdirSync(dirname(path), { recursive: true });
+  const composed = await sharp({
+    create: {
+      width: canvasSize,
+      height: canvasSize,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: inner, gravity: 'center' }])
+    .png({ compressionLevel: 9, palette: false })
+    .toBuffer();
+  writeFileSync(path, composed);
+}
+
 // ---- main ----
 
 async function main() {
@@ -514,6 +568,66 @@ async function main() {
   // rule, so no bolder variant is needed here.
   copyFileSync(SRC.markMonoLight, join(WEB_ICONS, 'logo-mark.svg'));
   await trace('logo-mark-svg', join(WEB_ICONS, 'logo-mark.svg'), 'copy of mark-mono-light.svg');
+
+  // --- Android: mipmaps (5 densities), adaptive foreground/monochrome & status bar silhouettes ---
+  const androidLauncherDensities = [
+    ['mdpi', 48],
+    ['hdpi', 72],
+    ['xhdpi', 96],
+    ['xxhdpi', 144],
+    ['xxxhdpi', 192],
+  ];
+  for (const [bucket, px] of androidLauncherDensities) {
+    const outLauncher = join(ANDROID_APP_RES, `mipmap-${bucket}/ic_launcher.png`);
+    await writeAppIconPng(outLauncher, icons, px);
+    await trace('android-ic', outLauncher, `${bucket} ${px}px (app-icon)`);
+
+    const outRound = join(ANDROID_APP_RES, `mipmap-${bucket}/ic_launcher_round.png`);
+    await writeAndroidRoundIcon(outRound, markIcon, px);
+    await trace('android-rnd', outRound, `${bucket} ${px}px (round obsidian)`);
+  }
+
+  // Adaptive icon 108dp @ xxxhdpi = 432x432 with emblem safely inside 66dp circle (264px)
+  const outFg = join(ANDROID_APP_RES, 'drawable-nodpi/ic_launcher_foreground.png');
+  await writeCenteredMarkPng(outFg, markIcon, 432, 0.583);
+  await trace('android-fg', outFg, '432x432 (58.3% safe-zone)');
+
+  const outMono = join(ANDROID_APP_RES, 'drawable-nodpi/ic_launcher_monochrome.png');
+  await writeCenteredMarkPng(outMono, markMonoLight, 432, 0.565);
+  await trace('android-mono', outMono, '432x432 (Android 13+ themed)');
+
+  // Notification small icons (pure white silhouette on transparent, 24dp across densities)
+  const androidStatDensities = [
+    ['mdpi', 24],
+    ['hdpi', 36],
+    ['xhdpi', 48],
+    ['xxhdpi', 72],
+    ['xxxhdpi', 96],
+  ];
+  for (const [bucket, px] of androidStatDensities) {
+    const outAppStat = join(ANDROID_APP_RES, `drawable-${bucket}/ic_stat_balacopapo.png`);
+    await writeCenteredMarkPng(outAppStat, markMonoLight, px, 0.82);
+    await trace('android-stat', outAppStat, `${bucket} ${px}px (app notif)`);
+
+    const outVoiceStat = join(ANDROID_VOICE_RES, `drawable-${bucket}/ic_stat_voice_wave.png`);
+    await writeCenteredMarkPng(outVoiceStat, markMonoLight, px, 0.82);
+    await trace('voice-stat', outVoiceStat, `${bucket} ${px}px (voice notif)`);
+  }
+
+  // --- Sync Utilities (Tauri) & Native Rust Desktop / Root icons ---
+  if (existsSync(UTILITIES_ICONS)) {
+    copyFileSync(join(DESKTOP_BUILD, 'icons/32x32.png'), join(UTILITIES_ICONS, '32x32.png'));
+    copyFileSync(join(DESKTOP_BUILD, 'icons/128x128.png'), join(UTILITIES_ICONS, '128x128.png'));
+    copyFileSync(join(DESKTOP_BUILD, 'icons/256x256.png'), join(UTILITIES_ICONS, '128x128@2x.png'));
+    copyFileSync(join(DESKTOP_BUILD, 'icon.ico'), join(UTILITIES_ICONS, 'icon.ico'));
+    await trace('util-ico', join(UTILITIES_ICONS, 'icon.ico'), 'synced from desktop icon.ico', winIcoMeasured);
+  }
+  if (existsSync(NATIVE_DESKTOP_ICONS)) {
+    copyFileSync(join(DESKTOP_BUILD, 'icon.ico'), join(NATIVE_DESKTOP_ICONS, 'snafuonda.ico'));
+    await trace('rust-ico', join(NATIVE_DESKTOP_ICONS, 'snafuonda.ico'), 'synced from desktop icon.ico', winIcoMeasured);
+  }
+  copyFileSync(join(DESKTOP_BUILD, 'icon.ico'), join(ROOT, 'snafuonda.ico'));
+  await trace('root-ico', join(ROOT, 'snafuonda.ico'), 'synced from desktop icon.ico', winIcoMeasured);
 
   // --- Summary ---
   const fmtBytes = (n) => {

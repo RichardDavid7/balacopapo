@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.backspace.core.designsystem.AetherPrimaryButton
 import com.backspace.core.designsystem.AetherSurfaceCard
+import com.backspace.core.designsystem.BalacopapoBrandBadge
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.InstanceInfo
 import com.backspace.core.network.BackspaceRestClient
@@ -156,6 +157,8 @@ fun AuthScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        BalacopapoBrandBadge(size = 76.dp)
+        Spacer(Modifier.height(16.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium,

@@ -23,8 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -401,7 +404,12 @@ private fun BackspaceRootApp(
                         NavigationBarItem(
                             selected = homeTab == 0,
                             onClick = { homeTab = 0 },
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (homeTab == 0) Icons.Default.Settings else Icons.Outlined.Settings,
+                                    contentDescription = null,
+                                )
+                            },
                             label = { Text(stringResource(R.string.settings_title)) },
                         )
                         NavigationBarItem(
@@ -417,7 +425,10 @@ private fun BackspaceRootApp(
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.Default.Hub, contentDescription = null)
+                                    Icon(
+                                        imageVector = if (homeTab == 1) Icons.Default.Groups else Icons.Outlined.Groups,
+                                        contentDescription = null,
+                                    )
                                 }
                             },
                             label = { Text(stringResource(R.string.spaces_title)) },
@@ -435,7 +446,10 @@ private fun BackspaceRootApp(
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
+                                    Icon(
+                                        imageVector = if (homeTab == 2) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat,
+                                        contentDescription = null,
+                                    )
                                 }
                             },
                             label = { Text(stringResource(R.string.dm_tab_label)) },
