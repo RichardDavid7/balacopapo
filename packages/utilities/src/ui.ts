@@ -21,7 +21,7 @@ export const UI_HTML = /* html */ `<!doctype html>
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;overflow:hidden}
-.app{display:grid;grid-template-columns:220px 1fr;height:100vh}
+.app{display:grid;grid-template-columns:236px 1fr;height:100vh}
 .sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:16px 12px;gap:6px}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 14px;border-bottom:1px solid var(--border);margin-bottom:6px}
 .brand-icon{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#7c5cff,#b06cff);display:grid;place-items:center;font-size:18px;flex-shrink:0}
@@ -37,7 +37,7 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/
 .dot.starting{background:var(--warn)}
 .dot.error{background:var(--err)}
 .main{overflow-y:auto;padding:22px 26px}
-.tab{display:none;max-width:780px}
+.tab{display:none;max-width:820px}
 .tab.active{display:block}
 h2{margin:0 0 14px;font-size:18px;font-weight:600}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:14px}
@@ -56,11 +56,15 @@ button.sec{background:var(--surface-2);border:1px solid var(--border);color:var(
 button.sec:hover{background:#292440}
 button.danger{background:rgba(217,72,95,.18);color:#ff8fa0;border:1px solid rgba(217,72,95,.35)}
 button.danger:hover{background:rgba(217,72,95,.3)}
+button.ok-btn{background:rgba(34,160,107,.2);color:#7ef2bd;border:1px solid rgba(34,160,107,.45)}
+button.ok-btn:hover{background:rgba(34,160,107,.32)}
 button.icon{padding:8px 11px;min-width:38px;font-size:15px}
+button.sm{padding:4px 8px;font-size:12px}
 button:disabled{opacity:.45;cursor:not-allowed}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--muted);border:1px solid var(--border)}
 .pill.ok{background:rgba(34,160,107,.16);color:#6ef0b4;border-color:rgba(34,160,107,.35)}
 .pill.accent{background:rgba(124,92,255,.18);color:#c7b8ff;border-color:rgba(124,92,255,.35)}
+.pill.err{background:rgba(217,72,95,.16);color:#ff9ba9;border-color:rgba(217,72,95,.35)}
 .now-playing{display:grid;grid-template-columns:84px 1fr;gap:16px;align-items:center}
 .cover{width:84px;height:84px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);overflow:hidden;display:grid;place-items:center;font-size:32px}
 .cover img{width:100%;height:100%;object-fit:cover}
@@ -80,6 +84,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;heigh
 .queue-meta{flex:1;min-width:0}
 .queue-title{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .queue-sub{font-size:11px;color:var(--muted)}
+.queue-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .ch-check{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);margin-top:6px;cursor:pointer}
 .ch-check input{width:auto;margin:0}
@@ -88,6 +93,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;heigh
 .ok-box{margin-top:10px;padding:9px 12px;border-radius:8px;background:rgba(34,160,107,.14);border:1px solid rgba(34,160,107,.35);color:#7ef2bd;font-size:12px;display:none}
 pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;height:420px;overflow:auto;font:12px/1.5 Consolas,monospace;color:#bfb8d6;margin:0;white-space:pre-wrap}
 .muted{color:var(--muted);font-size:12px}
+.crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px;color:var(--muted)}
+.crumb-btn{background:transparent;border:0;color:var(--accent-hover);padding:2px 4px;font-size:12px;cursor:pointer}
+.crumb-btn:hover{text-decoration:underline;background:transparent}
+.speaker-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.update-foot-btn{width:100%;margin-top:8px;padding:6px 8px;font-size:11px;text-align:center;display:none}
+.link-inline{color:var(--accent-hover);text-decoration:underline}
+@media (max-width:760px){.grid-2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -95,11 +107,12 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-icon">🎵</div>
-      <div><h1>Balacopapo</h1><span>Utilidades · Música</span></div>
+      <div><h1>Balacopapo</h1><span>Utilidades · Voz &amp; Música</span></div>
     </div>
     <button class="nav-btn active" data-tab="player">🎧 Player &amp; Fila</button>
-    <button class="nav-btn" data-tab="connect">🔌 Conexão &amp; Canais</button>
-    <button class="nav-btn" data-tab="sources">📻 Fontes de Áudio</button>
+    <button class="nav-btn" data-tab="bridge">🌉 Ponte Discord</button>
+    <button class="nav-btn" data-tab="sources">📻 Fontes (Navidrome &amp; DLNA)</button>
+    <button class="nav-btn" data-tab="connect">🔌 Conexão &amp; Atualizações</button>
     <button class="nav-btn" data-tab="logs">📋 Logs</button>
 
     <div class="sidebar-foot">
@@ -109,6 +122,7 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
       </div>
       <div id="spaceName" class="muted" style="margin-bottom:8px">Nenhum Espaço conectado</div>
       <button id="quickToggle" class="sec" style="width:100%;padding:6px 10px;font-size:12px">Conectar</button>
+      <button id="btnUpdateReady" class="ok-btn update-foot-btn">↑ Atualizar — Reiniciar</button>
     </div>
   </aside>
 
@@ -124,9 +138,9 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
       </div>
 
       <div id="notConnectedBanner" class="card" style="display:none">
-        <b>Bot ainda não conectado a um Espaço.</b>
-        <p class="muted" style="margin:6px 0 12px">Configure a URL do seu Balacopapo e a chave de API do Espaço (escopo <code>music</code>) na aba <b>Conexão &amp; Canais</b>.</p>
-        <button onclick="switchTab('connect')">Ir para Conexão &amp; Canais</button>
+        <b id="notConnectedTitle">Bot ainda não conectado a um Espaço.</b>
+        <p id="notConnectedText" class="muted" style="margin:6px 0 12px">Configure a URL do seu Balacopapo e a chave de API do Espaço (escopo <code>music</code>) na aba <b>Conexão &amp; Atualizações</b>.</p>
+        <button onclick="switchTab('connect')">Ir para Conexão &amp; Atualizações</button>
       </div>
 
       <div id="playerArea">
@@ -139,7 +153,7 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
                 <span id="sourceBadge" class="pill accent" style="display:none"></span>
               </div>
               <div class="track-title" id="trackTitle">Nenhuma faixa tocando</div>
-              <div class="track-sub" id="trackArtist">Cole um link abaixo ou adicione pelo mini-player no Balacopapo</div>
+              <div class="track-sub" id="trackArtist">Busque pelo nome, cole um link ou adicione pelo mini-player no Balacopapo</div>
             </div>
           </div>
 
@@ -170,9 +184,9 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
         </div>
 
         <div class="card">
-          <label for="addUrl">Adicionar música (YouTube, Navidrome, URL direta ou arquivo local MP3 / FLAC / WAV / OGG)</label>
+          <label for="addUrl">Adicionar música (busca no YouTube, link, Navidrome, DLNA ou arquivo local MP3 / FLAC / WAV / OGG)</label>
           <div class="row" style="margin-top:6px">
-            <input type="text" id="addUrl" placeholder="https://www.youtube.com/watch?v=... ou C:\\Musicas\\faixa.flac" style="flex:1">
+            <input type="text" id="addUrl" placeholder="Nome da música, link YouTube, navidrome://, dlna:// ou arquivo local" style="flex:1">
             <button id="btnAdd">Adicionar à fila</button>
             <button class="sec" id="btnPickFile" title="Selecionar arquivos MP3, FLAC, WAV, OGG, OPUS, M4A">📁 Arquivo</button>
             <input type="file" id="fileInput" accept=".mp3,.flac,.wav,.ogg,.opus,.m4a,.aac,audio/*" multiple style="display:none">
@@ -189,66 +203,109 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
       </div>
     </section>
 
-    <!-- TAB: CONEXÃO -->
-    <section id="tab-connect" class="tab">
-      <h2>Conexão &amp; Canais do Espaço</h2>
-      <div class="card">
-        <label for="baseUrl">URL da instância Balacopapo</label>
-        <input type="text" id="baseUrl" placeholder="https://seu-balacopapo.com">
+    <!-- TAB: PONTE DISCORD -->
+    <section id="tab-bridge" class="tab">
+      <div class="row-between" style="margin-bottom:14px">
+        <h2 style="margin:0">Ponte de Voz Balacopapo ↔ Discord</h2>
+        <span id="bridgeStatePill" class="pill">Parada</span>
+      </div>
 
-        <label for="apiKey">Chave de API do Espaço (Configurações do Espaço → API &amp; Apps, escopo "music") <span id="keySavedBadge" class="pill ok" style="display:none;margin-left:6px">✓ Chave salva</span></label>
-        <input type="password" id="apiKey" placeholder="bp_...">
+      <div id="bridgeScopeBanner" class="card" style="display:none">
+        <b>Escopo <code>voice_bridge</code> necessário.</b>
+        <p class="muted" style="margin:6px 0 12px">Conecte o aplicativo com uma chave de API do Espaço que inclua o escopo <code>voice_bridge</code> na aba <b>Conexão &amp; Atualizações</b>.</p>
+        <button onclick="switchTab('connect')">Ir para Conexão &amp; Atualizações</button>
+      </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <b>Bot do Discord &amp; Identidade na Call</b>
+          <span class="muted">Criptografia de voz AEAD AES-256-GCM + DAVE E2EE</span>
+        </div>
+
+        <label for="discordBotToken">Token do Bot do Discord <span id="discordTokenSavedBadge" class="pill ok" style="display:none;margin-left:6px">✓ Token salvo</span></label>
+        <input type="password" id="discordBotToken" placeholder="Cole o token do seu bot do Discord" autocomplete="new-password">
 
         <div class="grid-2" style="margin-top:4px">
           <div>
-            <label for="botName">Nome do bot na call</label>
-            <input type="text" id="botName" placeholder="Balacopapo Música">
+            <label for="bridgeBotName">Nome do participante da ponte na call</label>
+            <input type="text" id="bridgeBotName" placeholder="Ponte Discord">
           </div>
           <div>
-            <label for="cacheMaxMb">Limite do cache (MB)</label>
-            <input type="number" id="cacheMaxMb" min="100" max="50000" value="2048">
+            <label for="bridgeBotAvatarUrl">Foto da ponte (URL http(s) — opcional)</label>
+            <div class="row" style="margin-top:0">
+              <img id="bridgeBotAvatarPreview" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--surface-2);border:1px solid var(--border);display:none">
+              <input type="text" id="bridgeBotAvatarUrl" placeholder="https://exemplo.com/avatar-ponte.png" style="flex:1">
+            </div>
           </div>
-        </div>
-
-        <label for="botAvatarUrl">Foto do bot (URL de imagem PNG/JPG/WebP — opcional)</label>
-        <div class="row" style="margin-top:4px">
-          <img id="botAvatarPreview" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--surface-2);border:1px solid var(--border);display:none">
-          <input type="text" id="botAvatarUrl" placeholder="https://exemplo.com/avatar-bot.png" style="flex:1">
         </div>
 
         <div class="row" style="margin-top:14px">
-          <button class="sec" id="btnTest">Testar conexão</button>
-          <button id="btnSaveStart">Salvar e conectar</button>
-          <button class="danger" id="btnStopBot">Parar bot</button>
+          <button id="btnTestSaveDiscord">Testar e Salvar Bot Discord</button>
         </div>
 
-        <div id="connErr" class="err-box"></div>
-        <div id="connOk" class="ok-box"></div>
+        <div id="discordErr" class="err-box"></div>
+        <div id="discordOk" class="ok-box"></div>
       </div>
 
       <div class="card">
-        <b>Canais de voz monitorados</b>
-        <div class="muted" style="margin-top:2px">Se nenhum for marcado, o bot monitora todos os canais de voz do Espaço.</div>
-        <div id="channelChecks" class="muted" style="margin-top:8px">Clique em "Testar conexão" ou conecte para listar os canais.</div>
-      </div>
+        <div class="row-between" style="margin-bottom:8px">
+          <b>Roteamento de Canais (Ponto A ↔ Ponto B)</b>
+          <button class="sec sm" id="btnLoadDiscordGuilds">Carregar comunidades</button>
+        </div>
 
-      <div class="card">
-        <div class="row-between">
+        <div class="grid-2">
           <div>
-            <b>Ferramentas &amp; Cache local</b>
-            <div id="toolsInfo" class="muted" style="margin-top:4px">Verificando cache...</div>
+            <label for="bridgeBalacopapoChannel">Ponto A — Canal de voz no Balacopapo</label>
+            <select id="bridgeBalacopapoChannel">
+              <option value="">Conecte a um Espaço para listar canais</option>
+            </select>
           </div>
-          <button class="sec" id="btnClearCache">Limpar cache</button>
+          <div>
+            <label for="discordGuildSelect">Ponto B — Comunidade Discord</label>
+            <select id="discordGuildSelect">
+              <option value="">Clique em "Carregar comunidades"</option>
+            </select>
+            <label for="discordChannelSelect">Canal de voz Discord</label>
+            <select id="discordChannelSelect">
+              <option value="">Selecione uma Comunidade Discord</option>
+            </select>
+          </div>
         </div>
+
+        <div class="row" style="margin-top:14px">
+          <button id="btnStartBridge">Iniciar Ponte</button>
+          <button class="danger" id="btnStopBridge">Parar Ponte</button>
+          <span id="bridgeDiscordPill" class="pill">Discord Voz + DAVE</span>
+          <span id="bridgeBalacopapoPill" class="pill">Balacopapo LiveKit</span>
+        </div>
+
+        <div style="margin-top:14px">
+          <div class="muted">Falando agora no Discord:</div>
+          <div id="bridgeSpeakers" class="speaker-list"><span class="muted">Ninguém falando no Discord no momento.</span></div>
+        </div>
+
+        <div class="grid-2" style="margin-top:14px">
+          <div>
+            <label for="volD2B">Volume Discord → Balacopapo (<span id="volD2BText">100%</span>)</label>
+            <input type="range" id="volD2B" min="0" max="200" value="100" style="width:100%">
+          </div>
+          <div>
+            <label for="volB2D">Volume Balacopapo → Discord (<span id="volB2DText">100%</span>)</label>
+            <input type="range" id="volB2D" min="0" max="200" value="100" style="width:100%">
+          </div>
+        </div>
+
+        <div id="bridgeErr" class="err-box"></div>
+        <div id="bridgeOk" class="ok-box"></div>
       </div>
     </section>
 
     <!-- TAB: FONTES -->
     <section id="tab-sources" class="tab">
-      <h2>Fontes de Áudio &amp; Módulos</h2>
+      <h2>Fontes (Navidrome &amp; DLNA)</h2>
       <div class="card">
         <div class="source-card" style="margin-top:0">
-          <div><b>YouTube (yt-dlp + cache local)</b><div class="muted">Baixa, guarda em cache LRU e pré-carrega a próxima faixa automaticamente.</div></div>
+          <div><b>YouTube (yt-dlp + busca por nome + cache local)</b><div class="muted">Aceita links ou busca direta pelo nome da música, com cache LRU automático.</div></div>
           <span class="pill ok">Ativo</span>
         </div>
         <div class="source-card">
@@ -264,12 +321,12 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
           <span id="navidromeSourceBadge" class="pill">Não configurado</span>
         </div>
         <div class="source-card">
-          <div><b>DLNA / UPnP (Rede Local)</b><div class="muted">Descobrir e tocar bibliotecas de mídia da rede local.</div></div>
-          <span class="pill">Em breve</span>
+          <div><b>DLNA / UPnP (Rede Local)</b><div class="muted">Descubra e navegue por bibliotecas de áudio em dispositivos DLNA da sua rede local.</div></div>
+          <span id="dlnaSourceBadge" class="pill accent">Pronto</span>
         </div>
         <div class="source-card">
-          <div><b>Ponte de Voz Balacopapo ↔ Discord</b><div class="muted">Conecta um canal de voz do Balacopapo a um canal do Discord em tempo real.</div></div>
-          <span class="pill">Em breve</span>
+          <div><b>Ponte de Voz Balacopapo ↔ Discord</b><div class="muted">Conecta um canal de voz do Espaço a um canal de voz do Discord em tempo real.</div></div>
+          <span id="bridgeSourceBadge" class="pill">Pronta</span>
         </div>
       </div>
 
@@ -315,6 +372,130 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
         <div id="navidromeBrowseOk" class="ok-box"></div>
         <div id="navidromeResults" class="muted" style="margin-top:10px">Busque uma música ou carregue suas playlists.</div>
       </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <b>DLNA / UPnP (Rede Local)</b>
+          <span id="dlnaTargetInfo" class="muted"></span>
+        </div>
+
+        <div class="row">
+          <button id="btnDlnaDiscover">Descobrir na Rede (SSDP)</button>
+          <input type="text" id="dlnaManualUrl" placeholder="http://192.168.1.50:8200/rootDesc.xml" style="flex:1">
+          <button class="sec" id="btnDlnaAddManual">Adicionar</button>
+        </div>
+
+        <label for="dlnaServerSelect">Dispositivo DLNA</label>
+        <div class="row">
+          <select id="dlnaServerSelect" style="flex:1">
+            <option value="">Nenhum dispositivo DLNA carregado</option>
+          </select>
+          <button class="sec" id="btnDlnaEnqueueFolder">+ Enfileirar pasta</button>
+        </div>
+
+        <div id="dlnaBreadcrumbs" class="crumbs"></div>
+
+        <div class="row" style="margin-top:10px">
+          <input type="text" id="dlnaSearchQuery" placeholder="Buscar faixas no dispositivo DLNA selecionado..." style="flex:1">
+          <button class="sec" id="btnDlnaSearch">Buscar</button>
+        </div>
+
+        <div id="dlnaErr" class="err-box"></div>
+        <div id="dlnaOk" class="ok-box"></div>
+        <div id="dlnaResults" class="muted" style="margin-top:10px">Clique em "Descobrir na Rede (SSDP)" ou informe a URL XML de um dispositivo DLNA da rede local.</div>
+      </div>
+    </section>
+
+    <!-- TAB: CONEXÃO & ATUALIZAÇÕES -->
+    <section id="tab-connect" class="tab">
+      <h2>Conexão &amp; Atualizações</h2>
+      <div class="card">
+        <label for="baseUrl">URL da instância Balacopapo</label>
+        <input type="text" id="baseUrl" placeholder="https://seu-balacopapo.com">
+
+        <label for="apiKey">Chave de API do Espaço (Configurações do Espaço → API &amp; Apps, escopos "music" e/ou "voice_bridge") <span id="keySavedBadge" class="pill ok" style="display:none;margin-left:6px">✓ Chave salva</span></label>
+        <input type="password" id="apiKey" placeholder="bp_...">
+
+        <div id="scopesRow" class="row" style="margin-top:8px;display:none">
+          <span class="muted">Escopos ativos:</span>
+          <div id="scopesBadges" class="row"></div>
+        </div>
+
+        <div class="grid-2" style="margin-top:4px">
+          <div>
+            <label for="botName">Nome do bot de música na call</label>
+            <input type="text" id="botName" placeholder="Balacopapo Música">
+          </div>
+          <div>
+            <label for="cacheMaxMb">Limite do cache (MB)</label>
+            <input type="number" id="cacheMaxMb" min="100" max="50000" value="2048">
+          </div>
+        </div>
+
+        <label for="botAvatarUrl">Foto do bot de música (URL de imagem PNG/JPG/WebP — opcional)</label>
+        <div class="row" style="margin-top:4px">
+          <img id="botAvatarPreview" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;background:var(--surface-2);border:1px solid var(--border);display:none">
+          <input type="text" id="botAvatarUrl" placeholder="https://exemplo.com/avatar-bot.png" style="flex:1">
+        </div>
+
+        <div class="row" style="margin-top:14px">
+          <button class="sec" id="btnTest">Testar conexão</button>
+          <button id="btnSaveStart">Salvar e conectar</button>
+          <button class="danger" id="btnStopBot">Parar bot</button>
+        </div>
+
+        <div id="connErr" class="err-box"></div>
+        <div id="connOk" class="ok-box"></div>
+      </div>
+
+      <div class="card">
+        <b>Canais de voz monitorados (Player de Música)</b>
+        <div class="muted" style="margin-top:2px">Se nenhum for marcado, o bot monitora todos os canais de voz do Espaço.</div>
+        <div id="channelChecks" class="muted" style="margin-top:8px">Clique em "Testar conexão" ou conecte para listar os canais.</div>
+      </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <div>
+            <b>Atualizações Automáticas</b>
+            <div class="muted" style="margin-top:2px">
+              Versão atual: <code id="updCurrentVersion">—</code> <span id="updCurrentCommit" class="muted"></span>
+            </div>
+          </div>
+          <span id="updPhasePill" class="pill">Aguardando</span>
+        </div>
+
+        <div class="grid-2" style="align-items:end">
+          <div>
+            <label for="updChannel">Canal de atualização</label>
+            <select id="updChannel">
+              <option value="stable">Estável (recomendado)</option>
+              <option value="alpha">Alpha / Edge (novidades antecipadas)</option>
+            </select>
+          </div>
+          <div class="row" style="justify-content:flex-end">
+            <button class="sec" id="btnCheckUpdate">Verificar agora</button>
+            <button class="ok-btn" id="btnApplyUpdate" style="display:none">Reiniciar e aplicar</button>
+          </div>
+        </div>
+
+        <div id="updStatusText" class="muted" style="margin-top:10px">Verificação automática ativa em segundo plano.</div>
+        <div id="updManualWrap" style="margin-top:6px;display:none">
+          <a id="updManualLink" class="link-inline" href="#" target="_blank" rel="noopener noreferrer">Abrir página de download da release</a>
+        </div>
+        <div id="updErr" class="err-box"></div>
+        <div id="updOk" class="ok-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <b>Ferramentas &amp; Cache local</b>
+            <div id="toolsInfo" class="muted" style="margin-top:4px">Verificando cache...</div>
+          </div>
+          <button class="sec" id="btnClearCache">Limpar cache</button>
+        </div>
+      </div>
     </section>
 
     <!-- TAB: LOGS -->
@@ -345,6 +526,21 @@ let availableChannels = [];
 let volDebounce = null;
 let draggingVol = false;
 let navidromeConfigured = false;
+
+// Estado da Ponte Discord
+let savedBridgeBalacopapoChannelId = '';
+let savedDiscordGuildId = '';
+let savedDiscordChannelId = '';
+let discordGuilds = [];
+let discordChannels = [];
+let draggingBridgeVol = false;
+let bridgeVolDebounce = null;
+
+// Estado do DLNA
+let dlnaServers = [];
+let selectedDlnaServerId = '';
+let dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
+let currentDlnaObjectId = '0';
 
 // ─── WebVoiceEngine: publica áudio 48 kHz ESTÉREO real via livekit-client (forceStereo + TF_STEREO) ───
 const engines = new Map();
@@ -538,6 +734,358 @@ function syncVoiceEngines(channels) {
   }
 }
 
+// ─── BridgeVoiceEngine: áudio PCM bidirecional 48kHz estéreo (WebSocket ↔ AudioWorklet ↔ LiveKit) ───
+const BRIDGE_WORKLET_SOURCE = [
+  'class BridgePlaybackProcessor extends AudioWorkletProcessor {',
+  '  constructor() {',
+  '    super();',
+  '    this.cap = 14400;',
+  '    this.maxBuffered = 9600;',
+  '    this.targetBuffered = 4800;',
+  '    this.left = new Float32Array(this.cap);',
+  '    this.right = new Float32Array(this.cap);',
+  '    this.r = 0;',
+  '    this.w = 0;',
+  '    this.count = 0;',
+  '    this.port.onmessage = (ev) => {',
+  '      if (!(ev.data instanceof ArrayBuffer)) return;',
+  '      const pcm = new Int16Array(ev.data);',
+  '      const frames = pcm.length >> 1;',
+  '      for (let i = 0; i < frames; i++) {',
+  '        this.left[this.w] = pcm[i * 2] / 32768;',
+  '        this.right[this.w] = pcm[i * 2 + 1] / 32768;',
+  '        this.w = (this.w + 1) % this.cap;',
+  '        if (this.count < this.cap) { this.count++; } else { this.r = (this.r + 1) % this.cap; }',
+  '      }',
+  '      if (this.count > this.maxBuffered) {',
+  '        const drop = this.count - this.targetBuffered;',
+  '        this.r = (this.r + drop) % this.cap;',
+  '        this.count -= drop;',
+  '      }',
+  '    };',
+  '  }',
+  '  process(_inputs, outputs) {',
+  '    const out = outputs[0];',
+  '    if (!out || !out[0]) return true;',
+  '    const outL = out[0];',
+  '    const outR = out[1] || outL;',
+  '    for (let i = 0; i < outL.length; i++) {',
+  '      if (this.count > 0) {',
+  '        outL[i] = this.left[this.r];',
+  '        if (out[1]) outR[i] = this.right[this.r];',
+  '        this.r = (this.r + 1) % this.cap;',
+  '        this.count--;',
+  '      } else {',
+  '        outL[i] = 0;',
+  '        if (out[1]) outR[i] = 0;',
+  '      }',
+  '    }',
+  '    return true;',
+  '  }',
+  '}',
+  'class BridgeCaptureProcessor extends AudioWorkletProcessor {',
+  '  constructor() {',
+  '    super();',
+  '    this.buf = new Int16Array(1920);',
+  '    this.pos = 0;',
+  '    this.hasSignal = false;',
+  '    this.silentTail = 0;',
+  '  }',
+  '  process(inputs) {',
+  '    const inp = inputs[0];',
+  '    if (!inp || !inp[0] || !inp[0].length) return true;',
+  '    const ch0 = inp[0];',
+  '    const ch1 = inp[1] || ch0;',
+  '    for (let i = 0; i < ch0.length; i++) {',
+  '      const l = ch0[i] || 0;',
+  '      const r = ch1[i] || 0;',
+  '      if (l > 0.0001 || l < -0.0001 || r > 0.0001 || r < -0.0001) this.hasSignal = true;',
+  '      this.buf[this.pos++] = l >= 1 ? 32767 : l <= -1 ? -32768 : (l * 32767) | 0;',
+  '      this.buf[this.pos++] = r >= 1 ? 32767 : r <= -1 ? -32768 : (r * 32767) | 0;',
+  '      if (this.pos >= 1920) {',
+  '        if (this.hasSignal) this.silentTail = 10;',
+  '        if (this.hasSignal || this.silentTail > 0) {',
+  '          if (!this.hasSignal) this.silentTail--;',
+  '          const outBuf = this.buf.buffer;',
+  '          this.port.postMessage(outBuf, [outBuf]);',
+  '          this.buf = new Int16Array(1920);',
+  '        }',
+  '        this.pos = 0;',
+  '        this.hasSignal = false;',
+  '      }',
+  '    }',
+  '    return true;',
+  '  }',
+  '}',
+  'registerProcessor("bridge-playback", BridgePlaybackProcessor);',
+  'registerProcessor("bridge-capture", BridgeCaptureProcessor);',
+].join('\\n');
+
+class BridgeVoiceEngine {
+  constructor() {
+    this.channelId = null;
+    this.room = null;
+    this.ws = null;
+    this.ctx = null;
+    this.dest = null;
+    this.playbackNode = null;
+    this.captureNode = null;
+    this.zeroGain = null;
+    this.workletUrl = null;
+    this.remoteNodes = new Map();
+    this.connecting = false;
+    this.epoch = 0;
+    this.retryAfter = 0;
+  }
+
+  attachRemoteTrack(track, publication, participant) {
+    const LK = window.LivekitClient;
+    if (!LK || !this.room || !this.ctx || !this.captureNode) return;
+    if (!track || track.kind !== LK.Track.Kind.Audio) return;
+    if (!participant || participant.isLocal || participant === this.room.localParticipant) return;
+    const sid = publication?.trackSid || track.sid;
+    if (!sid || this.remoteNodes.has(sid)) return;
+    const mst = track.mediaStreamTrack;
+    if (!mst) return;
+
+    const stream = new MediaStream([mst]);
+    const el = document.createElement('audio');
+    el.muted = true;
+    el.autoplay = true;
+    el.srcObject = stream;
+    void el.play().catch(() => {});
+
+    const src = this.ctx.createMediaStreamSource(new MediaStream([mst]));
+    src.connect(this.captureNode);
+    this.remoteNodes.set(sid, { src, el });
+  }
+
+  detachRemoteTrack(publication, track) {
+    const sid = publication?.trackSid || track?.sid;
+    if (!sid) return;
+    const entry = this.remoteNodes.get(sid);
+    if (!entry) return;
+    this.remoteNodes.delete(sid);
+    try { entry.src.disconnect(); } catch {}
+    try { entry.el.pause(); entry.el.srcObject = null; } catch {}
+  }
+
+  async connect(channelId) {
+    if (this.connecting) return;
+    if (this.room && this.channelId === channelId) return;
+    await this.disconnect();
+
+    this.connecting = true;
+    const epoch = ++this.epoch;
+    this.channelId = channelId;
+
+    try {
+      const LK = window.LivekitClient;
+      if (!LK) throw new Error('livekit-client não carregado');
+
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AC({ sampleRate: 48000 });
+      this.ctx = ctx;
+      if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      if (!ctx.audioWorklet) throw new Error('AudioWorklet indisponível neste navegador');
+
+      const blob = new Blob([BRIDGE_WORKLET_SOURCE], { type: 'application/javascript' });
+      this.workletUrl = URL.createObjectURL(blob);
+      await ctx.audioWorklet.addModule(this.workletUrl);
+      if (this.epoch !== epoch) return;
+
+      const playbackNode = new AudioWorkletNode(ctx, 'bridge-playback', {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      const dest = ctx.createMediaStreamDestination();
+      dest.channelCount = 2;
+      dest.channelCountMode = 'explicit';
+      playbackNode.connect(dest);
+      this.playbackNode = playbackNode;
+      this.dest = dest;
+
+      const captureNode = new AudioWorkletNode(ctx, 'bridge-capture', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'speakers',
+      });
+      const zeroGain = ctx.createGain();
+      zeroGain.gain.value = 0;
+      captureNode.connect(zeroGain);
+      zeroGain.connect(ctx.destination);
+      this.captureNode = captureNode;
+      this.zeroGain = zeroGain;
+
+      const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const ws = new WebSocket(wsProto + location.host + '/ws/bridge');
+      ws.binaryType = 'arraybuffer';
+      this.ws = ws;
+
+      ws.onmessage = (ev) => {
+        if (this.epoch !== epoch || !this.playbackNode) return;
+        if (ev.data instanceof ArrayBuffer) {
+          this.playbackNode.port.postMessage(ev.data, [ev.data]);
+        }
+      };
+
+      captureNode.port.onmessage = (ev) => {
+        if (this.epoch !== epoch || !this.ws || this.ws.readyState !== 1) return;
+        if (ev.data instanceof ArrayBuffer) {
+          this.ws.send(ev.data);
+        }
+      };
+
+      const creds = await api('/api/bridge/lk-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelId }),
+      });
+      if (this.epoch !== epoch) return;
+
+      const room = new LK.Room({ adaptiveStream: false, dynacast: false });
+      this.room = room;
+
+      room.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        if (this.epoch !== epoch) return;
+        this.attachRemoteTrack(track, publication, participant);
+      });
+      room.on(LK.RoomEvent.TrackUnsubscribed, (track, publication) => {
+        this.detachRemoteTrack(publication, track);
+      });
+      room.on(LK.RoomEvent.Disconnected, () => {
+        if (this.room === room) {
+          void api('/api/bridge/lk-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connected: false, info: 'desconectado da sala LiveKit' }),
+          }).catch(() => {});
+          void this.disconnect();
+        }
+      });
+
+      await room.connect(creds.url, creds.token, { autoSubscribe: true });
+      if (this.epoch !== epoch) {
+        await room.disconnect().catch(() => {});
+        return;
+      }
+
+      if (room.remoteParticipants) {
+        for (const p of room.remoteParticipants.values()) {
+          const pubs = p.audioTrackPublications ? p.audioTrackPublications.values() : [];
+          for (const pub of pubs) {
+            if (pub.track) this.attachRemoteTrack(pub.track, pub, p);
+          }
+        }
+      }
+
+      const maxBitrateBps = Math.max(64000, Math.min(510000, Math.round(creds.maxBitrateBps || 510000)));
+      const stereo = creds.stereo !== false;
+      const outTrack = dest.stream.getAudioTracks()[0];
+      await room.localParticipant.publishTrack(outTrack, {
+        name: 'discord-bridge',
+        source: LK.Track.Source.Microphone,
+        audioPreset: { maxBitrate: maxBitrateBps },
+        dtx: false,
+        red: false,
+        forceStereo: stereo,
+      });
+
+      const kbps = Math.round(maxBitrateBps / 1000);
+      await api('/api/bridge/lk-state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connected: true,
+          info: 'conectado à sala ' + creds.room + ' (' + kbps + ' kbps ' + (stereo ? 'ESTÉREO' : 'mono') + ')',
+        }),
+      });
+    } catch (err) {
+      if (this.epoch === epoch) {
+        this.retryAfter = Date.now() + 5000;
+        showBox('bridgeErr', 'Ponte LiveKit: ' + err.message);
+        void api('/api/bridge/lk-state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ connected: false, info: 'falha LiveKit: ' + err.message }),
+        }).catch(() => {});
+        await this.disconnect();
+      }
+    } finally {
+      if (this.epoch === epoch) this.connecting = false;
+    }
+  }
+
+  async disconnect() {
+    this.epoch++;
+    this.connecting = false;
+    this.channelId = null;
+
+    for (const entry of this.remoteNodes.values()) {
+      try { entry.src.disconnect(); } catch {}
+      try { entry.el.pause(); entry.el.srcObject = null; } catch {}
+    }
+    this.remoteNodes.clear();
+
+    const room = this.room;
+    this.room = null;
+    if (room) await room.disconnect().catch(() => {});
+
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      try { ws.onmessage = null; ws.close(); } catch {}
+    }
+
+    if (this.captureNode) {
+      try { this.captureNode.port.onmessage = null; this.captureNode.disconnect(); } catch {}
+      this.captureNode = null;
+    }
+    if (this.playbackNode) {
+      try { this.playbackNode.disconnect(); } catch {}
+      this.playbackNode = null;
+    }
+    if (this.zeroGain) {
+      try { this.zeroGain.disconnect(); } catch {}
+      this.zeroGain = null;
+    }
+    this.dest = null;
+
+    if (this.workletUrl) {
+      try { URL.revokeObjectURL(this.workletUrl); } catch {}
+      this.workletUrl = null;
+    }
+
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx) await ctx.close().catch(() => {});
+  }
+
+  sync(bridge) {
+    if (bridge && bridge.state === 'running' && bridge.balacopapoChannelId) {
+      if (this.room && this.channelId !== bridge.balacopapoChannelId) {
+        this.retryAfter = 0;
+        void this.connect(bridge.balacopapoChannelId);
+        return;
+      }
+      if (!this.room && !this.connecting && Date.now() >= this.retryAfter) {
+        void this.connect(bridge.balacopapoChannelId);
+      }
+      return;
+    }
+    this.retryAfter = 0;
+    if (this.room || this.ws || this.ctx || this.connecting) {
+      void this.disconnect();
+    }
+  }
+}
+
+const bridgeEngine = new BridgeVoiceEngine();
+
+// ─── Navegação e Helpers de UI ────────────────────────────────────────────────
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
@@ -563,15 +1111,37 @@ function renderChannelChecks() {
   });
 }
 
+function renderBridgeBalacopapoSelect() {
+  const sel = $('bridgeBalacopapoChannel');
+  const prev = sel.value || savedBridgeBalacopapoChannelId;
+  if (!availableChannels.length) {
+    sel.innerHTML = '<option value="">Conecte a um Espaço para listar canais</option>';
+    return;
+  }
+  sel.innerHTML = availableChannels.map(c =>
+    '<option value="' + esc(c.id) + '">🔊 ' + esc(c.name) + '</option>'
+  ).join('');
+  if (availableChannels.some(c => c.id === prev)) sel.value = prev;
+  else sel.value = availableChannels[0].id;
+}
+
+function updateAvatarPreview(imgId, url) {
+  const img = $(imgId);
+  const clean = (url || '').trim();
+  if (clean.startsWith('http://') || clean.startsWith('https://')) { img.src = clean; img.style.display = 'block'; }
+  else { img.removeAttribute('src'); img.style.display = 'none'; }
+}
+
 async function loadSettings() {
   const s = await api('/api/settings');
   $('baseUrl').value = s.baseUrl || '';
   $('botName').value = s.botName || 'Balacopapo Música';
   $('botAvatarUrl').value = s.botAvatarUrl || '';
-  updateAvatarPreview(s.botAvatarUrl || '');
+  updateAvatarPreview('botAvatarPreview', s.botAvatarUrl || '');
   $('cacheMaxMb').value = s.cacheMaxMb || 2048;
   $('apiKey').placeholder = s.hasApiKey ? '•••••••••••••••• (salva — digite só se quiser trocar)' : 'bp_...';
   $('keySavedBadge').style.display = s.hasApiKey ? 'inline-flex' : 'none';
+
   $('navidromeUrl').value = s.navidromeUrl || '';
   $('navidromeUser').value = s.navidromeUser || '';
   $('navidromePassword').value = '';
@@ -583,8 +1153,32 @@ async function loadSettings() {
   $('navidromeSourceBadge').textContent = navidromeConfigured ? 'Ativo' : 'Não configurado';
   $('navidromeSourceBadge').className = 'pill ' + (navidromeConfigured ? 'ok' : '');
   $('navidromeBrowserCard').style.display = navidromeConfigured ? 'block' : 'none';
+
+  $('updChannel').value = s.updateChannel === 'alpha' ? 'alpha' : 'stable';
+
+  $('discordBotToken').value = '';
+  $('discordBotToken').placeholder = s.discordTokenSet
+    ? '•••••••••••••••• (salvo — digite só se quiser trocar)'
+    : 'Cole o token do seu bot do Discord';
+  $('discordTokenSavedBadge').style.display = s.discordTokenSet ? 'inline-flex' : 'none';
+  $('bridgeBotName').value = s.bridgeBotName || 'Ponte Discord';
+  $('bridgeBotAvatarUrl').value = s.bridgeBotAvatarUrl || '';
+  updateAvatarPreview('bridgeBotAvatarPreview', s.bridgeBotAvatarUrl || '');
+  savedBridgeBalacopapoChannelId = s.bridgeBalacopapoChannelId || '';
+  savedDiscordGuildId = s.discordGuildId || '';
+  savedDiscordChannelId = s.discordChannelId || '';
+  if (!draggingBridgeVol) {
+    $('volD2B').value = s.discordToBalacopapoVolume ?? 100;
+    $('volD2BText').textContent = (s.discordToBalacopapoVolume ?? 100) + '%';
+    $('volB2D').value = s.balacopapoToDiscordVolume ?? 100;
+    $('volB2DText').textContent = (s.balacopapoToDiscordVolume ?? 100) + '%';
+  }
+
   selectedChannelIdsConfig = s.channelIds || [];
   if (!s.baseUrl || !s.hasApiKey) switchTab('connect');
+  if (s.discordTokenSet && !discordGuilds.length) {
+    void loadDiscordGuilds(true);
+  }
 }
 
 async function loadCache() {
@@ -592,7 +1186,7 @@ async function loadCache() {
     const c = await api('/api/cache');
     const mb = (c.bytes / (1024 * 1024)).toFixed(1);
     const t = lastStatus?.tools;
-    const toolsTxt = t ? (' · yt-dlp e ffmpeg prontos') : '';
+    const toolsTxt = t ? ' · yt-dlp e ffmpeg prontos' : '';
     $('toolsInfo').textContent = c.files + ' arquivo(s) em cache (' + mb + ' MB)' + toolsTxt;
   } catch {}
 }
@@ -601,6 +1195,100 @@ function activeChannelObj() {
   const chs = (lastStatus?.channels || []).filter(c => c.active);
   if (!chs.length) return null;
   return chs.find(c => c.id === selectedChannelId) || chs[0];
+}
+
+function renderUpdateStatus(u) {
+  if (!u) return;
+  $('updCurrentVersion').textContent = 'v' + (u.currentVersion || '1.3.0');
+  $('updCurrentCommit').textContent = u.currentCommit ? ('(' + String(u.currentCommit).slice(0, 7) + ')') : '';
+  if (document.activeElement !== $('updChannel')) {
+    $('updChannel').value = u.channel === 'alpha' ? 'alpha' : 'stable';
+  }
+
+  const phasePill = $('updPhasePill');
+  const statusText = $('updStatusText');
+  const applyBtn = $('btnApplyUpdate');
+  const footBtn = $('btnUpdateReady');
+  const manualWrap = $('updManualWrap');
+  const manualLink = $('updManualLink');
+
+  manualWrap.style.display = 'none';
+  applyBtn.style.display = 'none';
+  footBtn.style.display = 'none';
+
+  if (u.phase === 'checking') {
+    phasePill.textContent = 'Verificando…';
+    phasePill.className = 'pill accent';
+    statusText.textContent = 'Consultando releases no GitHub…';
+  } else if (u.phase === 'downloading') {
+    const pct = typeof u.percent === 'number' ? (u.percent + '%') : '';
+    phasePill.textContent = 'Baixando ' + pct;
+    phasePill.className = 'pill accent';
+    statusText.textContent = 'Baixando atualização ' + (u.version || '') + (pct ? (' (' + pct + ')') : '') + '…';
+  } else if (u.phase === 'ready') {
+    phasePill.textContent = 'Pronta para aplicar';
+    phasePill.className = 'pill ok';
+    statusText.textContent = 'Atualização ' + (u.version || '') + ' baixada e verificada por SHA-256. Reinicie para aplicar.';
+    applyBtn.style.display = 'inline-flex';
+    footBtn.style.display = 'block';
+    footBtn.textContent = '↑ Atualizar ' + (u.version || '') + ' — Reiniciar';
+  } else if (u.phase === 'up-to-date') {
+    phasePill.textContent = 'Atualizado';
+    phasePill.className = 'pill ok';
+    statusText.textContent = 'Você está na versão mais recente do canal ' + (u.channel === 'alpha' ? 'Alpha / Edge' : 'Estável') + '.';
+  } else if (u.phase === 'manual') {
+    phasePill.textContent = 'Download manual';
+    phasePill.className = 'pill accent';
+    statusText.textContent = (u.version ? ('Nova versão ' + u.version + ': ') : '') + (u.message || 'Baixe manualmente pela página de releases.');
+    if (u.releaseUrl && /^https?:\\/\\//i.test(u.releaseUrl)) {
+      manualLink.href = u.releaseUrl;
+      manualWrap.style.display = 'block';
+    }
+  } else if (u.phase === 'failed') {
+    phasePill.textContent = 'Falhou';
+    phasePill.className = 'pill err';
+    statusText.textContent = u.message || 'Falha ao verificar atualizações.';
+  } else {
+    phasePill.textContent = 'Aguardando';
+    phasePill.className = 'pill';
+    statusText.textContent = 'Verificação automática ativa em segundo plano.';
+  }
+}
+
+function renderBridgeStatus(b, scopes) {
+  const hasVoiceBridge = Array.isArray(scopes) && scopes.includes('voice_bridge');
+  $('bridgeScopeBanner').style.display = (lastStatus?.state === 'running' && hasVoiceBridge) ? 'none' : 'block';
+
+  const stateLabels = { stopped: 'Parada', connecting: 'Conectando…', running: 'Ativa', error: 'Erro' };
+  const stateClasses = { stopped: '', connecting: 'accent', running: 'ok', error: 'err' };
+  const st = b?.state || 'stopped';
+  $('bridgeStatePill').textContent = stateLabels[st] || st;
+  $('bridgeStatePill').className = 'pill ' + (stateClasses[st] || '');
+
+  $('bridgeDiscordPill').className = 'pill ' + (b?.discordConnected ? 'ok' : '');
+  $('bridgeDiscordPill').textContent = b?.discordConnected ? '✓ Discord Voz + DAVE' : 'Discord Voz + DAVE';
+  $('bridgeBalacopapoPill').className = 'pill ' + (b?.balacopapoConnected ? 'ok' : '');
+  $('bridgeBalacopapoPill').textContent = b?.balacopapoConnected ? '✓ Balacopapo LiveKit' : 'Balacopapo LiveKit';
+
+  $('bridgeSourceBadge').textContent = st === 'running' ? 'Ativa' : st === 'connecting' ? 'Conectando…' : 'Pronta';
+  $('bridgeSourceBadge').className = 'pill ' + (st === 'running' ? 'ok' : st === 'connecting' ? 'accent' : '');
+
+  $('btnStartBridge').disabled = st === 'connecting' || !hasVoiceBridge || lastStatus?.state !== 'running';
+  $('btnStopBridge').disabled = st === 'stopped';
+
+  if (b?.error) showBox('bridgeErr', b.error);
+
+  const speakers = b?.activeDiscordSpeakers || [];
+  $('bridgeSpeakers').innerHTML = speakers.length
+    ? speakers.map(name => '<span class="pill ok">🎙 ' + esc(name) + '</span>').join('')
+    : '<span class="muted">Ninguém falando no Discord no momento.</span>';
+
+  if (!draggingBridgeVol && b) {
+    $('volD2B').value = b.discordToBalacopapoVolume ?? 100;
+    $('volD2BText').textContent = (b.discordToBalacopapoVolume ?? 100) + '%';
+    $('volB2D').value = b.balacopapoToDiscordVolume ?? 100;
+    $('volB2DText').textContent = (b.balacopapoToDiscordVolume ?? 100) + '%';
+  }
 }
 
 function renderStatus(s) {
@@ -612,15 +1300,43 @@ function renderStatus(s) {
   $('quickToggle').textContent = s.state === 'running' ? 'Parar' : 'Conectar';
   if (s.error) showBox('connErr', s.error);
 
+  const scopes = s.scopes || [];
+  if (scopes.length) {
+    $('scopesRow').style.display = 'flex';
+    $('scopesBadges').innerHTML = scopes.map(sc => '<span class="pill accent">' + esc(sc) + '</span>').join('');
+  } else {
+    $('scopesRow').style.display = 'none';
+  }
+
   if (s.channels?.length) {
     availableChannels = s.channels.map(c => ({ id: c.id, name: c.name }));
     renderChannelChecks();
+    renderBridgeBalacopapoSelect();
   }
+
+  const dlnaCount = typeof s.dlnaCount === 'number' ? s.dlnaCount : 0;
+  $('dlnaSourceBadge').textContent = dlnaCount > 0 ? (dlnaCount + ' dispositivo(s)') : 'Pronto';
+  $('dlnaSourceBadge').className = 'pill ' + (dlnaCount > 0 ? 'ok' : 'accent');
+
+  renderUpdateStatus(s.update);
+  renderBridgeStatus(s.bridge, scopes);
+  bridgeEngine.sync(s.bridge);
 
   const activeChs = (s.channels || []).filter(c => c.active);
   syncVoiceEngines(s.channels);
+
+  const hasMusic = scopes.includes('music');
   $('notConnectedBanner').style.display = activeChs.length ? 'none' : 'block';
   $('playerArea').style.display = activeChs.length ? 'block' : 'none';
+  if (!activeChs.length) {
+    if (s.state === 'running' && !hasMusic) {
+      $('notConnectedTitle').textContent = 'Conectado sem escopo de música.';
+      $('notConnectedText').innerHTML = 'A chave de API atual possui apenas <code>voice_bridge</code>. Use a aba <b>Ponte Discord</b> ou adicione o escopo <code>music</code> na chave do Espaço.';
+    } else {
+      $('notConnectedTitle').textContent = 'Bot ainda não conectado a um Espaço.';
+      $('notConnectedText').innerHTML = 'Configure a URL do seu Balacopapo e a chave de API do Espaço (escopo <code>music</code>) na aba <b>Conexão &amp; Atualizações</b>.';
+    }
+  }
 
   const sel = $('channelSelect');
   const prevVal = selectedChannelId;
@@ -629,9 +1345,10 @@ function renderStatus(s) {
   else if (activeChs[0]) { selectedChannelId = activeChs[0].id; sel.value = selectedChannelId; }
 
   const ch = activeChannelObj();
-  $('navidromeTargetInfo').textContent = ch
-    ? ('Canal ativo: ' + ch.name)
-    : 'Conecte o bot a um Espaço para enfileirar';
+  const targetTxt = ch ? ('Canal ativo: ' + ch.name) : 'Conecte o bot a um Espaço para enfileirar';
+  $('navidromeTargetInfo').textContent = targetTxt;
+  $('dlnaTargetInfo').textContent = targetTxt;
+
   const p = ch?.player;
   if (p) {
     $('voiceBadge').textContent = p.connected ? (p.status === 'paused' ? 'Pausado na call' : 'Conectado na call') : 'Ocioso';
@@ -643,7 +1360,7 @@ function renderStatus(s) {
     $('sourceBadge').textContent = src ? src.toUpperCase() : '';
 
     $('trackTitle').textContent = p.title || 'Nenhuma faixa tocando';
-    $('trackArtist').textContent = p.artist || (p.title ? (p.currentTrack?.requestedByName || '') : 'Cole um link abaixo ou adicione pelo mini-player no Balacopapo');
+    $('trackArtist').textContent = p.artist || (p.title ? (p.currentTrack?.requestedByName || '') : 'Busque pelo nome, cole um link ou adicione pelo mini-player no Balacopapo');
     const coverEl = $('cover');
     coverEl.textContent = '';
     if (p.thumbnailUrl && /^https?:\\/\\//i.test(String(p.thumbnailUrl).trim())) {
@@ -677,9 +1394,28 @@ function renderStatus(s) {
         '<div class="queue-num">' + (i + 1) + '</div>' +
         '<div class="queue-meta"><div class="queue-title">' + esc(t.title) + '</div>' +
         '<div class="queue-sub">' + esc(t.artist || t.source.toUpperCase()) + (t.durationSec ? ' · ' + fmt(t.durationSec) : '') + '</div></div>' +
-        '<button class="sec" style="padding:4px 9px;font-size:12px" data-remove="' + esc(t.id) + '">×</button>' +
+        '<div class="queue-actions">' +
+          '<button class="sec sm" title="Mover para cima" data-move-up="' + esc(t.id) + '" data-idx="' + i + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button class="sec sm" title="Mover para baixo" data-move-down="' + esc(t.id) + '" data-idx="' + i + '"' + (i === q.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button class="sec sm" title="Remover da fila" data-remove="' + esc(t.id) + '">×</button>' +
+        '</div>' +
       '</div>'
     ).join('') : '<span class="muted">A fila está vazia.</span>';
+
+    $('queueList').querySelectorAll('[data-move-up]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.getAttribute('data-move-up');
+        const idx = Number(btn.getAttribute('data-idx'));
+        if (id && idx > 0) sendControl('queue_move', id + ':' + (idx - 1));
+      };
+    });
+    $('queueList').querySelectorAll('[data-move-down]').forEach(btn => {
+      btn.onclick = () => {
+        const id = btn.getAttribute('data-move-down');
+        const idx = Number(btn.getAttribute('data-idx'));
+        if (id && idx < q.length - 1) sendControl('queue_move', id + ':' + (idx + 1));
+      };
+    });
     $('queueList').querySelectorAll('[data-remove]').forEach(btn => {
       btn.onclick = () => sendControl('queue_remove', btn.getAttribute('data-remove'));
     });
@@ -708,6 +1444,7 @@ async function sendControl(action, value) {
 }
 window.removeTrack = id => sendControl('queue_remove', id);
 
+// ─── Player Handlers ──────────────────────────────────────────────────────────
 $('channelSelect').onchange = e => { selectedChannelId = e.target.value; refresh(); };
 $('btnVoiceJoin').onclick = async () => {
   const ch = activeChannelObj();
@@ -791,13 +1528,9 @@ $('fileInput').onchange = async e => {
   }
 };
 
-function updateAvatarPreview(url) {
-  const img = $('botAvatarPreview');
-  const clean = (url || '').trim();
-  if (clean.startsWith('http://') || clean.startsWith('https://')) { img.src = clean; img.style.display = 'block'; }
-  else { img.removeAttribute('src'); img.style.display = 'none'; }
-}
-$('botAvatarUrl').oninput = e => updateAvatarPreview(e.target.value);
+// ─── Conexão & Atualizações Handlers ──────────────────────────────────────────
+$('botAvatarUrl').oninput = e => updateAvatarPreview('botAvatarPreview', e.target.value);
+$('bridgeBotAvatarUrl').oninput = e => updateAvatarPreview('bridgeBotAvatarPreview', e.target.value);
 
 function readForm() {
   return {
@@ -820,7 +1553,8 @@ $('btnTest').onclick = async () => {
     await loadSettings();
     availableChannels = info.voiceChannels || [];
     renderChannelChecks();
-    showBox('connOk', 'Conexão OK e salva! Espaço "' + info.space.name + '" (' + availableChannels.length + ' canal(is) de voz).');
+    renderBridgeBalacopapoSelect();
+    showBox('connOk', 'Conexão OK e salva! Espaço "' + info.space.name + '" (' + availableChannels.length + ' canal(is) de voz, escopos: ' + (info.key?.scopes || []).join(', ') + ').');
   } catch (e) { showBox('connErr', e.message); }
 };
 
@@ -832,7 +1566,7 @@ $('btnSaveStart').onclick = async () => {
     await api('/api/start', { method: 'POST' });
     await loadSettings();
     await refresh();
-    showBox('connOk', 'Conectado! Você já pode usar o Player.');
+    showBox('connOk', 'Conectado ao Espaço!');
   } catch (e) { showBox('connErr', e.message); }
 };
 
@@ -856,6 +1590,198 @@ $('btnClearCache').onclick = async () => { await api('/api/cache/clear', { metho
 $('btnClearLogs').onclick = async () => { await api('/api/logs/clear', { method: 'POST' }); refresh(); };
 $('btnCopyLogs').onclick = () => navigator.clipboard?.writeText($('logsBox').textContent || '');
 
+$('updChannel').onchange = async () => {
+  showBox('updErr', ''); showBox('updOk', '');
+  try {
+    const snap = await api('/api/update/channel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: $('updChannel').value }),
+    });
+    renderUpdateStatus(snap);
+    showBox('updOk', 'Canal alterado para ' + ($('updChannel').value === 'alpha' ? 'Alpha / Edge' : 'Estável') + '.');
+  } catch (e) { showBox('updErr', e.message); }
+};
+
+$('btnCheckUpdate').onclick = async () => {
+  showBox('updErr', ''); showBox('updOk', '');
+  $('btnCheckUpdate').disabled = true;
+  try {
+    const snap = await api('/api/update/check', { method: 'POST' });
+    renderUpdateStatus(snap);
+  } catch (e) {
+    showBox('updErr', e.message);
+  } finally {
+    $('btnCheckUpdate').disabled = false;
+  }
+};
+
+async function applyPendingUpdate() {
+  showBox('updErr', ''); showBox('updOk', '');
+  try {
+    const res = await api('/api/update/apply', { method: 'POST' });
+    if (res.restarting) {
+      showBox('updOk', 'Reiniciando o Balacopapo Utilidades para aplicar a atualização…');
+    } else {
+      showBox('updOk', 'Atualização preparada. Feche e abra o aplicativo novamente para concluir.');
+    }
+  } catch (e) { showBox('updErr', e.message); }
+}
+$('btnApplyUpdate').onclick = applyPendingUpdate;
+$('btnUpdateReady').onclick = applyPendingUpdate;
+
+// ─── Ponte Discord Handlers ───────────────────────────────────────────────────
+async function loadDiscordChannels(guildId, silent) {
+  const chSel = $('discordChannelSelect');
+  if (!guildId) {
+    discordChannels = [];
+    chSel.innerHTML = '<option value="">Selecione uma Comunidade Discord</option>';
+    return;
+  }
+  try {
+    const data = await api('/api/discord/guilds/' + encodeURIComponent(guildId) + '/channels');
+    discordChannels = data.channels || [];
+    if (!discordChannels.length) {
+      chSel.innerHTML = '<option value="">Nenhum canal de voz encontrado</option>';
+      return;
+    }
+    chSel.innerHTML = discordChannels.map(c =>
+      '<option value="' + esc(c.id) + '">' + (c.type === 'stage' ? '🎙 ' : '🔊 ') + esc(c.name) + '</option>'
+    ).join('');
+    if (discordChannels.some(c => c.id === savedDiscordChannelId)) chSel.value = savedDiscordChannelId;
+  } catch (e) {
+    if (!silent) showBox('bridgeErr', e.message);
+  }
+}
+
+async function loadDiscordGuilds(silent) {
+  if (!silent) { showBox('bridgeErr', ''); showBox('bridgeOk', ''); }
+  try {
+    const data = await api('/api/discord/guilds');
+    discordGuilds = data.guilds || [];
+    const gSel = $('discordGuildSelect');
+    if (!discordGuilds.length) {
+      gSel.innerHTML = '<option value="">Bot não está em nenhuma Comunidade Discord</option>';
+      $('discordChannelSelect').innerHTML = '<option value="">Sem canais disponíveis</option>';
+      return;
+    }
+    gSel.innerHTML = discordGuilds.map(g =>
+      '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>'
+    ).join('');
+    if (discordGuilds.some(g => g.id === savedDiscordGuildId)) gSel.value = savedDiscordGuildId;
+    await loadDiscordChannels(gSel.value, silent);
+  } catch (e) {
+    if (!silent) showBox('bridgeErr', e.message);
+  }
+}
+
+$('btnLoadDiscordGuilds').onclick = () => void loadDiscordGuilds(false);
+$('discordGuildSelect').onchange = e => {
+  savedDiscordGuildId = e.target.value;
+  void loadDiscordChannels(e.target.value, false);
+};
+
+$('btnTestSaveDiscord').onclick = async () => {
+  showBox('discordErr', ''); showBox('discordOk', '');
+  $('btnTestSaveDiscord').disabled = true;
+  try {
+    const token = $('discordBotToken').value;
+    const testRes = await api('/api/discord/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        discordBotToken: token,
+        bridgeBotName: $('bridgeBotName').value,
+        bridgeBotAvatarUrl: $('bridgeBotAvatarUrl').value,
+      }),
+    });
+    $('discordBotToken').value = '';
+    await loadSettings();
+    await loadDiscordGuilds(true);
+    showBox('discordOk', 'Bot Discord conectado e salvo: ' + (testRes.username || 'OK') + '.');
+  } catch (e) {
+    showBox('discordErr', e.message);
+  } finally {
+    $('btnTestSaveDiscord').disabled = false;
+  }
+};
+
+$('btnStartBridge').onclick = async () => {
+  showBox('bridgeErr', ''); showBox('bridgeOk', '');
+  const balCh = $('bridgeBalacopapoChannel').value;
+  const guildId = $('discordGuildSelect').value;
+  const discCh = $('discordChannelSelect').value;
+  if (!balCh) { showBox('bridgeErr', 'Selecione o canal de voz no Balacopapo.'); return; }
+  if (!guildId || !discCh) { showBox('bridgeErr', 'Selecione a Comunidade Discord e o canal de voz do Discord.'); return; }
+
+  const guildObj = discordGuilds.find(g => g.id === guildId);
+  const chObj = discordChannels.find(c => c.id === discCh);
+  $('btnStartBridge').disabled = true;
+  try {
+    await api('/api/bridge/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        balacopapoChannelId: balCh,
+        guildId,
+        guildName: guildObj?.name,
+        discordChannelId: discCh,
+        discordChannelName: chObj?.name,
+        discordToBalacopapoVolume: Number($('volD2B').value),
+        balacopapoToDiscordVolume: Number($('volB2D').value),
+        bridgeBotName: $('bridgeBotName').value,
+        bridgeBotAvatarUrl: $('bridgeBotAvatarUrl').value,
+      }),
+    });
+    savedBridgeBalacopapoChannelId = balCh;
+    savedDiscordGuildId = guildId;
+    savedDiscordChannelId = discCh;
+    showBox('bridgeOk', 'Ponte de voz iniciada!');
+    await refresh();
+  } catch (e) {
+    showBox('bridgeErr', e.message);
+  } finally {
+    $('btnStartBridge').disabled = false;
+  }
+};
+
+$('btnStopBridge').onclick = async () => {
+  showBox('bridgeErr', ''); showBox('bridgeOk', '');
+  try {
+    await api('/api/bridge/stop', { method: 'POST' });
+    await bridgeEngine.disconnect();
+    showBox('bridgeOk', 'Ponte de voz encerrada.');
+    await refresh();
+  } catch (e) { showBox('bridgeErr', e.message); }
+};
+
+function scheduleBridgeVolumeSave() {
+  draggingBridgeVol = true;
+  const d2b = Number($('volD2B').value);
+  const b2d = Number($('volB2D').value);
+  $('volD2BText').textContent = d2b + '%';
+  $('volB2DText').textContent = b2d + '%';
+  clearTimeout(bridgeVolDebounce);
+  bridgeVolDebounce = setTimeout(async () => {
+    draggingBridgeVol = false;
+    try {
+      await api('/api/bridge/volumes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ discordToBalacopapoVolume: d2b, balacopapoToDiscordVolume: b2d }),
+      });
+    } catch {}
+  }, 150);
+}
+$('volD2B').oninput = scheduleBridgeVolumeSave;
+$('volB2D').oninput = scheduleBridgeVolumeSave;
+
+// ─── Navidrome Handlers ───────────────────────────────────────────────────────
 function readNavidromeForm() {
   return {
     navidromeUrl: $('navidromeUrl').value,
@@ -902,7 +1828,7 @@ function renderNavidromeSongs(songs) {
       '<div class="queue-num">' + (i + 1) + '</div>' +
       '<div class="queue-meta"><div class="queue-title">' + esc(song.title) + '</div>' +
       '<div class="queue-sub">' + esc(song.artist || 'Desconhecido') + (song.album ? ' · ' + esc(song.album) : '') + (song.durationSec ? ' · ' + fmt(song.durationSec) : '') + '</div></div>' +
-      '<button class="sec" style="padding:4px 10px;font-size:12px" data-nav-song="' + i + '">+ Fila</button>' +
+      '<button class="sec sm" data-nav-song="' + i + '">+ Fila</button>' +
     '</div>'
   ).join('');
   box.querySelectorAll('[data-nav-song]').forEach(btn => {
@@ -942,8 +1868,8 @@ function renderNavidromePlaylists(playlists) {
       '<div class="queue-meta"><div class="queue-title">' + esc(pl.name) + '</div>' +
       '<div class="queue-sub">' + pl.songCount + ' faixa(s)' + (pl.durationSec ? ' · ' + fmt(pl.durationSec) : '') + '</div></div>' +
       '<div class="row">' +
-        '<button class="sec" style="padding:4px 10px;font-size:12px" data-nav-pl-open="' + i + '">Abrir</button>' +
-        '<button style="padding:4px 10px;font-size:12px" data-nav-pl-enqueue="' + i + '">+ Fila</button>' +
+        '<button class="sec sm" data-nav-pl-open="' + i + '">Abrir</button>' +
+        '<button class="sm" data-nav-pl-enqueue="' + i + '">+ Fila</button>' +
       '</div>' +
     '</div>'
   ).join('');
@@ -997,7 +1923,212 @@ $('btnNavidromePlaylists').onclick = async () => {
   } catch (e) { showBox('navidromeBrowseErr', e.message); }
 };
 
-loadSettings().then(() => { refresh(); loadCache(); });
+// ─── DLNA / UPnP Handlers ─────────────────────────────────────────────────────
+function renderDlnaServerSelect() {
+  const sel = $('dlnaServerSelect');
+  if (!dlnaServers.length) {
+    sel.innerHTML = '<option value="">Nenhum dispositivo DLNA carregado</option>';
+    selectedDlnaServerId = '';
+    $('dlnaBreadcrumbs').innerHTML = '';
+    return;
+  }
+  sel.innerHTML = dlnaServers.map(s =>
+    '<option value="' + esc(s.id) + '">' + esc(s.name) + ' (' + esc(s.origin) + ')</option>'
+  ).join('');
+  if (dlnaServers.some(s => s.id === selectedDlnaServerId)) {
+    sel.value = selectedDlnaServerId;
+  } else {
+    selectedDlnaServerId = dlnaServers[0].id;
+    sel.value = selectedDlnaServerId;
+  }
+}
+
+function renderDlnaBreadcrumbs() {
+  const box = $('dlnaBreadcrumbs');
+  if (!selectedDlnaServerId) { box.innerHTML = ''; return; }
+  box.innerHTML = dlnaBreadcrumbs.map((c, idx) =>
+    (idx > 0 ? '<span>›</span>' : '') +
+    '<button class="crumb-btn" data-crumb-idx="' + idx + '">' + esc(c.title) + '</button>'
+  ).join('');
+  box.querySelectorAll('[data-crumb-idx]').forEach(btn => {
+    btn.onclick = () => {
+      const idx = Number(btn.getAttribute('data-crumb-idx'));
+      if (idx >= 0 && idx < dlnaBreadcrumbs.length) {
+        dlnaBreadcrumbs = dlnaBreadcrumbs.slice(0, idx + 1);
+        void browseDlnaObject(dlnaBreadcrumbs[idx].id);
+      }
+    };
+  });
+}
+
+function renderDlnaListing(containers, tracks) {
+  const box = $('dlnaResults');
+  if (!containers.length && !tracks.length) {
+    box.innerHTML = '<span class="muted">Pasta vazia ou nenhuma faixa de áudio encontrada.</span>';
+    return;
+  }
+  const containerHtml = containers.map((c, i) =>
+    '<div class="queue-item">' +
+      '<div class="queue-num">📁</div>' +
+      '<div class="queue-meta"><div class="queue-title">' + esc(c.title) + '</div>' +
+      '<div class="queue-sub">' + (typeof c.childCount === 'number' ? (c.childCount + ' item(ns)') : 'Pasta') + '</div></div>' +
+      '<button class="sec sm" data-dlna-dir="' + i + '">Abrir</button>' +
+    '</div>'
+  ).join('');
+  const trackHtml = tracks.map((t, i) =>
+    '<div class="queue-item">' +
+      '<div class="queue-num">🎵</div>' +
+      '<div class="queue-meta"><div class="queue-title">' + esc(t.title) + '</div>' +
+      '<div class="queue-sub">' + esc(t.artist || 'Desconhecido') + (t.album ? ' · ' + esc(t.album) : '') + (t.durationSec ? ' · ' + fmt(t.durationSec) : '') + '</div></div>' +
+      '<button class="sec sm" data-dlna-track="' + i + '">+ Fila</button>' +
+    '</div>'
+  ).join('');
+
+  box.innerHTML = containerHtml + trackHtml;
+
+  box.querySelectorAll('[data-dlna-dir]').forEach(btn => {
+    btn.onclick = () => {
+      const dir = containers[Number(btn.getAttribute('data-dlna-dir'))];
+      if (!dir) return;
+      dlnaBreadcrumbs.push({ id: dir.id, title: dir.title });
+      void browseDlnaObject(dir.id);
+    };
+  });
+
+  box.querySelectorAll('[data-dlna-track]').forEach(btn => {
+    btn.onclick = async () => {
+      showBox('dlnaErr', ''); showBox('dlnaOk', '');
+      const ch = activeChannelObj();
+      if (!ch) { showBox('dlnaErr', 'Conecte o bot a um Espaço antes de adicionar à fila.'); return; }
+      const track = tracks[Number(btn.getAttribute('data-dlna-track'))];
+      if (!track) return;
+      try {
+        await api('/api/channels/' + encodeURIComponent(ch.id) + '/enqueue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: track.uri,
+            title: track.title,
+            artist: track.artist || undefined,
+            durationSec: track.durationSec || undefined,
+            thumbnailUrl: track.thumbnailUrl || undefined,
+          }),
+        });
+        showBox('dlnaOk', 'Adicionada à fila: ' + track.title);
+        refresh();
+      } catch (e) { showBox('dlnaErr', e.message); }
+    };
+  });
+}
+
+async function browseDlnaObject(objectId) {
+  if (!selectedDlnaServerId) return;
+  showBox('dlnaErr', ''); showBox('dlnaOk', '');
+  currentDlnaObjectId = objectId || '0';
+  renderDlnaBreadcrumbs();
+  try {
+    const res = await api('/api/dlna/servers/' + encodeURIComponent(selectedDlnaServerId) + '/browse?objectId=' + encodeURIComponent(currentDlnaObjectId));
+    renderDlnaListing(res.containers || [], res.tracks || []);
+  } catch (e) { showBox('dlnaErr', e.message); }
+}
+
+async function loadDlnaServers() {
+  try {
+    const data = await api('/api/dlna/servers');
+    dlnaServers = data.servers || [];
+    renderDlnaServerSelect();
+    if (selectedDlnaServerId) {
+      dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
+      void browseDlnaObject('0');
+    }
+  } catch {}
+}
+
+$('btnDlnaDiscover').onclick = async () => {
+  showBox('dlnaErr', ''); showBox('dlnaOk', '');
+  $('btnDlnaDiscover').disabled = true;
+  try {
+    const data = await api('/api/dlna/discover', { method: 'POST' });
+    dlnaServers = data.servers || [];
+    renderDlnaServerSelect();
+    if (dlnaServers.length) {
+      dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
+      showBox('dlnaOk', dlnaServers.length + ' dispositivo(s) DLNA encontrado(s).');
+      await browseDlnaObject('0');
+    } else {
+      showBox('dlnaOk', 'Nenhum dispositivo DLNA respondeu na rede local. Você pode adicionar a URL XML manualmente.');
+    }
+    refresh();
+  } catch (e) {
+    showBox('dlnaErr', e.message);
+  } finally {
+    $('btnDlnaDiscover').disabled = false;
+  }
+};
+
+$('btnDlnaAddManual').onclick = async () => {
+  showBox('dlnaErr', ''); showBox('dlnaOk', '');
+  const url = $('dlnaManualUrl').value.trim();
+  if (!url) return;
+  $('btnDlnaAddManual').disabled = true;
+  try {
+    const data = await api('/api/dlna/servers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+    dlnaServers = data.servers || [];
+    selectedDlnaServerId = data.server?.id || selectedDlnaServerId;
+    $('dlnaManualUrl').value = '';
+    renderDlnaServerSelect();
+    dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
+    showBox('dlnaOk', 'Dispositivo DLNA adicionado: ' + (data.server?.name || 'OK'));
+    await browseDlnaObject('0');
+    refresh();
+  } catch (e) {
+    showBox('dlnaErr', e.message);
+  } finally {
+    $('btnDlnaAddManual').disabled = false;
+  }
+};
+
+$('dlnaServerSelect').onchange = e => {
+  selectedDlnaServerId = e.target.value;
+  dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
+  if (selectedDlnaServerId) void browseDlnaObject('0');
+};
+
+async function runDlnaSearch() {
+  showBox('dlnaErr', ''); showBox('dlnaOk', '');
+  if (!selectedDlnaServerId) { showBox('dlnaErr', 'Selecione um dispositivo DLNA primeiro.'); return; }
+  const q = $('dlnaSearchQuery').value.trim();
+  if (!q) { void browseDlnaObject(currentDlnaObjectId); return; }
+  try {
+    const data = await api('/api/dlna/servers/' + encodeURIComponent(selectedDlnaServerId) + '/search?q=' + encodeURIComponent(q));
+    renderDlnaListing([], data.tracks || []);
+  } catch (e) { showBox('dlnaErr', e.message); }
+}
+$('btnDlnaSearch').onclick = runDlnaSearch;
+$('dlnaSearchQuery').onkeydown = e => { if (e.key === 'Enter') runDlnaSearch(); };
+
+$('btnDlnaEnqueueFolder').onclick = async () => {
+  showBox('dlnaErr', ''); showBox('dlnaOk', '');
+  if (!selectedDlnaServerId) { showBox('dlnaErr', 'Selecione um dispositivo DLNA primeiro.'); return; }
+  const ch = activeChannelObj();
+  if (!ch) { showBox('dlnaErr', 'Conecte o bot a um Espaço antes de enfileirar.'); return; }
+  try {
+    const res = await api('/api/dlna/servers/' + encodeURIComponent(selectedDlnaServerId) + '/enqueue-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objectId: currentDlnaObjectId, channelId: ch.id }),
+    });
+    const extra = res.truncated ? ' (limitado às primeiras 100)' : '';
+    showBox('dlnaOk', (res.queued || 0) + ' faixa(s) da pasta adicionada(s) à fila' + extra + '.');
+    refresh();
+  } catch (e) { showBox('dlnaErr', e.message); }
+};
+
+loadSettings().then(() => { refresh(); loadCache(); loadDlnaServers(); });
 setInterval(refresh, 1500);
 setInterval(loadCache, 10000);
 </script>

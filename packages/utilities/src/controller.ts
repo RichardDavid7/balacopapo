@@ -1,26 +1,57 @@
 import crypto from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import fsSync, { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import type { MusicBotCommandType, MusicSourceKind, MusicTrack } from '@backspace/shared';
 import { BalacopapoApi, RateLimitError, type BotInfo, type LivekitCredentials } from './api.js';
 import { AudioCache } from './cache.js';
+import {
+  DiscordVoiceBridge,
+  type DiscordBridgeStartOptions,
+  type DiscordBridgeStatus,
+} from './discordBridge.js';
+import { DlnaRegistry, parseDlnaUri } from './dlna.js';
 import { parseNavidromeUri } from './navidrome.js';
+import { appDataDir, cacheDir, settingsFile } from './paths.js';
 import { ChannelPlayer } from './player.js';
 import { TrackResolver } from './resolver.js';
-import { appDataDir, cacheDir } from './paths.js';
-import { buildConfig, type Settings } from './settings.js';
+import { buildConfig, isMaskedSecret, type Settings } from './settings.js';
 import { ensureTools, type ToolPaths } from './tools.js';
+import { AutoUpdater, type UpdateChannel } from './updater.js';
 
 export type RunState = 'stopped' | 'starting' | 'running' | 'error';
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function readSavedUpdateChannelSync(home: string): UpdateChannel | undefined {
+  try {
+    const raw = JSON.parse(fsSync.readFileSync(settingsFile(home), 'utf8')) as { updateChannel?: unknown };
+    if (raw.updateChannel === 'alpha' || raw.updateChannel === 'stable') {
+      return raw.updateChannel;
+    }
+  } catch {
+    /* sem settings.json ainda */
+  }
+  return undefined;
+}
+
 function inferSource(url: string): MusicSourceKind {
-  if (/^navidrome:\/\//i.test(url.trim())) {
+  const trimmed = url.trim();
+  if (/^navidrome:\/\//i.test(trimmed)) {
     return 'navidrome';
   }
+  if (/^dlna:\/\//i.test(trimmed)) {
+    return 'dlna';
+  }
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(trimmed);
     const protocol = parsed.protocol.toLowerCase();
     const host = parsed.hostname.toLowerCase();
     if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
@@ -33,25 +64,44 @@ function inferSource(url: string): MusicSourceKind {
       return 'dlna';
     }
   } catch {
-    // Fallback for non-URL queries (e.g. plain search terms)
+    // Fallback para consultas não-URL
   }
   return 'url';
 }
 
-/** Ciclo de vida do worker: prepara ferramentas, conecta ao Espaço e mantém o polling dos canais. */
+export interface BridgeStartInput {
+  token?: string;
+  balacopapoChannelId: string;
+  guildId: string;
+  guildName?: string;
+  discordChannelId: string;
+  discordChannelName?: string;
+  discordToBalacopapoVolume?: number;
+  balacopapoToDiscordVolume?: number;
+}
+
+/** Ciclo de vida do worker: prepara ferramentas, conecta ao Espaço e mantém o polling dos canais e ponte Discord. */
 export class Controller {
   state: RunState = 'stopped';
   error: string | null = null;
   info: BotInfo | null = null;
   tools: ToolPaths | null = null;
   readonly logs: string[] = [];
+  readonly dlna = new DlnaRegistry();
+  readonly discordBridge: DiscordVoiceBridge;
+  readonly updater: AutoUpdater;
+
   private players = new Map<string, ChannelPlayer>();
   private currentCfg: ReturnType<typeof buildConfig> | null = null;
+  private currentApi: BalacopapoApi | null = null;
   private cache: AudioCache;
   private loopToken = 0;
 
-  constructor(private readonly home = appDataDir()) {
+  constructor(private readonly home = appDataDir(), initialUpdateChannel?: UpdateChannel) {
     this.cache = new AudioCache(cacheDir(home), 2048 * 1024 * 1024);
+    this.discordBridge = new DiscordVoiceBridge(this.log);
+    const channel = initialUpdateChannel ?? readSavedUpdateChannelSync(home);
+    this.updater = new AutoUpdater(home, channel, this.log);
   }
 
   log = (msg: string): void => {
@@ -66,12 +116,16 @@ export class Controller {
       state: this.state,
       error: this.error,
       space: this.info?.space.name ?? null,
+      scopes: this.info?.key.scopes ?? [],
       tools: this.tools,
       channels: (this.info?.voiceChannels ?? []).map((c) => ({
         ...c,
         active: this.players.has(c.id),
         player: this.players.get(c.id)?.snapshot() ?? null,
       })),
+      bridge: this.discordBridge.getStatus(),
+      dlnaCount: this.dlna.list().length,
+      update: this.updater.getSnapshot(),
       logs: this.logs.slice(-60),
     };
   }
@@ -90,11 +144,14 @@ export class Controller {
     return n;
   }
 
-  /** Testa URL + chave sem iniciar o worker. */
+  /** Testa URL + chave sem iniciar o worker. Requer escopo "music" ou "voice_bridge". */
   async test(settings: Settings): Promise<BotInfo> {
     const cfg = buildConfig(settings, { ytdlpPath: '', ffmpegPath: '' }, this.home);
     const info = await new BalacopapoApi(cfg).getInfo();
-    if (!info.key.scopes.includes('music')) throw new Error('A chave de API não possui o escopo "music"');
+    const scopes = info.key.scopes ?? [];
+    if (!scopes.includes('music') && !scopes.includes('voice_bridge')) {
+      throw new Error('A chave de API precisa do escopo "music" ou "voice_bridge"');
+    }
     return info;
   }
 
@@ -103,27 +160,55 @@ export class Controller {
     this.state = 'starting';
     this.error = null;
     try {
-      this.tools = await ensureTools(this.home, this.log);
-      const cfg = buildConfig(settings, this.tools, this.home);
+      this.info = await this.test(settings);
+      const scopes = this.info.key.scopes ?? [];
+      const hasMusic = scopes.includes('music');
+
+      let tools: ToolPaths = { ytdlpPath: '', ffmpegPath: '' };
+      if (hasMusic) {
+        this.tools = await ensureTools(this.home, this.log);
+        tools = this.tools;
+      }
+
+      const cfg = buildConfig(settings, tools, this.home);
       this.currentCfg = cfg;
       const api = new BalacopapoApi(cfg);
-      this.cache = new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes);
-      await this.cache.init();
-      await this.cache.prune();
-      const resolver = new TrackResolver(cfg, this.cache);
+      this.currentApi = api;
 
-      this.info = await this.test(settings);
-      const channels = this.info.voiceChannels.filter(
-        (c) => cfg.channelIds.length === 0 || cfg.channelIds.includes(c.id),
-      );
-      this.players = new Map(
-        channels.map((c) => [c.id, new ChannelPlayer(c.id, cfg, api, resolver, this.log)]),
-      );
-      this.log(`Conectado ao Espaço "${this.info.space.name}" — ${channels.length} canal(is) de voz`);
-      this.state = 'running';
+      this.discordBridge.setVolumes(settings.discordToBalacopapoVolume, settings.balacopapoToDiscordVolume);
 
-      const token = ++this.loopToken;
-      void this.pollLoop(token, api);
+      if (settings.dlnaManualUrls.length > 0) {
+        void Promise.allSettled(
+          settings.dlnaManualUrls.map((url) => this.dlna.addManual(url)),
+        );
+      }
+
+      if (hasMusic) {
+        this.cache = new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes);
+        await this.cache.init();
+        await this.cache.prune();
+        const resolver = new TrackResolver(cfg, this.cache, this.dlna);
+
+        const channels = this.info.voiceChannels.filter(
+          (c) => cfg.channelIds.length === 0 || cfg.channelIds.includes(c.id),
+        );
+        this.players = new Map(
+          channels.map((c) => [c.id, new ChannelPlayer(c.id, cfg, api, resolver, this.log)]),
+        );
+        this.log(
+          `Conectado ao Espaço "${this.info.space.name}" — ${channels.length} canal(is) de voz (escopos: ${scopes.join(', ')})`,
+        );
+        this.state = 'running';
+
+        const token = ++this.loopToken;
+        void this.pollLoop(token, api);
+      } else {
+        this.players = new Map();
+        this.log(
+          `Conectado ao Espaço "${this.info.space.name}" — modo ponte de voz (escopos: ${scopes.join(', ')})`,
+        );
+        this.state = 'running';
+      }
     } catch (err) {
       this.state = 'error';
       this.error = (err as Error).message;
@@ -134,9 +219,13 @@ export class Controller {
   async stop(): Promise<void> {
     this.loopToken++;
     this.currentCfg = null;
+    this.currentApi = null;
     const players = [...this.players.values()];
     this.players = new Map();
-    await Promise.allSettled(players.map((p) => p.leave()));
+    await Promise.allSettled([
+      ...players.map((p) => p.leave()),
+      this.discordBridge.stop(),
+    ]);
     this.state = 'stopped';
   }
 
@@ -147,48 +236,179 @@ export class Controller {
     this.currentCfg.navidromePassword = s.navidromePassword;
   }
 
+  updateRuntimeSettings(s: Settings): void {
+    this.discordBridge.setVolumes(s.discordToBalacopapoVolume, s.balacopapoToDiscordVolume);
+    if (!this.currentCfg) return;
+    this.currentCfg.navidromeUrl = s.navidromeUrl;
+    this.currentCfg.navidromeUser = s.navidromeUser;
+    this.currentCfg.navidromePassword = s.navidromePassword;
+    this.currentCfg.updateChannel = s.updateChannel;
+    this.currentCfg.dlnaManualUrls = s.dlnaManualUrls;
+    this.currentCfg.discordBotToken = s.discordBotToken;
+    this.currentCfg.discordGuildId = s.discordGuildId;
+    this.currentCfg.discordChannelId = s.discordChannelId;
+    this.currentCfg.bridgeBalacopapoChannelId = s.bridgeBalacopapoChannelId;
+    this.currentCfg.discordToBalacopapoVolume = s.discordToBalacopapoVolume;
+    this.currentCfg.balacopapoToDiscordVolume = s.balacopapoToDiscordVolume;
+    this.currentCfg.bridgeBotName = s.bridgeBotName;
+    this.currentCfg.bridgeBotAvatarUrl = s.bridgeBotAvatarUrl;
+  }
+
   defaultActiveChannelId(): string | null {
     const first = this.players.keys().next();
     return first.done ? null : first.value;
   }
 
-  /** Adiciona uma faixa (URL, navidrome:// ou caminho de arquivo local MP3/FLAC/WAV/OGG) pela interface do app. */
+  // ─── Ponte de Voz Balacopapo ↔ Discord ───────────────────────────────────
+
+  async startBridge(opts: BridgeStartInput, settings?: Settings): Promise<DiscordBridgeStatus> {
+    if (this.state !== 'running' || !this.info || !this.currentCfg) {
+      throw new Error('Conecte o aplicativo a um Espaço antes de iniciar a ponte de voz');
+    }
+    if (!this.info.key.scopes.includes('voice_bridge')) {
+      throw new Error('A chave de API não possui o escopo "voice_bridge"');
+    }
+    const balacopapoChannelId = opts.balacopapoChannelId.trim();
+    if (!balacopapoChannelId) {
+      throw new Error('Selecione um canal de voz do Balacopapo');
+    }
+    if (!this.info.voiceChannels.some((c) => c.id === balacopapoChannelId)) {
+      throw new Error('Canal de voz do Balacopapo não encontrado neste Espaço');
+    }
+    const rawToken =
+      typeof opts.token === 'string' && !isMaskedSecret(opts.token)
+        ? opts.token.trim()
+        : (settings?.discordBotToken || this.currentCfg.discordBotToken);
+    if (!rawToken) {
+      throw new Error('Informe e salve o token do bot do Discord antes de iniciar a ponte');
+    }
+
+    const startOptions: DiscordBridgeStartOptions = {
+      token: rawToken,
+      balacopapoChannelId,
+      guildId: opts.guildId,
+      guildName: opts.guildName,
+      discordChannelId: opts.discordChannelId,
+      discordChannelName: opts.discordChannelName,
+      discordToBalacopapoVolume:
+        opts.discordToBalacopapoVolume ??
+        settings?.discordToBalacopapoVolume ??
+        this.currentCfg.discordToBalacopapoVolume,
+      balacopapoToDiscordVolume:
+        opts.balacopapoToDiscordVolume ??
+        settings?.balacopapoToDiscordVolume ??
+        this.currentCfg.balacopapoToDiscordVolume,
+    };
+
+    await this.discordBridge.start(startOptions);
+    return this.discordBridge.getStatus();
+  }
+
+  async stopBridge(): Promise<void> {
+    await this.discordBridge.stop();
+  }
+
+  async getBridgeLivekitCredentials(
+    channelId: string,
+    botName?: string,
+    botAvatarUrl?: string,
+  ): Promise<LivekitCredentials & { scopes?: string[] }> {
+    if (!this.currentApi || !this.currentCfg || !this.info) {
+      throw new Error('Aplicativo não conectado a um Espaço');
+    }
+    if (!this.info.key.scopes.includes('voice_bridge')) {
+      throw new Error('A chave de API não possui o escopo "voice_bridge"');
+    }
+    const resolvedName = (botName?.trim() || this.currentCfg.bridgeBotName || 'Ponte Discord').slice(0, 48);
+    const resolvedAvatar = (botAvatarUrl?.trim() || this.currentCfg.bridgeBotAvatarUrl || '').trim() || undefined;
+    return this.currentApi.getBridgeLivekitCredentials(channelId, resolvedName, resolvedAvatar);
+  }
+
+  setBridgeBalacopapoState(connected: boolean, info?: string): void {
+    this.discordBridge.setBalacopapoConnected(connected, info);
+  }
+
+  setBridgeVolumes(d2b: number, b2d: number): void {
+    this.discordBridge.setVolumes(d2b, b2d);
+    if (this.currentCfg) {
+      const st = this.discordBridge.getStatus();
+      this.currentCfg.discordToBalacopapoVolume = st.discordToBalacopapoVolume;
+      this.currentCfg.balacopapoToDiscordVolume = st.balacopapoToDiscordVolume;
+    }
+  }
+
+  // ─── Fila e Reprodução de Música ─────────────────────────────────────────
+
+  /** Adiciona uma faixa (URL, busca YouTube, navidrome://, dlna:// ou caminho de arquivo local) pela interface. */
   async enqueue(
     channelId: string,
     rawUrl: string,
     title?: string,
-    meta?: { artist?: string | null; durationSec?: number | null; source?: MusicSourceKind },
+    meta?: {
+      artist?: string | null;
+      durationSec?: number | null;
+      source?: MusicSourceKind;
+      thumbnailUrl?: string | null;
+    },
   ): Promise<void> {
     const player = this.players.get(channelId);
     if (!player) throw new Error('Canal não está ativo no bot');
     const input = rawUrl.trim().replace(/^"(.*)"$/, '$1');
-    if (!input) throw new Error('Informe uma URL ou caminho de arquivo');
+    if (!input) throw new Error('Informe uma URL, nome da música ou caminho de arquivo');
 
     const isHttp = /^https?:\/\//i.test(input);
     const isNavidrome = /^navidrome:\/\//i.test(input);
+    const isDlna = /^dlna:\/\//i.test(input);
     let resolvedTitle = title?.trim();
+    let trackUrl = input;
+    let isLocalFile = false;
+    let isYtSearch = false;
+
     if (isNavidrome) {
       if (!parseNavidromeUri(input)) throw new Error('URI navidrome:// inválida');
+    } else if (isDlna) {
+      if (!parseDlnaUri(input)) throw new Error('URI dlna:// inválida');
     } else if (!isHttp) {
       const st = await fs.stat(input).catch(() => null);
-      if (!st?.isFile()) throw new Error('URL inválida ou arquivo local não encontrado');
-      resolvedTitle ||= path.basename(input, path.extname(input));
+      if (st?.isFile()) {
+        isLocalFile = true;
+        resolvedTitle ||= path.basename(input, path.extname(input));
+      } else if (
+        !/^[a-zA-Z]:[\\/]/.test(input)
+        && !input.startsWith('/')
+        && !input.startsWith('\\\\')
+      ) {
+        if (hasControlChars(input)) {
+          throw new Error('Consulta de busca inválida');
+        }
+        const query = input.slice(0, 185).trim();
+        if (!query) throw new Error('Informe uma URL, nome da música ou caminho de arquivo');
+        isYtSearch = true;
+        trackUrl = `ytsearch1:${query}`;
+        resolvedTitle ||= query;
+      } else {
+        throw new Error('URL inválida ou arquivo local não encontrado');
+      }
     }
 
     const source: MusicSourceKind = isNavidrome
       ? 'navidrome'
-      : isHttp
-        ? (meta?.source ?? inferSource(input))
-        : 'url';
+      : isDlna
+        ? 'dlna'
+        : isYtSearch
+          ? 'youtube'
+          : isHttp
+            ? (meta?.source ?? inferSource(input))
+            : 'url';
 
     const track: MusicTrack = {
       id: crypto.randomBytes(8).toString('hex'),
       title: (resolvedTitle || input).slice(0, 140),
-      artist: meta?.artist ?? (isHttp || isNavidrome ? null : 'Arquivo local'),
+      artist: meta?.artist ?? (isLocalFile ? 'Arquivo local' : null),
       source,
-      url: input,
+      url: trackUrl,
       durationSec: meta?.durationSec ?? null,
-      thumbnailUrl: null,
+      thumbnailUrl: meta?.thumbnailUrl ?? null,
       requestedByUserId: 'local-app',
       requestedByName: 'Balacopapo Utilidades',
       addedAt: Date.now(),
@@ -244,7 +464,7 @@ export class Controller {
     await this.enqueue(channelId, dest, cleanTitle);
   }
 
-  /** Executa um controle (pause/resume/skip/stop/volume/loop/seek/queue_remove/queue_clear) pela UI local. */
+  /** Executa um controle (pause/resume/skip/stop/volume/loop/seek/queue_remove/queue_move/queue_clear) pela UI local. */
   async control(channelId: string, action: MusicBotCommandType, value?: number | string): Promise<void> {
     const player = this.players.get(channelId);
     if (!player) throw new Error('Canal não está ativo no bot');
@@ -254,6 +474,17 @@ export class Controller {
     if (action === 'loop' && typeof value === 'string') payload.loopMode = value;
     if (action === 'seek' && typeof value === 'number') payload.positionSec = value;
     if (action === 'queue_remove' && typeof value === 'string') payload.trackId = value;
+    if (action === 'queue_move' && typeof value === 'string') {
+      const sep = value.lastIndexOf(':');
+      if (sep > 0) {
+        const trackId = value.slice(0, sep);
+        const toIndex = Number(value.slice(sep + 1));
+        if (trackId && Number.isInteger(toIndex) && toIndex >= 0) {
+          payload.trackId = trackId;
+          payload.toIndex = toIndex;
+        }
+      }
+    }
 
     await player.handleCommand({
       id: crypto.randomBytes(6).toString('hex'),

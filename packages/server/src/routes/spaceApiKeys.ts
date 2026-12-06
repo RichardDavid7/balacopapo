@@ -182,13 +182,16 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).send(payload);
   });
 
-  app.post<{ Params: { channelId: string }; Body: { botName?: string } }>(
+  app.post<{ Params: { channelId: string }; Body: { botName?: string; botAvatarUrl?: string } }>(
     '/api/spaces/bot/:channelId/livekit-token',
     async (request, reply) => {
       const secret = extractApiKeyFromRequest(request);
       const resolved = secret ? resolveSpaceApiKey(secret) : null;
       if (!resolved) {
         return sendError(reply, 401, 'unauthorized');
+      }
+      if (!resolved.scopes.includes('voice_bridge') && !resolved.scopes.includes('music')) {
+        return sendError(reply, 403, 'forbidden');
       }
       if (!config.livekit.apiKey || !config.livekit.apiSecret || !config.livekit.url) {
         return sendError(reply, 503, 'voice_disabled');
@@ -204,11 +207,30 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'forbidden');
       }
 
+      const space = db.select().from(schema.spaces).where(eq(schema.spaces.id, channel.spaceId)).get();
+      const category = channel.categoryId
+        ? db.select().from(schema.channelCategories).where(eq(schema.channelCategories.id, channel.categoryId)).get()
+        : undefined;
+      const inst = db.select().from(schema.instanceSettings).get();
+
+      const rawMaxKbps =
+        channel.maxAudioBitrateKbps
+        ?? category?.maxAudioBitrateKbps
+        ?? space?.maxAudioBitrateKbps
+        ?? inst?.maxAudioBitrateKbps
+        ?? 510;
+      const maxBitrateKbps = Math.max(64, Math.min(510, rawMaxKbps));
+      const stereo = (channel.allowStereoAudio ?? category?.allowStereoAudio ?? space?.allowStereoAudio ?? 1) !== 0;
+
       const canBridge = resolved.scopes.includes('voice_bridge');
       const botName = (request.body?.botName?.trim() || resolved.name || 'Balacopapo App').slice(0, 48);
+      const rawAvatar = typeof request.body?.botAvatarUrl === 'string' ? request.body.botAvatarUrl.trim() : '';
+      const botAvatarUrl = /^https?:\/\/.{1,500}$/i.test(rawAvatar) ? rawAvatar : null;
+
       const token = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-        identity: `bot-app:${resolved.id}:${channelId}`,
+        identity: `bot-bridge-${resolved.id}-${channelId}:${botName}`,
         name: botName,
+        metadata: JSON.stringify({ bot: true, displayName: botName, avatar: botAvatarUrl }),
         ttl: '6h',
       });
       token.addGrant({
@@ -225,6 +247,8 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         url: config.livekit.url,
         room: channelId,
         scopes: resolved.scopes,
+        maxBitrateBps: maxBitrateKbps * 1000,
+        stereo,
       });
     },
   );

@@ -2,7 +2,8 @@ name: Utilities Release (Windows & Linux)
 
 # Compila o Balacopapo Utilidades (app nativo Tauri v2 + worker de música)
 # automaticamente em todo push na `main` que altere `packages/utilities/**`
-# (atualizando a pré-release `utilities-edge`).
+# (atualizando a pré-release `utilities-edge`) ou manualmente com tag estável
+# (ex.: `utilities-v1.3.0`) via workflow_dispatch.
 on:
   push:
     branches:
@@ -12,6 +13,12 @@ on:
       - 'packages/shared/src/types.ts'
       - '.github/workflows/utilities-release.yml'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag de release estável (ex.: utilities-v1.3.0). Vazio = pré-release utilities-edge.'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: utilities-release-${{ github.ref }}
@@ -47,6 +54,8 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: packages/utilities/src-tauri
@@ -59,15 +68,37 @@ jobs:
           pnpm --filter @backspace/utilities test
           pnpm --filter @backspace/utilities build
 
+      - name: Clippy e testes Rust (Tauri)
+        run: |
+          cargo clippy --manifest-path packages/utilities/src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path packages/utilities/src-tauri/Cargo.toml
+
       - name: Compilar janela nativa (Tauri v2)
-        run: cargo build --release --manifest-path packages/utilities/src-tauri/Cargo.toml
+        shell: bash
+        run: BALACOPAPO_BUILD_SHA="${GITHUB_SHA::7}" cargo build --release --manifest-path packages/utilities/src-tauri/Cargo.toml
 
       - name: Montar pacote portátil
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || '' }}
+          BUILD_SHA: ${{ github.sha }}
         run: |
           mkdir -p dist/pkg/app dist/pkg/runtime
           node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('packages/utilities/package.json','utf8'));delete p.devDependencies;fs.writeFileSync('dist/pkg/app/package.json',JSON.stringify(p,null,2));"
           cp -r packages/utilities/dist dist/pkg/app/dist
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('packages/utilities/package.json', 'utf8'));
+            const tag = (process.env.RELEASE_TAG || '').trim();
+            const isStable = Boolean(tag) && tag !== 'utilities-edge' && !/-(alpha|beta|rc)/i.test(tag);
+            const info = {
+              version: pkg.version,
+              commit: (process.env.BUILD_SHA || '').slice(0, 7) || null,
+              channel: isStable ? 'stable' : 'alpha',
+              builtAt: new Date().toISOString(),
+            };
+            fs.writeFileSync('dist/pkg/app/dist/build-info.json', JSON.stringify(info, null, 2) + '\n');
+          "
 
           # Usa npm install --omit=dev para gerar node_modules plano (sem symlinks do pnpm que quebram no .zip)
           (cd dist/pkg/app && npm install --omit=dev --no-audit --no-fund)
@@ -101,12 +132,23 @@ jobs:
             tar -czf "balacopapo-utilidades-${{ matrix.target }}.tar.gz" "balacopapo-utilidades-${{ matrix.target }}"
           fi
 
+      - name: Gerar instalador Windows (Inno Setup 6)
+        if: matrix.target == 'windows-x64'
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+          & $iscc "packages\utilities\packaging\windows\balacopapo-utilidades.iss"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: balacopapo-utilidades-${{ matrix.target }}
           path: |
             balacopapo-utilidades-*.zip
             balacopapo-utilidades-*.tar.gz
+            Balacopapo-Utilidades-Setup-*.exe
 
   release:
     name: Publicar release
@@ -120,18 +162,42 @@ jobs:
           path: out
           merge-multiple: true
 
+      - name: Gerar checksums SHA-256
+        run: |
+          (cd out && sha256sum * > ../SHA256SUMS-utilities.txt)
+          mv SHA256SUMS-utilities.txt out/SHA256SUMS-utilities.txt
+          cat out/SHA256SUMS-utilities.txt
+
       - name: Publicar ou atualizar release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || '' }}
         run: |
           SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="utilities-edge"
-          TITLE="Balacopapo Utilidades (Edge — ${SHORT_SHA})"
-          NOTES="App desktop nativo (Tauri v2 + bot de música) para Windows e Linux — commit \`${SHORT_SHA}\`. Extraia e abra \`Balacopapo-Utilidades.exe\` (Windows) ou \`./balacopapo-utilidades\` (Linux)."
+          INPUT_TAG="${RELEASE_TAG:-}"
+
+          if [ -n "${INPUT_TAG}" ] && [ "${INPUT_TAG}" != "utilities-edge" ]; then
+            TAG="${INPUT_TAG}"
+            TITLE="Balacopapo Utilidades (${TAG})"
+            NOTES="App desktop nativo (Tauri v2 + bot de música + auto-update silencioso) para Windows e Linux — versão \`${TAG}\` (\`${SHORT_SHA}\`). Windows: instale com \`Balacopapo-Utilidades-Setup-windows-x64.exe\` ou extraia o \`.zip\` portátil. Linux: extraia o \`.tar.gz\` e execute \`./balacopapo-utilidades\`."
+            IS_PRE=false
+            if [[ "${TAG}" == *"-alpha"* || "${TAG}" == *"-beta"* || "${TAG}" == *"-rc"* ]]; then
+              IS_PRE=true
+            fi
+          else
+            TAG="utilities-edge"
+            TITLE="Balacopapo Utilidades (Edge — ${SHORT_SHA})"
+            NOTES="App desktop nativo (Tauri v2 + bot de música + auto-update silencioso) para Windows e Linux — commit \`${SHORT_SHA}\`. Windows: instale com \`Balacopapo-Utilidades-Setup-windows-x64.exe\` ou extraia o \`.zip\` portátil. Linux: extraia o \`.tar.gz\` e execute \`./balacopapo-utilidades\`."
+            IS_PRE=true
+          fi
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" out/* --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}" --target "${GITHUB_SHA}" --repo "${GITHUB_REPOSITORY}"
           else
-            gh release create "${TAG}" out/* --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
+            if [ "${IS_PRE}" = "true" ]; then
+              gh release create "${TAG}" out/* --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
+            else
+              gh release create "${TAG}" out/* --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" --repo "${GITHUB_REPOSITORY}"
+            fi
           fi

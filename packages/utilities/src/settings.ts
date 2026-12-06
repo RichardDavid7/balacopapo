@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isPrivateLanHttpUrl } from './dlna.js';
 import { appDataDir, cacheDir, settingsFile } from './paths.js';
+import { readBuildInfo, type UpdateChannel } from './updater.js';
 
 export interface Settings {
   baseUrl: string;
   apiKey: string;
-  /** Vazio = todos os canais de voz do Grupo. */
+  /** Vazio = todos os canais de voz do Espaço. */
   channelIds: string[];
   botName: string;
   botAvatarUrl: string;
@@ -14,7 +16,19 @@ export interface Settings {
   navidromeUrl: string;
   navidromeUser: string;
   navidromePassword: string;
+  updateChannel: UpdateChannel;
+  dlnaManualUrls: string[];
+  discordBotToken: string;
+  discordGuildId: string;
+  discordChannelId: string;
+  bridgeBalacopapoChannelId: string;
+  discordToBalacopapoVolume: number;
+  balacopapoToDiscordVolume: number;
+  bridgeBotName: string;
+  bridgeBotAvatarUrl: string;
 }
+
+const DEFAULT_UPDATE_CHANNEL: UpdateChannel = readBuildInfo().channel;
 
 export const DEFAULT_SETTINGS: Settings = {
   baseUrl: '',
@@ -27,6 +41,16 @@ export const DEFAULT_SETTINGS: Settings = {
   navidromeUrl: '',
   navidromeUser: '',
   navidromePassword: '',
+  updateChannel: DEFAULT_UPDATE_CHANNEL,
+  dlnaManualUrls: [],
+  discordBotToken: '',
+  discordGuildId: '',
+  discordChannelId: '',
+  bridgeBalacopapoChannelId: '',
+  discordToBalacopapoVolume: 100,
+  balacopapoToDiscordVolume: 100,
+  bridgeBotName: 'Ponte Discord',
+  bridgeBotAvatarUrl: '',
 };
 
 const MASKED_SECRET_RE = /^[•*\u2022]+$/;
@@ -34,6 +58,28 @@ const MASKED_SECRET_RE = /^[•*\u2022]+$/;
 export function isMaskedSecret(value: string): boolean {
   const trimmed = value.trim();
   return trimmed.length === 0 || MASKED_SECRET_RE.test(trimmed);
+}
+
+function clampBridgeVolume(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.round(Math.max(0, Math.min(200, value)));
+}
+
+function normalizeDlnaManualUrls(raw: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || !isPrivateLanHttpUrl(trimmed)) continue;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+      if (result.length >= 50) break;
+    }
+  }
+  return result;
 }
 
 export function normalizeSettings(input: Partial<Settings>, base: Settings = DEFAULT_SETTINGS): Settings {
@@ -66,16 +112,52 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
     }
   }
   const rawAvatar = typeof input.botAvatarUrl === 'string' ? input.botAvatarUrl.trim() : base.botAvatarUrl;
-  if (rawAvatar && !/^https?:\/\//i.test(rawAvatar)) throw new Error('A URL da foto do bot deve começar com http:// ou https://');
+  if (rawAvatar && !/^https?:\/\//i.test(rawAvatar)) {
+    throw new Error('A URL da foto do bot deve começar com http:// ou https://');
+  }
+  const rawBridgeAvatar =
+    typeof input.bridgeBotAvatarUrl === 'string' ? input.bridgeBotAvatarUrl.trim() : base.bridgeBotAvatarUrl;
+  if (rawBridgeAvatar && !/^https?:\/\//i.test(rawBridgeAvatar)) {
+    throw new Error('A URL da foto da ponte deve começar com http:// ou https://');
+  }
   const navidromeUser =
     typeof input.navidromeUser === 'string' ? input.navidromeUser.trim().slice(0, 128) : base.navidromeUser;
   const navidromePassword =
     typeof input.navidromePassword === 'string' && !isMaskedSecret(input.navidromePassword)
       ? input.navidromePassword.slice(0, 256)
       : base.navidromePassword;
+  const apiKey =
+    typeof input.apiKey === 'string' && !isMaskedSecret(input.apiKey)
+      ? input.apiKey.trim()
+      : base.apiKey;
+  const discordBotToken =
+    typeof input.discordBotToken === 'string' && !isMaskedSecret(input.discordBotToken)
+      ? input.discordBotToken.trim().slice(0, 256)
+      : base.discordBotToken;
+  const updateChannel: UpdateChannel =
+    input.updateChannel === 'alpha'
+      ? 'alpha'
+      : input.updateChannel === 'stable'
+        ? 'stable'
+        : base.updateChannel;
+  const dlnaManualUrls = normalizeDlnaManualUrls(input.dlnaManualUrls, base.dlnaManualUrls);
+  const discordGuildId =
+    typeof input.discordGuildId === 'string' ? input.discordGuildId.trim().slice(0, 64) : base.discordGuildId;
+  const discordChannelId =
+    typeof input.discordChannelId === 'string' ? input.discordChannelId.trim().slice(0, 64) : base.discordChannelId;
+  const bridgeBalacopapoChannelId =
+    typeof input.bridgeBalacopapoChannelId === 'string'
+      ? input.bridgeBalacopapoChannelId.trim().slice(0, 64)
+      : base.bridgeBalacopapoChannelId;
+  const bridgeBotName = (
+    typeof input.bridgeBotName === 'string' && input.bridgeBotName.trim()
+      ? input.bridgeBotName.trim()
+      : base.bridgeBotName
+  ).slice(0, 48);
+
   return {
     baseUrl,
-    apiKey: typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : base.apiKey,
+    apiKey,
     channelIds: Array.isArray(input.channelIds)
       ? input.channelIds.filter((c): c is string => typeof c === 'string' && c.length > 0)
       : base.channelIds,
@@ -86,6 +168,16 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
     navidromeUrl,
     navidromeUser,
     navidromePassword,
+    updateChannel,
+    dlnaManualUrls,
+    discordBotToken,
+    discordGuildId,
+    discordChannelId,
+    bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: clampBridgeVolume(input.discordToBalacopapoVolume, base.discordToBalacopapoVolume),
+    balacopapoToDiscordVolume: clampBridgeVolume(input.balacopapoToDiscordVolume, base.balacopapoToDiscordVolume),
+    bridgeBotName,
+    bridgeBotAvatarUrl: rawBridgeAvatar.slice(0, 500),
   };
 }
 
@@ -108,6 +200,7 @@ export async function loadSettings(home = appDataDir(), env: NodeJS.ProcessEnv =
   }
   if (!s.navidromeUser && env.NAVIDROME_USER) s = { ...s, navidromeUser: env.NAVIDROME_USER.trim().slice(0, 128) };
   if (!s.navidromePassword && env.NAVIDROME_PASSWORD) s = { ...s, navidromePassword: env.NAVIDROME_PASSWORD.slice(0, 256) };
+  if (!s.discordBotToken && env.DISCORD_BOT_TOKEN) s = { ...s, discordBotToken: env.DISCORD_BOT_TOKEN.trim().slice(0, 256) };
   return s;
 }
 
@@ -131,6 +224,16 @@ export interface UtilitiesConfig {
   navidromeUrl: string;
   navidromeUser: string;
   navidromePassword: string;
+  updateChannel: UpdateChannel;
+  dlnaManualUrls: string[];
+  discordBotToken: string;
+  discordGuildId: string;
+  discordChannelId: string;
+  bridgeBalacopapoChannelId: string;
+  discordToBalacopapoVolume: number;
+  balacopapoToDiscordVolume: number;
+  bridgeBotName: string;
+  bridgeBotAvatarUrl: string;
 }
 
 export function buildConfig(
@@ -139,7 +242,7 @@ export function buildConfig(
   home = appDataDir(),
 ): UtilitiesConfig {
   if (!s.baseUrl) throw new Error('Informe a URL da instância');
-  if (!s.apiKey) throw new Error('Informe a chave de API do Grupo');
+  if (!s.apiKey) throw new Error('Informe a chave de API do Espaço');
   return {
     baseUrl: s.baseUrl,
     apiKey: s.apiKey,
@@ -155,5 +258,15 @@ export function buildConfig(
     navidromeUrl: s.navidromeUrl,
     navidromeUser: s.navidromeUser,
     navidromePassword: s.navidromePassword,
+    updateChannel: s.updateChannel,
+    dlnaManualUrls: s.dlnaManualUrls,
+    discordBotToken: s.discordBotToken,
+    discordGuildId: s.discordGuildId,
+    discordChannelId: s.discordChannelId,
+    bridgeBalacopapoChannelId: s.bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: s.discordToBalacopapoVolume,
+    balacopapoToDiscordVolume: s.balacopapoToDiscordVolume,
+    bridgeBotName: s.bridgeBotName,
+    bridgeBotAvatarUrl: s.bridgeBotAvatarUrl,
   };
 }

@@ -5,17 +5,26 @@ import path from 'node:path';
 import type { MusicTrack } from '@backspace/shared';
 import type { AudioCache } from './cache.js';
 import type { UtilitiesConfig } from './config.js';
+import { parseDlnaUri, type DlnaRegistry } from './dlna.js';
 import { buildNavidromeStreamUrl, parseNavidromeUri } from './navidrome.js';
 
 export interface ResolvedAudio {
   /** Caminho local (cache) ou URL direta para o ffmpeg. */
   input: string;
-  /** Metadados descobertos (só yt-dlp). */
+  /** Metadados descobertos (yt-dlp ou DLNA). */
   meta?: Partial<Pick<MusicTrack, 'title' | 'artist' | 'durationSec' | 'thumbnailUrl'>>;
 }
 
 export function cacheKey(url: string): string {
   return crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
 }
 
 function run(cmd: string, args: string[], signal?: AbortSignal): Promise<string> {
@@ -35,13 +44,17 @@ function run(cmd: string, args: string[], signal?: AbortSignal): Promise<string>
 
 export function parseYtdlpMeta(json: string): ResolvedAudio['meta'] {
   try {
-    const j = JSON.parse(json) as Record<string, unknown>;
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    const entry =
+      Array.isArray(parsed.entries) && parsed.entries[0] && typeof parsed.entries[0] === 'object'
+        ? (parsed.entries[0] as Record<string, unknown>)
+        : parsed;
     const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
     return {
-      title: str(j.track) ?? str(j.title) ?? undefined,
-      artist: str(j.artist) ?? str(j.uploader) ?? str(j.channel),
-      durationSec: typeof j.duration === 'number' ? Math.round(j.duration) : null,
-      thumbnailUrl: str(j.thumbnail),
+      title: str(entry.track) ?? str(entry.title) ?? undefined,
+      artist: str(entry.artist) ?? str(entry.uploader) ?? str(entry.channel),
+      durationSec: typeof entry.duration === 'number' ? Math.round(entry.duration) : null,
+      thumbnailUrl: str(entry.thumbnail),
     };
   } catch {
     return undefined;
@@ -60,16 +73,30 @@ function configuredNavidromeOrigin(navidromeUrl: string | undefined): string | n
   }
 }
 
-export function assertSafeRemoteUrl(raw: string, allowedOrigin?: string | null): string {
+export function assertSafeRemoteUrl(
+  raw: string,
+  allowedOrigins?: string | Set<string> | null,
+): string {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.startsWith('-')) {
+  if (!trimmed || trimmed.startsWith('-') || hasControlChars(trimmed)) {
     throw new Error('URL inválida');
   }
   const parsed = new URL(trimmed);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error('Apenas URLs http(s) são permitidas');
   }
-  if (allowedOrigin && parsed.origin === allowedOrigin && !parsed.username && !parsed.password) {
+  const afterScheme = trimmed.slice(parsed.protocol.length + 2);
+  const authority = afterScheme.split(/[/?#]/, 1)[0] ?? '';
+  if (parsed.username || parsed.password || authority.includes('@')) {
+    throw new Error('Credenciais embutidas na URL não são permitidas');
+  }
+  const originAllowed =
+    typeof allowedOrigins === 'string'
+      ? parsed.origin === allowedOrigins
+      : allowedOrigins instanceof Set
+        ? allowedOrigins.has(parsed.origin)
+        : false;
+  if (originAllowed) {
     return trimmed;
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -82,6 +109,7 @@ export function assertSafeRemoteUrl(raw: string, allowedOrigin?: string | null):
     || host.startsWith('169.254.')
     || host.startsWith('192.168.')
     || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
     || host.endsWith('.local')
     || (host.includes(':') && (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')))
   ) {
@@ -96,19 +124,54 @@ export class TrackResolver {
   constructor(
     private readonly cfg: UtilitiesConfig,
     private readonly cache: AudioCache,
+    private readonly dlna?: DlnaRegistry,
   ) {}
+
+  private buildAllowedOrigins(): Set<string> | null {
+    const origins = new Set<string>();
+    const navOrigin = configuredNavidromeOrigin(this.cfg.navidromeUrl);
+    if (navOrigin) origins.add(navOrigin);
+    if (this.dlna) {
+      for (const origin of this.dlna.allowedOrigins()) {
+        origins.add(origin);
+      }
+    }
+    return origins.size > 0 ? origins : null;
+  }
 
   async resolve(track: MusicTrack, signal?: AbortSignal): Promise<ResolvedAudio> {
     const rawUrl = track.url.trim();
-    const allowedOrigin = configuredNavidromeOrigin(this.cfg.navidromeUrl);
+    const allowedOrigins = this.buildAllowedOrigins();
 
     if (/^navidrome:\/\//i.test(rawUrl)) {
       const songId = parseNavidromeUri(rawUrl);
       if (!songId) {
         throw new Error('URI navidrome:// inválida');
       }
+      const navOrigin = configuredNavidromeOrigin(this.cfg.navidromeUrl);
       const streamUrl = buildNavidromeStreamUrl(this.cfg, songId);
-      return { input: assertSafeRemoteUrl(streamUrl, allowedOrigin) };
+      return { input: assertSafeRemoteUrl(streamUrl, navOrigin) };
+    }
+
+    if (/^dlna:\/\//i.test(rawUrl)) {
+      if (!this.dlna) {
+        throw new Error('DLNA não está habilitado neste resolver');
+      }
+      const parsed = parseDlnaUri(rawUrl);
+      const server = parsed ? this.dlna.get(parsed.serverId) : undefined;
+      const resolved = await this.dlna.resolveUri(rawUrl);
+      const dlnaOrigins = new Set<string>(this.dlna.allowedOrigins());
+      if (server?.origin) dlnaOrigins.add(server.origin);
+      const input = assertSafeRemoteUrl(resolved.streamUrl, dlnaOrigins);
+      return {
+        input,
+        meta: {
+          title: resolved.title,
+          artist: resolved.artist,
+          durationSec: resolved.durationSec,
+          thumbnailUrl: resolved.thumbnailUrl,
+        },
+      };
     }
 
     if (track.source !== 'youtube') {
@@ -117,14 +180,24 @@ export class TrackResolver {
       if (resolvedPath.startsWith(`${cacheRoot}${path.sep}`)) {
         return { input: resolvedPath };
       }
-      return { input: assertSafeRemoteUrl(track.url, allowedOrigin) };
+      return { input: assertSafeRemoteUrl(track.url, allowedOrigins) };
     }
 
-    const safeUrl = assertSafeRemoteUrl(track.url);
-    const key = cacheKey(safeUrl);
+    let targetInput: string;
+    if (rawUrl.startsWith('ytsearch1:')) {
+      const query = rawUrl.slice('ytsearch1:'.length).trim();
+      if (!query || rawUrl.length > 200 || hasControlChars(rawUrl)) {
+        throw new Error('Consulta de busca do YouTube inválida');
+      }
+      targetInput = rawUrl;
+    } else {
+      targetInput = assertSafeRemoteUrl(rawUrl);
+    }
+
+    const key = cacheKey(targetInput);
     let p = this.inflight.get(key);
     if (!p) {
-      p = this.download(safeUrl, key, signal).finally(() => this.inflight.delete(key));
+      p = this.download(targetInput, key, signal).finally(() => this.inflight.delete(key));
       this.inflight.set(key, p);
     }
     return p;

@@ -1,7 +1,7 @@
 # Roadmap — Balacopapo
 
 > **Origem:** Fork/evolução própria em cima do Backspace (`TheZwiss/backspace` v1.11.0 / `2885a7d3`), mantendo compatibilidade para puxar correções de segurança do upstream quando houver.
-> **Atualizado em:** 05/12/2026
+> **Atualizado em:** 06/12/2026
 
 ---
 
@@ -83,11 +83,11 @@ Itens já identificados durante os testes e uso real:
 - [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback nativo em `clients/wasapi-audio-helper` e `packages/desktop/native/wasapi-loopback`) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
 - [x] **Atalhos globais de teclado no Desktop** — *Mute*, *Deafen*, *Push-to-Talk*, alternar Overlay, silenciar Soundboard e atalhos rápidos individuais para qualquer som do Soundboard (`keybindStore.ts` + `useKeybinds.ts` + `soundboardPlay.ts` + `KeybindsPanel.tsx`) funcionando dentro de jogos sem precisar dar Alt+Tab.
 
-### Fase 6 — Balacopapo Utilidades: Ponte de Voz com Discord (Ponto A ↔ Ponto B)
+### Fase 6 — Balacopapo Utilidades: Ponte de Voz com Discord (Ponto A ↔ Ponto B) *(Concluída)*
 - [x] **App / serviço companheiro "Balacopapo Utilidades"** (`packages/utilities` + wrapper Tauri v2, rodando no Windows/Linux/Docker com chaves `bp_...` por grupo).
-- [ ] **Ponte de áudio Balacopapo ↔ Discord** — conecta um canal de voz do Balacopapo (Ponto A) a um canal de voz do Discord (Ponto B) em tempo real, escolhendo os dois canais direto no Balacopapo Utilidades.
+- [x] **Ponte de áudio Balacopapo ↔ Discord** (`packages/utilities/src/discordBridge.ts` — `@discordjs/voice` + `@snazzah/davey` com DAVE E2EE + `opusscript` + ponte PCM estéreo 48 kHz bidirecional via `AudioWorklet` na WebView e `/ws/bridge`, com controles de volume independentes por direção, loop sem eco e seletores Ponto A ↔ Ponto B direto no Balacopapo Utilidades; inclui auto-updater silencioso com verificação SHA-256 nos canais `Estável` vs `Alpha/Edge` e instalador Windows Inno Setup 6 em `balacopapo-utilidades.iss`).
 
-### Fase 7 — Balacopapo Utilidades: Bot de Música / Rádio
+### Fase 7 — Balacopapo Utilidades: Bot de Música / Rádio *(Concluída)*
 - [x] **API oficial do Bot de Música & Mini-player no Balacopapo (`packages/server/src/routes/music.ts` + `MusicMiniPlayer.tsx`):**
   - **Mini-player acoplado acima do status da call (`VoiceControls`)** com faixa atual, play/pause, volume, fila, adição de URLs e **Vote-Skip configurável por porcentagem (`25% / 50% / 60% / 75% / 100%`)** calculado dinamicamente sobre o número de ouvintes na call.
   - **Broadcast em tempo real** via WebSocket (`music_state_updated`) para todos os usuários do grupo.
@@ -102,9 +102,9 @@ Itens já identificados durante os testes e uso real:
     - `POST /api/music/bot/:channelId/state` — reporta o estado real de reprodução (`status`, `currentTrack`, `positionSec`, `queue`, `volume`, `botConnected`) e sincroniza todos os clientes via WebSocket.
     - Endpoints de usuário (JWT normal): `GET /api/channels/:channelId/music`, `POST .../queue`, `POST .../vote-skip`, `POST .../control`, `PATCH .../settings`.
 - [x] **App companheiro "Balacopapo Utilidades" (Worker de Áudio — YouTube + Cache):**
-  - [x] **Links do YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar).
+  - [x] **Links e busca por nome no YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar, com busca por nome via `ytsearch1:` e reordenação da fila via `queue_move` com controles `↑`/`↓`).
   - [x] **Integração com Navidrome** (`packages/utilities/src/navidrome.ts` — API Subsonic/OpenSubsonic com autenticação salt+MD5, busca, playlists, esquema `navidrome://<songId>` com proteção SSRF e configuração na UI do Balacopapo Utilidades).
-  - [ ] **Suporte a DLNA / UPnP** (descobrir e tocar faixas de servidores de mídia na rede local).
+  - [x] **Suporte a DLNA / UPnP** (`packages/utilities/src/dlna.ts` — descoberta SSDP sem dependências externas, XML UPnP, SOAP `Browse`/`Search`, `DIDL-Lite`, esquema `dlna://` com proteção SSRF para LAN privada, enfileiramento de pastas e navegador DLNA na UI).
 
 ### Fase 8 — Transmissão P2P de Alta Nitidez, Controle Remoto Opt-in, Personalização e Idiomas *(último)*
 - [x] **Fase A — Enlace P2P de Baixa Latência e Alta Nitidez (`P2PScreenShareManager.ts` + `p2pControlProtocol.ts` + `p2pScreenShareStore.ts`):**

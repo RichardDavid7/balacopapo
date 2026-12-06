@@ -3,14 +3,21 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { MusicBotCommandType } from '@backspace/shared';
+import { WebSocketServer, type WebSocket } from 'ws';
 import type { Controller } from './controller.js';
+import {
+  listDiscordGuilds,
+  listDiscordVoiceChannels,
+  testDiscordBotToken,
+} from './discordBridge.js';
+import { browseDlna, searchDlna } from './dlna.js';
 import {
   getNavidromePlaylistSongs,
   listNavidromePlaylists,
   pingNavidrome,
   searchNavidrome,
 } from './navidrome.js';
-import { loadSettings, normalizeSettings, saveSettings } from './settings.js';
+import { isMaskedSecret, loadSettings, normalizeSettings, saveSettings } from './settings.js';
 import { UI_HTML } from './ui.js';
 
 const require = createRequire(import.meta.url);
@@ -47,7 +54,7 @@ export function startUiServer(controller: Controller, home: string | undefined, 
     };
     if (type === 'text/html') {
       headers['Content-Security-Policy'] =
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' blob:; connect-src 'self' https: http: wss: ws:;";
+        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' blob:; connect-src 'self' https: http: wss: ws:;";
     }
     res.writeHead(code, headers);
     res.end(type === 'application/json' ? JSON.stringify(body) : String(body));
@@ -93,15 +100,54 @@ export function startUiServer(controller: Controller, home: string | undefined, 
           navidromeUrl: s.navidromeUrl,
           navidromeUser: s.navidromeUser,
           navidromePasswordSet: !!s.navidromePassword,
+          updateChannel: s.updateChannel,
+          dlnaManualUrls: s.dlnaManualUrls,
+          discordTokenSet: !!s.discordBotToken,
+          discordGuildId: s.discordGuildId,
+          discordChannelId: s.discordChannelId,
+          bridgeBalacopapoChannelId: s.bridgeBalacopapoChannelId,
+          discordToBalacopapoVolume: s.discordToBalacopapoVolume,
+          balacopapoToDiscordVolume: s.balacopapoToDiscordVolume,
+          bridgeBotName: s.bridgeBotName,
+          bridgeBotAvatarUrl: s.bridgeBotAvatarUrl,
         });
       }
       if (req.method === 'POST' && url === '/api/settings') {
         const current = await loadSettings(home);
         const next = normalizeSettings((await readJson(req)) as never, current);
         await saveSettings(next, home);
-        controller.updateNavidromeSettings(next);
+        controller.updateRuntimeSettings(next);
+        if (next.updateChannel !== current.updateChannel) {
+          controller.updater.setChannel(next.updateChannel);
+        }
         return send(res, 200, { ok: true });
       }
+
+      // ─── Auto-Update ───────────────────────────────────────────────────────
+      if (req.method === 'GET' && url === '/api/update/status') {
+        return send(res, 200, controller.updater.getSnapshot());
+      }
+      if (req.method === 'POST' && url === '/api/update/check') {
+        return send(res, 200, await controller.updater.checkNow());
+      }
+      if (req.method === 'POST' && url === '/api/update/channel') {
+        const body = await readJson(req);
+        const rawChannel = body.channel;
+        if (rawChannel !== 'stable' && rawChannel !== 'alpha') {
+          return send(res, 400, { error: 'Canal de atualização inválido (use "stable" ou "alpha")' });
+        }
+        const current = await loadSettings(home);
+        const next = normalizeSettings({ updateChannel: rawChannel }, current);
+        await saveSettings(next, home);
+        controller.updateRuntimeSettings(next);
+        controller.updater.setChannel(rawChannel);
+        return send(res, 200, controller.updater.getSnapshot());
+      }
+      if (req.method === 'POST' && url === '/api/update/apply') {
+        return send(res, 200, await controller.updater.requestApplyAndRestart());
+      }
+
+      // ─── Navidrome (Subsonic / OpenSubsonic) ───────────────────────────────
       if (req.method === 'POST' && url === '/api/navidrome/test') {
         const current = await loadSettings(home);
         const merged = normalizeSettings((await readJson(req)) as never, current);
@@ -144,6 +190,182 @@ export function startUiServer(controller: Controller, home: string | undefined, 
         }
         return send(res, 200, { ok: true, queued: batch.length, truncated: songs.length > batch.length });
       }
+
+      // ─── DLNA / UPnP (Rede Local) ──────────────────────────────────────────
+      if (req.method === 'GET' && url === '/api/dlna/servers') {
+        return send(res, 200, { servers: controller.dlna.list() });
+      }
+      if (req.method === 'POST' && url === '/api/dlna/discover') {
+        const servers = await controller.dlna.discover();
+        return send(res, 200, { servers });
+      }
+      if (req.method === 'POST' && url === '/api/dlna/servers') {
+        const body = await readJson(req);
+        const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+        if (!rawUrl) return send(res, 400, { error: 'Informe a URL XML do dispositivo DLNA' });
+        const dlnaServer = await controller.dlna.addManual(rawUrl);
+        const current = await loadSettings(home);
+        const next = normalizeSettings(
+          { dlnaManualUrls: [...current.dlnaManualUrls, dlnaServer.locationUrl] },
+          current,
+        );
+        await saveSettings(next, home);
+        controller.updateRuntimeSettings(next);
+        return send(res, 200, { server: dlnaServer, servers: controller.dlna.list() });
+      }
+      const dlnaBrowseMatch = req.method === 'GET' && url.match(/^\/api\/dlna\/servers\/([^/]+)\/browse$/);
+      if (dlnaBrowseMatch && dlnaBrowseMatch[1]) {
+        const dlnaServer = controller.dlna.get(decodeURIComponent(dlnaBrowseMatch[1]));
+        if (!dlnaServer) return send(res, 404, { error: 'Dispositivo DLNA não encontrado' });
+        const objectId = parsedUrl.searchParams.get('objectId') ?? '0';
+        const result = await browseDlna(dlnaServer, objectId);
+        return send(res, 200, result);
+      }
+      const dlnaSearchMatch = req.method === 'GET' && url.match(/^\/api\/dlna\/servers\/([^/]+)\/search$/);
+      if (dlnaSearchMatch && dlnaSearchMatch[1]) {
+        const dlnaServer = controller.dlna.get(decodeURIComponent(dlnaSearchMatch[1]));
+        if (!dlnaServer) return send(res, 404, { error: 'Dispositivo DLNA não encontrado' });
+        const q = parsedUrl.searchParams.get('q') ?? '';
+        const tracks = await searchDlna(dlnaServer, q);
+        return send(res, 200, { tracks });
+      }
+      const dlnaEnqueueFolderMatch = req.method === 'POST' && url.match(/^\/api\/dlna\/servers\/([^/]+)\/enqueue-folder$/);
+      if (dlnaEnqueueFolderMatch && dlnaEnqueueFolderMatch[1]) {
+        const dlnaServer = controller.dlna.get(decodeURIComponent(dlnaEnqueueFolderMatch[1]));
+        if (!dlnaServer) return send(res, 404, { error: 'Dispositivo DLNA não encontrado' });
+        const body = await readJson(req);
+        const channelId = (typeof body.channelId === 'string' && body.channelId.trim()) || controller.defaultActiveChannelId() || '';
+        if (!channelId) return send(res, 400, { error: 'Nenhum canal de voz ativo no bot' });
+        const objectId = typeof body.objectId === 'string' && body.objectId.trim() ? body.objectId.trim() : '0';
+        const result = await browseDlna(dlnaServer, objectId, 0, 200);
+        const batch = result.tracks.slice(0, 100);
+        for (const track of batch) {
+          await controller.enqueue(channelId, track.uri, track.title, {
+            artist: track.artist,
+            durationSec: track.durationSec,
+            source: 'dlna',
+            thumbnailUrl: track.thumbnailUrl,
+          });
+        }
+        return send(res, 200, { ok: true, queued: batch.length, truncated: result.tracks.length > batch.length });
+      }
+
+      // ─── Discord & Ponte de Voz ────────────────────────────────────────────
+      if (req.method === 'POST' && url === '/api/discord/test') {
+        const body = await readJson(req);
+        const current = await loadSettings(home);
+        const token =
+          typeof body.token === 'string' && !isMaskedSecret(body.token)
+            ? body.token.trim()
+            : current.discordBotToken;
+        const bot = await testDiscordBotToken(token);
+        return send(res, 200, { ok: true, ...bot, bot });
+      }
+      if (req.method === 'GET' && url === '/api/discord/guilds') {
+        const s = await loadSettings(home);
+        const guilds = await listDiscordGuilds(s.discordBotToken);
+        return send(res, 200, { guilds });
+      }
+      const discordChannelsMatch = req.method === 'GET' && url.match(/^\/api\/discord\/guilds\/([^/]+)\/channels$/);
+      if (discordChannelsMatch && discordChannelsMatch[1]) {
+        const s = await loadSettings(home);
+        const channels = await listDiscordVoiceChannels(s.discordBotToken, decodeURIComponent(discordChannelsMatch[1]));
+        return send(res, 200, { channels });
+      }
+      if (req.method === 'GET' && url === '/api/bridge/status') {
+        return send(res, 200, controller.discordBridge.getStatus());
+      }
+      if (req.method === 'POST' && url === '/api/bridge/start') {
+        const body = await readJson(req);
+        const current = await loadSettings(home);
+        const patch: Partial<typeof current> = {};
+        if (typeof body.token === 'string' && !isMaskedSecret(body.token)) patch.discordBotToken = body.token;
+        if (typeof body.guildId === 'string' && body.guildId.trim()) patch.discordGuildId = body.guildId.trim();
+        if (typeof body.discordChannelId === 'string' && body.discordChannelId.trim()) {
+          patch.discordChannelId = body.discordChannelId.trim();
+        }
+        if (typeof body.balacopapoChannelId === 'string' && body.balacopapoChannelId.trim()) {
+          patch.bridgeBalacopapoChannelId = body.balacopapoChannelId.trim();
+        }
+        if (typeof body.discordToBalacopapoVolume === 'number') {
+          patch.discordToBalacopapoVolume = body.discordToBalacopapoVolume;
+        }
+        if (typeof body.balacopapoToDiscordVolume === 'number') {
+          patch.balacopapoToDiscordVolume = body.balacopapoToDiscordVolume;
+        }
+        if (typeof body.bridgeBotName === 'string') patch.bridgeBotName = body.bridgeBotName;
+        if (typeof body.bridgeBotAvatarUrl === 'string') patch.bridgeBotAvatarUrl = body.bridgeBotAvatarUrl;
+
+        const next = normalizeSettings(patch, current);
+        await saveSettings(next, home);
+        controller.updateRuntimeSettings(next);
+
+        const status = await controller.startBridge(
+          {
+            token: next.discordBotToken,
+            balacopapoChannelId: next.bridgeBalacopapoChannelId,
+            guildId: next.discordGuildId,
+            guildName: typeof body.guildName === 'string' ? body.guildName : undefined,
+            discordChannelId: next.discordChannelId,
+            discordChannelName: typeof body.discordChannelName === 'string' ? body.discordChannelName : undefined,
+            discordToBalacopapoVolume: next.discordToBalacopapoVolume,
+            balacopapoToDiscordVolume: next.balacopapoToDiscordVolume,
+          },
+          next,
+        );
+        return send(res, 200, status);
+      }
+      if (req.method === 'POST' && url === '/api/bridge/stop') {
+        await controller.stopBridge();
+        return send(res, 200, controller.discordBridge.getStatus());
+      }
+      if (req.method === 'POST' && url === '/api/bridge/volumes') {
+        const body = await readJson(req);
+        const current = await loadSettings(home);
+        const next = normalizeSettings(
+          {
+            discordToBalacopapoVolume:
+              typeof body.discordToBalacopapoVolume === 'number' ? body.discordToBalacopapoVolume : undefined,
+            balacopapoToDiscordVolume:
+              typeof body.balacopapoToDiscordVolume === 'number' ? body.balacopapoToDiscordVolume : undefined,
+          },
+          current,
+        );
+        await saveSettings(next, home);
+        controller.setBridgeVolumes(next.discordToBalacopapoVolume, next.balacopapoToDiscordVolume);
+        return send(res, 200, {
+          ok: true,
+          discordToBalacopapoVolume: next.discordToBalacopapoVolume,
+          balacopapoToDiscordVolume: next.balacopapoToDiscordVolume,
+        });
+      }
+      if (req.method === 'POST' && url === '/api/bridge/lk-token') {
+        const body = await readJson(req);
+        const s = await loadSettings(home);
+        const bridgeStatus = controller.discordBridge.getStatus();
+        const channelId =
+          (typeof body.channelId === 'string' && body.channelId.trim())
+          || bridgeStatus.balacopapoChannelId
+          || s.bridgeBalacopapoChannelId;
+        if (!channelId) {
+          return send(res, 400, { error: 'Nenhum canal de voz do Balacopapo configurado para a ponte' });
+        }
+        const botName = typeof body.botName === 'string' && body.botName.trim() ? body.botName : s.bridgeBotName;
+        const botAvatarUrl =
+          typeof body.botAvatarUrl === 'string' ? body.botAvatarUrl : s.bridgeBotAvatarUrl;
+        const creds = await controller.getBridgeLivekitCredentials(channelId, botName, botAvatarUrl);
+        return send(res, 200, creds);
+      }
+      if (req.method === 'POST' && url === '/api/bridge/lk-state') {
+        const body = await readJson(req);
+        controller.setBridgeBalacopapoState(
+          Boolean(body.connected),
+          typeof body.info === 'string' ? body.info : undefined,
+        );
+        return send(res, 200, { ok: true });
+      }
+
+      // ─── Conexão principal ao Espaço ───────────────────────────────────────
       if (req.method === 'POST' && url === '/api/test') {
         const current = await loadSettings(home);
         const merged = normalizeSettings((await readJson(req)) as never, current);
@@ -223,6 +445,7 @@ export function startUiServer(controller: Controller, home: string | undefined, 
           {
             artist: typeof body.artist === 'string' ? body.artist : undefined,
             durationSec: typeof body.durationSec === 'number' && Number.isFinite(body.durationSec) ? body.durationSec : undefined,
+            thumbnailUrl: typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl : undefined,
           },
         );
         return send(res, 200, { ok: true });
@@ -253,6 +476,59 @@ export function startUiServer(controller: Controller, home: string | undefined, 
     } catch (err) {
       send(res, 400, { error: (err as Error).message });
     }
+  });
+
+  // ─── WebSocket PCM bidirecional da Ponte de Voz (/ws/bridge) ───────────────
+  const wss = new WebSocketServer({ noServer: true });
+
+  wss.on('connection', (ws: WebSocket) => {
+    const unsub = controller.discordBridge.onDiscordAudioFrame((pcm) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(pcm, { binary: true }, () => undefined);
+      }
+    });
+
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) return;
+      const buf = Buffer.isBuffer(data)
+        ? data
+        : Array.isArray(data)
+          ? Buffer.concat(data)
+          : Buffer.from(data);
+      controller.discordBridge.pushBalacopapoPcmFrame(buf);
+    });
+
+    const cleanup = () => {
+      unsub();
+    };
+    ws.once('close', cleanup);
+    ws.once('error', cleanup);
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const addr = server.address();
+    const activePort = typeof addr === 'object' && addr ? addr.port : port;
+    const hostOk = isLocalHost(req.headers.host, activePort);
+    const origin = req.headers.origin;
+    const originOk = !origin || isLocalHost(origin.replace(/^https?:\/\//, ''), activePort);
+    let pathname = '';
+    try {
+      pathname = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`).pathname;
+    } catch {
+      pathname = '';
+    }
+    if (!hostOk || !originOk || pathname !== '/ws/bridge') {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  server.on('close', () => {
+    wss.close();
   });
 
   return new Promise((resolve, reject) => {

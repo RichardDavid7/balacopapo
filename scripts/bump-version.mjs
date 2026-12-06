@@ -62,6 +62,11 @@ export const EXTRA_VERSIONED_TARGETS = [
     format: (prefix, next) => `${prefix}"${next}"`,
   },
   {
+    path: 'packages/utilities/packaging/windows/balacopapo-utilidades.iss',
+    pattern: /^(#define\s+MyAppVersion\s+)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+  {
     path: 'clients/desktop/Cargo.toml',
     pattern: /^(\[package\][\s\S]*?^version\s*=\s*)"([^"]*)"/m,
     format: (prefix, next) => `${prefix}"${next}"`,

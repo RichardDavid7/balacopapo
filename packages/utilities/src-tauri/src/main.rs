@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs;
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -11,7 +12,10 @@ use tauri::{
     Manager, WindowEvent,
 };
 
-struct WorkerState(Mutex<Option<Child>>);
+const UPDATE_RESTART_EXIT_CODE: i32 = 42;
+const POST_UPDATE_ARG: &str = "--post-update";
+
+struct WorkerState(Arc<Mutex<Option<Child>>>);
 
 impl WorkerState {
     fn kill(&self) {
@@ -21,6 +25,494 @@ impl WorkerState {
                 let _ = child.wait();
             }
         }
+    }
+}
+
+fn old_backup_path(exe: &Path) -> Option<PathBuf> {
+    let mut name = exe.file_name()?.to_os_string();
+    name.push(".old");
+    Some(exe.with_file_name(name))
+}
+
+/// Remove silenciosamente o binário `.old` e pastas auxiliares deixadas por uma atualização anterior.
+fn cleanup_old_binary() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Some(old) = old_backup_path(&exe) {
+        let _ = fs::remove_file(old);
+    }
+    if let Some(exe_dir) = exe.parent() {
+        let _ = fs::remove_dir_all(exe_dir.join("app.old"));
+        let _ = fs::remove_dir_all(exe_dir.join("runtime.old"));
+    }
+}
+
+/// Verifica se os bytes possuem cabeçalho executável válido (PE `MZ` no Windows, `\x7fELF` no Linux).
+fn has_valid_executable_magic(bytes: &[u8]) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        bytes.len() > 64 && bytes.starts_with(b"MZ")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        bytes.len() > 64 && bytes.starts_with(b"\x7fELF")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        bytes.len() > 64
+    }
+}
+
+/// SHA-256 FIPS 180-4 em Rust puro (sem dependências extras em Cargo.toml).
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+
+    let bit_len = (data.len() as u64) * 8;
+    let mut padded = Vec::with_capacity(data.len() + 72);
+    padded.extend_from_slice(data);
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0x00);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in padded.as_chunks::<64>().0 {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    format!(
+        "{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
+        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]
+    )
+}
+
+fn parse_json_string_at(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut out = String::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            return Some((out, i + 1));
+        }
+        if b == b'\\' {
+            i += 1;
+            let esc = *bytes.get(i)?;
+            match esc {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'b' => out.push('\u{0008}'),
+                b'f' => out.push('\u{000C}'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'u' => {
+                    let hex_slice = bytes.get(i + 1..i + 5)?;
+                    let hex_str = std::str::from_utf8(hex_slice).ok()?;
+                    let code = u16::from_str_radix(hex_str, 16).ok()?;
+                    i += 4;
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        // Par substituto UTF-16 (\uD800..\uDBFF seguido de \uDC00..\uDFFF)
+                        if bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 2) == Some(&b'u') {
+                            let low_slice = bytes.get(i + 3..i + 7)?;
+                            let low_str = std::str::from_utf8(low_slice).ok()?;
+                            let low = u16::from_str_radix(low_str, 16).ok()?;
+                            if (0xDC00..=0xDFFF).contains(&low) {
+                                let cp = 0x10000
+                                    + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                                out.push(char::from_u32(cp)?);
+                                i += 6;
+                            } else {
+                                return None;
+                            }
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        out.push(char::from_u32(code as u32)?);
+                    }
+                }
+                _ => return None,
+            }
+            i += 1;
+            continue;
+        }
+        let rest = std::str::from_utf8(&bytes[i..]).ok()?;
+        let ch = rest.chars().next()?;
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn skip_json_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    i
+}
+
+/// Extrai um campo string de nível raiz de um objeto JSON sem depender de `serde_json`.
+fn extract_json_string_field(json: &str, target_key: &str) -> Option<String> {
+    let bytes = json.as_bytes();
+    let mut i = skip_json_ws(bytes, 0);
+    if bytes.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+
+    let mut depth: usize = 1;
+    let mut expecting_key = true;
+
+    while i < bytes.len() && depth > 0 {
+        i = skip_json_ws(bytes, i);
+        if i >= bytes.len() {
+            break;
+        }
+
+        if depth == 1 && expecting_key {
+            if bytes[i] == b'}' {
+                return None;
+            }
+            let (key, next_i) = parse_json_string_at(bytes, i)?;
+            i = skip_json_ws(bytes, next_i);
+            if bytes.get(i) != Some(&b':') {
+                return None;
+            }
+            i = skip_json_ws(bytes, i + 1);
+
+            if key == target_key {
+                if bytes.get(i) == Some(&b'"') {
+                    let (val, _) = parse_json_string_at(bytes, i)?;
+                    return Some(val);
+                }
+                return None;
+            }
+            expecting_key = false;
+            continue;
+        }
+
+        match bytes[i] {
+            b'"' => {
+                let (_, next_i) = parse_json_string_at(bytes, i)?;
+                i = next_i;
+            }
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                i += 1;
+            }
+            b',' => {
+                if depth == 1 {
+                    expecting_key = true;
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    None
+}
+
+fn is_safe_single_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path)?;
+            #[cfg(unix)]
+            {
+                if let Ok(meta) = fs::metadata(&src_path) {
+                    let _ = fs::set_permissions(&dst_path, meta.permissions());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct SwappedDir {
+    dst: PathBuf,
+    backup: PathBuf,
+    had_dst: bool,
+}
+
+impl SwappedDir {
+    fn swap(src: &Path, dst: &Path) -> std::io::Result<Self> {
+        let backup = old_backup_path(dst).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "caminho inválido")
+        })?;
+        let _ = fs::remove_dir_all(&backup);
+
+        let had_dst = dst.exists();
+        if had_dst {
+            let mut last_err = None;
+            for _ in 0..10 {
+                match fs::rename(dst, &backup) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        std::thread::sleep(Duration::from_millis(150));
+                    }
+                }
+            }
+            if let Some(err) = last_err {
+                return Err(err);
+            }
+        }
+
+        let move_result = fs::rename(src, dst).or_else(|_| copy_dir_all(src, dst));
+        if let Err(err) = move_result {
+            let _ = fs::remove_dir_all(dst);
+            if had_dst {
+                let _ = fs::rename(&backup, dst);
+            }
+            return Err(err);
+        }
+
+        Ok(Self {
+            dst: dst.to_path_buf(),
+            backup,
+            had_dst,
+        })
+    }
+
+    fn rollback(&self) {
+        let _ = fs::remove_dir_all(&self.dst);
+        if self.had_dst {
+            let _ = fs::rename(&self.backup, &self.dst);
+        }
+    }
+
+    fn commit(&self) {
+        if self.had_dst {
+            let _ = fs::remove_dir_all(&self.backup);
+        }
+    }
+}
+
+fn rollback_all(swapped: &[SwappedDir]) {
+    for dir in swapped.iter().rev() {
+        dir.rollback();
+    }
+}
+
+fn verify_update_manifest(raw: &str, default_exe_name: Option<&str>) -> Option<(PathBuf, PathBuf)> {
+    let extracted_dir = PathBuf::from(extract_json_string_field(raw, "extractedDir")?);
+
+    let exe_name = match extract_json_string_field(raw, "exeName") {
+        Some(name) if is_safe_single_filename(&name) => name,
+        Some(_) => return None,
+        None => default_exe_name
+            .filter(|n| is_safe_single_filename(n))?
+            .to_string(),
+    };
+
+    // `exeSha256` é obrigatório: jamais aplica atualização sem verificação criptográfica completa.
+    let expected_sha = extract_json_string_field(raw, "exeSha256")?;
+    let expected_lower = expected_sha.trim().to_ascii_lowercase();
+    if expected_lower.len() != 64 || !expected_lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    let staged_exe = extracted_dir.join(&exe_name);
+    let staged_bytes = fs::read(&staged_exe).ok()?;
+    if !has_valid_executable_magic(&staged_bytes) || sha256_hex(&staged_bytes) != expected_lower {
+        return None;
+    }
+
+    Some((extracted_dir, staged_exe))
+}
+
+/// Se existir `<exe_dir>/.apply-update.json`, valida e aplica a atualização pendente
+/// (substituindo `app/`, `runtime/` e o próprio executável com rollback completo em caso de erro),
+/// reiniciando o app em seguida.
+fn apply_pending_update_if_any(from_runtime: bool) {
+    let Ok(current_exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(exe_dir) = current_exe.parent() else {
+        return;
+    };
+    let marker = exe_dir.join(".apply-update.json");
+    if !marker.exists() {
+        return;
+    }
+
+    let Ok(raw) = fs::read_to_string(&marker) else {
+        let _ = fs::remove_file(&marker);
+        return;
+    };
+
+    let default_exe_name = current_exe.file_name().and_then(|s| s.to_str());
+    let Some((extracted_dir, staged_exe)) = verify_update_manifest(&raw, default_exe_name) else {
+        let _ = fs::remove_file(&marker);
+        return;
+    };
+
+    // Remove o marcador antes da troca para evitar loop caso ocorra qualquer falha.
+    let _ = fs::remove_file(&marker);
+
+    // Mantém backups `app.old` / `runtime.old` até que a troca do executável também conclua.
+    let mut swapped_dirs: Vec<SwappedDir> = Vec::new();
+
+    let staged_app = extracted_dir.join("app");
+    if staged_app.is_dir() {
+        match SwappedDir::swap(&staged_app, &exe_dir.join("app")) {
+            Ok(swapped) => swapped_dirs.push(swapped),
+            Err(_) => {
+                rollback_all(&swapped_dirs);
+                return;
+            }
+        }
+    }
+
+    let staged_runtime = extracted_dir.join("runtime");
+    if staged_runtime.is_dir() {
+        match SwappedDir::swap(&staged_runtime, &exe_dir.join("runtime")) {
+            Ok(swapped) => swapped_dirs.push(swapped),
+            Err(_) => {
+                rollback_all(&swapped_dirs);
+                return;
+            }
+        }
+    }
+
+    let Some(backup_exe) = old_backup_path(&current_exe) else {
+        rollback_all(&swapped_dirs);
+        return;
+    };
+    let _ = fs::remove_file(&backup_exe);
+    if fs::rename(&current_exe, &backup_exe).is_err() {
+        rollback_all(&swapped_dirs);
+        return;
+    }
+
+    if fs::copy(&staged_exe, &current_exe).is_err() {
+        let _ = fs::rename(&backup_exe, &current_exe);
+        rollback_all(&swapped_dirs);
+        return;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&current_exe, fs::Permissions::from_mode(0o755));
+    }
+
+    // Todas as trocas concluíram: remove backups antigos (`app.old`, `runtime.old`).
+    for dir in &swapped_dirs {
+        dir.commit();
+    }
+
+    // Limpa a pasta `staged-extracted` após cópia bem-sucedida.
+    if let Some(parent) = extracted_dir.parent() {
+        if parent.file_name().and_then(|s| s.to_str()) == Some("staged-extracted") {
+            let _ = fs::remove_dir_all(parent);
+        } else {
+            let _ = fs::remove_dir_all(&extracted_dir);
+        }
+    } else {
+        let _ = fs::remove_dir_all(&extracted_dir);
+    }
+
+    let mut relaunch = Command::new(&current_exe);
+    if from_runtime {
+        relaunch.arg(POST_UPDATE_ARG);
+    }
+    if relaunch.spawn().is_ok() {
+        std::process::exit(0);
     }
 }
 
@@ -49,7 +541,7 @@ fn spawn_worker(port: u16) -> Option<Child> {
             let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .parent()
                 .map(|p| p.to_path_buf())
-                .unwrap_or(exe_dir);
+                .unwrap_or_else(|| exe_dir.clone());
             (
                 PathBuf::from("node"),
                 dev_root.join("dist").join("index.js"),
@@ -61,7 +553,16 @@ fn spawn_worker(port: u16) -> Option<Child> {
     cmd.arg(&entry)
         .arg("--no-browser")
         .env("BALACOPAPO_UTIL_PORT", port.to_string())
+        .env("BALACOPAPO_UTIL_TAURI", "1")
+        .env("BALACOPAPO_UTIL_INSTALL_DIR", &exe_dir)
         .current_dir(&workdir);
+
+    if let Some(sha) = option_env!("BALACOPAPO_BUILD_SHA") {
+        let trimmed = sha.trim();
+        if !trimmed.is_empty() {
+            cmd.env("BALACOPAPO_BUILD_SHA", trimmed);
+        }
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -82,17 +583,63 @@ fn show_main(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == POST_UPDATE_ARG) {
+        // Aguarda brevemente o encerramento da instância anterior (trava single-instance e `.old`).
+        std::thread::sleep(Duration::from_millis(800));
+    }
+
+    cleanup_old_binary();
+    apply_pending_update_if_any(false);
+
     let port = pick_port();
-    let worker = spawn_worker(port);
+    let worker_cell = Arc::new(Mutex::new(spawn_worker(port)));
+
+    // Monitora a saída do worker Node: código 42 solicita aplicação imediata da atualização.
+    let watcher_cell = Arc::clone(&worker_cell);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let exit_code = {
+            let Ok(mut guard) = watcher_cell.lock() else {
+                return;
+            };
+            let Some(child) = guard.as_mut() else {
+                return;
+            };
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let code = status.code();
+                    *guard = None;
+                    Some(code)
+                }
+                Ok(None) => None,
+                Err(_) => {
+                    *guard = None;
+                    return;
+                }
+            }
+        };
+        if let Some(code) = exit_code {
+            if code == Some(UPDATE_RESTART_EXIT_CODE) {
+                apply_pending_update_if_any(true);
+            }
+            return;
+        }
+    });
 
     tauri::Builder::default()
-        .manage(WorkerState(Mutex::new(worker)))
+        .manage(WorkerState(worker_cell))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
         .setup(move |app| {
             // Bandeja do sistema (System Tray)
-            let open_i = MenuItem::with_id(app, "open", "Abrir Balacopapo Utilidades", true, None::<&str>)?;
+            let open_i = MenuItem::with_id(
+                app,
+                "open",
+                "Abrir Balacopapo Utilidades",
+                true,
+                None::<&str>,
+            )?;
             let quit_i = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_i, &quit_i])?;
 
@@ -157,4 +704,148 @@ fn main() {
                 app.state::<WorkerState>().kill();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_executable_magic() {
+        #[cfg(target_os = "windows")]
+        {
+            let mut pe = vec![0u8; 128];
+            pe[0] = b'M';
+            pe[1] = b'Z';
+            assert!(has_valid_executable_magic(&pe));
+            assert!(!has_valid_executable_magic(b"MZ"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut elf = vec![0u8; 128];
+            elf[..4].copy_from_slice(b"\x7fELF");
+            assert!(has_valid_executable_magic(&elf));
+            assert!(!has_valid_executable_magic(b"\x7fELF"));
+        }
+        assert!(!has_valid_executable_magic(b""));
+        assert!(!has_valid_executable_magic(
+            b"<html>not a binary executable file padding padding padding padding padding</html>"
+        ));
+    }
+
+    #[test]
+    fn extracts_json_fields_for_apply_update_manifest() {
+        let json = r#"{
+            "nested": { "extractedDir": "/wrong/nested" },
+            "count": 42,
+            "extractedDir": "C:\\Users\\Richard\\AppData\\Roaming\\Balacopapo Utilidades\\updates\\staged-extracted\\balacopapo-utilidades-windows-x64",
+            "exeName": "Balacopapo-Utilidades.exe",
+            "exeSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "version": "utilities-v1.4.0",
+            "escaped": "linha \"citada\" \u00e3"
+        }"#;
+
+        assert_eq!(
+            extract_json_string_field(json, "extractedDir").as_deref(),
+            Some(r"C:\Users\Richard\AppData\Roaming\Balacopapo Utilidades\updates\staged-extracted\balacopapo-utilidades-windows-x64")
+        );
+        assert_eq!(
+            extract_json_string_field(json, "exeName").as_deref(),
+            Some("Balacopapo-Utilidades.exe")
+        );
+        assert_eq!(
+            extract_json_string_field(json, "version").as_deref(),
+            Some("utilities-v1.4.0")
+        );
+        assert_eq!(
+            extract_json_string_field(json, "escaped").as_deref(),
+            Some("linha \"citada\" ã")
+        );
+        assert_eq!(extract_json_string_field(json, "count"), None);
+        assert_eq!(extract_json_string_field(json, "missing"), None);
+    }
+
+    #[test]
+    fn computes_sha256_nist_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn requires_valid_exe_sha256_in_update_manifest() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bp-util-manifest-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let exe_name = "Balacopapo-Utilidades.exe";
+        let exe_path = tmp.join(exe_name);
+        let mut bytes = vec![0u8; 128];
+        #[cfg(target_os = "windows")]
+        {
+            bytes[0] = b'M';
+            bytes[1] = b'Z';
+        }
+        #[cfg(target_os = "linux")]
+        {
+            bytes[..4].copy_from_slice(b"\x7fELF");
+        }
+        fs::write(&exe_path, &bytes).unwrap();
+        let valid_sha = sha256_hex(&bytes);
+        let escaped_dir = tmp.to_string_lossy().replace('\\', "\\\\");
+
+        // Sem exeSha256 -> rejeitado
+        let missing_sha = format!(r#"{{"extractedDir":"{escaped_dir}","exeName":"{exe_name}"}}"#);
+        assert!(verify_update_manifest(&missing_sha, Some(exe_name)).is_none());
+
+        // SHA divergente -> rejeitado
+        let wrong_sha = format!(
+            r#"{{"extractedDir":"{escaped_dir}","exeName":"{exe_name}","exeSha256":"{}"}}"#,
+            "0".repeat(64)
+        );
+        assert!(verify_update_manifest(&wrong_sha, Some(exe_name)).is_none());
+
+        // SHA válido + cabeçalho válido -> aceito
+        let ok_manifest = format!(
+            r#"{{"extractedDir":"{escaped_dir}","exeName":"{exe_name}","exeSha256":"{valid_sha}"}}"#
+        );
+        let verified = verify_update_manifest(&ok_manifest, Some(exe_name));
+        assert_eq!(verified, Some((tmp.clone(), exe_path)));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rolls_back_swapped_directories_on_subsequent_failure() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bp-util-rollback-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let install_app = tmp.join("install").join("app");
+        let staged_app = tmp.join("staged").join("app");
+        fs::create_dir_all(&install_app).unwrap();
+        fs::create_dir_all(&staged_app).unwrap();
+        fs::write(install_app.join("ver.txt"), "old-v1").unwrap();
+        fs::write(staged_app.join("ver.txt"), "new-v2").unwrap();
+
+        let swapped = SwappedDir::swap(&staged_app, &install_app).unwrap();
+        assert_eq!(fs::read_to_string(install_app.join("ver.txt")).unwrap(), "new-v2");
+        assert!(tmp.join("install").join("app.old").exists());
+
+        // Simula falha numa etapa posterior (runtime/ ou current_exe) -> rollback restaura old-v1
+        rollback_all(&[swapped]);
+        assert_eq!(fs::read_to_string(install_app.join("ver.txt")).unwrap(), "old-v1");
+        assert!(!tmp.join("install").join("app.old").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

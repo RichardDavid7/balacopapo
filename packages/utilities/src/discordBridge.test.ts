@@ -1,0 +1,462 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StreamType, createAudioResource, generateDependencyReport } from '@discordjs/voice';
+import prism from 'prism-media';
+import {
+  BoundedPcmOutput,
+  DISCORD_GATEWAY_INTENTS,
+  DiscordVoiceBridge,
+  MAX_OUTBOUND_BACKLOG_BYTES,
+  PCM_CHANNELS,
+  PCM_FRAME_BYTES,
+  PCM_FRAME_SAMPLES,
+  PCM_SAMPLE_RATE,
+  listDiscordGuilds,
+  listDiscordVoiceChannels,
+  mixPcmFrames,
+  scalePcmFrame,
+  testDiscordBotToken,
+} from './discordBridge.js';
+
+function makeConstantPcmFrame(sampleValue: number, byteLength = PCM_FRAME_BYTES): Buffer {
+  const buf = Buffer.alloc(byteLength);
+  for (let offset = 0; offset + 1 < byteLength; offset += 2) {
+    buf.writeInt16LE(sampleValue, offset);
+  }
+  return buf;
+}
+
+function makeTaggedPcmFrame(tag: number): Buffer {
+  const buf = Buffer.alloc(PCM_FRAME_BYTES);
+  buf.writeInt16LE(tag, 0);
+  buf.writeInt16LE(-tag, 2);
+  return buf;
+}
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('PCM constants and gateway intents', () => {
+  it('exposes 48kHz stereo 20ms frame geometry and GUILDS|GUILD_VOICE_STATES intents', () => {
+    expect(PCM_SAMPLE_RATE).toBe(48_000);
+    expect(PCM_CHANNELS).toBe(2);
+    expect(PCM_FRAME_SAMPLES).toBe(960);
+    expect(PCM_FRAME_BYTES).toBe(3840);
+    expect(MAX_OUTBOUND_BACKLOG_BYTES).toBe(3840 * 25);
+    expect(DISCORD_GATEWAY_INTENTS).toBe(129);
+  });
+});
+
+describe('scalePcmFrame', () => {
+  it('returns silence when gainScale is 0 or negative without mutating input', () => {
+    const input = makeConstantPcmFrame(12_000, 16);
+    const muted = scalePcmFrame(input, 0);
+    const negative = scalePcmFrame(input, -0.5);
+
+    expect(muted.length).toBe(16);
+    expect(muted.every((b) => b === 0)).toBe(true);
+    expect(negative.every((b) => b === 0)).toBe(true);
+    expect(input.readInt16LE(0)).toBe(12_000);
+  });
+
+  it('returns a detached copy when gainScale is 1', () => {
+    const input = makeConstantPcmFrame(4321, 8);
+    const copy = scalePcmFrame(input, 1);
+
+    expect(copy).toEqual(input);
+    copy.writeInt16LE(0, 0);
+    expect(input.readInt16LE(0)).toBe(4321);
+  });
+
+  it('scales samples and clamps overflow/underflow into int16 range', () => {
+    const input = Buffer.alloc(8);
+    input.writeInt16LE(1000, 0);
+    input.writeInt16LE(-1000, 2);
+    input.writeInt16LE(25_000, 4);
+    input.writeInt16LE(-25_000, 6);
+
+    const halved = scalePcmFrame(input, 0.5);
+    expect(halved.readInt16LE(0)).toBe(500);
+    expect(halved.readInt16LE(2)).toBe(-500);
+    expect(halved.readInt16LE(4)).toBe(12_500);
+    expect(halved.readInt16LE(6)).toBe(-12_500);
+
+    // gainScale > 2.0 é limitado em 2.0 e satura em [-32768, 32767]
+    const boosted = scalePcmFrame(input, 5.0);
+    expect(boosted.readInt16LE(0)).toBe(2000);
+    expect(boosted.readInt16LE(2)).toBe(-2000);
+    expect(boosted.readInt16LE(4)).toBe(32_767);
+    expect(boosted.readInt16LE(6)).toBe(-32_768);
+  });
+
+  it('truncates trailing odd byte safely', () => {
+    const odd = Buffer.from([0x10, 0x00, 0xff]);
+    const scaled = scalePcmFrame(odd, 1.5);
+    expect(scaled.length).toBe(2);
+    expect(scaled.readInt16LE(0)).toBe(24);
+  });
+});
+
+describe('mixPcmFrames', () => {
+  it('returns a 3840-byte zero frame when given no frames or zero gain', () => {
+    const empty = mixPcmFrames([], 1);
+    expect(empty.length).toBe(PCM_FRAME_BYTES);
+    expect(empty.every((b) => b === 0)).toBe(true);
+
+    const muted = mixPcmFrames([makeConstantPcmFrame(8000)], 0);
+    expect(muted.length).toBe(PCM_FRAME_BYTES);
+    expect(muted.every((b) => b === 0)).toBe(true);
+  });
+
+  it('mixes a single speaker with gain scaling', () => {
+    const speakerA = makeConstantPcmFrame(4000);
+    const mixed = mixPcmFrames([speakerA], 0.75);
+
+    expect(mixed.length).toBe(PCM_FRAME_BYTES);
+    expect(mixed.readInt16LE(0)).toBe(3000);
+    expect(mixed.readInt16LE(PCM_FRAME_BYTES - 2)).toBe(3000);
+  });
+
+  it('sums multiple speakers accurately and applies gain scaling', () => {
+    const a = makeConstantPcmFrame(3000);
+    const b = makeConstantPcmFrame(-1000);
+    const c = makeConstantPcmFrame(500);
+
+    const unity = mixPcmFrames([a, b, c], 1.0);
+    expect(unity.readInt16LE(0)).toBe(2500);
+    expect(unity.readInt16LE(1000)).toBe(2500);
+
+    const boosted = mixPcmFrames([a, b, c], 1.5);
+    expect(boosted.readInt16LE(0)).toBe(3750);
+  });
+
+  it('clamps positive overflow and negative underflow safely', () => {
+    const loudPosA = makeConstantPcmFrame(24_000);
+    const loudPosB = makeConstantPcmFrame(20_000);
+    const overflow = mixPcmFrames([loudPosA, loudPosB], 1.0);
+    expect(overflow.readInt16LE(0)).toBe(32_767);
+    expect(overflow.readInt16LE(PCM_FRAME_BYTES - 2)).toBe(32_767);
+
+    const loudNegA = makeConstantPcmFrame(-25_000);
+    const loudNegB = makeConstantPcmFrame(-18_000);
+    const underflow = mixPcmFrames([loudNegA, loudNegB], 1.0);
+    expect(underflow.readInt16LE(0)).toBe(-32_768);
+    expect(underflow.readInt16LE(PCM_FRAME_BYTES - 2)).toBe(-32_768);
+
+    const doubleGain = mixPcmFrames([makeConstantPcmFrame(20_000)], 2.0);
+    expect(doubleGain.readInt16LE(0)).toBe(32_767);
+  });
+
+  it('pads shorter frames cleanly with zeros to 3840 bytes', () => {
+    const shortFrame = makeConstantPcmFrame(1234, 8);
+    const mixed = mixPcmFrames([shortFrame], 1.0);
+
+    expect(mixed.length).toBe(PCM_FRAME_BYTES);
+    expect(mixed.readInt16LE(0)).toBe(1234);
+    expect(mixed.readInt16LE(6)).toBe(1234);
+    expect(mixed.readInt16LE(8)).toBe(0);
+    expect(mixed.readInt16LE(PCM_FRAME_BYTES - 2)).toBe(0);
+  });
+});
+
+describe('Discord REST v10 helpers', () => {
+  it('testDiscordBotToken validates token, strips optional Bot prefix, and formats avatarUrl', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse({ id: '999001', username: 'PonteBot', avatar: 'a_abc123' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = await testDiscordBotToken('  Bot secret-token-123  ');
+    expect(user).toEqual({
+      id: '999001',
+      username: 'PonteBot',
+      avatarUrl: 'https://cdn.discordapp.com/avatars/999001/a_abc123.gif?size=128',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://discord.com/api/v10/users/@me');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bot secret-token-123');
+  });
+
+  it('testDiscordBotToken handles null avatar and static png avatar', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: '1', username: 'NoAvatar', avatar: null }))
+      .mockResolvedValueOnce(jsonResponse({ id: '2', username: 'PngBot', avatar: 'hash99' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const noAvatar = await testDiscordBotToken('tok');
+    expect(noAvatar.avatarUrl).toBeNull();
+
+    const pngBot = await testDiscordBotToken('tok');
+    expect(pngBot.avatarUrl).toBe('https://cdn.discordapp.com/avatars/2/hash99.png?size=128');
+  });
+
+  it('testDiscordBotToken returns clean Portuguese errors on empty token, 401, 403, 429, and timeout', async () => {
+    await expect(testDiscordBotToken('   ')).rejects.toThrow(/Informe o token/);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ message: '401: Unauthorized' }, 401))
+      .mockResolvedValueOnce(jsonResponse({ message: 'Missing Access' }, 403))
+      .mockResolvedValueOnce(
+        jsonResponse({ message: 'You are being rate limited.', retry_after: 4.2 }, 429, {
+          'retry-after': '5',
+        }),
+      )
+      .mockRejectedValueOnce(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(testDiscordBotToken('bad-token')).rejects.toThrow(/401/);
+    await expect(testDiscordBotToken('no-perm')).rejects.toThrow(/403/);
+    await expect(testDiscordBotToken('rate-limited')).rejects.toThrow(/429.*5s/);
+    await expect(testDiscordBotToken('slow')).rejects.toThrow(/Tempo limite/);
+  });
+
+  it('listDiscordGuilds maps guilds and icon URLs', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse([
+        { id: '10', name: 'Comunidade A', icon: 'icon_png' },
+        { id: '20', name: 'Comunidade B', icon: 'a_anim' },
+        { id: '30', name: 'Comunidade C', icon: null },
+      ]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const guilds = await listDiscordGuilds('tok');
+    expect(guilds).toEqual([
+      {
+        id: '10',
+        name: 'Comunidade A',
+        iconUrl: 'https://cdn.discordapp.com/icons/10/icon_png.png?size=128',
+      },
+      {
+        id: '20',
+        name: 'Comunidade B',
+        iconUrl: 'https://cdn.discordapp.com/icons/20/a_anim.gif?size=128',
+      },
+      {
+        id: '30',
+        name: 'Comunidade C',
+        iconUrl: null,
+      },
+    ]);
+  });
+
+  it('listDiscordVoiceChannels filters only voice (2) and stage (13) channels sorted by position', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse([
+        { id: 'text-1', name: 'geral', type: 0, position: 0 },
+        { id: 'cat-1', name: 'Voz', type: 4, position: 1 },
+        { id: 'voice-late', name: 'Sala 3', type: 2, position: 5 },
+        { id: 'stage-1', name: 'Palco Principal', type: 13, position: 2 },
+        { id: 'voice-first', name: 'Sala 1', type: 2, position: 1 },
+        { id: 'forum-1', name: 'Fórum', type: 15, position: 0 },
+        { id: 'voice-tie-b', name: 'Beta', type: 2, position: 3 },
+        { id: 'voice-tie-a', name: 'Alfa', type: 2, position: 3 },
+      ]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const channels = await listDiscordVoiceChannels('tok', 'guild-123');
+    expect(channels).toEqual([
+      { id: 'voice-first', name: 'Sala 1', type: 'voice' },
+      { id: 'stage-1', name: 'Palco Principal', type: 'stage' },
+      { id: 'voice-tie-a', name: 'Alfa', type: 'voice' },
+      { id: 'voice-tie-b', name: 'Beta', type: 'voice' },
+      { id: 'voice-late', name: 'Sala 3', type: 'voice' },
+    ]);
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe('https://discord.com/api/v10/guilds/guild-123/channels');
+  });
+
+  it('listDiscordVoiceChannels rejects malformed guildId before making network calls', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(listDiscordVoiceChannels('tok', '../users/@me')).rejects.toThrow(/inválido/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('BoundedPcmOutput backpressure safety', () => {
+  it('caps backlog to ~500ms by dropping stale frames and keeping the freshest chunks', async () => {
+    const output = new BoundedPcmOutput(MAX_OUTBOUND_BACKLOG_BYTES);
+
+    // Envia 100 quadros (2000ms) sem consumidor lendo — deve descartar os mais antigos
+    for (let i = 1; i <= 100; i++) {
+      output.push(makeTaggedPcmFrame(i));
+    }
+
+    expect(output.bufferedBytes).toBeLessThanOrEqual(MAX_OUTBOUND_BACKLOG_BYTES);
+    expect(output.droppedFrames).toBeGreaterThanOrEqual(70);
+
+    // Drena o stream e verifica que os quadros mais recentes (até 100) foram preservados
+    const drainedTags: number[] = [];
+    output.stream.on('data', (chunk: Buffer) => {
+      for (let off = 0; off + PCM_FRAME_BYTES <= chunk.length; off += PCM_FRAME_BYTES) {
+        drainedTags.push(chunk.readInt16LE(off));
+      }
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(drainedTags.length).toBeGreaterThan(0);
+    expect(drainedTags.length).toBeLessThanOrEqual(25);
+    expect(drainedTags[drainedTags.length - 1]).toBe(100);
+
+    output.destroy();
+  });
+
+  it('feeds cleanly into @discordjs/voice createAudioResource with StreamType.Raw', () => {
+    const output = new BoundedPcmOutput();
+    const resource = createAudioResource(output.stream, { inputType: StreamType.Raw });
+    expect(resource.playStream).toBeDefined();
+    output.destroy();
+    resource.playStream.destroy();
+  });
+});
+
+describe('DiscordVoiceBridge', () => {
+  it('initializes with clean stopped status and clamps volumes to 0..200', () => {
+    const logs: string[] = [];
+    const bridge = new DiscordVoiceBridge((m) => logs.push(m));
+
+    expect(bridge.getStatus()).toEqual({
+      state: 'stopped',
+      error: null,
+      balacopapoChannelId: null,
+      guildId: null,
+      guildName: null,
+      discordChannelId: null,
+      discordChannelName: null,
+      discordConnected: false,
+      balacopapoConnected: false,
+      activeDiscordSpeakers: [],
+      discordToBalacopapoVolume: 100,
+      balacopapoToDiscordVolume: 100,
+    });
+
+    bridge.setVolumes(-40, 350);
+    expect(bridge.getStatus().discordToBalacopapoVolume).toBe(0);
+    expect(bridge.getStatus().balacopapoToDiscordVolume).toBe(200);
+
+    bridge.setVolumes(82.6, 134.2);
+    expect(bridge.getStatus().discordToBalacopapoVolume).toBe(83);
+    expect(bridge.getStatus().balacopapoToDiscordVolume).toBe(134);
+
+    // Valores não finitos mantêm o último valor válido
+    bridge.setVolumes(Number.NaN, Number.POSITIVE_INFINITY);
+    expect(bridge.getStatus().discordToBalacopapoVolume).toBe(83);
+    expect(bridge.getStatus().balacopapoToDiscordVolume).toBe(134);
+
+    bridge.setBalacopapoConnected(true, 'LiveKit conectado');
+    expect(bridge.getStatus().balacopapoConnected).toBe(true);
+    expect(logs.some((l) => l.includes('LiveKit conectado'))).toBe(true);
+  });
+
+  it('safely ignores pushBalacopapoPcmFrame when stopped and supports listener unsubscribe', async () => {
+    const bridge = new DiscordVoiceBridge();
+    const received: Buffer[] = [];
+    const unsub = bridge.onDiscordAudioFrame((pcm) => received.push(pcm));
+
+    // Burst enquanto parada nunca deve lançar erro nem vazar memória
+    const frame = makeConstantPcmFrame(500);
+    for (let i = 0; i < 120; i++) {
+      bridge.pushBalacopapoPcmFrame(frame);
+    }
+    bridge.pushBalacopapoPcmFrame(Buffer.alloc(2)); // muito curto
+    expect(bridge.getStatus().state).toBe('stopped');
+    expect(received).toHaveLength(0);
+
+    unsub();
+    unsub(); // idempotente
+    await bridge.stop();
+  });
+
+  it('transitions to error state when token validation fails and resets cleanly on stop()', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ message: '401: Unauthorized' }, 401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const bridge = new DiscordVoiceBridge();
+    await expect(
+      bridge.start({
+        token: 'invalid-token',
+        balacopapoChannelId: 'bc-chan-1',
+        guildId: 'guild-1',
+        guildName: 'Guild Teste',
+        discordChannelId: 'dc-chan-1',
+        discordChannelName: 'Voz Geral',
+        discordToBalacopapoVolume: 120,
+        balacopapoToDiscordVolume: 90,
+      }),
+    ).rejects.toThrow(/401/);
+
+    const errStatus = bridge.getStatus();
+    expect(errStatus.state).toBe('error');
+    expect(errStatus.error).toMatch(/401/);
+    expect(errStatus.discordConnected).toBe(false);
+    expect(errStatus.discordToBalacopapoVolume).toBe(120);
+    expect(errStatus.balacopapoToDiscordVolume).toBe(90);
+
+    await bridge.stop();
+    expect(bridge.getStatus().state).toBe('stopped');
+    expect(bridge.getStatus().error).toBeNull();
+    expect(bridge.getStatus().guildId).toBeNull();
+    expect(bridge.getStatus().discordChannelId).toBeNull();
+  });
+});
+
+describe('Discord voice runtime dependencies (AEAD + DAVE + Opus)', () => {
+  it('detects native AES-256-GCM, @snazzah/davey, and opusscript in dependency report', () => {
+    const report = generateDependencyReport();
+    expect(report).toContain('native crypto support for aes-256-gcm: yes');
+    expect(report).toContain('@snazzah/davey:');
+    expect(report).not.toContain('@snazzah/davey: not found');
+    expect(report).toContain('opusscript:');
+    expect(report).not.toContain('opusscript: not found');
+  });
+
+  it('encodes and decodes 48kHz stereo 20ms PCM frames through prism-media + opusscript', async () => {
+    const encoder = new prism.opus.Encoder({
+      rate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      frameSize: PCM_FRAME_SAMPLES,
+    });
+    const decoder = new prism.opus.Decoder({
+      rate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      frameSize: PCM_FRAME_SAMPLES,
+    });
+
+    const pcmIn = Buffer.alloc(PCM_FRAME_BYTES);
+    for (let i = 0; i < PCM_FRAME_BYTES / 2; i++) {
+      pcmIn.writeInt16LE(Math.round(Math.sin(i / 16) * 8000), i * 2);
+    }
+
+    const decodedChunks: Buffer[] = [];
+    encoder.pipe(decoder);
+    decoder.on('data', (chunk: Buffer) => decodedChunks.push(chunk));
+
+    encoder.write(pcmIn);
+    encoder.write(pcmIn);
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(decodedChunks.length).toBeGreaterThanOrEqual(2);
+    expect(decodedChunks[0]?.length).toBe(PCM_FRAME_BYTES);
+
+    encoder.destroy();
+    decoder.destroy();
+  });
+});

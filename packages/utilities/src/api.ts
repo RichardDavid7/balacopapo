@@ -36,6 +36,15 @@ export class RateLimitError extends Error {
 export class BalacopapoApi {
   constructor(private readonly cfg: UtilitiesConfig) {}
 
+  private normalizeLivekitUrl(url: string): string {
+    if (url.startsWith('/')) {
+      const u = new URL(url, this.cfg.baseUrl);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      return u.toString();
+    }
+    return url;
+  }
+
   private async request<T>(method: string, route: string, body?: unknown): Promise<T> {
     const fullUrl = `${this.cfg.baseUrl}${route}`;
     const res = await fetch(fullUrl, {
@@ -65,7 +74,7 @@ export class BalacopapoApi {
       return JSON.parse(text) as T;
     } catch {
       throw new Error(
-        `A instância respondeu HTML em vez de JSON em ${route} — verifique se a URL (${this.cfg.baseUrl}) está correta e se o servidor Balacopapo está atualizado com a API de música.`,
+        `A instância respondeu HTML em vez de JSON em ${route} — verifique se a URL (${this.cfg.baseUrl}) está correta e se a instância Balacopapo está atualizada com a API do aplicativo.`,
       );
     }
   }
@@ -75,24 +84,41 @@ export class BalacopapoApi {
   }
 
   async fetchCommands(channelId: string): Promise<MusicBotCommand[]> {
-    const r = await this.request<{ commands: MusicBotCommand[] }>('GET', `/api/music/bot/${channelId}/commands`);
+    const r = await this.request<{ commands: MusicBotCommand[] }>('GET', `/api/music/bot/${encodeURIComponent(channelId)}/commands`);
     return r.commands;
   }
 
   reportState(channelId: string, report: BotStateReport): Promise<MusicPlayerState> {
-    return this.request('POST', `/api/music/bot/${channelId}/state`, report);
+    return this.request('POST', `/api/music/bot/${encodeURIComponent(channelId)}/state`, report);
   }
 
   async getLivekitCredentials(channelId: string): Promise<LivekitCredentials> {
-    const creds = await this.request<LivekitCredentials>('POST', `/api/music/bot/${channelId}/livekit-token`, {
-      botName: this.cfg.botName,
-      botAvatarUrl: this.cfg.botAvatarUrl || undefined,
-    });
-    if (creds.url.startsWith('/')) {
-      const u = new URL(creds.url, this.cfg.baseUrl);
-      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
-      creds.url = u.toString();
-    }
+    const creds = await this.request<LivekitCredentials>(
+      'POST',
+      `/api/music/bot/${encodeURIComponent(channelId)}/livekit-token`,
+      {
+        botName: this.cfg.botName,
+        botAvatarUrl: this.cfg.botAvatarUrl || undefined,
+      },
+    );
+    creds.url = this.normalizeLivekitUrl(creds.url);
+    return creds;
+  }
+
+  async getBridgeLivekitCredentials(
+    channelId: string,
+    botName: string,
+    botAvatarUrl?: string,
+  ): Promise<LivekitCredentials & { scopes?: string[] }> {
+    const creds = await this.request<LivekitCredentials & { scopes?: string[] }>(
+      'POST',
+      `/api/spaces/bot/${encodeURIComponent(channelId)}/livekit-token`,
+      {
+        botName,
+        botAvatarUrl: botAvatarUrl || undefined,
+      },
+    );
+    creds.url = this.normalizeLivekitUrl(creds.url);
     return creds;
   }
 }
