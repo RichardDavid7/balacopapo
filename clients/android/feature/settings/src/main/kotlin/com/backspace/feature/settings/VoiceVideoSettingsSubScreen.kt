@@ -210,13 +210,15 @@ fun VoiceVideoSettingsSubScreen(
             try {
                 while (isActive && isTestingMic) {
                     val readResult = runCatching { recorder.read(pcmBuffer, 0, pcmBuffer.size) }
-                    val readCount = readResult.getOrElse { err ->
+                    if (readResult.isFailure) {
+                        val err = readResult.exceptionOrNull()
                         withContext(Dispatchers.Main) {
-                            micTestError = err.message ?: "Erro ao ler áudio do microfone."
+                            micTestError = err?.message ?: "Erro ao ler áudio do microfone."
                             isTestingMic = false
                         }
                         break
                     }
+                    val readCount = readResult.getOrNull() ?: 0
                     if (readCount > 0) {
                         var sumSquares = 0.0
                         for (i in 0 until readCount) {
