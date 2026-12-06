@@ -45,6 +45,39 @@ export function findVersionedManifests(root = REPO_ROOT) {
   return found.sort();
 }
 
+/**
+ * Non-package.json manifests that release in lockstep with the monorepo version.
+ * Kept alongside findVersionedManifests so `node scripts/bump-version.mjs <ver>`
+ * and `packages/server/test/version-consistency.test.ts` enforce every client.
+ */
+export const EXTRA_VERSIONED_TARGETS = [
+  {
+    path: 'packages/utilities/src-tauri/tauri.conf.json',
+    pattern: /^(\s*"version"\s*:\s*)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+  {
+    path: 'packages/utilities/src-tauri/Cargo.toml',
+    pattern: /^(\[package\][\s\S]*?^version\s*=\s*)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+  {
+    path: 'clients/desktop/Cargo.toml',
+    pattern: /^(\[package\][\s\S]*?^version\s*=\s*)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+  {
+    path: 'clients/desktop/packaging/windows/balacopapo.iss',
+    pattern: /^(#define\s+MyAppVersion\s+)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+  {
+    path: 'clients/android/app/build.gradle.kts',
+    pattern: /^(\s*versionName\s*=\s*\(findProperty\("versionName"\)\s+as\?\s+String\)\?\.takeIf\s*\{\s*it\.isNotBlank\(\)\s*\}\s*\?:\s*)"([^"]*)"/m,
+    format: (prefix, next) => `${prefix}"${next}"`,
+  },
+];
+
 /** Accepts a plain semver release. Prereleases and build metadata are not used here. */
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 
@@ -87,6 +120,21 @@ async function main() {
       await writeFile(file, updated);
     }
     written.push(relative);
+  }
+
+  for (const target of EXTRA_VERSIONED_TARGETS) {
+    const file = path.join(REPO_ROOT, target.path);
+    if (!existsSync(file)) continue;
+    const raw = await readFile(file, 'utf8');
+    if (!target.pattern.test(raw)) {
+      console.error(`No matching version pattern found in ${target.path}.`);
+      process.exit(1);
+    }
+    const updated = raw.replace(target.pattern, (_match, prefix) => target.format(prefix, next));
+    if (updated !== raw) {
+      await writeFile(file, updated);
+    }
+    written.push(target.path);
   }
 
   console.log(`Set version ${next} in:`);
