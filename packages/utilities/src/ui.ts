@@ -748,10 +748,17 @@ function installRoomStereoSdpMunging(room, maxBitrateBps, stereo) {
 }
 
 async function preparePublishAudioTrack(track, stereo) {
-  if (!track || !stereo) return;
+  if (!track) return;
+  const constraints = {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  };
+  if (stereo) constraints.channelCount = 2;
   if (typeof track.applyConstraints === 'function') {
-    try { await track.applyConstraints({ channelCount: 2 }); } catch {}
+    try { await track.applyConstraints(constraints); } catch {}
   }
+  if (!stereo) return;
   const origGetSettings = typeof track.getSettings === 'function' ? track.getSettings.bind(track) : null;
   if (origGetSettings) {
     track.getSettings = () => {
@@ -803,7 +810,12 @@ class WebVoiceEngine {
   ensureAudioGraph() {
     if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
-    this.ctx = new AC({ sampleRate: 48000 });
+    this.ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
+    this.ctx.onstatechange = () => {
+      if (this.ctx && this.ctx.state === 'suspended' && this.room) {
+        void this.ctx.resume().catch(() => {});
+      }
+    };
     this.gain = this.ctx.createGain();
     this.gain.gain.value = 0.8;
     this.gain.channelCount = 2;
@@ -1030,27 +1042,48 @@ const BRIDGE_WORKLET_SOURCE = [
   'class BridgePlaybackProcessor extends AudioWorkletProcessor {',
   '  constructor() {',
   '    super();',
-  '    this.cap = 14400;',
-  '    this.maxBuffered = 9600;',
-  '    this.targetBuffered = 4800;',
+  '    this.cap = 48000;',
+  '    this.startFrames = 4800;',
+  '    this.targetBuffered = 5760;',
+  '    this.maxBuffered = 24000;',
+  '    this.fadeLen = 128;',
+  '    this.stallFlushQuanta = 28;',
   '    this.left = new Float32Array(this.cap);',
   '    this.right = new Float32Array(this.cap);',
   '    this.r = 0;',
   '    this.w = 0;',
   '    this.count = 0;',
+  '    this.playing = false;',
+  '    this.fadeInPos = 0;',
+  '    this.stalledQuanta = 0;',
+  '    this.lastL = 0;',
+  '    this.lastR = 0;',
   '    this.port.onmessage = (ev) => {',
   '      if (!(ev.data instanceof ArrayBuffer)) return;',
-  '      const pcm = new Int16Array(ev.data);',
-  '      const frames = pcm.length >> 1;',
+  '      const sampleShorts = ev.data.byteLength >> 1;',
+  '      const frames = sampleShorts >> 1;',
+  '      if (frames <= 0) return;',
+  '      const pcm = new Int16Array(ev.data, 0, frames * 2);',
+  '      this.stalledQuanta = 0;',
   '      for (let i = 0; i < frames; i++) {',
-  '        this.left[this.w] = pcm[i * 2] / 32768;',
-  '        this.right[this.w] = pcm[i * 2 + 1] / 32768;',
+  '        this.left[this.w] = pcm[i * 2] * 0.000030517578125;',
+  '        this.right[this.w] = pcm[i * 2 + 1] * 0.000030517578125;',
   '        this.w = (this.w + 1) % this.cap;',
   '        if (this.count < this.cap) { this.count++; } else { this.r = (this.r + 1) % this.cap; }',
   '      }',
   '      if (this.count > this.maxBuffered) {',
   '        const drop = this.count - this.targetBuffered;',
-  '        this.r = (this.r + drop) % this.cap;',
+  '        const oldR = this.r;',
+  '        const newR = (this.r + drop) % this.cap;',
+  '        const blend = Math.min(this.fadeLen, this.targetBuffered);',
+  '        for (let k = 0; k < blend; k++) {',
+  '          const a = k / blend;',
+  '          const fromIdx = (oldR + k) % this.cap;',
+  '          const toIdx = (newR + k) % this.cap;',
+  '          this.left[toIdx] = this.left[fromIdx] * (1 - a) + this.left[toIdx] * a;',
+  '          this.right[toIdx] = this.right[fromIdx] * (1 - a) + this.right[toIdx] * a;',
+  '        }',
+  '        this.r = newR;',
   '        this.count -= drop;',
   '      }',
   '    };',
@@ -1059,16 +1092,47 @@ const BRIDGE_WORKLET_SOURCE = [
   '    const out = outputs[0];',
   '    if (!out || !out[0]) return true;',
   '    const outL = out[0];',
+  '    const hasR = Boolean(out[1]);',
   '    const outR = out[1] || outL;',
+  '    if (!this.playing) {',
+  '      if (this.count >= this.startFrames) {',
+  '        this.playing = true;',
+  '        this.fadeInPos = 0;',
+  '        this.stalledQuanta = 0;',
+  '      } else if (this.count > 0) {',
+  '        this.stalledQuanta++;',
+  '        if (this.stalledQuanta >= this.stallFlushQuanta) {',
+  '          this.playing = true;',
+  '          this.fadeInPos = 0;',
+  '          this.stalledQuanta = 0;',
+  '        }',
+  '      }',
+  '    }',
   '    for (let i = 0; i < outL.length; i++) {',
-  '      if (this.count > 0) {',
-  '        outL[i] = this.left[this.r];',
-  '        if (out[1]) outR[i] = this.right[this.r];',
+  '      if (this.playing && this.count > 0) {',
+  '        let sL = this.left[this.r];',
+  '        let sR = this.right[this.r];',
   '        this.r = (this.r + 1) % this.cap;',
   '        this.count--;',
+  '        if (this.fadeInPos < this.fadeLen) {',
+  '          const a = this.fadeInPos / this.fadeLen;',
+  '          sL = this.lastL * (1 - a) + sL * a;',
+  '          sR = this.lastR * (1 - a) + sR * a;',
+  '          this.fadeInPos++;',
+  '        }',
+  '        outL[i] = sL;',
+  '        if (hasR) outR[i] = sR;',
+  '        this.lastL = sL;',
+  '        this.lastR = sR;',
+  '        if (this.count === 0) {',
+  '          this.playing = false;',
+  '          this.stalledQuanta = 0;',
+  '        }',
   '      } else {',
-  '        outL[i] = 0;',
-  '        if (out[1]) outR[i] = 0;',
+  '        this.lastL = Math.abs(this.lastL) > 1e-5 ? this.lastL * 0.94 : 0;',
+  '        this.lastR = Math.abs(this.lastR) > 1e-5 ? this.lastR * 0.94 : 0;',
+  '        outL[i] = this.lastL;',
+  '        if (hasR) outR[i] = this.lastR;',
   '      }',
   '    }',
   '    return true;',
@@ -1176,8 +1240,13 @@ class BridgeVoiceEngine {
       if (!LK) throw new Error('livekit-client não carregado');
 
       const AC = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AC({ sampleRate: 48000 });
+      const ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
       this.ctx = ctx;
+      ctx.onstatechange = () => {
+        if (this.epoch === epoch && this.ctx === ctx && ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
+      };
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
       if (!ctx.audioWorklet) throw new Error('AudioWorklet indisponível neste navegador');
 
@@ -1211,6 +1280,7 @@ class BridgeVoiceEngine {
       });
       const zeroGain = ctx.createGain();
       zeroGain.gain.value = 0;
+      playbackNode.connect(zeroGain);
       captureNode.connect(zeroGain);
       zeroGain.connect(ctx.destination);
       this.captureNode = captureNode;

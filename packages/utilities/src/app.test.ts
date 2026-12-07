@@ -1268,4 +1268,147 @@ describe('controller scopes, queue_move, and enqueue', () => {
       await fs.rm(tmpHome, { recursive: true, force: true }).catch(() => undefined);
     }
   });
+
+  it('BridgePlaybackProcessor pre-buffers 100ms, absorbs Windows 31.25ms burst jitter with zero dropouts, flushes short blips, and handles underruns/overflows smoothly', () => {
+    const scriptMatch = UI_HTML.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch?.[1]).toBeTruthy();
+    const workletMatch = scriptMatch![1]!.match(/const BRIDGE_WORKLET_SOURCE = (\[[\s\S]*?\]\.join\([^)]*\));/);
+    expect(workletMatch?.[1]).toBeTruthy();
+    const workletCode = vm.runInContext(workletMatch![1]!, vm.createContext({})) as string;
+
+    type ProcessorInstance = {
+      port: { onmessage: ((ev: { data: unknown }) => void) | null; postMessage: (d: unknown) => void };
+      count: number;
+      playing: boolean;
+      startFrames: number;
+      targetBuffered: number;
+      maxBuffered: number;
+      stallFlushQuanta: number;
+      process: (inputs: Float32Array[][], outputs: Float32Array[][]) => boolean;
+    };
+    const processors = new Map<string, new () => ProcessorInstance>();
+    const sandbox = vm.createContext({
+      Float32Array,
+      Int16Array,
+      ArrayBuffer,
+      Math,
+      Boolean,
+      AudioWorkletProcessor: class {
+        port = {
+          onmessage: null as ((ev: { data: unknown }) => void) | null,
+          postMessage() {},
+        };
+      },
+      registerProcessor: (name: string, ctor: new () => ProcessorInstance) => {
+        processors.set(name, ctor);
+      },
+    });
+    vm.runInContext(workletCode, sandbox);
+    const PlaybackCtor = processors.get('bridge-playback');
+    expect(PlaybackCtor).toBeDefined();
+
+    const makeFrameBuf = (value = 16_384, frames = 960): ArrayBuffer => {
+      const ab = new ArrayBuffer(frames * 4);
+      const view = new Int16Array(ab);
+      for (let i = 0; i < frames; i++) {
+        view[i * 2] = value;
+        view[i * 2 + 1] = -value;
+      }
+      return ab;
+    };
+
+    const runQuantum = (proc: ProcessorInstance) => {
+      const outL = new Float32Array(128);
+      const outR = new Float32Array(128);
+      proc.process([], [[outL, outR]]);
+      return { outL, outR };
+    };
+
+    // 1. Pre-buffers 100ms (4800 samples = 5 frames) before playing with smooth fade-in
+    const proc = new PlaybackCtor!();
+    for (let f = 0; f < 4; f++) {
+      proc.port.onmessage!({ data: makeFrameBuf(16_384) });
+    }
+    expect(proc.count).toBe(3840);
+    const silentQ = runQuantum(proc);
+    expect(proc.playing).toBe(false);
+    expect(silentQ.outL.every((v) => v === 0)).toBe(true);
+
+    proc.port.onmessage!({ data: makeFrameBuf(16_384) });
+    expect(proc.count).toBe(4800);
+    const startQ = runQuantum(proc);
+    expect(proc.playing).toBe(true);
+    expect(startQ.outL[0]).toBe(0); // fade-in starts at 0 (no click)
+    expect(startQ.outL[127]).toBeGreaterThan(0.45);
+    expect(startQ.outR[127]).toBeLessThan(-0.45);
+
+    // 2. Simulate 1.5s of Windows 31.25ms timer burst delivery (exact 50Hz average, 1-2 frames every ~31.25ms)
+    // AudioWorklet consumes 128 samples every 2.6667ms; verify ZERO dropout samples across 562 quanta!
+    let nextDeliveryMs = 31.25;
+    let simTimeMs = 128 / 48; // already ran 1 quantum
+    let dueFramesAcc = 0;
+    let dropoutSamples = 0;
+    for (let q = 0; q < 562; q++) {
+      simTimeMs += 128 / 48;
+      while (simTimeMs >= nextDeliveryMs) {
+        dueFramesAcc += 31.25 / 20; // 1.5625 frames per 31.25ms Windows wakeup
+        const sendNow = Math.floor(dueFramesAcc);
+        dueFramesAcc -= sendNow;
+        for (let s = 0; s < sendNow; s++) {
+          proc.port.onmessage!({ data: makeFrameBuf(16_384) });
+        }
+        nextDeliveryMs += 31.25;
+      }
+      const { outL, outR } = runQuantum(proc);
+      for (let i = 0; i < 128; i++) {
+        if (outL[i]! < 0.4 || outR[i]! > -0.4) {
+          dropoutSamples++;
+        }
+      }
+    }
+    expect(dropoutSamples).toBe(0);
+
+    // 3. Underrun smoothly decays without hard vertical cliff and resets playing=false to re-prime cushion
+    let prevL = 0.5;
+    let maxStep = 0;
+    for (let q = 0; q < 100 && (proc.count > 0 || Math.abs(prevL) > 1e-4); q++) {
+      const { outL } = runQuantum(proc);
+      for (let i = 0; i < 128; i++) {
+        maxStep = Math.max(maxStep, Math.abs(outL[i]! - prevL));
+        prevL = outL[i]!;
+      }
+    }
+    expect(proc.playing).toBe(false);
+    expect(proc.count).toBe(0);
+    expect(maxStep).toBeLessThan(0.05);
+
+    // After underrun, feeding 1 frame does NOT immediately play at 0ms margin
+    proc.port.onmessage!({ data: makeFrameBuf(16_384) });
+    runQuantum(proc);
+    expect(proc.playing).toBe(false);
+
+    // 4. Short <100ms utterance (2 frames = 1920 samples) flushes cleanly after stallFlushQuanta (~75ms)
+    const shortProc = new PlaybackCtor!();
+    shortProc.port.onmessage!({ data: makeFrameBuf(16_384) });
+    shortProc.port.onmessage!({ data: makeFrameBuf(16_384) });
+    let nonZeroOut = 0;
+    for (let q = 0; q < 60; q++) {
+      const { outL } = runQuantum(shortProc);
+      for (let i = 0; i < 128; i++) {
+        if (Math.abs(outL[i]!) > 0.01) nonZeroOut++;
+      }
+    }
+    expect(nonZeroOut).toBeGreaterThanOrEqual(1800);
+    expect(shortProc.count).toBe(0);
+    expect(shortProc.playing).toBe(false);
+
+    // 5. Overflow > 24000 trims smoothly to targetBuffered (5760) with crossfade on the overflowing frame (26 * 960 = 24960 > 24000)
+    const overProc = new PlaybackCtor!();
+    for (let f = 0; f < 26; f++) {
+      overProc.port.onmessage!({ data: makeFrameBuf(f < 13 ? 8_000 : 16_000) });
+    }
+    expect(overProc.count).toBe(overProc.targetBuffered);
+    const trimmedQ = runQuantum(overProc);
+    expect(trimmedQ.outL.every((v) => Number.isFinite(v))).toBe(true);
+  });
 });

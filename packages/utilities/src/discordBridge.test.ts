@@ -1,5 +1,13 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StreamType, createAudioResource, generateDependencyReport } from '@discordjs/voice';
+import {
+  EndBehaviorType,
+  StreamType,
+  createAudioResource,
+  generateDependencyReport,
+  type VoiceConnection,
+} from '@discordjs/voice';
 import prism from 'prism-media';
 import {
   BoundedPcmOutput,
@@ -11,6 +19,12 @@ import {
   PCM_FRAME_BYTES,
   PCM_FRAME_SAMPLES,
   PCM_SAMPLE_RATE,
+  SPEAKER_INACTIVITY_MS,
+  SPEAKER_PRIME_FRAMES,
+  SPEAKER_RESET_PRIME_EMPTY_TICKS,
+  SPEAKER_STALL_FLUSH_TICKS,
+  TARGET_SPEAKER_BUFFER_BYTES,
+  buildFadeOutTailFrame,
   buildGatewayUrl,
   listDiscordGuilds,
   listDiscordVoiceChannels,
@@ -471,5 +485,194 @@ describe('Discord voice runtime dependencies (AEAD + DAVE + Opus)', () => {
 
     encoder.destroy();
     decoder.destroy();
+  });
+});
+
+describe('Discord → Balacopapo jitter buffer, fade-out concealment, and monotonic mixer', () => {
+  function encodeToneOpusFrames(count: number, amplitude = 14_000): Buffer[] {
+    const encoder = new prism.opus.Encoder({
+      rate: PCM_SAMPLE_RATE,
+      channels: PCM_CHANNELS,
+      frameSize: PCM_FRAME_SAMPLES,
+    });
+    const opusPackets: Buffer[] = [];
+    encoder.on('data', (pkt: Buffer) => opusPackets.push(Buffer.from(pkt)));
+    const pcm = Buffer.alloc(PCM_FRAME_BYTES);
+    for (let i = 0; i < PCM_FRAME_SAMPLES; i++) {
+      const s = Math.round(Math.sin((2 * Math.PI * 440 * i) / PCM_SAMPLE_RATE) * amplitude);
+      pcm.writeInt16LE(s, i * 4);
+      pcm.writeInt16LE(-s, i * 4 + 2);
+    }
+    for (let f = 0; f < count; f++) {
+      encoder.write(pcm);
+    }
+    encoder.destroy();
+    return opusPackets;
+  }
+
+  type BridgeInternals = {
+    state: string;
+    discordConnected: boolean;
+    connection: VoiceConnection | null;
+    onDiscordSpeakerStart: (connection: VoiceConnection, userId: string) => void;
+    mixTick: () => void;
+    startMixerLoop: () => void;
+    stopMixerLoop: () => void;
+  };
+
+  function createMockVoiceConnection() {
+    const speaking = new EventEmitter();
+    const subscribeCalls: Array<{ userId: string; options: unknown; stream: PassThrough }> = [];
+    const receiver = {
+      speaking,
+      subscribe: vi.fn((userId: string, options: unknown) => {
+        const stream = new PassThrough({ objectMode: true });
+        subscribeCalls.push({ userId, options, stream });
+        return stream;
+      }),
+    };
+    const connection = { receiver } as unknown as VoiceConnection;
+    return { connection, subscribeCalls };
+  }
+
+  it('buildFadeOutTailFrame ramps smoothly from non-zero stereo samples down to zero without clipping', () => {
+    const silent = buildFadeOutTailFrame(0, 0);
+    expect(silent.length).toBe(PCM_FRAME_BYTES);
+    expect(silent.every((b) => b === 0)).toBe(true);
+
+    const tail = buildFadeOutTailFrame(16_000, -12_000, 288);
+    expect(tail.length).toBe(PCM_FRAME_BYTES);
+    const firstL = tail.readInt16LE(0);
+    const firstR = tail.readInt16LE(2);
+    const midL = tail.readInt16LE(144 * 4);
+    const endRampL = tail.readInt16LE(287 * 4);
+    const afterRampL = tail.readInt16LE(288 * 4);
+    const lastL = tail.readInt16LE(PCM_FRAME_BYTES - 4);
+
+    expect(firstL).toBeGreaterThan(15_000);
+    expect(firstR).toBeLessThan(-11_000);
+    expect(midL).toBeGreaterThan(0);
+    expect(midL).toBeLessThan(firstL);
+    expect(endRampL).toBe(0);
+    expect(afterRampL).toBe(0);
+    expect(lastL).toBe(0);
+  });
+
+  it('uses persistent 30s AfterInactivity stream, primes 80ms jitter buffer, flushes short blips, and handles ended-stream re-speak cleanly', async () => {
+    const bridge = new DiscordVoiceBridge();
+    const internal = bridge as unknown as BridgeInternals;
+    const { connection, subscribeCalls } = createMockVoiceConnection();
+    internal.state = 'running';
+    internal.discordConnected = true;
+    internal.connection = connection;
+
+    const emitted: Buffer[] = [];
+    bridge.onDiscordAudioFrame((pcm) => emitted.push(pcm));
+
+    const opusPackets = encodeToneOpusFrames(12, 16_000);
+    expect(opusPackets.length).toBeGreaterThanOrEqual(12);
+
+    internal.onDiscordSpeakerStart(connection, 'speaker-1');
+    expect(subscribeCalls).toHaveLength(1);
+    expect(subscribeCalls[0]!.options).toEqual({
+      end: {
+        behavior: EndBehaviorType.AfterInactivity,
+        duration: SPEAKER_INACTIVITY_MS,
+      },
+    });
+    expect(TARGET_SPEAKER_BUFFER_BYTES).toBe(PCM_FRAME_BYTES * 6);
+
+    // Push fewer than SPEAKER_PRIME_FRAMES (3 < 4): first tick holds for jitter pre-buffer
+    const stream1 = subscribeCalls[0]!.stream;
+    for (let i = 0; i < SPEAKER_PRIME_FRAMES - 1; i++) {
+      stream1.write(opusPackets[i]!);
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    internal.mixTick();
+    expect(emitted).toHaveLength(0);
+
+    // Push 4th frame: speaker primes and drains all 4 frames smoothly across 4 ticks
+    stream1.write(opusPackets[SPEAKER_PRIME_FRAMES - 1]!);
+    await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < SPEAKER_PRIME_FRAMES; i++) {
+      internal.mixTick();
+    }
+    expect(emitted).toHaveLength(SPEAKER_PRIME_FRAMES);
+
+    // Next empty tick emits smooth fade-out concealment tail (or stays silent if tail was already near zero)
+    // and after SPEAKER_RESET_PRIME_EMPTY_TICKS empty ticks priming resets cleanly
+    for (let i = 0; i < SPEAKER_RESET_PRIME_EMPTY_TICKS; i++) {
+      internal.mixTick();
+    }
+    const countAfterSilence = emitted.length;
+
+    // Short 2-frame (<80ms) utterance must flush after SPEAKER_STALL_FLUSH_TICKS without sticking forever
+    stream1.write(opusPackets[4]!);
+    stream1.write(opusPackets[5]!);
+    await new Promise((r) => setTimeout(r, 15));
+    for (let i = 0; i < SPEAKER_STALL_FLUSH_TICKS + 2; i++) {
+      internal.mixTick();
+    }
+    expect(emitted.length - countAfterSilence).toBeGreaterThanOrEqual(2);
+
+    // Ended stream with buffered frames moves to drainingPipelines and does NOT block immediate re-subscribe!
+    for (let i = 6; i < 10; i++) {
+      stream1.write(opusPackets[i]!);
+    }
+    stream1.end();
+    await new Promise((r) => setTimeout(r, 15));
+    internal.onDiscordSpeakerStart(connection, 'speaker-1');
+    expect(subscribeCalls).toHaveLength(2);
+
+    const beforeDrain = emitted.length;
+    for (let i = 0; i < 5; i++) {
+      internal.mixTick();
+    }
+    expect(emitted.length - beforeDrain).toBeGreaterThanOrEqual(4);
+
+    await bridge.stop();
+  });
+
+  it('monotonic 20ms mixer loop emits ~50 frames/sec on Windows without 32fps setInterval drift', async () => {
+    const bridge = new DiscordVoiceBridge();
+    const internal = bridge as unknown as BridgeInternals;
+    const { connection, subscribeCalls } = createMockVoiceConnection();
+    internal.state = 'running';
+    internal.discordConnected = true;
+    internal.connection = connection;
+
+    const emitted: Buffer[] = [];
+    bridge.onDiscordAudioFrame((pcm) => emitted.push(pcm));
+
+    // Pre-encode 25 real Opus frames (500ms of continuous audio)
+    const opusPackets = encodeToneOpusFrames(25, 12_000);
+    internal.onDiscordSpeakerStart(connection, 'speaker-win');
+    const stream = subscribeCalls[0]!.stream;
+
+    // Prime 4 frames immediately, then feed remaining 21 frames in jittery 40ms bursts of 2
+    for (let i = 0; i < 4; i++) {
+      stream.write(opusPackets[i]!);
+    }
+    await new Promise((r) => setTimeout(r, 15));
+
+    internal.startMixerLoop();
+    let idx = 4;
+    const feeder = setInterval(() => {
+      for (let b = 0; b < 2 && idx < opusPackets.length; b++) {
+        stream.write(opusPackets[idx++]!);
+      }
+      if (idx >= opusPackets.length) {
+        clearInterval(feeder);
+      }
+    }, 35);
+
+    // Wait 620ms — old Windows setInterval(20) (~31ms/tick) could emit at most ~19 frames here;
+    // monotonic drift-compensated scheduler must drain all 25 frames smoothly (~50 fps).
+    await new Promise((r) => setTimeout(r, 620));
+    clearInterval(feeder);
+    internal.stopMixerLoop();
+
+    expect(emitted.length).toBeGreaterThanOrEqual(24);
+    await bridge.stop();
   });
 });

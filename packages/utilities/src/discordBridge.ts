@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { PassThrough } from 'node:stream';
 import {
   AudioPlayerStatus,
@@ -37,12 +38,25 @@ export const PCM_FRAME_BYTES = PCM_FRAME_SAMPLES * PCM_CHANNELS * 2; // 3840 byt
 export const MAX_OUTBOUND_BACKLOG_BYTES = PCM_FRAME_BYTES * 25;
 /** ~500ms max per-speaker receive buffer before dropping stale PCM frames. */
 export const MAX_SPEAKER_BUFFER_BYTES = PCM_FRAME_BYTES * 25;
+/** ~120ms target per-speaker buffer kept after trimming an overflow stall. */
+export const TARGET_SPEAKER_BUFFER_BYTES = PCM_FRAME_BYTES * 6;
+/** 80ms (4 × 20ms) per-speaker initial jitter pre-buffer before draining a talkspurt. */
+export const SPEAKER_PRIME_FRAMES = 4;
+/** 60ms (3 × 20ms) without new packets flushes short <80ms utterances so nothing lingers. */
+export const SPEAKER_STALL_FLUSH_TICKS = 3;
+/** 60ms (3 × 20ms) of empty buffer resets priming so the next talkspurt cleanly pre-buffers. */
+export const SPEAKER_RESET_PRIME_EMPTY_TICKS = 3;
+/** Keep speaker receive stream + Opus decoder alive for 30s of inactivity across pauses/breaths. */
+export const SPEAKER_INACTIVITY_MS = 30_000;
+/** Max 20ms frames drained in a single monotonic wakeup after an event-loop stall (120ms). */
+export const MIXER_MAX_CATCHUP_FRAMES = 6;
 
 const REST_TIMEOUT_MS = 15_000;
 const GATEWAY_READY_TIMEOUT_MS = 15_000;
 const VOICE_READY_TIMEOUT_MS = 20_000;
-const SPEAKER_SILENCE_MS = 200;
 const MIXER_INTERVAL_MS = 20;
+const SPEAKER_ERROR_RESUBSCRIBE_WINDOW_MS = 2_000;
+const SPEAKER_ERROR_MAX_RETRIES = 3;
 const MIN_HEARTBEAT_INTERVAL_MS = 5_000;
 const MAX_HEARTBEAT_INTERVAL_MS = 120_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 41_250;
@@ -187,6 +201,26 @@ export function mixPcmFrames(frames: Buffer[], gainScale: number): Buffer {
   for (let i = 0; i < sampleCount; i++) {
     const mixed = Math.round((accumulator[i] ?? 0) * gain);
     out.writeInt16LE(clampInt16(mixed), i * 2);
+  }
+  return out;
+}
+
+/**
+ * Gera um quadro PCM de 20ms (3840 bytes) com rampa suave de decaimento linear a partir do último
+ * par estéreo `(lastL, lastR)` até zero (6ms = 288 amostras por padrão), evitando cliques audíveis
+ * quando ocorre perda/atraso abrupto de pacote no meio de uma fala.
+ */
+export function buildFadeOutTailFrame(lastL: number, lastR: number, rampSamples = 288): Buffer {
+  const out = Buffer.alloc(PCM_FRAME_BYTES);
+  const startL = clampInt16(Math.round(Number.isFinite(lastL) ? lastL : 0));
+  const startR = clampInt16(Math.round(Number.isFinite(lastR) ? lastR : 0));
+  if (startL === 0 && startR === 0) return out;
+
+  const steps = Math.max(1, Math.min(PCM_FRAME_SAMPLES, Math.trunc(rampSamples)));
+  for (let i = 0; i < steps; i++) {
+    const scale = (steps - 1 - i) / steps;
+    out.writeInt16LE(clampInt16(Math.round(startL * scale)), i * 4);
+    out.writeInt16LE(clampInt16(Math.round(startR * scale)), i * 4 + 2);
   }
   return out;
 }
@@ -980,9 +1014,83 @@ interface SpeakerPipeline {
   readonly userId: string;
   readonly receiveStream: AudioReceiveStream;
   readonly decoder: prism.opus.Decoder;
-  buffer: Buffer;
+  chunks: Buffer[];
+  chunkOffset: number;
+  bufferedBytes: number;
+  primed: boolean;
+  stalledPrimeTicks: number;
+  emptyTicks: number;
+  lastSampleL: number;
+  lastSampleR: number;
   ended: boolean;
   cleanup: () => void;
+}
+
+function discardSpeakerBytes(pipeline: SpeakerPipeline, bytesToDrop: number): void {
+  let remaining = Math.min(bytesToDrop, pipeline.bufferedBytes);
+  while (remaining > 0 && pipeline.chunks.length > 0) {
+    const head = pipeline.chunks[0]!;
+    const avail = head.length - pipeline.chunkOffset;
+    if (avail <= remaining) {
+      pipeline.chunks.shift();
+      pipeline.chunkOffset = 0;
+      pipeline.bufferedBytes -= avail;
+      remaining -= avail;
+    } else {
+      pipeline.chunkOffset += remaining;
+      pipeline.bufferedBytes -= remaining;
+      remaining = 0;
+    }
+  }
+}
+
+function pushSpeakerChunk(pipeline: SpeakerPipeline, chunk: Buffer): void {
+  if (!Buffer.isBuffer(chunk) || chunk.length === 0) return;
+  pipeline.chunks.push(chunk);
+  pipeline.bufferedBytes += chunk.length;
+  pipeline.stalledPrimeTicks = 0;
+  if (pipeline.bufferedBytes > MAX_SPEAKER_BUFFER_BYTES) {
+    // Descarta excesso mais antigo preservando alinhamento de quadro PCM (3840 bytes = 4-byte stereo aligned)
+    // e reduzindo até TARGET_SPEAKER_BUFFER_BYTES (120ms) para não manter latência de 500ms presa.
+    const excess = pipeline.bufferedBytes - TARGET_SPEAKER_BUFFER_BYTES;
+    const dropBytes = Math.ceil(excess / PCM_FRAME_BYTES) * PCM_FRAME_BYTES;
+    discardSpeakerBytes(pipeline, dropBytes);
+  }
+}
+
+function shiftSpeakerFrame(pipeline: SpeakerPipeline, padShort = false): Buffer | null {
+  if (pipeline.bufferedBytes === 0) return null;
+  if (!padShort && pipeline.bufferedBytes < PCM_FRAME_BYTES) return null;
+
+  const first = pipeline.chunks[0];
+  if (first && pipeline.chunkOffset === 0 && first.length === PCM_FRAME_BYTES) {
+    pipeline.chunks.shift();
+    pipeline.bufferedBytes -= PCM_FRAME_BYTES;
+    pipeline.lastSampleL = first.readInt16LE(PCM_FRAME_BYTES - 4);
+    pipeline.lastSampleR = first.readInt16LE(PCM_FRAME_BYTES - 2);
+    return first;
+  }
+
+  const bytesToRead = Math.min(PCM_FRAME_BYTES, pipeline.bufferedBytes);
+  const out = bytesToRead < PCM_FRAME_BYTES ? Buffer.alloc(PCM_FRAME_BYTES) : Buffer.allocUnsafe(PCM_FRAME_BYTES);
+  let written = 0;
+  while (written < bytesToRead && pipeline.chunks.length > 0) {
+    const head = pipeline.chunks[0]!;
+    const avail = head.length - pipeline.chunkOffset;
+    const take = Math.min(avail, bytesToRead - written);
+    head.copy(out, written, pipeline.chunkOffset, pipeline.chunkOffset + take);
+    written += take;
+    pipeline.bufferedBytes -= take;
+    if (take === avail) {
+      pipeline.chunks.shift();
+      pipeline.chunkOffset = 0;
+    } else {
+      pipeline.chunkOffset += take;
+    }
+  }
+  pipeline.lastSampleL = out.readInt16LE(PCM_FRAME_BYTES - 4);
+  pipeline.lastSampleR = out.readInt16LE(PCM_FRAME_BYTES - 2);
+  return out;
 }
 
 export class DiscordVoiceBridge {
@@ -1007,8 +1115,12 @@ export class DiscordVoiceBridge {
 
   private readonly audioListeners = new Set<(pcm3840: Buffer) => void>();
   private readonly speakerPipelines = new Map<string, SpeakerPipeline>();
+  private readonly drainingPipelines = new Set<SpeakerPipeline>();
   private readonly speakingUserIds = new Set<string>();
+  private readonly speakerErrorRetries = new Map<string, { count: number; windowStartMs: number }>();
+  private readonly resubscribeTimers = new Map<string, NodeJS.Timeout>();
   private mixerTimer: NodeJS.Timeout | null = null;
+  private nextMixAtMs = 0;
   private sessionEpoch = 0;
 
   constructor(private readonly log: (msg: string) => void = () => {}) {}
@@ -1196,11 +1308,10 @@ export class DiscordVoiceBridge {
         this.onDiscordSpeakerEnd(userId);
       });
 
-      this.startMixerLoop();
-
       this.discordConnected = true;
       this.state = 'running';
       this.error = null;
+      this.startMixerLoop();
       this.log(
         `[DiscordBridge] Ponte de voz ativa no canal "${this.discordChannelName ?? discordChannelId}" (AEAD + DAVE E2EE)`,
       );
@@ -1273,12 +1384,31 @@ export class DiscordVoiceBridge {
   private onDiscordSpeakerStart(connection: VoiceConnection, userId: string): void {
     if (!userId || userId === this.botUserId) return;
     this.speakingUserIds.add(userId);
-    if (this.speakerPipelines.has(userId)) return;
+
+    const existing = this.speakerPipelines.get(userId);
+    if (existing) {
+      if (!existing.ended && !existing.receiveStream.destroyed && !existing.receiveStream.readableEnded) {
+        return;
+      }
+      this.speakerPipelines.delete(userId);
+      existing.ended = true;
+      if (existing.bufferedBytes > 0) {
+        this.drainingPipelines.add(existing);
+      } else {
+        existing.cleanup();
+      }
+    }
+
+    const pendingResub = this.resubscribeTimers.get(userId);
+    if (pendingResub) {
+      clearTimeout(pendingResub);
+      this.resubscribeTimers.delete(userId);
+    }
 
     const receiveStream = connection.receiver.subscribe(userId, {
       end: {
-        behavior: EndBehaviorType.AfterSilence,
-        duration: SPEAKER_SILENCE_MS,
+        behavior: EndBehaviorType.AfterInactivity,
+        duration: SPEAKER_INACTIVITY_MS,
       },
     });
 
@@ -1293,11 +1423,21 @@ export class DiscordVoiceBridge {
       userId,
       receiveStream,
       decoder,
-      buffer: Buffer.alloc(0),
+      chunks: [],
+      chunkOffset: 0,
+      bufferedBytes: 0,
+      primed: false,
+      stalledPrimeTicks: 0,
+      emptyTicks: 0,
+      lastSampleL: 0,
+      lastSampleR: 0,
       ended: false,
       cleanup: () => {
         if (cleaned) return;
         cleaned = true;
+        pipeline.chunks.length = 0;
+        pipeline.chunkOffset = 0;
+        pipeline.bufferedBytes = 0;
         receiveStream.unpipe(decoder);
         receiveStream.removeAllListeners();
         decoder.removeAllListeners();
@@ -1305,37 +1445,49 @@ export class DiscordVoiceBridge {
         decoder.on('error', () => {});
         if (!receiveStream.destroyed) receiveStream.destroy();
         if (!decoder.destroyed) decoder.destroy();
+        this.drainingPipelines.delete(pipeline);
         if (this.speakerPipelines.get(userId) === pipeline) {
           this.speakerPipelines.delete(userId);
+          this.speakingUserIds.delete(userId);
         }
-        this.speakingUserIds.delete(userId);
       },
+    };
+
+    const detachToDrain = () => {
+      pipeline.ended = true;
+      if (this.speakerPipelines.get(userId) === pipeline) {
+        this.speakerPipelines.delete(userId);
+        this.speakingUserIds.delete(userId);
+      }
+      if (pipeline.bufferedBytes > 0) {
+        this.drainingPipelines.add(pipeline);
+      } else {
+        pipeline.cleanup();
+      }
+    };
+
+    const handlePipelineError = (source: string, err: Error) => {
+      const wasSpeaking = this.speakingUserIds.has(userId);
+      this.log(`[DiscordBridge] Erro ao ${source} de ${userId}: ${err.message}`);
+      pipeline.cleanup();
+      if (wasSpeaking) {
+        this.speakingUserIds.add(userId);
+        this.scheduleSpeakerResubscribe(connection, userId);
+      }
     };
 
     this.speakerPipelines.set(userId, pipeline);
 
     receiveStream.on('error', (err) => {
-      this.log(`[DiscordBridge] Erro ao receber áudio de ${userId}: ${err.message}`);
-      pipeline.cleanup();
+      handlePipelineError('receber áudio', err);
     });
 
     decoder.on('error', (err) => {
-      this.log(`[DiscordBridge] Erro ao decodificar Opus de ${userId}: ${err.message}`);
-      pipeline.cleanup();
+      handlePipelineError('decodificar Opus', err);
     });
 
     decoder.on('data', (chunk: Buffer) => {
-      if (!Buffer.isBuffer(chunk) || chunk.length === 0) return;
-      pipeline.buffer = pipeline.buffer.length === 0 ? chunk : Buffer.concat([pipeline.buffer, chunk]);
-      if (pipeline.buffer.length > MAX_SPEAKER_BUFFER_BYTES) {
-        // Descarta excesso mais antigo preservando alinhamento de quadro PCM.
-        const excess = pipeline.buffer.length - MAX_SPEAKER_BUFFER_BYTES;
-        const dropBytes = Math.ceil(excess / PCM_FRAME_BYTES) * PCM_FRAME_BYTES;
-        pipeline.buffer =
-          dropBytes >= pipeline.buffer.length
-            ? Buffer.alloc(0)
-            : pipeline.buffer.subarray(dropBytes);
-      }
+      pushSpeakerChunk(pipeline, chunk);
     });
 
     receiveStream.once('end', () => {
@@ -1344,23 +1496,42 @@ export class DiscordVoiceBridge {
       }
     });
 
-    decoder.once('end', () => {
-      pipeline.ended = true;
-      this.speakingUserIds.delete(userId);
-      if (pipeline.buffer.length === 0) {
-        pipeline.cleanup();
-      }
-    });
-
-    decoder.once('close', () => {
-      pipeline.ended = true;
-      this.speakingUserIds.delete(userId);
-      if (pipeline.buffer.length === 0) {
-        pipeline.cleanup();
-      }
-    });
+    decoder.once('end', detachToDrain);
+    decoder.once('close', detachToDrain);
 
     receiveStream.pipe(decoder);
+  }
+
+  private scheduleSpeakerResubscribe(connection: VoiceConnection, userId: string): void {
+    if (this.state !== 'running' || !this.discordConnected || this.connection !== connection) return;
+    if (this.resubscribeTimers.has(userId)) return;
+
+    const now = performance.now();
+    const record = this.speakerErrorRetries.get(userId);
+    if (!record || now - record.windowStartMs > SPEAKER_ERROR_RESUBSCRIBE_WINDOW_MS) {
+      this.speakerErrorRetries.set(userId, { count: 1, windowStartMs: now });
+    } else if (record.count >= SPEAKER_ERROR_MAX_RETRIES) {
+      return;
+    } else {
+      record.count += 1;
+    }
+
+    const epoch = this.sessionEpoch;
+    const timer = setTimeout(() => {
+      this.resubscribeTimers.delete(userId);
+      if (
+        this.sessionEpoch !== epoch ||
+        this.state !== 'running' ||
+        !this.discordConnected ||
+        this.connection !== connection ||
+        !this.speakingUserIds.has(userId)
+      ) {
+        return;
+      }
+      this.onDiscordSpeakerStart(connection, userId);
+    }, MIXER_INTERVAL_MS);
+    timer.unref?.();
+    this.resubscribeTimers.set(userId, timer);
   }
 
   private onDiscordSpeakerEnd(userId: string): void {
@@ -1370,15 +1541,43 @@ export class DiscordVoiceBridge {
 
   private startMixerLoop(): void {
     this.stopMixerLoop();
-    this.mixerTimer = setInterval(() => {
-      this.mixTick();
-    }, MIXER_INTERVAL_MS);
+    this.nextMixAtMs = performance.now() + MIXER_INTERVAL_MS;
+    this.scheduleNextMix();
+  }
+
+  private scheduleNextMix(): void {
+    if (this.state !== 'running' && this.state !== 'connecting') return;
+    const remainingMs = this.nextMixAtMs - performance.now();
+    // Limite de 5ms no setTimeout evita que o timer de 15,625ms do Windows 11 arredonde 20ms para 31,25ms.
+    const delayMs = Math.max(1, Math.min(5, Math.floor(remainingMs)));
+    this.mixerTimer = setTimeout(() => {
+      this.mixerTimer = null;
+      this.onMixerWakeup();
+    }, delayMs);
     this.mixerTimer.unref?.();
+  }
+
+  private onMixerWakeup(): void {
+    if (this.state !== 'running') return;
+    const now = performance.now();
+    let emitted = 0;
+    while (now >= this.nextMixAtMs && emitted < MIXER_MAX_CATCHUP_FRAMES) {
+      this.nextMixAtMs += MIXER_INTERVAL_MS;
+      this.mixTick();
+      emitted += 1;
+    }
+    if (now >= this.nextMixAtMs) {
+      // Travamento > 120ms no event loop: ressincroniza o relógio para não disparar rajada obsoleta.
+      this.nextMixAtMs = now + MIXER_INTERVAL_MS;
+    }
+    if (this.state === 'running') {
+      this.scheduleNextMix();
+    }
   }
 
   private stopMixerLoop(): void {
     if (this.mixerTimer) {
-      clearInterval(this.mixerTimer);
+      clearTimeout(this.mixerTimer);
       this.mixerTimer = null;
     }
   }
@@ -1387,21 +1586,65 @@ export class DiscordVoiceBridge {
     if (this.state !== 'running' || !this.discordConnected) return;
 
     const frames: Buffer[] = [];
-    for (const pipeline of [...this.speakerPipelines.values()]) {
-      if (pipeline.buffer.length >= PCM_FRAME_BYTES) {
-        frames.push(pipeline.buffer.subarray(0, PCM_FRAME_BYTES));
-        pipeline.buffer = pipeline.buffer.subarray(PCM_FRAME_BYTES);
-        if (pipeline.ended && pipeline.buffer.length === 0) {
+    const pipelines: SpeakerPipeline[] = [
+      ...this.speakerPipelines.values(),
+      ...this.drainingPipelines.values(),
+    ];
+
+    for (const pipeline of pipelines) {
+      if (!pipeline.primed && !pipeline.ended) {
+        if (pipeline.bufferedBytes >= PCM_FRAME_BYTES * SPEAKER_PRIME_FRAMES) {
+          pipeline.primed = true;
+          pipeline.stalledPrimeTicks = 0;
+          pipeline.emptyTicks = 0;
+        } else if (pipeline.bufferedBytes > 0) {
+          pipeline.stalledPrimeTicks += 1;
+          if (pipeline.stalledPrimeTicks >= SPEAKER_STALL_FLUSH_TICKS) {
+            pipeline.primed = true;
+            pipeline.emptyTicks = 0;
+          } else {
+            continue;
+          }
+        } else {
+          continue;
+        }
+      }
+
+      if (pipeline.bufferedBytes >= PCM_FRAME_BYTES) {
+        const frame = shiftSpeakerFrame(pipeline, false);
+        if (frame) {
+          frames.push(frame);
+          pipeline.emptyTicks = 0;
+        }
+        if (pipeline.ended && pipeline.bufferedBytes === 0) {
           pipeline.cleanup();
         }
       } else if (pipeline.ended) {
-        if (pipeline.buffer.length > 0) {
-          const padded = Buffer.alloc(PCM_FRAME_BYTES);
-          pipeline.buffer.copy(padded, 0, 0, Math.min(pipeline.buffer.length, PCM_FRAME_BYTES));
-          frames.push(padded);
-          pipeline.buffer = Buffer.alloc(0);
+        if (pipeline.bufferedBytes > 0) {
+          const tail = shiftSpeakerFrame(pipeline, true);
+          if (tail) frames.push(tail);
         }
         pipeline.cleanup();
+      } else if (pipeline.bufferedBytes > 0 && pipeline.stalledPrimeTicks >= SPEAKER_STALL_FLUSH_TICKS) {
+        const tail = shiftSpeakerFrame(pipeline, true);
+        if (tail) {
+          frames.push(tail);
+          pipeline.emptyTicks = 0;
+        }
+      } else {
+        pipeline.emptyTicks += 1;
+        if (
+          pipeline.emptyTicks === 1 &&
+          (Math.abs(pipeline.lastSampleL) > 32 || Math.abs(pipeline.lastSampleR) > 32)
+        ) {
+          frames.push(buildFadeOutTailFrame(pipeline.lastSampleL, pipeline.lastSampleR));
+          pipeline.lastSampleL = 0;
+          pipeline.lastSampleR = 0;
+        }
+        if (pipeline.emptyTicks >= SPEAKER_RESET_PRIME_EMPTY_TICKS) {
+          pipeline.primed = false;
+          pipeline.stalledPrimeTicks = 0;
+        }
       }
     }
 
@@ -1424,10 +1667,17 @@ export class DiscordVoiceBridge {
   private teardownSession(): void {
     this.stopMixerLoop();
 
-    for (const pipeline of [...this.speakerPipelines.values()]) {
+    for (const timer of this.resubscribeTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.resubscribeTimers.clear();
+    this.speakerErrorRetries.clear();
+
+    for (const pipeline of [...this.speakerPipelines.values(), ...this.drainingPipelines.values()]) {
       pipeline.cleanup();
     }
     this.speakerPipelines.clear();
+    this.drainingPipelines.clear();
     this.speakingUserIds.clear();
 
     if (this.playerSubscription) {

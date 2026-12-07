@@ -7,6 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { ChannelOccupiedError } from './api.js';
 import type { Controller } from './controller.js';
 import {
+  MAX_OUTBOUND_BACKLOG_BYTES,
   listDiscordGuilds,
   listDiscordVoiceChannels,
   testDiscordBotToken,
@@ -674,7 +675,7 @@ export function startUiServer(controller: Controller, home: string | undefined, 
 
   wss.on('connection', (ws: WebSocket) => {
     const unsub = controller.discordBridge.onDiscordAudioFrame((pcm) => {
-      if (ws.readyState === ws.OPEN) {
+      if (ws.readyState === ws.OPEN && ws.bufferedAmount < MAX_OUTBOUND_BACKLOG_BYTES) {
         ws.send(pcm, { binary: true }, () => undefined);
       }
     });
@@ -712,6 +713,9 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
+    }
+    if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') {
+      socket.setNoDelay(true);
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
