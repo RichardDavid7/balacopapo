@@ -41,6 +41,13 @@ import {
   type RemoteKeyInputEvent,
   type RemoteMouseInputEvent,
 } from './remoteInputInjector';
+import {
+  buildTaskbarOverlayPng,
+  compositeBgraStatusDots,
+  formatTrayTooltip,
+  type TrayIndicatorState,
+  type TrayVoiceIndicator,
+} from './trayBadge';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayDisplayInfo, OverlayEvent } from './overlay/types';
 import { deriveStartMinimizedFromArgs, parseExecPathFromDesktopFile, shouldReapplyAppImage } from './autoLaunch';
@@ -151,6 +158,9 @@ const keybindManager = new KeybindManager();
 const overlayManager = new OverlayManager();
 const remoteInputInjector = new RemoteInputInjector();
 let tray: Tray | null = null;
+let baseTrayIcon: Electron.NativeImage | null = null;
+let baseTrayBitmapCache: { width: number; height: number; scaleFactor: number; bitmap: Buffer } | null = null;
+const trayIndicatorState: TrayIndicatorState = { unreadCount: 0, voiceState: 'none' };
 let refreshTrayMenus: (() => void) | null = null;
 let isQuitting = false;
 let pendingDeepLink: string | null = null;
@@ -574,6 +584,9 @@ function createWindow(forceShow = false): void {
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
     remoteInputInjector.destroy();
+    trayIndicatorState.unreadCount = 0;
+    trayIndicatorState.voiceState = 'none';
+    refreshAppIconIndicators();
     try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
   };
   mainWindow.webContents.on('render-process-gone', resetPrivilegedSession);
@@ -655,13 +668,90 @@ function createWindow(forceShow = false): void {
   });
 }
 
+function getBaseTrayBitmap(): { width: number; height: number; scaleFactor: number; bitmap: Buffer } | null {
+  if (baseTrayBitmapCache) return baseTrayBitmapCache;
+  if (!baseTrayIcon || baseTrayIcon.isEmpty()) return null;
+  const px = process.platform === 'win32' ? 32 : process.platform === 'darwin' ? 44 : 22;
+  const scaleFactor = process.platform === 'darwin' ? 2 : 1;
+  try {
+    const resized = baseTrayIcon.resize({ width: px, height: px, quality: 'best' });
+    const size = resized.getSize();
+    const bitmap = resized.toBitmap();
+    if (size.width > 0 && size.height > 0 && bitmap.length >= size.width * size.height * 4) {
+      baseTrayBitmapCache = { width: size.width, height: size.height, scaleFactor, bitmap };
+      return baseTrayBitmapCache;
+    }
+  } catch {
+    // ignore resize/bitmap errors
+  }
+  return null;
+}
+
+function refreshAppIconIndicators(): void {
+  const language = getDesktopLanguage();
+  const tooltip = formatTrayTooltip('Balacopapo', trayIndicatorState, {
+    unread: translateDesktop(language, 'tray.statusUnread', {
+      count: String(Math.max(0, trayIndicatorState.unreadCount)),
+    }),
+    muted: translateDesktop(language, 'tray.statusMuted'),
+    deafened: translateDesktop(language, 'tray.statusDeafened'),
+  });
+
+  if (tray && !tray.isDestroyed() && baseTrayIcon) {
+    try {
+      tray.setToolTip(tooltip);
+      const isIdle = trayIndicatorState.unreadCount <= 0 && trayIndicatorState.voiceState === 'none';
+      if (isIdle) {
+        tray.setImage(baseTrayIcon);
+      } else {
+        const cached = getBaseTrayBitmap();
+        if (cached) {
+          const composited = compositeBgraStatusDots(
+            cached.bitmap,
+            cached.width,
+            cached.height,
+            trayIndicatorState,
+          );
+          const badged = nativeImage.createFromBitmap(composited, {
+            width: cached.width,
+            height: cached.height,
+            scaleFactor: cached.scaleFactor,
+          });
+          if (!badged.isEmpty()) {
+            tray.setImage(badged);
+          }
+        }
+      }
+    } catch {
+      // ignore tray icon update errors during shutdown
+    }
+  }
+
+  if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      const overlayPng = buildTaskbarOverlayPng(trayIndicatorState, 32);
+      if (overlayPng) {
+        const overlayImg = nativeImage.createFromBuffer(overlayPng);
+        mainWindow.setOverlayIcon(overlayImg, tooltip);
+      } else {
+        mainWindow.setOverlayIcon(null, '');
+      }
+    } catch {
+      // ignore taskbar overlay errors
+    }
+  }
+}
+
 function createTray(): void {
   const icon = loadTrayIcon();
+  baseTrayIcon = icon;
+  baseTrayBitmapCache = null;
   tray = new Tray(icon);
 
   tray.setToolTip('Balacopapo');
   // Context menu is set by the recoveryStore subscriber in app.whenReady,
   // which keeps the menu in sync with update/recovery state.
+  refreshAppIconIndicators();
 
   tray.on('click', () => {
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
@@ -794,8 +884,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.on('set-badge-count', (event, count: number) => {
     if (!isTrustedMainFrame(event)) return;
-    if (app.setBadgeCount && typeof count === 'number' && Number.isFinite(count)) {
-      app.setBadgeCount(Math.max(0, Math.floor(count)));
+    if (typeof count === 'number' && Number.isFinite(count)) {
+      const normalized = Math.max(0, Math.floor(count));
+      if (app.setBadgeCount) {
+        app.setBadgeCount(normalized);
+      }
+      if (trayIndicatorState.unreadCount !== normalized) {
+        trayIndicatorState.unreadCount = normalized;
+        refreshAppIconIndicators();
+      }
+    }
+  });
+
+  ipcMain.on('set-tray-voice-state', (event, rawState: unknown) => {
+    if (!isTrustedMainFrame(event)) return;
+    const nextState: TrayVoiceIndicator =
+      rawState === 'deafened' ? 'deafened' : rawState === 'muted' ? 'muted' : 'none';
+    if (trayIndicatorState.voiceState !== nextState) {
+      trayIndicatorState.voiceState = nextState;
+      refreshAppIconIndicators();
     }
   });
 
@@ -2009,6 +2116,7 @@ if (!gotTheLock) {
       }
       if (process.platform !== 'darwin') applyEditOnlyMenu();
       applyMenusForState(recoveryStore.get());
+      refreshAppIconIndicators();
     });
 
     initAutoUpdater();

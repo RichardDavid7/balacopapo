@@ -79,27 +79,61 @@ export async function importSoundToInstance(
     throw new HttpError(res.status, `HTTP ${res.status}`);
   }
 
-  const blob = await res.blob();
-  if (blob.size <= 0) {
+  const headerMime = res.headers?.get?.('content-type') ?? '';
+  const cleanHeaderMime = headerMime.split(';')[0]?.trim().toLowerCase() ?? '';
+  let bytes: ArrayBuffer;
+  let blobMime = '';
+  if (
+    (!cleanHeaderMime || cleanHeaderMime === 'text/plain' || cleanHeaderMime === 'application/octet-stream')
+    && typeof res.blob === 'function'
+  ) {
+    const rawBlob = await res.blob();
+    blobMime = typeof rawBlob.type === 'string' ? rawBlob.type : '';
+    bytes = typeof rawBlob.arrayBuffer === 'function'
+      ? await rawBlob.arrayBuffer()
+      : await res.arrayBuffer();
+  } else if (typeof res.arrayBuffer === 'function') {
+    bytes = await res.arrayBuffer();
+  } else {
+    const rawBlob = await res.blob();
+    blobMime = typeof rawBlob.type === 'string' ? rawBlob.type : '';
+    bytes = await rawBlob.arrayBuffer();
+  }
+
+  if (bytes.byteLength <= 0) {
     throw new HttpError(400, 'Empty sound file', null, 'validation_failed', {
       field: 'file',
       reason: 'Empty audio file',
     });
   }
-  if (blob.size > MAX_SOUNDBOARD_BYTES) {
+  if (bytes.byteLength > MAX_SOUNDBOARD_BYTES) {
     throw new HttpError(413, 'Sound file too large', null, 'validation_failed', {
       field: 'file',
       reason: 'Exceeds 5 MB limit',
     });
   }
 
-  const fileName = resolveImportFileName(sound.fileUrl, blob.type);
+  const effectiveMime = (
+    (cleanHeaderMime && cleanHeaderMime !== 'text/plain' && cleanHeaderMime !== 'application/octet-stream'
+      ? cleanHeaderMime
+      : '')
+    || blobMime.split(';')[0]?.trim().toLowerCase()
+    || cleanHeaderMime
+    || 'application/octet-stream'
+  );
+  const fileName = resolveImportFileName(sound.fileUrl, effectiveMime);
   const formData = new FormData();
   formData.append('name', sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound');
   formData.append('emoji', sound.emoji || '🔊');
   formData.append('durationMs', String(Math.max(0, Math.round(sound.durationMs ?? 0))));
   formData.append('scopeType', 'instance');
-  formData.append('file', blob, fileName);
+  // Construct a same-realm File/Blob so FormData.append never rejects cross-realm
+  // Node/Undici Blob instances (e.g., Node 22 + jsdom) and preserves the filename.
+  if (typeof File !== 'undefined') {
+    formData.append('file', new File([bytes], fileName, { type: effectiveMime }));
+  } else {
+    formData.append('file', new Blob([bytes], { type: effectiveMime }), fileName);
+  }
 
   return api.soundboard.create(formData);
 }

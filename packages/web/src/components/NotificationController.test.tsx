@@ -392,6 +392,55 @@ describe('Do Not Disturb', () => {
     expect(window.backspace.showNotification).not.toHaveBeenCalled();
     expect(setBadgeCount).toHaveBeenLastCalledWith(1);
   });
+
+  it('syncs voice mute/deafen tray indicator independently alongside unread notification badge', () => {
+    useAuthStore.setState({ user: { id: 'me', status: 'online' } as User });
+    useSpaceStore.setState({ channelToSpaceMap: new Map([['vc-1', 'space-1']]) });
+    const setBadgeCount = vi.fn();
+    const setTrayVoiceState = vi.fn();
+    window.backspace = {
+      onNotificationClick: vi.fn(() => () => {}),
+      onWindowFocusChange: vi.fn(),
+      showNotification: vi.fn(),
+      setBadgeCount,
+      setTrayVoiceState,
+    } as unknown as NonNullable<Window['backspace']>;
+
+    mountSettled();
+
+    // Unread notification + self mute coexist cleanly
+    act(() => {
+      useChatStore.setState({ unreadChannels: new Set(['dm-1']) });
+      useVoiceStore.setState({ isMuted: true, isDeafened: false });
+    });
+    expect(setBadgeCount).toHaveBeenLastCalledWith(1);
+    expect(setTrayVoiceState).toHaveBeenLastCalledWith('muted');
+
+    // Deafening overrides to 'deafened'
+    act(() => {
+      useVoiceStore.setState({ isMuted: true, isDeafened: true });
+    });
+    expect(setTrayVoiceState).toHaveBeenLastCalledWith('deafened');
+
+    // Unmuting & undeafening clears voice dot while space-mute in call restores 'muted'
+    act(() => {
+      useVoiceStore.setState({
+        isMuted: false,
+        isDeafened: false,
+        currentVoiceChannelId: 'vc-1',
+        spaceMutedUserIds: new Set(['space-1:me']),
+      });
+    });
+    expect(setTrayVoiceState).toHaveBeenLastCalledWith('muted');
+
+    act(() => {
+      useVoiceStore.setState({
+        currentVoiceChannelId: null,
+        spaceMutedUserIds: new Set(),
+      });
+    });
+    expect(setTrayVoiceState).toHaveBeenLastCalledWith('none');
+  });
 });
 
 describe('notification text follows the selected language', () => {

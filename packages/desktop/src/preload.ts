@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('backspace', {
   setBadgeCount: (count: number) => {
     ipcRenderer.send('set-badge-count', count);
   },
+  setTrayVoiceState: (state: 'none' | 'muted' | 'deafened') => {
+    ipcRenderer.send('set-tray-voice-state', state);
+  },
 
   // Auto-update, legacy per-event channels.
   //

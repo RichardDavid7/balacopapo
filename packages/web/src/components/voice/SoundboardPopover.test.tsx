@@ -46,7 +46,7 @@ vi.mock('../../hooks/useLiveKit', () => ({
   }),
 }));
 
-import { SoundboardPopover } from './SoundboardPopover';
+import { importSoundToInstance, SoundboardPopover } from './SoundboardPopover';
 import { SoundboardManagerPanel } from './SoundboardManagerPanel';
 import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -220,7 +220,9 @@ describe('SoundboardPopover', () => {
       mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true }));
 
       const audioBytes = new Uint8Array([1, 2, 3, 4]);
-      const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob([audioBytes], { type: 'audio/mpeg' }), { status: 200 }));
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(audioBytes, { status: 200, headers: { 'content-type': 'audio/mpeg' } }),
+      );
       vi.stubGlobal('fetch', fetchMock);
 
       const createObjectUrlMock = vi.fn(() => 'blob:mock-audio-url');
@@ -422,7 +424,7 @@ describe('SoundboardPopover', () => {
 
       const audioBytes = new Uint8Array([10, 20, 30, 40]);
       const fetchMock = vi.fn().mockResolvedValue(
-        new Response(new Blob([audioBytes], { type: 'audio/mp3' }), { status: 200 }),
+        new Response(audioBytes, { status: 200, headers: { 'content-type': 'audio/mp3' } }),
       );
       vi.stubGlobal('fetch', fetchMock);
 
@@ -449,6 +451,51 @@ describe('SoundboardPopover', () => {
       expect(uploadedFile.name).toBe('raw-clip.mp3');
 
       expect(useUIStore.getState().toasts.some((t) => t.message === 'Copied "Rimshot" to instance sounds.' && t.type === 'success')).toBe(true);
+    });
+
+    it('handles cross-realm foreign Blob responses without failing jsdom FormData.append (Node 22 regression)', async () => {
+      const audioBytes = new Uint8Array([1, 2, 3, 4]);
+      const imported = makeSound({
+        id: 'home-inst-cross-realm',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Rimshot',
+        emoji: '🥁',
+        folder: null,
+        fileUrl: '/api/soundboard/files/raw-clip.mp3',
+      });
+      mocks.create.mockResolvedValue(imported);
+      // Simulate a foreign-realm Blob (e.g. Node 22 Undici Blob inside jsdom) that is NOT `instanceof window.Blob`.
+      const foreignBlob = {
+        size: audioBytes.byteLength,
+        type: 'audio/mp3',
+        arrayBuffer: async () => audioBytes.buffer.slice(0),
+      };
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        blob: async () => foreignBlob,
+      }));
+
+      const noExtSound = makeSound({
+        id: 'space-cross',
+        scopeType: 'space',
+        scopeId: 'space-1',
+        name: 'Rimshot',
+        emoji: '🥁',
+        fileUrl: '/api/soundboard/files/raw-clip',
+        durationMs: 900,
+      });
+
+      const res = await importSoundToInstance(noExtSound, 'https://remote.example');
+      expect(res.id).toBe('home-inst-cross-realm');
+      expect(mocks.create).toHaveBeenCalledTimes(1);
+      const sentFormData = mocks.create.mock.calls[0]![0];
+      const uploadedFile = sentFormData.get('file') as File;
+      expect(uploadedFile).toBeInstanceOf(File);
+      expect(uploadedFile.name).toBe('raw-clip.mp3');
+      expect(uploadedFile.type).toBe('audio/mp3');
     });
 
     it('surfaces localized error toasts for 403, 404, 413, 400, and generic failures', async () => {

@@ -4,10 +4,16 @@ import { useChatStore, addedRealtimeMessageEvents } from '../stores/chatStore';
 import { useVoiceStore } from '../stores/voiceStore';
 import { useAuthStore } from '../stores/authStore';
 import { isElectron } from '../platform/platform';
-import { onNotificationClick, updateBadgeCount } from '../platform/notifications';
+import {
+  onNotificationClick,
+  updateBadgeCount,
+  updateVoiceIndicator,
+  type AppVoiceIndicator,
+} from '../platform/notifications';
 import { messageAlertsUser, showAlertNotification } from '../utils/alerts';
 import i18n from '../i18n';
-import { useSpaceStore } from '../stores/spaceStore';
+import { getMyUserIdForOrigin, useSpaceStore } from '../stores/spaceStore';
+import { voiceSessionOrigin } from '../utils/dmCall';
 import { useUIStore } from '../stores/uiStore';
 import { replaceEmojiShortcodesInMarkdownSource } from '../utils/emojiShortcodes';
 import { isStickerMessage } from '../utils/stickerMessages';
@@ -21,6 +27,30 @@ import { isStickerMessage } from '../utils/stickerMessages';
  * `showAlertNotification`, which applies the Do Not Disturb rule; the badge
  * does not, because it is silent (sounds.md).
  */
+export function resolveAppVoiceIndicator(): AppVoiceIndicator {
+  const voice = useVoiceStore.getState();
+  const inCall = Boolean(voice.currentVoiceChannelId || voice.activeDmCall);
+  const spaceId = !voice.activeDmCall && voice.currentVoiceChannelId
+    ? (useSpaceStore.getState().channelToSpaceMap.get(voice.currentVoiceChannelId) ?? null)
+    : null;
+  const myUserId =
+    getMyUserIdForOrigin(voiceSessionOrigin(voice))
+    ?? useAuthStore.getState().user?.id
+    ?? null;
+  const key = spaceId && myUserId ? `${spaceId}:${myUserId}` : null;
+
+  if (voice.isDeafened || (inCall && key !== null && voice.spaceDeafenedUserIds.has(key))) {
+    return 'deafened';
+  }
+  if (
+    voice.isMuted
+    || (inCall && key !== null && (voice.spaceMutedUserIds.has(key) || voice.permissionMutedUserIds.has(key)))
+  ) {
+    return 'muted';
+  }
+  return 'none';
+}
+
 export function NotificationController() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
@@ -113,12 +143,47 @@ export function NotificationController() {
     };
   }, [currentUser?.id]);
 
-  // Badge count (Electron only)
+  // Badge count + tray/taskbar/favicon notification dot
   useEffect(() => {
-    const unsubscribe = useChatStore.subscribe((state) => {
-      updateBadgeCount(state.unreadChannels.size);
-    });
+    let lastCount: number | null = null;
+    const sync = () => {
+      const next = useChatStore.getState().unreadChannels.size;
+      if (lastCount === null && next === 0) {
+        lastCount = 0;
+        return;
+      }
+      if (next !== lastCount) {
+        lastCount = next;
+        updateBadgeCount(next);
+      }
+    };
+    sync();
+    const unsubscribe = useChatStore.subscribe(sync);
     return unsubscribe;
+  }, []);
+
+  // Tray/taskbar/favicon voice mute/deafen indicator dot
+  useEffect(() => {
+    let lastVoice: AppVoiceIndicator = 'none';
+    const syncVoice = () => {
+      const next = resolveAppVoiceIndicator();
+      if (next !== lastVoice) {
+        lastVoice = next;
+        updateVoiceIndicator(next);
+      }
+    };
+    syncVoice();
+    const unsubVoice = useVoiceStore.subscribe(syncVoice);
+    const unsubSpace = useSpaceStore.subscribe(syncVoice);
+    const unsubAuth = useAuthStore.subscribe(syncVoice);
+    return () => {
+      unsubVoice();
+      unsubSpace();
+      unsubAuth();
+      if (lastVoice !== 'none') {
+        updateVoiceIndicator('none');
+      }
+    };
   }, []);
 
   // DM call notification
