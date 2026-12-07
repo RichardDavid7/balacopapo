@@ -120,8 +120,16 @@ export function buildCameraUvcApplyArgs(opts: CameraUvcApplyOptions): string[] |
   return hasAction ? args : null;
 }
 
+let _helperQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueHelper<T>(fn: () => Promise<T>): Promise<T> {
+  const next = _helperQueue.then(fn, fn);
+  _helperQueue = next.catch(() => {});
+  return next;
+}
+
 function runHelperJson(binPath: string, args: string[], timeoutMs = 3500): Promise<Record<string, unknown> | null> {
-  return new Promise((resolve) => {
+  return enqueueHelper(() => new Promise((resolve) => {
     execFile(
       binPath,
       args,
@@ -144,7 +152,7 @@ function runHelperJson(binPath: string, args: string[], timeoutMs = 3500): Promi
         }
       },
     );
-  });
+  }));
 }
 
 export async function probeCameraUvc(binOverride?: string | null): Promise<CameraUvcProbeResult> {

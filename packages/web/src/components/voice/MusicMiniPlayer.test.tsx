@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MusicPlayerState } from '@backspace/shared';
 import { MusicMiniPlayer } from './MusicMiniPlayer';
@@ -132,12 +132,34 @@ function resetStores(
   });
 }
 
+function getButton(matcher: string | RegExp): HTMLButtonElement {
+  const btn = queryButton(matcher);
+  if (!btn) {
+    throw new Error(`Unable to find button matching ${String(matcher)}`);
+  }
+  return btn;
+}
+
+function queryButton(matcher: string | RegExp): HTMLButtonElement | null {
+  const matches = (value: string | null | undefined) => {
+    if (!value) return false;
+    return typeof matcher === 'string' ? value === matcher : matcher.test(value);
+  };
+  const buttons = Array.from(document.querySelectorAll('button'));
+  return (
+    buttons.find(
+      (btn) => matches(btn.getAttribute('aria-label')) || matches(btn.textContent?.trim()),
+    ) ?? null
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
 describe('MusicMiniPlayer', () => {
   it('shows normal vote controls, personal local volume, and own-track removal for regular listeners without bypass', async () => {
+    const user = userEvent.setup({ delay: null });
     resetStores({ isAdmin: false });
     render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
 
@@ -145,8 +167,8 @@ describe('MusicMiniPlayer', () => {
     expect(screen.queryByText('Direct control (Bypass)')).not.toBeInTheDocument();
 
     // Vote skip calls music.vote
-    await userEvent.click(screen.getByRole('button', { name: /Skip/i }));
-    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'skip'));
+    await user.click(getButton(/Skip/i));
+    expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'skip');
 
     // Personal local volume adjusts participantVolumes for bot-music-ch-music
     const localSlider = screen.getByLabelText('My volume');
@@ -154,34 +176,33 @@ describe('MusicMiniPlayer', () => {
     expect(useVoiceStore.getState().participantVolumes.get('bot-music-ch-music')).toBe(140);
 
     // Regular member can remove only their own queued track, not someone else's
-    const removeOwnBtn = screen.getByRole('button', { name: /Delete My Own Song/i });
+    const removeOwnBtn = getButton(/Delete My Own Song/i);
     expect(removeOwnBtn).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Delete Someone Else Song/i })).not.toBeInTheDocument();
+    expect(queryButton(/Delete Someone Else Song/i)).not.toBeInTheDocument();
 
     // Index 0 has "Up next" badge and no Vote Play Next button; total duration (180 + 190 = 6:10) is shown
     expect(screen.getByText('Up next')).toBeInTheDocument();
     expect(screen.getByText(/6:10/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Vote to play "My Own Song" next/i })).not.toBeInTheDocument();
+    expect(queryButton(/Vote to play "My Own Song" next/i)).not.toBeInTheDocument();
 
     // Index 1 shows normal Vote Play Next pill for regular listeners
-    const votePlayNextBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next/i });
+    const votePlayNextBtn = getButton(/Vote to play "Someone Else Song" next/i);
     expect(votePlayNextBtn).toHaveTextContent('⏭ 0/2');
-    await userEvent.click(votePlayNextBtn);
-    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other'));
+    await user.click(votePlayNextBtn);
+    expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other');
 
     // Regular listeners do NOT see manager bypass buttons (Add Next, Shuffle, #1, Play Now)
-    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Shuffle' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Play "Someone Else Song" next \(Bypass\)/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Play "Someone Else Song" now \(Bypass\)/i })).not.toBeInTheDocument();
+    expect(queryButton('Next')).not.toBeInTheDocument();
+    expect(queryButton('Shuffle')).not.toBeInTheDocument();
+    expect(queryButton(/Play "Someone Else Song" next \(Bypass\)/i)).not.toBeInTheDocument();
+    expect(queryButton(/Play "Someone Else Song" now \(Bypass\)/i)).not.toBeInTheDocument();
 
-    await userEvent.click(removeOwnBtn);
-    await waitFor(() => {
-      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_remove', value: 'trk-own' });
-    });
+    await user.click(removeOwnBtn);
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_remove', value: 'trk-own' });
   });
 
   it('shows BOTH normal vote controls AND direct bypass controls for admins and MANAGE_MUSIC managers', async () => {
+    const user = userEvent.setup({ delay: null });
     resetStores({ isAdmin: false, channelPerms: String(PermissionBits.MANAGE_MUSIC) });
     render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
 
@@ -191,51 +212,43 @@ describe('MusicMiniPlayer', () => {
     expect(screen.getByLabelText('Bot global volume')).toBeInTheDocument();
 
     // Clicking normal vote skip calls music.vote (NOT bypass control)
-    const voteSkipBtn = screen.getByRole('button', { name: /^Skip\s*0\/2$/i });
-    await userEvent.click(voteSkipBtn);
-    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'skip'));
+    const voteSkipBtn = getButton(/^Skip\s*0\/2$/i);
+    await user.click(voteSkipBtn);
+    expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'skip');
 
     // Clicking bypass Skip now calls music.control
-    const bypassSkipBtn = screen.getByRole('button', { name: 'Skip now' });
-    await userEvent.click(bypassSkipBtn);
-    await waitFor(() => expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'skip', value: undefined }));
+    const bypassSkipBtn = getButton('Skip now');
+    await user.click(bypassSkipBtn);
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'skip', value: undefined });
 
     // Manager STILL sees normal Vote Play Next on index 1 alongside bypass #1 and ▶
-    const votePlayNextBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next/i });
-    await userEvent.click(votePlayNextBtn);
-    await waitFor(() => expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other'));
+    const votePlayNextBtn = getButton(/Vote to play "Someone Else Song" next/i);
+    await user.click(votePlayNextBtn);
+    expect(mocks.vote).toHaveBeenCalledWith('ch-music', 'play_next', 'trk-other');
 
-    const bypassPlayNextBtn = screen.getByRole('button', { name: 'Play "Someone Else Song" next (Bypass)' });
+    const bypassPlayNextBtn = getButton('Play "Someone Else Song" next (Bypass)');
     expect(bypassPlayNextBtn).toHaveTextContent('#1');
-    await userEvent.click(bypassPlayNextBtn);
-    await waitFor(() => {
-      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_play_next', value: 'trk-other' });
-    });
+    await user.click(bypassPlayNextBtn);
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_play_next', value: 'trk-other' });
 
-    const playNowBtn = screen.getByRole('button', { name: 'Play "Someone Else Song" now (Bypass)' });
+    const playNowBtn = getButton('Play "Someone Else Song" now (Bypass)');
     expect(playNowBtn).toHaveTextContent('▶');
-    await userEvent.click(playNowBtn);
-    await waitFor(() => {
-      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_jump', value: 'trk-other' });
-    });
+    await user.click(playNowBtn);
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_jump', value: 'trk-other' });
 
     // Manager can shuffle queue
-    const shuffleBtn = screen.getByRole('button', { name: 'Shuffle' });
-    await userEvent.click(shuffleBtn);
-    await waitFor(() => {
-      expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_shuffle', value: undefined });
-    });
+    const shuffleBtn = getButton('Shuffle');
+    await user.click(shuffleBtn);
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', { action: 'queue_shuffle', value: undefined });
 
     // Manager can add a track directly as Next (playNext: true) using search query or URL
     const input = screen.getByPlaceholderText('Search song name or paste URL...');
-    await userEvent.type(input, 'Daft Punk Around the World');
-    const addNextBtn = screen.getByRole('button', { name: 'Next' });
-    await userEvent.click(addNextBtn);
-    await waitFor(() => {
-      expect(mocks.enqueue).toHaveBeenCalledWith('ch-music', {
-        url: 'Daft Punk Around the World',
-        playNext: true,
-      });
+    await user.type(input, 'Daft Punk Around the World');
+    const addNextBtn = getButton('Next');
+    await user.click(addNextBtn);
+    expect(mocks.enqueue).toHaveBeenCalledWith('ch-music', {
+      url: 'Daft Punk Around the World',
+      playNext: true,
     });
   });
 
@@ -248,7 +261,7 @@ describe('MusicMiniPlayer', () => {
     });
     const { unmount } = render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
 
-    const votedBtn = screen.getByRole('button', { name: /Vote to play "Someone Else Song" next \(1\/2/i });
+    const votedBtn = getButton(/Vote to play "Someone Else Song" next \(1\/2/i);
     expect(votedBtn).toHaveTextContent('⏭ 1/2');
     expect(votedBtn.className).toContain('bg-accent-mint/20');
     expect(votedBtn.className).toContain('text-accent-mint');

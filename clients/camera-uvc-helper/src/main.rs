@@ -299,8 +299,8 @@ mod backend {
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq, Eq)]
-    struct Guid {
-        data1: u32,
+    pub(super) struct Guid {
+        pub(super) data1: u32,
         data2: u16,
         data3: u16,
         data4: [u8; 8],
@@ -360,6 +360,18 @@ mod backend {
         data3: 0x11D2,
         data4: [0xB2, 0x7A, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96],
     };
+    pub(super) const KSNODETYPE_VIDEO_CAMERA_TERMINAL: Guid = Guid {
+        data1: 0xDFF2_29E6,
+        data2: 0xF70F,
+        data3: 0x11D0,
+        data4: [0xB9, 0x17, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96],
+    };
+    pub(super) const KSNODETYPE_VIDEO_PROCESSING: Guid = Guid {
+        data1: 0xDFF2_29E5,
+        data2: 0xF70F,
+        data3: 0x11D0,
+        data4: [0xB9, 0x17, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96],
+    };
     const PROPSETID_VIDCAP_VIDEOPROCAMP: Guid = Guid {
         data1: 0xC6E1_3360,
         data2: 0x30AC,
@@ -385,7 +397,7 @@ mod backend {
 
     #[repr(C, align(8))]
     #[derive(Clone, Copy)]
-    struct KsProperty {
+    pub(super) struct KsProperty {
         set: Guid,
         id: u32,
         flags: u32,
@@ -393,7 +405,7 @@ mod backend {
 
     #[repr(C, align(8))]
     #[derive(Clone, Copy)]
-    struct KspNode {
+    pub(super) struct KspNode {
         property: KsProperty,
         node_id: u32,
         reserved: u32,
@@ -401,7 +413,7 @@ mod backend {
 
     #[repr(C, align(8))]
     #[derive(Clone, Copy)]
-    struct KsPropertyMemberStruct {
+    pub(super) struct KsPropertyMemberStruct {
         property: KsProperty,
         value: i32,
         flags: u32,
@@ -410,7 +422,7 @@ mod backend {
 
     #[repr(C, align(8))]
     #[derive(Clone, Copy)]
-    struct KsPropertyNodeMemberStruct {
+    pub(super) struct KsPropertyNodeMemberStruct {
         node_property: KspNode,
         value: i32,
         flags: u32,
@@ -621,6 +633,48 @@ mod backend {
         result
     }
 
+    unsafe fn collect_preferred_nodes(
+        topo: *mut ComObj<IKsTopologyInfoVtbl>,
+        num_nodes: u32,
+        preferred_type: &Guid,
+    ) -> Vec<u32> {
+        let mut matching = Vec::new();
+        for node_id in 0..num_nodes {
+            let mut node_type: Guid = zeroed();
+            let hr = ((*(*topo).lp_vtbl).get_node_type)(
+                topo as *mut c_void,
+                node_id,
+                &mut node_type,
+            );
+            if hr >= 0 && node_type == *preferred_type {
+                matching.push(node_id);
+            }
+        }
+        if matching.is_empty() {
+            (0..num_nodes).collect()
+        } else {
+            matching
+        }
+    }
+
+    unsafe fn filter_candidate_nodes(
+        filter: *mut ComObj<IUnknownVtbl>,
+        num_nodes: u32,
+        preferred_type: &Guid,
+    ) -> Vec<u32> {
+        if num_nodes == 0 {
+            return Vec::new();
+        }
+        if let Some(topo) =
+            query_interface::<IUnknownVtbl, IKsTopologyInfoVtbl>(filter, &IID_IKS_TOPOLOGY_INFO)
+        {
+            let nodes = collect_preferred_nodes(topo, num_nodes, preferred_type);
+            release_obj(topo);
+            return nodes;
+        }
+        (0..num_nodes).collect()
+    }
+
     unsafe fn ks_get_prop(
         filter: *mut ComObj<IUnknownVtbl>,
         set: Guid,
@@ -628,8 +682,14 @@ mod backend {
         num_nodes: u32,
     ) -> Option<(i32, u32)> {
         let ks = query_interface::<IUnknownVtbl, IKsControlVtbl>(filter, &IID_IKS_CONTROL)?;
+        let preferred_type = if set == PROPSETID_VIDCAP_CAMERACONTROL {
+            &KSNODETYPE_VIDEO_CAMERA_TERMINAL
+        } else {
+            &KSNODETYPE_VIDEO_PROCESSING
+        };
+        let candidate_nodes = filter_candidate_nodes(filter, num_nodes, preferred_type);
         let mut found = None;
-        for node_id in 0..num_nodes {
+        for node_id in candidate_nodes {
             let mut cmd = KsPropertyNodeMemberStruct {
                 node_property: KspNode {
                     property: KsProperty {
@@ -647,8 +707,8 @@ mod backend {
             let mut bytes = 0u32;
             let hr = ((*(*ks).lp_vtbl).ks_property)(
                 ks as *mut c_void,
-                &mut cmd as *mut _ as *mut c_void,
-                size_of::<KsPropertyNodeMemberStruct>() as u32,
+                &mut cmd.node_property as *mut KspNode as *mut c_void,
+                size_of::<KspNode>() as u32,
                 &mut cmd as *mut _ as *mut c_void,
                 size_of::<KsPropertyNodeMemberStruct>() as u32,
                 &mut bytes,
@@ -672,8 +732,8 @@ mod backend {
             let mut bytes = 0u32;
             let hr = ((*(*ks).lp_vtbl).ks_property)(
                 ks as *mut c_void,
-                &mut cmd as *mut _ as *mut c_void,
-                size_of::<KsPropertyMemberStruct>() as u32,
+                &mut cmd.property as *mut KsProperty as *mut c_void,
+                size_of::<KsProperty>() as u32,
                 &mut cmd as *mut _ as *mut c_void,
                 size_of::<KsPropertyMemberStruct>() as u32,
                 &mut bytes,
@@ -697,8 +757,14 @@ mod backend {
         let Some(ks) = query_interface::<IUnknownVtbl, IKsControlVtbl>(filter, &IID_IKS_CONTROL) else {
             return false;
         };
+        let preferred_type = if set == PROPSETID_VIDCAP_CAMERACONTROL {
+            &KSNODETYPE_VIDEO_CAMERA_TERMINAL
+        } else {
+            &KSNODETYPE_VIDEO_PROCESSING
+        };
+        let candidate_nodes = filter_candidate_nodes(filter, num_nodes, preferred_type);
         let mut ok = false;
-        for node_id in 0..num_nodes {
+        for node_id in candidate_nodes {
             let mut cmd = KsPropertyNodeMemberStruct {
                 node_property: KspNode {
                     property: KsProperty {
@@ -716,8 +782,8 @@ mod backend {
             let mut bytes = 0u32;
             let hr = ((*(*ks).lp_vtbl).ks_property)(
                 ks as *mut c_void,
-                &mut cmd as *mut _ as *mut c_void,
-                size_of::<KsPropertyNodeMemberStruct>() as u32,
+                &mut cmd.node_property as *mut KspNode as *mut c_void,
+                size_of::<KspNode>() as u32,
                 &mut cmd as *mut _ as *mut c_void,
                 size_of::<KsPropertyNodeMemberStruct>() as u32,
                 &mut bytes,
@@ -741,8 +807,8 @@ mod backend {
             let mut bytes = 0u32;
             let hr = ((*(*ks).lp_vtbl).ks_property)(
                 ks as *mut c_void,
-                &mut cmd as *mut _ as *mut c_void,
-                size_of::<KsPropertyMemberStruct>() as u32,
+                &mut cmd.property as *mut KsProperty as *mut c_void,
+                size_of::<KsProperty>() as u32,
                 &mut cmd as *mut _ as *mut c_void,
                 size_of::<KsPropertyMemberStruct>() as u32,
                 &mut bytes,
@@ -759,7 +825,9 @@ mod backend {
         if let Some(topo) =
             query_interface::<IUnknownVtbl, IKsTopologyInfoVtbl>(filter, &IID_IKS_TOPOLOGY_INFO)
         {
-            for node_id in 0..num_nodes {
+            let candidate_nodes =
+                collect_preferred_nodes(topo, num_nodes, &KSNODETYPE_VIDEO_PROCESSING);
+            for node_id in candidate_nodes {
                 let mut node_ptr: *mut c_void = null_mut();
                 let hr = ((*(*topo).lp_vtbl).create_node_instance)(
                     topo as *mut c_void,
@@ -813,23 +881,35 @@ mod backend {
         None
     }
 
+    unsafe fn verify_power_line(
+        filter: *mut ComObj<IUnknownVtbl>,
+        num_nodes: u32,
+        flicker: FlickerSetting,
+    ) -> bool {
+        if flicker == FlickerSetting::Auto {
+            return true;
+        }
+        let expected = flicker.uvc_value();
+        match probe_power_line(filter, num_nodes) {
+            Some(actual) => actual == expected,
+            None => true,
+        }
+    }
+
     unsafe fn apply_power_line(
         filter: *mut ComObj<IUnknownVtbl>,
         num_nodes: u32,
         flicker: FlickerSetting,
     ) -> bool {
         let target_val = flicker.uvc_value();
-        let flags = if flicker == FlickerSetting::Auto {
-            FLAGS_AUTO
-        } else {
-            FLAGS_MANUAL
-        };
 
         // Tier 1: UVC Processing Unit node (`IVideoProcAmp::put_PowerlineFrequency`)
         if let Some(topo) =
             query_interface::<IUnknownVtbl, IKsTopologyInfoVtbl>(filter, &IID_IKS_TOPOLOGY_INFO)
         {
-            for node_id in 0..num_nodes {
+            let candidate_nodes =
+                collect_preferred_nodes(topo, num_nodes, &KSNODETYPE_VIDEO_PROCESSING);
+            for node_id in candidate_nodes {
                 let mut node_ptr: *mut c_void = null_mut();
                 let hr = ((*(*topo).lp_vtbl).create_node_instance)(
                     topo as *mut c_void,
@@ -852,25 +932,39 @@ mod backend {
                         &mut def_v,
                         &mut caps,
                     );
-                    let clamped_val = if flicker == FlickerSetting::Auto && max_v < 3 {
-                        def_v.clamp(min_v, max_v)
-                    } else {
-                        target_val.clamp(min_v, max_v)
-                    };
-                    let mut set_hr = ((*(*vpa).lp_vtbl).put_powerline_frequency)(
-                        vpa as *mut c_void,
-                        clamped_val,
-                        FLAGS_MANUAL,
-                    );
-                    if set_hr < 0 && flicker == FlickerSetting::Auto {
-                        set_hr = ((*(*vpa).lp_vtbl).put_powerline_frequency)(
+                    let clamped_def = def_v.clamp(min_v, max_v);
+                    let set_hr = if flicker == FlickerSetting::Auto {
+                        let mut hr_auto = ((*(*vpa).lp_vtbl).put_powerline_frequency)(
                             vpa as *mut c_void,
-                            def_v,
+                            clamped_def,
                             FLAGS_AUTO,
                         );
-                    }
+                        if hr_auto < 0 && max_v >= 3 {
+                            hr_auto = ((*(*vpa).lp_vtbl).put_powerline_frequency)(
+                                vpa as *mut c_void,
+                                3,
+                                FLAGS_AUTO,
+                            );
+                        }
+                        if hr_auto < 0 {
+                            let manual_val = if max_v >= 3 { 3 } else { clamped_def };
+                            hr_auto = ((*(*vpa).lp_vtbl).put_powerline_frequency)(
+                                vpa as *mut c_void,
+                                manual_val,
+                                FLAGS_MANUAL,
+                            );
+                        }
+                        hr_auto
+                    } else {
+                        let clamped_val = target_val.clamp(min_v, max_v);
+                        ((*(*vpa).lp_vtbl).put_powerline_frequency)(
+                            vpa as *mut c_void,
+                            clamped_val,
+                            FLAGS_MANUAL,
+                        )
+                    };
                     release_obj(vpa);
-                    if set_hr >= 0 {
+                    if set_hr >= 0 && verify_power_line(filter, num_nodes, flicker) {
                         release_obj(topo);
                         return true;
                     }
@@ -880,25 +974,46 @@ mod backend {
         }
 
         // Tier 2: Kernel Streaming `IKsControl::KsProperty`
-        if ks_set_prop(
+        if flicker == FlickerSetting::Auto {
+            if ks_set_prop(
+                filter,
+                PROPSETID_VIDCAP_VIDEOPROCAMP,
+                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
+                3,
+                FLAGS_AUTO as u32,
+                num_nodes,
+            ) || ks_set_prop(
+                filter,
+                PROPSETID_VIDCAP_VIDEOPROCAMP,
+                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
+                2,
+                FLAGS_AUTO as u32,
+                num_nodes,
+            ) || ks_set_prop(
+                filter,
+                PROPSETID_VIDCAP_VIDEOPROCAMP,
+                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
+                3,
+                FLAGS_MANUAL as u32,
+                num_nodes,
+            ) || ks_set_prop(
+                filter,
+                PROPSETID_VIDCAP_VIDEOPROCAMP,
+                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
+                2,
+                FLAGS_MANUAL as u32,
+                num_nodes,
+            ) {
+                return true;
+            }
+        } else if ks_set_prop(
             filter,
             PROPSETID_VIDCAP_VIDEOPROCAMP,
             KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
             target_val,
             FLAGS_MANUAL as u32,
             num_nodes,
-        ) {
-            return true;
-        }
-        if flicker == FlickerSetting::Auto
-            && ks_set_prop(
-                filter,
-                PROPSETID_VIDCAP_VIDEOPROCAMP,
-                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY,
-                2,
-                flags as u32,
-                num_nodes,
-            )
+        ) && verify_power_line(filter, num_nodes, flicker)
         {
             return true;
         }
@@ -908,14 +1023,49 @@ mod backend {
             filter,
             &PROPSETID_VIDCAP_VIDEOPROCAMP,
         ) {
-            let hr = ((*(*dshow_vpa).lp_vtbl).set)(
-                dshow_vpa as *mut c_void,
-                KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
-                target_val,
-                FLAGS_MANUAL,
-            );
+            let ok = if flicker == FlickerSetting::Auto {
+                let mut hr = ((*(*dshow_vpa).lp_vtbl).set)(
+                    dshow_vpa as *mut c_void,
+                    KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
+                    3,
+                    FLAGS_AUTO,
+                );
+                if hr < 0 {
+                    hr = ((*(*dshow_vpa).lp_vtbl).set)(
+                        dshow_vpa as *mut c_void,
+                        KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
+                        2,
+                        FLAGS_AUTO,
+                    );
+                }
+                if hr < 0 {
+                    hr = ((*(*dshow_vpa).lp_vtbl).set)(
+                        dshow_vpa as *mut c_void,
+                        KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
+                        3,
+                        FLAGS_MANUAL,
+                    );
+                }
+                if hr < 0 {
+                    hr = ((*(*dshow_vpa).lp_vtbl).set)(
+                        dshow_vpa as *mut c_void,
+                        KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
+                        2,
+                        FLAGS_MANUAL,
+                    );
+                }
+                hr >= 0
+            } else {
+                let hr = ((*(*dshow_vpa).lp_vtbl).set)(
+                    dshow_vpa as *mut c_void,
+                    KSPROPERTY_VIDEOPROCAMP_POWERLINE_FREQUENCY as i32,
+                    target_val,
+                    FLAGS_MANUAL,
+                );
+                hr >= 0 && verify_power_line(filter, num_nodes, flicker)
+            };
             release_obj(dshow_vpa);
-            if hr >= 0 {
+            if ok {
                 return true;
             }
         }
@@ -1590,5 +1740,29 @@ mod tests {
             req.device_query.as_deref(),
             Some("HD Pro Webcam C920 (046d:082d)")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ks_structs_match_windows_ksmedia_sizes_and_alignment() {
+        use std::mem::{align_of, size_of};
+
+        assert_eq!(size_of::<backend::Guid>(), 16);
+        assert_eq!(size_of::<backend::KsProperty>(), 24);
+        assert_eq!(align_of::<backend::KsProperty>(), 8);
+        assert_eq!(size_of::<backend::KspNode>(), 32);
+        assert_eq!(align_of::<backend::KspNode>(), 8);
+        assert_eq!(size_of::<backend::KsPropertyMemberStruct>(), 40);
+        assert_eq!(align_of::<backend::KsPropertyMemberStruct>(), 8);
+        assert_eq!(size_of::<backend::KsPropertyNodeMemberStruct>(), 48);
+        assert_eq!(align_of::<backend::KsPropertyNodeMemberStruct>(), 8);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ks_node_type_guids_match_windows_ksmedia() {
+        assert_eq!(backend::KSNODETYPE_VIDEO_CAMERA_TERMINAL.data1, 0xDFF2_29E6);
+        assert_ne!(backend::KSNODETYPE_VIDEO_CAMERA_TERMINAL.data1, 0xDFF2_29E4);
+        assert_eq!(backend::KSNODETYPE_VIDEO_PROCESSING.data1, 0xDFF2_29E5);
     }
 }

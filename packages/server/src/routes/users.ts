@@ -16,7 +16,8 @@ import {
   type UserSocialConnection,
 } from '@backspace/shared';
 import { sanitizeUser } from '../utils/sanitize.js';
-import { clearLastFmCache, normalizeLastFmUsername } from '../services/lastfm.js';
+import { encryptSecret } from '../utils/secretCrypto.js';
+import { clearLastFmCache, LASTFM_API_KEY_RE, LASTFM_API_SECRET_RE, normalizeLastFmUsername } from '../services/lastfm.js';
 import { recordUserProfileAuditForSpaces, snapshotUploadForAudit } from '../utils/auditLog.js';
 import { applyChosenStatus } from '../ws/presence.js';
 import { presenceUpdateFor } from '../ws/presenceEvent.js';
@@ -280,7 +281,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.patch<{ Body: UpdateUserRequest }>('/api/users/@me', { preHandler: authenticate }, async (request, reply) => {
-    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, lastfmUsername, lastfmShowNowPlaying, socialConnections } = request.body;
+    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections } = request.body;
     const db = getDb();
 
     const updateData: Record<string, string | null | undefined> = {};
@@ -549,6 +550,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       (updateData as Record<string, unknown>).showActivity = showActivity ? 1 : 0;
     }
 
+    let clearLastfmUserCache = false;
+
     if (lastfmUsername !== undefined) {
       if (lastfmUsername === null || (typeof lastfmUsername === 'string' && lastfmUsername.trim() === '')) {
         updateData.lastfmUsername = null;
@@ -559,8 +562,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         }
         updateData.lastfmUsername = normalized;
       }
-      if (preUpdateUser.lastfmUsername) clearLastFmCache(preUpdateUser.lastfmUsername);
-      if (updateData.lastfmUsername) clearLastFmCache(updateData.lastfmUsername);
+      clearLastfmUserCache = true;
     }
 
     if (lastfmShowNowPlaying !== undefined) {
@@ -568,6 +570,43 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 400, 'validation_failed', { field: 'lastfmShowNowPlaying', reason: 'must be a boolean' });
       }
       (updateData as Record<string, unknown>).lastfmShowNowPlaying = lastfmShowNowPlaying ? 1 : 0;
+      clearLastfmUserCache = true;
+    }
+
+    if (lastfmApiKey !== undefined) {
+      if (lastfmApiKey === null || lastfmApiKey === '') {
+        updateData.lastfmApiKey = null;
+      } else if (typeof lastfmApiKey !== 'string') {
+        return sendError(reply, 400, 'validation_failed', { field: 'lastfmApiKey', reason: 'must be a string or null' });
+      } else {
+        const trimmedKey = lastfmApiKey.trim();
+        if (!LASTFM_API_KEY_RE.test(trimmedKey)) {
+          return sendError(reply, 400, 'validation_failed', { field: 'lastfmApiKey', reason: 'must be a 32-character hexadecimal key' });
+        }
+        updateData.lastfmApiKey = encryptSecret(trimmedKey);
+      }
+      clearLastfmUserCache = true;
+    }
+
+    if (lastfmApiSecret !== undefined) {
+      if (lastfmApiSecret === null || lastfmApiSecret === '') {
+        updateData.lastfmApiSecret = null;
+      } else if (typeof lastfmApiSecret !== 'string') {
+        return sendError(reply, 400, 'validation_failed', { field: 'lastfmApiSecret', reason: 'must be a string or null' });
+      } else {
+        const trimmedSecret = lastfmApiSecret.trim();
+        if (!LASTFM_API_SECRET_RE.test(trimmedSecret)) {
+          return sendError(reply, 400, 'validation_failed', { field: 'lastfmApiSecret', reason: 'must be 16-128 non-whitespace characters' });
+        }
+        updateData.lastfmApiSecret = encryptSecret(trimmedSecret);
+      }
+      clearLastfmUserCache = true;
+    }
+
+    if (clearLastfmUserCache) {
+      clearLastFmCache(request.userId);
+      if (preUpdateUser.lastfmUsername) clearLastFmCache(preUpdateUser.lastfmUsername);
+      if (updateData.lastfmUsername) clearLastFmCache(updateData.lastfmUsername);
     }
 
     if (socialConnections !== undefined) {

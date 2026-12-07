@@ -1,14 +1,133 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { SoundboardScopeType, SoundboardSound } from '@backspace/shared';
+import { api, HttpError } from '../../api/client';
+import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { getApiForOrigin, getMyUserIdForOrigin, useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { getActiveRoom } from '../../hooks/useLiveKit';
+import { describeCodedError } from '../../i18n/errors';
 import { voiceSessionOrigin } from '../../utils/dmCall';
 import { encodeSoundboardPlay } from '../../utils/soundboardProtocol';
 import { cacheSoundboardCatalog } from '../../utils/soundboardPlay';
+
+const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
+const MAX_SOUNDBOARD_NAME = 40;
+const SUPPORTED_SOUND_EXTS = new Set(['wav', 'mp3', 'ogg', 'webm', 'm4a', 'aac', 'flac', 'opus']);
+const BLOB_MIME_TO_EXT: Record<string, string> = {
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/mpeg3': 'mp3',
+  'audio/x-mpeg-3': 'mp3',
+  'audio/x-mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/vorbis': 'ogg',
+  'audio/opus': 'opus',
+  'audio/webm': 'webm',
+  'video/webm': 'webm',
+  'audio/mp4': 'm4a',
+  'audio/mp4a-latm': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
+  'video/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/x-aac': 'aac',
+  'audio/aacp': 'aac',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+};
+
+function resolveImportFileName(fileUrl: string, blobType: string): string {
+  const urlPath = fileUrl.split(/[?#]/)[0] ?? '';
+  const rawSegment = urlPath.split('/').pop() ?? '';
+  const urlExtMatch = rawSegment.match(/\.([a-zA-Z0-9]+)$/);
+  const urlExt = urlExtMatch?.[1]?.toLowerCase() ?? '';
+  const normalizedMime = blobType.toLowerCase().split(';')[0]?.trim() ?? '';
+  const mimeExt = BLOB_MIME_TO_EXT[normalizedMime] ?? '';
+  const ext = (urlExt && SUPPORTED_SOUND_EXTS.has(urlExt) ? urlExt : '') || mimeExt;
+  const stem = rawSegment.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return ext ? `${stem || 'import'}.${ext}` : (rawSegment || 'import');
+}
+
+export async function importSoundToInstance(
+  sound: SoundboardSound,
+  origin: string,
+): Promise<SoundboardSound> {
+  if (origin === '') {
+    return api.soundboard.promote(sound.id);
+  }
+
+  const resolvedUrl = sound.fileUrl.startsWith('/')
+    ? `${origin}${sound.fileUrl}`
+    : sound.fileUrl;
+  const res = await fetch(resolvedUrl);
+  if (!res.ok) {
+    if (res.status === 403) {
+      throw new HttpError(403, 'Forbidden', null, 'forbidden');
+    }
+    if (res.status === 404) {
+      throw new HttpError(404, 'Not found', null, 'not_found');
+    }
+    throw new HttpError(res.status, `HTTP ${res.status}`);
+  }
+
+  const blob = await res.blob();
+  if (blob.size <= 0) {
+    throw new HttpError(400, 'Empty sound file', null, 'validation_failed', {
+      field: 'file',
+      reason: 'Empty audio file',
+    });
+  }
+  if (blob.size > MAX_SOUNDBOARD_BYTES) {
+    throw new HttpError(413, 'Sound file too large', null, 'validation_failed', {
+      field: 'file',
+      reason: 'Exceeds 5 MB limit',
+    });
+  }
+
+  const fileName = resolveImportFileName(sound.fileUrl, blob.type);
+  const formData = new FormData();
+  formData.append('name', sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound');
+  formData.append('emoji', sound.emoji || '🔊');
+  formData.append('durationMs', String(Math.max(0, Math.round(sound.durationMs ?? 0))));
+  formData.append('scopeType', 'instance');
+  formData.append('file', blob, fileName);
+
+  return api.soundboard.create(formData);
+}
+
+export function formatSoundboardImportError(err: unknown, t: TFunction<'voice'>): string {
+  if (err instanceof HttpError) {
+    if (err.status === 403 || err.code === 'forbidden') {
+      return t('soundboard.importFailedForbidden');
+    }
+    if (err.status === 404 || err.code === 'not_found' || err.code === 'file_not_found') {
+      return t('soundboard.importFailedNotFound');
+    }
+    if (err.status === 413) {
+      return t('soundboard.importFailedTooLarge');
+    }
+    if (err.status === 400 || err.code === 'validation_failed') {
+      return t('soundboard.importFailedInvalid');
+    }
+    const coded = describeCodedError(err, '');
+    const reason = coded || err.message.trim();
+    if (reason) {
+      return t('soundboard.importFailedReason', { reason });
+    }
+  } else if (err instanceof Error && err.message.trim()) {
+    return t('soundboard.importFailedReason', { reason: err.message.trim() });
+  }
+  return t('soundboard.importFailed');
+}
 
 interface SoundboardPopoverProps {
   isOpen: boolean;
@@ -91,7 +210,10 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
     }
   }, [origin, spaceId, addToast, t]);
 
-  const canImportToInstance = canManageInstance && Boolean(spaceId) && scopeSounds.length > 0;
+  const isHomeAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const canImportToInstance = Boolean(spaceId)
+    && scopeSounds.length > 0
+    && (origin === '' ? (canManageInstance || isHomeAdmin) : isHomeAdmin);
 
   useEffect(() => {
     if (!isOpen) {
@@ -255,13 +377,14 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
     if (importingIds.has(sound.id)) return;
     setImportingIds((prev) => new Set(prev).add(sound.id));
     try {
-      const client = getApiForOrigin(origin);
-      const promoted = await client.soundboard.promote(sound.id);
-      setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
-      await fetchSounds(true);
+      const promoted = await importSoundToInstance(sound, origin);
+      if (origin === '') {
+        setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
+        await fetchSounds(true);
+      }
       addToast(t('soundboard.importedToInstance', { name: promoted.name }), 'success');
-    } catch {
-      addToast(t('soundboard.importFailed'), 'warning');
+    } catch (err) {
+      addToast(formatSoundboardImportError(err, t), 'warning');
     } finally {
       setImportingIds((prev) => {
         const next = new Set(prev);

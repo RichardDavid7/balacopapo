@@ -2336,12 +2336,6 @@ function handleVoiceSpaceMute(event: Record<string, unknown>, userId: string): v
     return;
   }
 
-  // Cannot space-mute yourself
-  if (targetUserId === userId) {
-    connectionManager.sendToUser(userId, { type: 'error', message: 'Cannot space-mute yourself' });
-    return;
-  }
-
   if (refusedByRoleHierarchy(meta.spaceId, userId, targetUserId)) return;
 
   connectionManager.setSpaceMuted(meta.spaceId, targetUserId, muted);
@@ -2405,11 +2399,6 @@ function handleVoiceSpaceDeafen(event: Record<string, unknown>, userId: string):
   const meta = targetRoom.room.metadata as SpaceRoomMeta;
   if (!hasPermission(userId, meta.spaceId, PermissionBits.DEAFEN_MEMBERS, targetRoom.roomId)) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Missing DEAFEN_MEMBERS permission' });
-    return;
-  }
-
-  if (targetUserId === userId) {
-    connectionManager.sendToUser(userId, { type: 'error', message: 'Cannot space-deafen yourself' });
     return;
   }
 

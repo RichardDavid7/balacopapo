@@ -87,7 +87,8 @@
         "unavailable": "A câmera selecionada não está disponível.",
         "notFound": "Nenhuma câmera detectada.",
         "generic": "Não foi possível iniciar a pré-visualização da câmera."
-      }
+      },
+      "antiFlickerBrowserHint": "O anticintilação por hardware requer o app Balacopapo Desktop no Windows; navegadores ignoram a frequência de rede na maioria das webcams."
     },
     "title": "Voz e vídeo",
     "volume": {
@@ -450,7 +451,26 @@
       "save": "Salvar Last.fm",
       "disconnect": "Desvincular",
       "saved": "Configurações do Last.fm salvas",
-      "disconnected": "Conta do Last.fm desvinculada"
+      "disconnected": "Conta do Last.fm desvinculada",
+      "apiKeyLabel": "API Key pessoal (opcional)",
+      "apiKeyPlaceholder": "Cole sua API Key do Last.fm de 32 caracteres...",
+      "apiKeySavedPlaceholder": "Salva ({{preview}}) — deixe em branco para manter",
+      "apiKeyHint": "Chave de API pessoal opcional do Last.fm. Se informada, suas consultas a usam no lugar da chave da instância.",
+      "apiKeySavedBadge": "Salva: {{preview}}",
+      "apiSecretLabel": "API Secret / Shared Secret (opcional)",
+      "apiSecretPlaceholder": "Cole seu Shared Secret do Last.fm...",
+      "apiSecretSavedPlaceholder": "Salvo — deixe em branco para manter",
+      "apiSecretHint": "Shared Secret opcional vinculado à sua API Key pessoal (armazenado criptografado).",
+      "apiSecretSavedBadge": "Secret salvo",
+      "showApiKey": "Mostrar API Key",
+      "hideApiKey": "Ocultar API Key",
+      "showApiSecret": "Mostrar API Secret",
+      "hideApiSecret": "Ocultar API Secret",
+      "clearCredentials": "Limpar credenciais de API",
+      "credentialsCleared": "Credenciais de API do Last.fm removidas",
+      "invalidApiKey": "A API Key deve ter exatamente 32 caracteres hexadecimais (a–f, 0–9).",
+      "invalidApiSecret": "O API Secret deve ter entre 16 e 128 caracteres sem espaços.",
+      "helpText": "Precisa de uma chave? Crie gratuitamente em"
     },
     "subtitle": "Gerencie sua atividade (Rich Presence), Last.fm e links verificados exibidos no seu perfil.",
     "presence": {

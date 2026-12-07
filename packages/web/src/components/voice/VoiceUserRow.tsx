@@ -20,6 +20,7 @@ export interface VoiceUserRowProps {
   connectionWarning?: string | null;
   size?: 'compact' | 'default';
   className?: string;
+  onNameClick?: (e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => void;
 }
 
 export function VoiceUserRow({
@@ -41,6 +42,7 @@ export function VoiceUserRow({
   connectionWarning,
   size = 'default',
   className = '',
+  onNameClick,
 }: VoiceUserRowProps) {
   const { t } = useTranslation(['voice', 'common']);
   const avatarSize = size === 'compact' ? 20 : 24;
@@ -63,9 +65,33 @@ export function VoiceUserRow({
         avatarColor={avatarColor}
         className={isSpeaking ? 'rounded-full ring-2 ring-status-online' : ''}
       />
-      <span className="text-[13px] text-txt-secondary truncate flex-1 min-w-0">
-        {displayName}
-      </span>
+      {onNameClick ? (
+        <div className="flex-1 min-w-0 flex items-center">
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={t('voice:participantMenu.openUserProfile', { name: displayName })}
+            onClick={(e) => {
+              e.stopPropagation();
+              onNameClick(e);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onNameClick(e);
+              }
+            }}
+            className="text-[13px] text-txt-secondary hover:text-txt-primary hover:underline cursor-pointer truncate text-left"
+          >
+            {displayName}
+          </span>
+        </div>
+      ) : (
+        <span className="text-[13px] text-txt-secondary truncate flex-1 min-w-0">
+          {displayName}
+        </span>
+      )}
       {/* Status badges */}
       <div className="flex items-center gap-1 flex-shrink-0">
         {activeSoundboard && (

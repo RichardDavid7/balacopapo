@@ -162,7 +162,9 @@
       "auto": "自动（随语言）",
       "dmy": "日/月/年 (15/03/2026)",
       "mdy": "月/日/年 (03/15/2026)",
-      "ymd": "年-月-日 (2026-03-15)"
+      "ymd": "年-月-日 (2026-03-15)",
+      "shortMonth": "缩写月份 (2025年4月14日)",
+      "longMonth": "完整月份 (2025年4月14日)"
     },
     "numberFormat": {
       "label": "数字分隔符",
@@ -195,5 +197,12 @@
     "submitted": "举报已提交给实例管理员。",
     "submitFailed": "无法提交举报。",
     "reportUser": "举报用户"
+  },
+  "imagePreview": {
+    "openAvatar": "查看 {{name}} 的头像",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "resetZoom": "重置缩放 (100%)",
+    "close": "关闭"
   }
 }

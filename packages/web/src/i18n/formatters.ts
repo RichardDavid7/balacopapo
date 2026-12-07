@@ -153,7 +153,16 @@ export function createFormatters(
     formatTime: formatTimeFn,
 
     formatShortDate: (timestamp, now = new Date()) => {
+      const df = getPrefs().dateFormat;
       const sameYear = new Date(timestamp).getFullYear() === now.getFullYear();
+      if (df === 'shortMonth' || df === 'longMonth') {
+        const month = df === 'shortMonth' ? 'short' : 'long';
+        return dateFormat(
+          sameYear
+            ? { day: 'numeric', month }
+            : { day: 'numeric', month, year: 'numeric' },
+        ).format(timestamp);
+      }
       return dateFormat(
         sameYear
           ? { month: 'short', day: 'numeric' }
@@ -165,12 +174,24 @@ export function createFormatters(
 
     formatMediumDate: (timestamp) => {
       const df = getPrefs().dateFormat;
+      if (df === 'shortMonth') {
+        return dateFormat({ day: 'numeric', month: 'short', year: 'numeric' }).format(timestamp);
+      }
+      if (df === 'longMonth') {
+        return dateFormat({ day: 'numeric', month: 'long', year: 'numeric' }).format(timestamp);
+      }
       if (df !== 'auto') return formatCustomNumericDate(timestamp, df);
       return dateFormat({ dateStyle: 'medium' }).format(timestamp);
     },
 
     formatNumericDate: (timestamp) => {
       const df = getPrefs().dateFormat;
+      if (df === 'shortMonth') {
+        return dateFormat({ day: 'numeric', month: 'short', year: 'numeric' }).format(timestamp);
+      }
+      if (df === 'longMonth') {
+        return dateFormat({ day: 'numeric', month: 'long', year: 'numeric' }).format(timestamp);
+      }
       if (df !== 'auto') return formatCustomNumericDate(timestamp, df);
       return dateFormat({ year: 'numeric', month: 'numeric', day: 'numeric' }).format(timestamp);
     },
@@ -179,6 +200,36 @@ export function createFormatters(
 
     formatDateTime: (timestamp) => {
       const { dateFormat: df, timeFormat: tf } = getPrefs();
+      if (df === 'shortMonth' || df === 'longMonth') {
+        const month = df === 'shortMonth' ? 'short' : 'long';
+        if (tf === '24h') {
+          return dateFormat({
+            day: 'numeric',
+            month,
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+          }).format(timestamp);
+        }
+        if (tf === '12h') {
+          return dateFormat({
+            day: 'numeric',
+            month,
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            hourCycle: 'h12',
+          }).format(timestamp);
+        }
+        return dateFormat({
+          day: 'numeric',
+          month,
+          year: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        }).format(timestamp);
+      }
       if (df !== 'auto') {
         return `${formatCustomNumericDate(timestamp, df)}, ${formatTimeFn(timestamp)}`;
       }

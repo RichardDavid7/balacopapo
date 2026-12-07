@@ -24,7 +24,9 @@
     "watchCamera": "观看摄像头",
     "stopWatchingCamera": "停止观看摄像头",
     "muteUser": "静音用户",
-    "userVolume": "用户音量"
+    "userVolume": "用户音量",
+    "viewProfile": "查看个人资料",
+    "openUserProfile": "查看 {{name}} 的个人资料"
   },
   "incomingCall": {
     "status": "收到语音通话来电…",
@@ -461,6 +463,12 @@
     "importModeDone": "完成",
     "importedToInstance": "已将“{{name}}”复制到实例音效。",
     "importFailed": "无法将音效导入到实例。",
+    "importToInstance": "导入到实例",
+    "importFailedForbidden": "您没有权限将音效导入到此实例。",
+    "importFailedNotFound": "找不到源音频文件。",
+    "importFailedTooLarge": "音频文件超出允许的最大大小。",
+    "importFailedInvalid": "导入的音频文件或元数据无效。",
+    "importFailedReason": "无法将音效导入到实例：{{reason}}",
     "muteFolder": "静音 {{folder}} 中的所有音效",
     "unmuteFolder": "取消静音 {{folder}} 中的所有音效"
   },

@@ -63,6 +63,35 @@ describe('buildVoiceModMenuItems permission scope', () => {
   });
 });
 
+describe('buildVoiceModMenuItems self actions', () => {
+  it('offers view-profile, space-mute, space-deafen, and move-to on self when permitted, while hiding disconnect', () => {
+    seed(bits(PermissionBits.VIEW_CHANNEL), bits(PermissionBits.VIEW_CHANNEL, ...ALL_MOD));
+    useAuthStore.setState({
+      user: {
+        id: 'me', username: 'me', displayName: null, avatar: null, banner: null, accentColor: null, avatarColor: null,
+        bio: null, status: 'online', customStatus: null, isAdmin: false, createdAt: 1,
+        homeInstance: null, homeUserId: null, replicatedInstances: [],
+      },
+      myRowIds: new Map(),
+    });
+
+    const onViewProfile = vi.fn();
+    const items = buildVoiceModMenuItems('me', 'voice-1', { onViewProfile });
+    expect(items.map((i) => i.key)).toEqual(
+      expect.arrayContaining(['view-profile', 'space-mute', 'space-deafen', 'move-to']),
+    );
+    expect(items.map((i) => i.key)).not.toContain('disconnect');
+  });
+
+  it('hides disconnect on self even when DISCONNECT_MEMBERS is the only moderation bit', () => {
+    seed(bits(PermissionBits.VIEW_CHANNEL), bits(PermissionBits.VIEW_CHANNEL, PermissionBits.DISCONNECT_MEMBERS));
+    const onViewProfile = vi.fn();
+
+    expect(buildVoiceModMenuItems('target-user', 'voice-1', { isSelf: true })).toEqual([]);
+    expect(buildVoiceModMenuItems('target-user', 'voice-1', { isSelf: true, onViewProfile }).map((i) => i.key)).toEqual(['view-profile']);
+  });
+});
+
 // #299: the server refuses voice moderation of a member ranked at or above the
 // actor (permissions.md, "Role hierarchy"), so the menu does not offer it.
 describe('buildVoiceModMenuItems role hierarchy', () => {

@@ -169,12 +169,12 @@ export function P2PStatusButton() {
   );
 
   return (
-    <div className="inline-flex items-center gap-0.5">
+    <div className="inline-flex items-center gap-0.5 h-5 shrink-0 whitespace-nowrap">
       <button
         type="button"
         onClick={() => setMeshModalOpen(true)}
         title={t('voice:p2p.openMeshTitle')}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-l text-[10px] font-semibold transition-colors ${
+        className={`inline-flex items-center gap-1 h-5 px-1.5 rounded-l text-[10px] leading-none font-semibold shrink-0 whitespace-nowrap tabular-nums transition-colors ${
           !enabled
             ? 'bg-white/[0.04] text-txt-tertiary hover:text-txt-secondary'
             : survivalMode
@@ -185,7 +185,7 @@ export function P2PStatusButton() {
         }`}
       >
         <span
-          className={`w-1.5 h-1.5 rounded-full ${
+          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
             !enabled
               ? 'bg-txt-tertiary/50'
               : survivalMode
@@ -210,7 +210,7 @@ export function P2PStatusButton() {
         aria-pressed={enabled}
         title={enabled ? t('voice:p2p.disableQuick') : t('voice:p2p.enableQuick')}
         aria-label={enabled ? t('voice:p2p.disableQuick') : t('voice:p2p.enableQuick')}
-        className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-r text-[10px] font-semibold transition-colors ${
+        className={`inline-flex items-center justify-center h-5 px-1.5 rounded-r text-[10px] leading-none font-semibold shrink-0 whitespace-nowrap tabular-nums transition-colors ${
           enabled
             ? 'bg-white/[0.06] text-txt-tertiary hover:bg-accent-rose/20 hover:text-accent-rose'
             : 'bg-white/[0.04] text-txt-tertiary hover:bg-accent-mint/20 hover:text-accent-mint'

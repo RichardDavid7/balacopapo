@@ -976,6 +976,7 @@ export function ChannelSidebar() {
                       onSettingsClick={() => openModal('channelSettings', { channelId: channel.id })}
                   onContextMenu={(e) => handleChannelContextMenu(e, channel)}
                       channelDragHandlers={channelHandlers(channel.id)}
+                      voiceDragActive={activeDrag?.type === 'voiceUser'}
                       voiceUserHandlers={voiceUserHandlers}
                       voiceChannelDropZone={voiceChannelDropZone(channel.id)}
                       channelPermissions={channelPermissions}
@@ -1565,8 +1566,8 @@ function ChannelItem({
       <div
         className={`relative ${isDragging ? 'opacity-50' : ''}`}
         onContextMenu={onContextMenu}
-        {...channelDragHandlers}
-        draggable={voiceDragActive ? false : channelDragHandlers.draggable}
+        onDragOver={channelDragHandlers.onDragOver}
+        onDragEnd={channelDragHandlers.onDragEnd}
       >
         {dropIndicator === 'before' && <div className="absolute -top-[1px] left-2 right-2 h-[2px] bg-accent-mint rounded-full z-10" />}
         <VoiceChannel
@@ -1577,6 +1578,10 @@ function ChannelItem({
           locked={!canConnect}
           canManage={canManage}
           onSettingsClick={onSettingsClick}
+          headerDragProps={{
+            draggable: voiceDragActive ? false : channelDragHandlers.draggable,
+            onDragStart: channelDragHandlers.onDragStart,
+          }}
           voiceUserHandlers={voiceUserHandlers}
           dropZone={voiceChannelDropZone}
         />
@@ -1589,10 +1594,13 @@ function ChannelItem({
     <div
       className={`relative ${isDragging ? 'opacity-50' : ''}`}
       onContextMenu={onContextMenu}
-      {...channelDragHandlers}
+      onDragOver={channelDragHandlers.onDragOver}
+      onDragEnd={channelDragHandlers.onDragEnd}
     >
       {dropIndicator === 'before' && <div className="absolute -top-[1px] left-2 right-2 h-[2px] bg-accent-mint rounded-full z-10" />}
       <button
+        draggable={channelDragHandlers.draggable}
+        onDragStart={channelDragHandlers.onDragStart}
         onClick={onChannelClick}
         className={`relative w-full flex items-center gap-1.5 px-[10px] h-8 rounded-[6px] group transition-colors ${
           isActive

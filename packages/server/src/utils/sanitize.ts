@@ -1,5 +1,7 @@
 import type { User, ReplicatedInstance, UserSocialConnection } from '@backspace/shared';
 import { schema } from '../db/index.js';
+import { decryptSecret } from './secretCrypto.js';
+import { maskLastFmApiKey } from '../services/lastfm.js';
 
 export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = false): User {
   // Tombstoned (deleted) users — return anonymized profile
@@ -46,6 +48,9 @@ export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = fal
     }
   }
 
+  const decryptedLastfmApiKey = isSelf ? decryptSecret(row.lastfmApiKey) : null;
+  const decryptedLastfmApiSecret = isSelf ? decryptSecret(row.lastfmApiSecret) : null;
+
   return {
     id: row.id,
     username: row.username,
@@ -72,6 +77,9 @@ export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = fal
           showActivity: row.showActivity !== 0,
           federationHomeOrphaned: row.federationHomeOrphaned === 1,
           detachedHomeInstance: row.detachedHomeInstance ?? null,
+          lastfmHasApiKey: Boolean(decryptedLastfmApiKey),
+          lastfmApiKeyPreview: maskLastFmApiKey(decryptedLastfmApiKey),
+          lastfmHasApiSecret: Boolean(decryptedLastfmApiSecret),
         }
       : {}),
   };

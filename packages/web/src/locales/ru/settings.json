@@ -87,7 +87,8 @@
         "unavailable": "Выбранная камера недоступна.",
         "notFound": "Камера не обнаружена.",
         "generic": "Не удалось запустить предпросмотр камеры."
-      }
+      },
+      "antiFlickerBrowserHint": "Аппаратное подавление мерцания требует настольного приложения Balacopapo Desktop для Windows; браузеры игнорируют частоту сети для большинства веб-камер."
     },
     "title": "Голос и видео",
     "volume": {
@@ -451,7 +452,26 @@
       "save": "Сохранить Last.fm",
       "disconnect": "Отвязать",
       "saved": "Настройки Last.fm сохранены",
-      "disconnected": "Аккаунт Last.fm отвязан"
+      "disconnected": "Аккаунт Last.fm отвязан",
+      "apiKeyLabel": "Личный API Key (необязательно)",
+      "apiKeyPlaceholder": "Вставьте 32-символьный ключ API Last.fm...",
+      "apiKeySavedPlaceholder": "Сохранён ({{preview}}) — оставьте пустым, чтобы сохранить",
+      "apiKeyHint": "Необязательный личный ключ API Last.fm. Если указан, ваши запросы используют его вместо ключа инстанса.",
+      "apiKeySavedBadge": "Сохранён: {{preview}}",
+      "apiSecretLabel": "API Secret / Shared Secret (необязательно)",
+      "apiSecretPlaceholder": "Вставьте Shared Secret Last.fm...",
+      "apiSecretSavedPlaceholder": "Сохранён — оставьте пустым, чтобы сохранить",
+      "apiSecretHint": "Необязательный Shared Secret Last.fm для вашего личного API-ключа (хранится в зашифрованном виде).",
+      "apiSecretSavedBadge": "Секрет сохранён",
+      "showApiKey": "Показать API Key",
+      "hideApiKey": "Скрыть API Key",
+      "showApiSecret": "Показать API Secret",
+      "hideApiSecret": "Скрыть API Secret",
+      "clearCredentials": "Очистить ключи API",
+      "credentialsCleared": "Ключи API Last.fm очищены",
+      "invalidApiKey": "API Key должен состоять из 32 шестнадцатеричных символов (a–f, 0–9).",
+      "invalidApiSecret": "API Secret должен содержать от 16 до 128 символов без пробелов.",
+      "helpText": "Нужен ключ API? Создайте его бесплатно на"
     },
     "subtitle": "Управляйте активностью Rich Presence, интеграцией Last.fm и проверенными ссылками в профиле.",
     "presence": {

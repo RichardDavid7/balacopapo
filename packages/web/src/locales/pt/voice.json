@@ -24,7 +24,9 @@
     "watchCamera": "Assistir à câmera",
     "stopWatchingCamera": "Parar de assistir à câmera",
     "muteUser": "Silenciar usuário",
-    "userVolume": "Volume do usuário"
+    "userVolume": "Volume do usuário",
+    "viewProfile": "Ver perfil",
+    "openUserProfile": "Ver perfil de {{name}}"
   },
   "incomingCall": {
     "status": "Chamada de voz recebida...",
@@ -465,6 +467,12 @@
     "importModeDone": "Concluir",
     "importedToInstance": "\"{{name}}\" copiado para os padrões da instância.",
     "importFailed": "Não foi possível importar o som para a instância.",
+    "importToInstance": "Importar para a instância",
+    "importFailedForbidden": "Você não tem permissão para importar sons para esta instância.",
+    "importFailedNotFound": "O arquivo de som de origem não foi encontrado.",
+    "importFailedTooLarge": "O arquivo de som excede o tamanho máximo permitido.",
+    "importFailedInvalid": "Arquivo de som ou metadados inválidos para importação.",
+    "importFailedReason": "Não foi possível importar o som para a instância: {{reason}}",
     "muteFolder": "Silenciar todos os sons de {{folder}}",
     "unmuteFolder": "Reativar todos os sons de {{folder}}"
   },

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { LastFmNowPlayingResponse, LastFmNowPlayingTrack } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
+import { decryptSecret } from '../utils/secretCrypto.js';
 
 const LASTFM_ENDPOINT = 'https://ws.audioscrobbler.com/2.0/';
 const CACHE_TTL_MS = 45_000;
@@ -9,6 +11,8 @@ const ERROR_CACHE_TTL_MS = 15_000;
 const RATE_OR_KEY_ERROR_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 const LASTFM_USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/;
+export const LASTFM_API_KEY_RE = /^[a-fA-F0-9]{32}$/;
+export const LASTFM_API_SECRET_RE = /^[^\s\x00-\x1f]{16,128}$/;
 // Last.fm returns this generic gray star image when an album has no artwork.
 const LASTFM_PLACEHOLDER_HASH = '2a96cbd8b46e442fc41c2b86b821562f';
 
@@ -38,6 +42,13 @@ export function buildLastFmProfileUrl(username: string): string {
   return `https://www.last.fm/user/${encodeURIComponent(username)}`;
 }
 
+export interface ResolvedLastFmCredentials {
+  key: string | null;
+  secret: string | null;
+  source: 'user' | 'database' | 'env' | 'none';
+  usingUserKey: boolean;
+}
+
 export function resolveLastFmApiKey(): { key: string | null; source: 'database' | 'env' | 'none' } {
   const db = getDb();
   const row = db
@@ -47,8 +58,40 @@ export function resolveLastFmApiKey(): { key: string | null; source: 'database' 
     .get();
   const dbKey = row?.lastfmApiKey?.trim() || null;
   if (dbKey) return { key: dbKey, source: 'database' };
-  if (config.lastfmApiKey) return { key: config.lastfmApiKey, source: 'env' };
+  const envKey = config.lastfmApiKey?.trim() || null;
+  if (envKey) return { key: envKey, source: 'env' };
   return { key: null, source: 'none' };
+}
+
+export function resolveEffectiveLastFmCredentials(
+  userEncryptedKey?: string | null,
+  userEncryptedSecret?: string | null,
+): ResolvedLastFmCredentials {
+  const userKey = decryptSecret(userEncryptedKey);
+  const userSecret = decryptSecret(userEncryptedSecret);
+  if (userKey) {
+    return {
+      key: userKey,
+      secret: userSecret,
+      source: 'user',
+      usingUserKey: true,
+    };
+  }
+  const instance = resolveLastFmApiKey();
+  return {
+    key: instance.key,
+    secret: userSecret,
+    source: instance.source,
+    usingUserKey: false,
+  };
+}
+
+export function signLastFmParams(params: Record<string, string>, apiSecret: string): string {
+  const sortedKeys = Object.keys(params)
+    .filter((k) => k !== 'format' && k !== 'callback')
+    .sort();
+  const base = sortedKeys.map((k) => `${k}${params[k]}`).join('') + apiSecret;
+  return createHash('md5').update(base, 'utf8').digest('hex');
 }
 
 export function maskLastFmApiKey(key: string | null): string | null {
@@ -57,12 +100,36 @@ export function maskLastFmApiKey(key: string | null): string | null {
   return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }
 
-export function clearLastFmCache(username?: string): void {
-  if (username) {
-    recentTracksCache.delete(username.toLowerCase());
+function keyFingerprint(apiKey: string): string {
+  return createHash('sha256').update(apiKey, 'utf8').digest('hex').slice(0, 12);
+}
+
+function buildCacheKey(userId: string | undefined, username: string, apiKey: string): string {
+  const safeUserId = userId && userId.trim() ? userId.trim() : 'anon';
+  return `${safeUserId}:${username.toLowerCase()}:${keyFingerprint(apiKey)}`;
+}
+
+export function clearLastFmCache(usernameOrUserId?: string): void {
+  if (!usernameOrUserId) {
+    recentTracksCache.clear();
     return;
   }
-  recentTracksCache.clear();
+  const raw = usernameOrUserId.trim();
+  if (!raw) return;
+  const lower = raw.toLowerCase();
+  for (const cacheKey of recentTracksCache.keys()) {
+    const lastColon = cacheKey.lastIndexOf(':');
+    const secondLastColon = lastColon > 0 ? cacheKey.lastIndexOf(':', lastColon - 1) : -1;
+    if (lastColon === -1 || secondLastColon === -1) {
+      if (cacheKey === lower) recentTracksCache.delete(cacheKey);
+      continue;
+    }
+    const entryUserId = cacheKey.slice(0, secondLastColon);
+    const entryUsername = cacheKey.slice(secondLastColon + 1, lastColon);
+    if (entryUserId === raw || entryUsername === lower) {
+      recentTracksCache.delete(cacheKey);
+    }
+  }
 }
 
 interface LastFmApiTrack {
@@ -202,12 +269,14 @@ async function fetchRecentTrackUncached(
     });
     const json = (await res.json().catch(() => ({}))) as unknown;
     const parsed = parseLastFmRecentTracksPayload(json);
+    const safeLabel = username.replace(/[\r\n]/g, '');
     if (parsed.errorCode && parsed.errorCode !== 17) {
-      console.warn(`[lastfm] API error ${parsed.errorCode} for user "${username}" (HTTP ${res.status})`);
+      console.warn('[lastfm] API error %d for user %s (HTTP %d)', Number(parsed.errorCode), safeLabel, Number(res.status));
     }
     return parsed;
   } catch (err) {
-    console.warn(`[lastfm] Request failed for user "${username}":`, err instanceof Error ? err.message : err);
+    const safeLabel = username.replace(/[\r\n]/g, '');
+    console.warn('[lastfm] Request failed for user %s:', safeLabel, err instanceof Error ? err.message : err);
     const now = Date.now();
     return {
       expiresAt: now + ERROR_CACHE_TTL_MS,
@@ -222,17 +291,33 @@ async function fetchRecentTrackUncached(
   }
 }
 
+export interface GetLastFmNowPlayingOptions {
+  userId?: string;
+  userApiKey?: string | null;
+  userApiSecret?: string | null;
+  fetchImpl?: typeof fetch;
+}
+
 export async function getLastFmNowPlaying(
   username: string | null,
   showNowPlaying: boolean,
-  fetchImpl: typeof fetch = fetch,
+  optsOrFetch?: GetLastFmNowPlayingOptions | typeof fetch,
+  fetchImplArg?: typeof fetch,
 ): Promise<LastFmNowPlayingResponse> {
-  const { key: apiKey } = resolveLastFmApiKey();
+  const opts: GetLastFmNowPlayingOptions =
+    typeof optsOrFetch === 'function' ? { fetchImpl: optsOrFetch } : (optsOrFetch ?? {});
+  const fetchImpl = opts.fetchImpl ?? fetchImplArg ?? fetch;
+
+  const { key: apiKey, usingUserKey } = resolveEffectiveLastFmCredentials(
+    opts.userApiKey,
+    opts.userApiSecret,
+  );
   const configured = Boolean(apiKey);
 
   if (!username) {
     return {
       configured,
+      usingUserKey,
       username: null,
       profileUrl: null,
       showNowPlaying,
@@ -247,6 +332,7 @@ export async function getLastFmNowPlaying(
   if (!showNowPlaying || !apiKey) {
     return {
       configured,
+      usingUserKey,
       username,
       profileUrl,
       showNowPlaying,
@@ -257,12 +343,13 @@ export async function getLastFmNowPlaying(
     };
   }
 
-  const cacheKey = username.toLowerCase();
+  const cacheKey = buildCacheKey(opts.userId, username, apiKey);
   const now = Date.now();
   const cached = recentTracksCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
     return {
       configured,
+      usingUserKey,
       username,
       profileUrl,
       showNowPlaying,
@@ -288,6 +375,7 @@ export async function getLastFmNowPlaying(
   const entry = await pending;
   return {
     configured,
+    usingUserKey,
     username,
     profileUrl,
     showNowPlaying,

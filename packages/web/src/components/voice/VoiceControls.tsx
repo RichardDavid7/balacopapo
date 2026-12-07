@@ -185,11 +185,8 @@ export function VoiceControls() {
         </button>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div title={statusLabel} className={`truncate text-[13px] font-semibold leading-[18px] ${statusColor}`}>
-              {statusLabel}
-            </div>
-            <P2PStatusButton />
+          <div title={statusLabel} className={`truncate text-[13px] font-semibold leading-[18px] ${statusColor}`}>
+            {statusLabel}
           </div>
           <div title={detailLabel} className="text-[12px] text-txt-tertiary truncate leading-[16px]">
             {detailLabel}
@@ -223,6 +220,14 @@ export function VoiceControls() {
           onClose={() => setShowConnectionInfo(false)}
           anchorRef={connectionBtnRef}
         />
+      </div>
+
+      {/* Dedicated P2P status row so statusLabel keeps full width */}
+      <div
+        data-testid="voice-p2p-status-row"
+        className="px-3 mb-1 flex items-center h-5 shrink-0 whitespace-nowrap"
+      >
+        <P2PStatusButton />
       </div>
 
       {/* Row 2: Camera, Screen Share, Noise Suppression, Soundboard */}

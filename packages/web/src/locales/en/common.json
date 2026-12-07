@@ -162,7 +162,9 @@
       "auto": "Automatic (by language)",
       "dmy": "Day/Month/Year (15/03/2026)",
       "mdy": "Month/Day/Year (03/15/2026)",
-      "ymd": "Year-Month-Day (2026-03-15)"
+      "ymd": "Year-Month-Day (2026-03-15)",
+      "shortMonth": "Abbreviated month (Apr 14, 2025)",
+      "longMonth": "Full month (April 14, 2025)"
     },
     "numberFormat": {
       "label": "Number separators",
@@ -195,5 +197,12 @@
     "submitted": "Report submitted to instance admins.",
     "submitFailed": "Could not submit report.",
     "reportUser": "Report user"
+  },
+  "imagePreview": {
+    "openAvatar": "View {{name}}'s avatar",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "resetZoom": "Reset zoom (100%)",
+    "close": "Close"
   }
 }

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SoundboardScopeType, SoundboardSound, SpaceSoundboardSettings } from '@backspace/shared';
+import { useAuthStore } from '../../stores/authStore';
 import { getApiForOrigin } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { Toggle } from '../ui/Toggle';
 import { SoundboardEditorModal } from './SoundboardEditorModal';
+import { formatSoundboardImportError, importSoundToInstance } from './SoundboardPopover';
 
 interface SoundboardManagerPanelProps {
   scopeType: SoundboardScopeType;
@@ -42,6 +44,7 @@ export function SoundboardManagerPanel({
 }: SoundboardManagerPanelProps) {
   const { t } = useTranslation('voice');
   const addToast = useUIStore((s) => s.addToast);
+  const isHomeAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
 
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [instanceSounds, setInstanceSounds] = useState<SoundboardSound[]>([]);
@@ -60,6 +63,7 @@ export function SoundboardManagerPanel({
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [folderNameDraft, setFolderNameDraft] = useState('');
   const [savingFolder, setSavingFolder] = useState(false);
+  const [importingIds, setImportingIds] = useState<Set<string>>(() => new Set());
 
   const fetchSounds = useCallback(async () => {
     setLoading(true);
@@ -274,6 +278,28 @@ export function SoundboardManagerPanel({
     }
   };
 
+  const canImportToInstance = scopeType === 'space' && Boolean(scopeId) && isHomeAdmin;
+
+  const handleImportToInstance = async (sound: SoundboardSound) => {
+    if (importingIds.has(sound.id)) return;
+    setImportingIds((prev) => new Set(prev).add(sound.id));
+    try {
+      const promoted = await importSoundToInstance(sound, origin);
+      if (origin === '') {
+        setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
+      }
+      addToast(t('soundboard.importedToInstance', { name: promoted.name }), 'success');
+    } catch (err) {
+      addToast(formatSoundboardImportError(err, t), 'warning');
+    } finally {
+      setImportingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(sound.id);
+        return next;
+      });
+    }
+  };
+
   const handleMoveInGroup = async (
     soundId: string,
     groupFolder: string | null,
@@ -335,6 +361,8 @@ export function SoundboardManagerPanel({
         const isEditingVolume = editingVolumeId === sound.id;
         const isSavingOverride = savingOverrideId === sound.id;
         const showSpaceOverrides = scopeType === 'space' && Boolean(scopeId) && canManage;
+        const showImportAction = canImportToInstance && !isInstanceOverrideList;
+        const isImporting = importingIds.has(sound.id);
 
         return (
           <div key={sound.id} className="space-y-1.5">
@@ -375,7 +403,7 @@ export function SoundboardManagerPanel({
                   {t('soundboard.seconds', { value: (sound.durationMs / 1000).toFixed(2) })}
                 </div>
               </div>
-              {canManage && (
+              {(canManage || showImportAction) && (
                 <div className="flex items-center gap-1 shrink-0">
                   {showSpaceOverrides && (
                     <>
@@ -427,7 +455,21 @@ export function SoundboardManagerPanel({
                       </button>
                     </>
                   )}
-                  {!isInstanceOverrideList && (
+                  {showImportAction && (
+                    <button
+                      type="button"
+                      disabled={isImporting}
+                      onClick={() => void handleImportToInstance(sound)}
+                      className="p-1.5 rounded-md text-txt-tertiary hover:text-accent-mint hover:bg-accent-mint/10 disabled:opacity-40 transition-colors cursor-pointer"
+                      aria-label={t('soundboard.importToInstance')}
+                      title={t('soundboard.importToInstance')}
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                      </svg>
+                    </button>
+                  )}
+                  {canManage && !isInstanceOverrideList && (
                     <>
                       <button
                         type="button"

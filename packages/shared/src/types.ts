@@ -35,6 +35,12 @@ export interface User {
   lastfmUsername?: string | null;
   /** Whether to fetch and show currently playing Last.fm scrobble on the user's profile (default true). */
   lastfmShowNowPlaying?: boolean;
+  /** Self-view only: whether the user has a personal Last.fm API key saved. */
+  lastfmHasApiKey?: boolean;
+  /** Self-view only: masked preview of the user's personal Last.fm API key (e.g. abcd••••1234). */
+  lastfmApiKeyPreview?: string | null;
+  /** Self-view only: whether the user has a personal Last.fm API secret saved. */
+  lastfmHasApiSecret?: boolean;
   /** Verified personal social links displayed on the user's profile (Connections tab). */
   socialConnections?: UserSocialConnection[];
   /** Self-view only: this federated account's home instance was reset/lost — it now operates as a sovereign local account (detach spec). */
@@ -1030,6 +1036,10 @@ export interface UpdateUserRequest {
   lastfmUsername?: string | null;
   /** Whether to fetch and show currently playing Last.fm scrobble on the user's profile (default true). */
   lastfmShowNowPlaying?: boolean;
+  /** Optional per-user Last.fm Web Services API key (`null` / `""` clears it). */
+  lastfmApiKey?: string | null;
+  /** Optional per-user Last.fm Web Services Shared Secret (`null` / `""` clears it). */
+  lastfmApiSecret?: string | null;
   /** Verified personal social links displayed on the user's profile (Connections tab). */
   socialConnections?: UserSocialConnection[];
 }
@@ -2556,8 +2566,10 @@ export interface LastFmNowPlayingTrack {
 }
 
 export interface LastFmNowPlayingResponse {
-  /** Whether this instance has a Last.fm API key configured (via Instance Settings or LASTFM_API_KEY env). */
+  /** Whether this instance or the target user has a Last.fm API key configured. */
   configured: boolean;
+  /** True when the lookup used the target user's own per-user Last.fm API key. */
+  usingUserKey?: boolean;
   username: string | null;
   profileUrl: string | null;
   showNowPlaying: boolean;

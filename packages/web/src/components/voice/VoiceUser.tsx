@@ -2,8 +2,9 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProfileAvatar } from '../ui/ProfileAvatar';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useUIStore } from '../../stores/uiStore';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
-import { buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
+import { buildViewProfileMenuItem, buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
 import { openReportModal } from '../modals/ReportModal';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useVoiceParticipantMeta } from '../../hooks/useVoiceParticipantMeta';
@@ -41,6 +42,8 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
   const isLocal = participant.isLocal;
   const avatarUserId = participant.homeUserId ?? participant.userId;
   const { displayName, avatar, user, origin: userOrigin } = useVoiceParticipantMeta(participant);
+  const targetKey = `voice-grid-user:${currentVoiceChannelId ?? 'dm'}:${participant.userId}`;
+  const isContextMenuTarget = useContextMenuStore((s) => s.menu !== null && s.targetKey === targetKey);
 
   // --- VIDEO & UI ---
 
@@ -72,109 +75,126 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
   // Context Menu
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
-      if (isLocal || !currentVoiceChannelId) return;
       e.preventDefault();
       e.stopPropagation();
 
       const targetUserId = participant.userId;
       const channelId = currentVoiceChannelId;
+      const anchor = e.currentTarget.getBoundingClientRect();
 
-      // Build moderation items
-      const modItems = buildVoiceModMenuItems(targetUserId, channelId);
+      const onViewProfile = user
+        ? () => {
+            useUIStore.getState().openUserProfile(
+              user,
+              userOrigin,
+              anchor,
+              'right',
+              spaceId ? { spaceId, userId: targetUserId } : undefined,
+            );
+          }
+        : undefined;
 
-      const items: ContextMenuItem[] = [...modItems];
+      // Space call: include view-profile + moderation items (self gets view-profile + space mute/deafen/move when permitted).
+      // DM call (!channelId): never call buildVoiceModMenuItems or emit space WS events.
+      const items: ContextMenuItem[] = channelId
+        ? buildVoiceModMenuItems(targetUserId, channelId, { isSelf: isLocal, onViewProfile })
+        : onViewProfile
+          ? [buildViewProfileMenuItem(onViewProfile)]
+          : [];
 
-      // Separator after mod items
-      if (modItems.length > 0) {
-        items.push({ key: 'mod-end-sep', type: 'separator' });
-      }
+      if (!isLocal) {
+        if (items.length > 0) {
+          items.push({ key: 'mod-end-sep', type: 'separator' });
+        }
 
-      // Camera watch/unwatch
-      const targetParticipant = useVoiceStore.getState().participants.find((p) => p.userId === targetUserId);
-      const targetHasCamera = targetParticipant?.isCameraOn ?? false;
-      const isCameraUnwatched = useVoiceStore.getState().unwatchedCameras.has(targetUserId);
+        // Camera watch/unwatch
+        const targetParticipant = useVoiceStore.getState().participants.find((p) => p.userId === targetUserId);
+        const targetHasCamera = targetParticipant?.isCameraOn ?? false;
+        const isCameraUnwatched = useVoiceStore.getState().unwatchedCameras.has(targetUserId);
 
-      if (targetHasCamera) {
+        if (targetHasCamera) {
+          items.push({
+            key: 'camera-toggle',
+            type: 'action',
+            label: isCameraUnwatched ? t('voice:participantMenu.watchCamera') : t('voice:participantMenu.stopWatchingCamera'),
+            icon: React.createElement('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'currentColor', className: 'flex-shrink-0' },
+              ...(isCameraUnwatched
+                ? [React.createElement('path', { key: 'cam', d: 'M17 10.5V7c0-.55-.45-1-1-1H2c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z' })]
+                : [
+                    React.createElement('path', { key: 'cam', d: 'M17 10.5V7c0-.55-.45-1-1-1H2c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z' }),
+                    React.createElement('line', { key: 'slash', x1: 1, y1: 1, x2: 23, y2: 23, stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' }),
+                  ]),
+            ),
+            onClick: () => {
+              const room = getActiveRoom();
+              const identity = targetParticipant?.identity;
+              if (isCameraUnwatched) {
+                useVoiceStore.getState().rewatchCamera(targetUserId);
+                if (identity) setCameraSubscription(room, identity, true);
+              } else {
+                useVoiceStore.getState().unwatchCamera(targetUserId);
+                if (identity) setCameraSubscription(room, identity, false);
+              }
+            },
+          });
+          items.push({ key: 'camera-sep', type: 'separator' });
+        }
+
+        // Mute User checkbox
         items.push({
-          key: 'camera-toggle',
+          key: 'mute-user',
+          type: 'checkbox',
+          label: t('voice:participantMenu.muteUser'),
+          subscribe: useVoiceStore.subscribe,
+          getChecked: () => useVoiceStore.getState().participantMutes.get(targetUserId) ?? false,
+          onChange: (checked) => useVoiceStore.getState().setParticipantMute(targetUserId, checked),
+        });
+
+        // Mute Soundboard checkbox (per-user)
+        items.push({
+          key: 'mute-soundboard-user',
+          type: 'checkbox',
+          label: t('voice:soundboard.muteUser'),
+          subscribe: useVoiceStore.subscribe,
+          getChecked: () => useVoiceStore.getState().soundboardMutedUserIds.has(targetUserId),
+          onChange: (checked) => useVoiceStore.getState().setUserSoundboardMuted(targetUserId, checked),
+        });
+
+        items.push({ key: 'vol-sep', type: 'separator' });
+
+        // Volume slider (custom, needs store subscription via wrapper component)
+        items.push({
+          key: 'volume',
+          type: 'custom',
+          render: () => React.createElement(VolumeSliderItem, { userId: targetUserId }),
+        });
+
+        items.push({ key: 'report-sep', type: 'separator' });
+        items.push({
+          key: 'report-user',
           type: 'action',
-          label: isCameraUnwatched ? t('voice:participantMenu.watchCamera') : t('voice:participantMenu.stopWatchingCamera'),
-          icon: React.createElement('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'currentColor', className: 'flex-shrink-0' },
-            ...(isCameraUnwatched
-              ? [React.createElement('path', { key: 'cam', d: 'M17 10.5V7c0-.55-.45-1-1-1H2c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z' })]
-              : [
-                  React.createElement('path', { key: 'cam', d: 'M17 10.5V7c0-.55-.45-1-1-1H2c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h14c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z' }),
-                  React.createElement('line', { key: 'slash', x1: 1, y1: 1, x2: 23, y2: 23, stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' }),
-                ]),
+          label: t('common:reports.reportUser'),
+          danger: true,
+          icon: React.createElement(
+            'svg',
+            { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
+            React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
           ),
           onClick: () => {
-            const room = getActiveRoom();
-            const identity = targetParticipant?.identity;
-            if (isCameraUnwatched) {
-              useVoiceStore.getState().rewatchCamera(targetUserId);
-              if (identity) setCameraSubscription(room, identity, true);
-            } else {
-              useVoiceStore.getState().unwatchCamera(targetUserId);
-              if (identity) setCameraSubscription(room, identity, false);
-            }
+            openReportModal({
+              targetType: 'user',
+              targetUserId,
+              targetUserLabel: displayName,
+              channelId: currentVoiceChannelId ?? undefined,
+            });
           },
         });
-        items.push({ key: 'camera-sep', type: 'separator' });
       }
 
-      // Mute User checkbox
-      items.push({
-        key: 'mute-user',
-        type: 'checkbox',
-        label: t('voice:participantMenu.muteUser'),
-        subscribe: useVoiceStore.subscribe,
-        getChecked: () => useVoiceStore.getState().participantMutes.get(targetUserId) ?? false,
-        onChange: (checked) => useVoiceStore.getState().setParticipantMute(targetUserId, checked),
-      });
-
-      // Mute Soundboard checkbox (per-user)
-      items.push({
-        key: 'mute-soundboard-user',
-        type: 'checkbox',
-        label: t('voice:soundboard.muteUser'),
-        subscribe: useVoiceStore.subscribe,
-        getChecked: () => useVoiceStore.getState().soundboardMutedUserIds.has(targetUserId),
-        onChange: (checked) => useVoiceStore.getState().setUserSoundboardMuted(targetUserId, checked),
-      });
-
-      items.push({ key: 'vol-sep', type: 'separator' });
-
-      // Volume slider (custom, needs store subscription via wrapper component)
-      items.push({
-        key: 'volume',
-        type: 'custom',
-        render: () => React.createElement(VolumeSliderItem, { userId: targetUserId }),
-      });
-
-      items.push({ key: 'report-sep', type: 'separator' });
-      items.push({
-        key: 'report-user',
-        type: 'action',
-        label: t('common:reports.reportUser'),
-        danger: true,
-        icon: React.createElement(
-          'svg',
-          { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
-          React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
-        ),
-        onClick: () => {
-          openReportModal({
-            targetType: 'user',
-            targetUserId,
-            targetUserLabel: displayName,
-            channelId: currentVoiceChannelId ?? undefined,
-          });
-        },
-      });
-
-      openContextMenu({ x: e.clientX, y: e.clientY }, items);
+      if (items.length === 0) return;
+      openContextMenu({ x: e.clientX, y: e.clientY }, items, targetKey);
     },
-    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t],
+    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t, user, userOrigin, spaceId, targetKey],
   );
 
   return (
@@ -182,11 +202,13 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
       data-context-menu
       className={`relative overflow-hidden flex items-center justify-center group transition-all duration-200 ${
         edgeToEdge
-          ? 'bg-black rounded-none ring-0'
+          ? `bg-black rounded-none ${isContextMenuTarget ? 'ring-2 ring-inset ring-accent-primary' : 'ring-0'}`
           : `bg-surface-base rounded-xl ${
-              isSpeaking
-                ? 'ring-[3px] ring-status-online shadow-[0_0_12px_rgba(134,239,172,0.25)]'
-                : 'ring-1 ring-white/[0.06] hover:ring-white/10'
+              isContextMenuTarget
+                ? 'ring-2 ring-accent-primary bg-surface-elevated/60'
+                : isSpeaking
+                  ? 'ring-[3px] ring-status-online shadow-[0_0_12px_rgba(134,239,172,0.25)]'
+                  : 'ring-1 ring-white/[0.06] hover:ring-white/10'
             }`
       } h-full w-full`}
       onContextMenu={handleContextMenu}
@@ -232,11 +254,47 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
       <div className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className={`font-semibold text-white truncate ${large ? 'text-base' : 'text-[13px]'}`}
-            >
-              {displayName}
-            </span>
+            {user ? (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-label={t('voice:participantMenu.openUserProfile', { name: displayName })}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  useContextMenuStore.getState().close();
+                  useUIStore.getState().openUserProfile(
+                    user,
+                    userOrigin,
+                    e.currentTarget.getBoundingClientRect(),
+                    'right',
+                    spaceId ? { spaceId, userId: participant.userId } : undefined,
+                  );
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    useContextMenuStore.getState().close();
+                    useUIStore.getState().openUserProfile(
+                      user,
+                      userOrigin,
+                      e.currentTarget.getBoundingClientRect(),
+                      'right',
+                      spaceId ? { spaceId, userId: participant.userId } : undefined,
+                    );
+                  }
+                }}
+                className={`font-semibold text-white truncate cursor-pointer hover:underline ${large ? 'text-base' : 'text-[13px]'}`}
+              >
+                {displayName}
+              </span>
+            ) : (
+              <span
+                className={`font-semibold text-white truncate ${large ? 'text-base' : 'text-[13px]'}`}
+              >
+                {displayName}
+              </span>
+            )}
             {hasVideo && activeSoundboard && (
               <span
                 className={`inline-flex items-center justify-center bg-black/45 backdrop-blur-sm leading-none shadow ${

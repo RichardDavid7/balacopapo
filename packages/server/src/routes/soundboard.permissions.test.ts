@@ -369,4 +369,103 @@ describe('POST /api/soundboard/:id/promote', () => {
     expect(listBody.scopedSounds).toEqual([]);
     expect(listBody.instanceSounds.some((s: { id: string; folder: string | null }) => s.id === promoted.id && s.folder === null)).toBe(true);
   });
+
+  it('normalizes legacy filenames with uppercase extensions, accepts empty-body POST with application/json, and returns detailed validation_failed errors', async () => {
+    seedSoundFile('Legacy Clip.WAV', 'LEGACY_WAV_BYTES');
+    testDb.insert(schema.soundboardSounds).values({
+      id: 'snd-legacy-upper',
+      scopeType: 'space',
+      scopeId: SPACE_ID,
+      name: 'Legacy Horn',
+      emoji: '🎺',
+      folder: 'Classic',
+      fileName: 'Legacy Clip.WAV',
+      mimeType: 'audio/x-wav',
+      durationMs: 900,
+      position: 0,
+      uploadedBy: 'dj',
+      createdAt: now,
+    }).run();
+
+    currentUserId = 'admin';
+    const promotedRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard/snd-legacy-upper/promote',
+      headers: { 'content-type': 'application/json' },
+    });
+    expect(promotedRes.statusCode).toBe(201);
+    const promoted = promotedRes.json();
+    expect(promoted.fileUrl).toMatch(/^\/api\/soundboard\/files\/[a-zA-Z0-9_-]+\.wav$/);
+    expect(promoted.folder).toBeNull();
+
+    // Non-space scope returns validation_failed with { field: 'scopeType', reason }
+    const nonSpaceRes = await app.inject({
+      method: 'POST',
+      url: `/api/soundboard/${promoted.id}/promote`,
+    });
+    expect(nonSpaceRes.statusCode).toBe(400);
+    expect(nonSpaceRes.json()).toMatchObject({
+      code: 'validation_failed',
+      details: { field: 'scopeType', reason: expect.any(String) },
+    });
+
+    // Traversal / unsupported extension returns validation_failed with { field: 'fileName', reason }
+    testDb.insert(schema.soundboardSounds).values({
+      id: 'snd-bad-path',
+      scopeType: 'space',
+      scopeId: SPACE_ID,
+      name: 'Bad Path',
+      emoji: '⚠️',
+      folder: null,
+      fileName: '../secret.wav',
+      mimeType: 'audio/wav',
+      durationMs: 100,
+      position: 1,
+      uploadedBy: 'dj',
+      createdAt: now,
+    }).run();
+
+    const badPathRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard/snd-bad-path/promote',
+    });
+    expect(badPathRes.statusCode).toBe(400);
+    expect(badPathRes.json()).toMatchObject({
+      code: 'validation_failed',
+      details: { field: 'fileName', reason: expect.any(String) },
+    });
+  });
+
+  it('resolves common browser audio MIME aliases when uploading without a file extension', async () => {
+    currentUserId = 'dj';
+    const aliases: Array<{ mime: string; expectedExt: string }> = [
+      { mime: 'audio/mp3', expectedExt: 'mp3' },
+      { mime: 'audio/x-m4a', expectedExt: 'm4a' },
+      { mime: 'audio/x-wav', expectedExt: 'wav' },
+      { mime: 'video/webm', expectedExt: 'webm' },
+      { mime: 'audio/aac', expectedExt: 'aac' },
+    ];
+
+    for (const { mime, expectedExt } of aliases) {
+      const boundary = `----BackspaceAliasBoundary-${expectedExt}`;
+      const payload = Buffer.from([
+        `--${boundary}\r\nContent-Disposition: form-data; name="name"\r\n\r\nAlias ${expectedExt}\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="emoji"\r\n\r\n🎵\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="scopeType"\r\n\r\nspace\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="scopeId"\r\n\r\n${SPACE_ID}\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="durationMs"\r\n\r\n500\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="blob"\r\nContent-Type: ${mime}\r\n\r\nAUDIODATA\r\n`,
+        `--${boundary}--\r\n`,
+      ].join(''));
+
+      const uploadRes = await app.inject({
+        method: 'POST',
+        url: '/api/soundboard',
+        headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+        payload,
+      });
+      expect(uploadRes.statusCode).toBe(201);
+      expect(uploadRes.json().fileUrl).toMatch(new RegExp(`\\.${expectedExt}$`));
+    }
+  });
 });

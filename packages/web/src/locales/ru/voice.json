@@ -24,7 +24,9 @@
     "watchCamera": "Смотреть камеру",
     "stopWatchingCamera": "Не смотреть камеру",
     "muteUser": "Заглушить пользователя",
-    "userVolume": "Громкость пользователя"
+    "userVolume": "Громкость пользователя",
+    "viewProfile": "Открыть профиль",
+    "openUserProfile": "Открыть профиль {{name}}"
   },
   "incomingCall": {
     "status": "Входящий голосовой звонок…",
@@ -467,6 +469,12 @@
     "importModeDone": "Готово",
     "importedToInstance": "Звук «{{name}}» скопирован в звуки инстанса.",
     "importFailed": "Не удалось импортировать звук на инстанс.",
+    "importToInstance": "Импортировать на инстанс",
+    "importFailedForbidden": "У вас нет прав на импорт звуков на этот инстанс.",
+    "importFailedNotFound": "Исходный аудиофайл не найден.",
+    "importFailedTooLarge": "Размер аудиофайла превышает максимально допустимый.",
+    "importFailedInvalid": "Недопустимый аудиофайл или метаданные для импорта.",
+    "importFailedReason": "Не удалось импортировать звук на инстанс: {{reason}}",
     "muteFolder": "Заглушить все звуки в {{folder}}",
     "unmuteFolder": "Включить все звуки в {{folder}}"
   },

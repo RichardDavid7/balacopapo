@@ -133,4 +133,44 @@ describe('voice moderation follows the role hierarchy', () => {
     expect(testDb.select().from(schema.voiceRestrictions).all()).toHaveLength(1);
     expect(cm.getUserRoom('helper')?.roomId).toBe(ROOM_B);
   });
+
+  it('lets a permitted member space-mute and space-deafen themselves, while still refusing self-disconnect', async () => {
+    const { cm, modWs, send } = await setup();
+    send('mod', { type: 'voice_space_mute', userId: 'mod', muted: true });
+    send('mod', { type: 'voice_space_deafen', userId: 'mod', deafened: true });
+
+    const modEvents = sent(modWs);
+    expect(modEvents).toContainEqual(expect.objectContaining({ type: 'voice_space_muted', userId: 'mod', muted: true }));
+    expect(modEvents).toContainEqual(expect.objectContaining({ type: 'voice_space_deafened', userId: 'mod', deafened: true }));
+    expect(testDb.select().from(schema.voiceRestrictions).all()).toHaveLength(2);
+
+    // Unmute & undeafen self
+    send('mod', { type: 'voice_space_mute', userId: 'mod', muted: false });
+    send('mod', { type: 'voice_space_deafen', userId: 'mod', deafened: false });
+    expect(testDb.select().from(schema.voiceRestrictions).all()).toHaveLength(0);
+
+    // Self-disconnect remains prohibited
+    send('mod', { type: 'voice_disconnect', userId: 'mod' });
+    expect(sent(modWs)).toContainEqual(expect.objectContaining({ type: 'error', message: 'Cannot disconnect yourself' }));
+    expect(cm.getUserRoom('mod')?.roomId).toBe(ROOM_A);
+  });
+
+  it('rejects self space-mute and self space-deafen when the actor lacks the permission', async () => {
+    const { cm, send } = await setup();
+    seedMember('basic');
+    cm.joinRoom(ROOM_A, 'basic');
+    const basicWs = fakeWs();
+    cm.addConnection('basic', basicWs as never);
+    cm.addUserSpace('basic', SPACE_ID);
+
+    const { handleClientEvent } = await import('./events.js');
+    handleClientEvent({ type: 'voice_space_mute', userId: 'basic', muted: true }, 'basic', 'basic', basicWs as never, false);
+    handleClientEvent({ type: 'voice_space_deafen', userId: 'basic', deafened: true }, 'basic', 'basic', basicWs as never, false);
+
+    expect(sent(basicWs)).toContainEqual(expect.objectContaining({ type: 'error', message: 'Missing MUTE_MEMBERS permission' }));
+    expect(sent(basicWs)).toContainEqual(expect.objectContaining({ type: 'error', message: 'Missing DEAFEN_MEMBERS permission' }));
+    expect(testDb.select().from(schema.voiceRestrictions).all()).toHaveLength(0);
+    // keep unused helper warning silent
+    expect(send).toBeTypeOf('function');
+  });
 });

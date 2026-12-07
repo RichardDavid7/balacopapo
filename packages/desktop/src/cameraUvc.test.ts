@@ -56,4 +56,27 @@ describe('cameraUvc', () => {
     expect(res.ok).toBe(false);
     expect(res.available).toBe(false);
   });
+
+  it('supports auto and off flicker flags and omits whitespace-only device labels', () => {
+    expect(
+      buildCameraUvcApplyArgs({
+        deviceLabel: '   \r\n  ',
+        flicker: 'auto',
+      }),
+    ).toEqual(['--apply', '--flicker', 'auto']);
+
+    expect(
+      buildCameraUvcApplyArgs({
+        deviceLabel: 'USB Camera',
+        flicker: 'off',
+      }),
+    ).toEqual(['--apply', '--device', 'USB Camera', '--flicker', 'off']);
+  });
+
+  it('returns ok:false with available:true when binary exists but no actions are specified', async () => {
+    const res = await applyCameraUvc({}, 'C:\\tools\\balacopapo-camera-uvc.exe');
+    expect(res.ok).toBe(false);
+    expect(res.available).toBe(true);
+    expect(res.appliedPowerLine).toBe(false);
+  });
 });

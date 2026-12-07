@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { createFormatters } from './formatters';
+import {
+  useRegionalStore,
+  VALID_DATE_FORMATS,
+  type DateFormatPreference,
+} from '../stores/regionalStore';
 
 // 15 March 2026, 14:05 local time. Built with the Date constructor so the
 // assertions do not depend on the machine's time zone.
 const march15 = new Date(2026, 2, 15, 14, 5).getTime();
+const april14_2025 = new Date(2025, 3, 14, 14, 5).getTime();
 const dec14LastYear = new Date(2025, 11, 14, 9, 30).getTime();
 
 describe('createFormatters', () => {
@@ -135,5 +141,84 @@ describe('createFormatters', () => {
     );
     expect(ptIso12.formatNumericDate(march15)).toBe('2026-03-15');
     expect(ptIso12.formatNumber(1234567)).toBe('1,234,567');
+  });
+
+  it('formats written-out abbreviated month dates (shortMonth) across locales', () => {
+    const ptShort = createFormatters(
+      () => 'pt',
+      () => ({ timeFormat: 'auto', dateFormat: 'shortMonth', numberFormat: 'auto' }),
+    );
+    expect(ptShort.formatNumericDate(april14_2025)).toBe('14 de abr. de 2025');
+    expect(ptShort.formatMediumDate(april14_2025)).toBe('14 de abr. de 2025');
+    expect(ptShort.formatShortDate(april14_2025, new Date(2025, 5, 1))).toBe('14 de abr.');
+    expect(ptShort.formatShortDate(april14_2025, new Date(2026, 5, 1))).toBe('14 de abr. de 2025');
+    expect(ptShort.formatDateTime(april14_2025)).toBe('14 de abr. de 2025, 14:05');
+
+    const enShort = createFormatters(
+      () => 'en',
+      () => ({ timeFormat: '24h', dateFormat: 'shortMonth', numberFormat: 'auto' }),
+    );
+    expect(enShort.formatNumericDate(april14_2025)).toBe('Apr 14, 2025');
+    expect(enShort.formatMediumDate(april14_2025)).toBe('Apr 14, 2025');
+    expect(enShort.formatShortDate(april14_2025, new Date(2025, 5, 1))).toBe('Apr 14');
+    expect(enShort.formatDateTime(april14_2025)).toBe('Apr 14, 2025, 14:05');
+
+    const deShort = createFormatters(
+      () => 'de',
+      () => ({ timeFormat: 'auto', dateFormat: 'shortMonth', numberFormat: 'auto' }),
+    );
+    expect(deShort.formatNumericDate(april14_2025)).toBe('14. Apr. 2025');
+    expect(deShort.formatDateTime(april14_2025)).toBe('14. Apr. 2025, 14:05');
+
+    const ruShort = createFormatters(
+      () => 'ru',
+      () => ({ timeFormat: 'auto', dateFormat: 'shortMonth', numberFormat: 'auto' }),
+    );
+    expect(ruShort.formatNumericDate(april14_2025)).toBe('14 апр. 2025 г.');
+
+    const zhShort = createFormatters(
+      () => 'zh',
+      () => ({ timeFormat: 'auto', dateFormat: 'shortMonth', numberFormat: 'auto' }),
+    );
+    expect(zhShort.formatNumericDate(april14_2025)).toBe('2025年4月14日');
+  });
+
+  it('formats written-out full month dates (longMonth) across locales', () => {
+    const ptLong = createFormatters(
+      () => 'pt',
+      () => ({ timeFormat: 'auto', dateFormat: 'longMonth', numberFormat: 'auto' }),
+    );
+    expect(ptLong.formatNumericDate(april14_2025)).toBe('14 de abril de 2025');
+    expect(ptLong.formatMediumDate(april14_2025)).toBe('14 de abril de 2025');
+    expect(ptLong.formatLongDate(april14_2025)).toBe('14 de abril de 2025');
+    expect(ptLong.formatShortDate(april14_2025, new Date(2025, 5, 1))).toBe('14 de abril');
+    expect(ptLong.formatShortDate(april14_2025, new Date(2026, 5, 1))).toBe('14 de abril de 2025');
+    expect(ptLong.formatDateTime(april14_2025)).toBe('14 de abril de 2025 às 14:05');
+
+    const enLong = createFormatters(
+      () => 'en',
+      () => ({ timeFormat: '12h', dateFormat: 'longMonth', numberFormat: 'auto' }),
+    );
+    expect(enLong.formatNumericDate(april14_2025)).toBe('April 14, 2025');
+    expect(enLong.formatMediumDate(april14_2025)).toBe('April 14, 2025');
+    expect(enLong.formatLongDate(april14_2025)).toBe('April 14, 2025');
+    expect(enLong.formatShortDate(april14_2025, new Date(2025, 5, 1))).toBe('April 14');
+    expect(enLong.formatDateTime(april14_2025)).toBe('April 14, 2025 at 2:05 PM');
+  });
+});
+
+describe('regionalStore dateFormat validation', () => {
+  beforeEach(() => {
+    useRegionalStore.getState().resetRegional();
+  });
+
+  it('includes shortMonth and longMonth in VALID_DATE_FORMATS and falls back invalid inputs to auto', () => {
+    expect(VALID_DATE_FORMATS).toEqual(['auto', 'dmy', 'mdy', 'ymd', 'shortMonth', 'longMonth']);
+    useRegionalStore.getState().setDateFormat('shortMonth');
+    expect(useRegionalStore.getState().dateFormat).toBe('shortMonth');
+    useRegionalStore.getState().setDateFormat('longMonth');
+    expect(useRegionalStore.getState().dateFormat).toBe('longMonth');
+    useRegionalStore.getState().setDateFormat('invalid' as DateFormatPreference);
+    expect(useRegionalStore.getState().dateFormat).toBe('auto');
   });
 });

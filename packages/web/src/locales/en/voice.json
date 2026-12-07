@@ -24,7 +24,9 @@
     "watchCamera": "Watch Camera",
     "stopWatchingCamera": "Stop Watching Camera",
     "muteUser": "Mute User",
-    "userVolume": "User Volume"
+    "userVolume": "User Volume",
+    "viewProfile": "View Profile",
+    "openUserProfile": "View {{name}}'s profile"
   },
   "incomingCall": {
     "status": "Incoming Voice Call...",
@@ -463,6 +465,12 @@
     "importModeDone": "Done",
     "importedToInstance": "Copied \"{{name}}\" to instance sounds.",
     "importFailed": "Could not import sound to instance.",
+    "importToInstance": "Import to instance",
+    "importFailedForbidden": "You don't have permission to import sounds to this instance.",
+    "importFailedNotFound": "Source sound file could not be found.",
+    "importFailedTooLarge": "Sound file exceeds the maximum allowed size.",
+    "importFailedInvalid": "Invalid sound file or metadata for import.",
+    "importFailedReason": "Could not import sound to instance: {{reason}}",
     "muteFolder": "Mute all sounds in {{folder}}",
     "unmuteFolder": "Unmute all sounds in {{folder}}"
   },

@@ -5,7 +5,7 @@ import { useFormatters } from '../../i18n/formatters';
 import type { Channel, ChannelCategory } from '@backspace/shared';
 import type { ContextMenuItem } from '../../stores/contextMenuStore';
 import { useVoiceStore } from '../../stores/voiceStore';
-import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
+import { useSpaceStore, getChannelOrigin, getMyUserIdForOrigin } from '../../stores/spaceStore';
 import { wsSend } from '../../hooks/useWebSocket';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { viewerCanActOnUserInSpace } from '../../utils/roleHierarchy';
@@ -63,6 +63,27 @@ export function orderSpaceVoiceChannels(
   ];
 }
 
+export interface BuildVoiceModMenuOptions {
+  isSelf?: boolean;
+  onViewProfile?: () => void;
+}
+
+export function buildViewProfileMenuItem(onClick: () => void): ContextMenuItem {
+  return {
+    key: 'view-profile',
+    type: 'action',
+    label: i18n.t('voice:participantMenu.viewProfile'),
+    icon: React.createElement(
+      'svg',
+      { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'currentColor', className: 'flex-shrink-0' },
+      React.createElement('path', {
+        d: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
+      }),
+    ),
+    onClick,
+  };
+}
+
 /**
  * Build moderation context menu items for a voice user.
  * Called imperatively at right-click time (not during render).
@@ -71,11 +92,24 @@ export function orderSpaceVoiceChannels(
  * moderation bit against that channel, overrides included, so the menu reads
  * the same channel's permissions: a voice channel can grant or deny
  * MUTE_MEMBERS and the rest on its own. The target must also rank below the
- * viewer in the role hierarchy.
+ * viewer in the role hierarchy (except for self-applicable actions).
  */
-export function buildVoiceModMenuItems(targetUserId: string, channelId: string): ContextMenuItem[] {
+export function buildVoiceModMenuItems(
+  targetUserId: string,
+  channelId: string,
+  options?: BuildVoiceModMenuOptions,
+): ContextMenuItem[] {
   const { channelPermissions, channels, categories, channelToSpaceMap } = useSpaceStore.getState();
   const { spaceMutedUserIds, spaceDeafenedUserIds } = useVoiceStore.getState();
+
+  const voiceOrigin = getChannelOrigin(channelId);
+  const myUserId = getMyUserIdForOrigin(voiceOrigin);
+  const isSelf = options?.isSelf ?? (myUserId !== undefined && myUserId === targetUserId);
+
+  const items: ContextMenuItem[] = [];
+  if (options?.onViewProfile) {
+    items.push(buildViewProfileMenuItem(options.onViewProfile));
+  }
 
   // Derive spaceId from the voice channel, NOT from UI navigation state.
   // On mobile, the user can navigate away from the space while still in voice.
@@ -84,23 +118,22 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
   const canMuteMembers = hasPermissionBit(myPerms, PermissionBits.MUTE_MEMBERS);
   const canDeafenMembers = hasPermissionBit(myPerms, PermissionBits.DEAFEN_MEMBERS);
   const canMoveMembers = hasPermissionBit(myPerms, PermissionBits.MOVE_MEMBERS);
-  const canDisconnectMembers = hasPermissionBit(myPerms, PermissionBits.DISCONNECT_MEMBERS);
+  const canDisconnectMembers = !isSelf && hasPermissionBit(myPerms, PermissionBits.DISCONNECT_MEMBERS);
 
-  if (!canMuteMembers && !canDeafenMembers && !canMoveMembers && !canDisconnectMembers) return [];
-  // Every action below moderates the target, which the server refuses for a
-  // member ranked at or above the viewer (permissions.md, "Role hierarchy").
-  if (derivedSpaceId && !viewerCanActOnUserInSpace(derivedSpaceId, targetUserId)) return [];
+  if (!canMuteMembers && !canDeafenMembers && !canMoveMembers && !canDisconnectMembers) return items;
+  // Moderating another member requires outranking them in the role hierarchy
+  // (permissions.md, "Role hierarchy"). Self actions are allowed when permitted.
+  if (!isSelf && derivedSpaceId && !viewerCanActOnUserInSpace(derivedSpaceId, targetUserId)) return items;
 
-  const voiceOrigin = getChannelOrigin(channelId);
   const spaceId = derivedSpaceId;
   const isSpaceMuted = spaceMutedUserIds.has(`${spaceId}:${targetUserId}`);
   const isSpaceDeafened = spaceDeafenedUserIds.has(`${spaceId}:${targetUserId}`);
   const otherVoiceChannels = orderSpaceVoiceChannels(channels, categories, channelId, derivedSpaceId);
 
-  const items: ContextMenuItem[] = [];
+  const modItems: ContextMenuItem[] = [];
 
   if (canMuteMembers) {
-    items.push({
+    modItems.push({
       key: 'space-mute',
       type: 'action',
       label: isSpaceMuted ? i18n.t('voice:moderation.spaceUnmute') : i18n.t('voice:moderation.spaceMute'),
@@ -116,7 +149,7 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
   }
 
   if (canDeafenMembers) {
-    items.push({
+    modItems.push({
       key: 'space-deafen',
       type: 'action',
       label: isSpaceDeafened ? i18n.t('voice:moderation.spaceUndeafen') : i18n.t('voice:moderation.spaceDeafen'),
@@ -131,8 +164,8 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
   }
 
   if (canDisconnectMembers) {
-    items.push({ key: 'mod-sep', type: 'separator' });
-    items.push({
+    modItems.push({ key: 'mod-sep', type: 'separator' });
+    modItems.push({
       key: 'disconnect',
       type: 'action',
       label: i18n.t('voice:moderation.disconnect'),
@@ -145,8 +178,8 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
   }
 
   if (canMoveMembers && otherVoiceChannels.length > 0) {
-    items.push({ key: 'move-sep', type: 'separator' });
-    items.push({
+    modItems.push({ key: 'move-sep', type: 'separator' });
+    modItems.push({
       key: 'move-to',
       type: 'submenu',
       label: i18n.t('voice:moderation.moveTo'),
@@ -164,6 +197,11 @@ export function buildVoiceModMenuItems(targetUserId: string, channelId: string):
       })),
     });
   }
+
+  if (items.length > 0 && modItems.length > 0) {
+    items.push({ key: 'profile-sep', type: 'separator' });
+  }
+  items.push(...modItems);
 
   return items;
 }

@@ -785,7 +785,7 @@ export function ThemeAndPerformanceSection() {
                   type="range"
                   min={0}
                   max={90}
-                  step={5}
+                  step={1}
                   value={wallpaper.dimPercent}
                   onChange={(e) => setWallpaper({ dimPercent: Number(e.target.value) })}
                   className="w-full accent-accent-primary h-1"
@@ -808,7 +808,7 @@ export function ThemeAndPerformanceSection() {
                   type="range"
                   min={15}
                   max={100}
-                  step={5}
+                  step={1}
                   value={wallpaper.panelsOpacityPercent}
                   onChange={(e) => setWallpaper({ panelsOpacityPercent: Number(e.target.value) })}
                   className="w-full accent-accent-primary h-1"
@@ -852,7 +852,7 @@ export function ThemeAndPerformanceSection() {
                   type="range"
                   min={0}
                   max={100}
-                  step={5}
+                  step={1}
                   value={wallpaper.chatOpacityPercent}
                   onChange={(e) => setWallpaper({ chatOpacityPercent: Number(e.target.value) })}
                   className="w-full accent-accent-primary h-1"

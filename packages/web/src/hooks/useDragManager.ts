@@ -34,6 +34,23 @@ interface UseDragManagerOpts {
   onVoiceUserDrop: (userId: string, fromChannelId: string, toChannelId: string) => void;
 }
 
+const VOICE_USER_MIME = 'application/x-backspace-voice-user';
+
+function parseVoiceUserPayload(dataTransfer: DataTransfer | null | undefined): { userId: string; fromChannelId: string } | null {
+  if (!dataTransfer) return null;
+  try {
+    const raw = dataTransfer.getData(VOICE_USER_MIME);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { type?: unknown; userId?: unknown; fromChannelId?: unknown };
+    if (parsed?.type === 'voiceUser' && typeof parsed.userId === 'string' && typeof parsed.fromChannelId === 'string') {
+      return { userId: parsed.userId, fromChannelId: parsed.fromChannelId };
+    }
+  } catch {
+    // Ignore malformed drag payload
+  }
+  return null;
+}
+
 export function useDragManager(opts: UseDragManagerOpts) {
   const { scrollContainerRef, canManage, canMoveMember, orderedItems, onChannelDrop, onCategoryDrop, onVoiceUserDrop } = opts;
 
@@ -74,7 +91,8 @@ export function useDragManager(opts: UseDragManagerOpts) {
   }, [canManage, setActiveDragSync]);
 
   const handleLayoutDragOver = useCallback((e: React.DragEvent, targetId: string, targetType: 'channel' | 'category') => {
-    if (!activeDrag || activeDrag.type === 'voiceUser') return;
+    const current = activeDragRef.current ?? activeDrag;
+    if (!current || current.type === 'voiceUser') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     const rect = e.currentTarget.getBoundingClientRect();
@@ -119,26 +137,28 @@ export function useDragManager(opts: UseDragManagerOpts) {
   // --- Container handlers (scrollable sidebar div) ---
 
   const handleContainerDragOver = useCallback((e: React.DragEvent) => {
-    if (activeDrag && (activeDrag.type === 'channel' || activeDrag.type === 'category')) {
+    const current = activeDragRef.current ?? activeDrag;
+    if (current && (current.type === 'channel' || current.type === 'category')) {
       e.preventDefault();
     }
   }, [activeDrag]);
 
   const handleContainerDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    if (!activeDrag || !dropTarget) {
+    const current = activeDragRef.current ?? activeDrag;
+    if (!current || !dropTarget) {
       clearState();
       return;
     }
     // Self-drop no-op (fixes bug 5)
-    if (activeDrag.dragId === dropTarget.targetId) {
+    if (current.dragId === dropTarget.targetId) {
       clearState();
       return;
     }
-    if (activeDrag.type === 'channel') {
-      onChannelDrop(activeDrag.dragId, dropTarget);
-    } else if (activeDrag.type === 'category') {
-      onCategoryDrop(activeDrag.dragId, dropTarget);
+    if (current.type === 'channel') {
+      onChannelDrop(current.dragId, dropTarget);
+    } else if (current.type === 'category') {
+      onCategoryDrop(current.dragId, dropTarget);
     }
     clearState();
   }, [activeDrag, dropTarget, onChannelDrop, onCategoryDrop, clearState]);
@@ -155,6 +175,7 @@ export function useDragManager(opts: UseDragManagerOpts) {
     if (!canMoveMember(userId, fromChannelId)) return;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', userId); // Firefox requires setData for drag to work
+    e.dataTransfer.setData(VOICE_USER_MIME, JSON.stringify({ type: 'voiceUser', userId, fromChannelId }));
     setActiveDragSync({ type: 'voiceUser', dragId: userId, sourceId: fromChannelId });
   }, [canMoveMember, setActiveDragSync]);
 
@@ -172,26 +193,29 @@ export function useDragManager(opts: UseDragManagerOpts) {
 
   const handleVoiceDropZoneDragOver = useCallback((e: React.DragEvent, channelId: string) => {
     const drag = activeDragRef.current ?? activeDrag;
-    if (drag?.type !== 'voiceUser') return;
+    const hasVoiceMime = Array.from(e.dataTransfer?.types ?? []).includes(VOICE_USER_MIME);
+    if (drag?.type !== 'voiceUser' && !hasVoiceMime) return;
     e.stopPropagation();
-    if (drag.sourceId === channelId) return; // same channel — no preventDefault (fixes bug 2)
+    if (drag?.sourceId === channelId) return; // same channel — no preventDefault (fixes bug 2)
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
     setVoiceHoverChannelId(channelId);
   }, [activeDrag]);
 
   const handleVoiceDropZoneDragEnter = useCallback((e: React.DragEvent, channelId: string) => {
     const drag = activeDragRef.current ?? activeDrag;
-    if (drag?.type !== 'voiceUser') return;
+    const hasVoiceMime = Array.from(e.dataTransfer?.types ?? []).includes(VOICE_USER_MIME);
+    if (drag?.type !== 'voiceUser' && !hasVoiceMime) return;
     e.stopPropagation();
-    if (drag.sourceId === channelId) return;
+    if (drag?.sourceId === channelId) return;
     e.preventDefault();
     setVoiceHoverChannelId(channelId);
   }, [activeDrag]);
 
   const handleVoiceDropZoneDragLeave = useCallback((e: React.DragEvent) => {
     const drag = activeDragRef.current ?? activeDrag;
-    if (drag?.type !== 'voiceUser') return;
+    const hasVoiceMime = Array.from(e.dataTransfer?.types ?? []).includes(VOICE_USER_MIME);
+    if (drag?.type !== 'voiceUser' && !hasVoiceMime) return;
     // Only clear when actually leaving the container, not entering a child element
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
     setVoiceHoverChannelId(null);
@@ -200,14 +224,26 @@ export function useDragManager(opts: UseDragManagerOpts) {
   const handleVoiceDropZoneDrop = useCallback((e: React.DragEvent, channelId: string) => {
     // Only handle voice user drops — let channel/category drops bubble to container
     const drag = activeDragRef.current ?? activeDrag;
-    if (drag?.type !== 'voiceUser') return;
+    let userId: string | undefined;
+    let fromChannelId: string | undefined;
+    if (drag?.type === 'voiceUser') {
+      userId = drag.dragId;
+      fromChannelId = drag.sourceId;
+    } else {
+      const payload = parseVoiceUserPayload(e.dataTransfer);
+      if (payload) {
+        userId = payload.userId;
+        fromChannelId = payload.fromChannelId;
+      }
+    }
+    if (!userId || !fromChannelId) return;
     e.preventDefault();
     e.stopPropagation(); // Prevent bubbling to container's onDrop
-    if (drag.sourceId && drag.sourceId !== channelId) {
-      onVoiceUserDrop(drag.dragId, drag.sourceId, channelId);
+    if (fromChannelId !== channelId && canMoveMember(userId, fromChannelId)) {
+      onVoiceUserDrop(userId, fromChannelId, channelId);
     }
     clearState();
-  }, [activeDrag, onVoiceUserDrop, clearState]);
+  }, [activeDrag, canMoveMember, onVoiceUserDrop, clearState]);
 
   const voiceChannelDropZone = useCallback((channelId: string) => ({
     onDragOver: (e: React.DragEvent) => handleVoiceDropZoneDragOver(e, channelId),

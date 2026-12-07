@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  applyAppearanceToDocument,
   DEFAULT_WALLPAPER_CONFIG,
   initAppearancePreferences,
+  readStoredWallpaper,
   sanitizeWallpaperUrl,
   useThemeStore,
 } from './themeStore';
@@ -117,5 +119,117 @@ describe('themeStore — custom themes, dark/light pairing, and wallpaper', () =
 
     useThemeStore.getState().setLowPowerMode(false);
     expect(root.dataset.hasWallpaper).toBe('true');
+  });
+
+  it('uses softened default wallpaper scrim values on dark/OLED themes and restores them on reset', () => {
+    expect(DEFAULT_WALLPAPER_CONFIG.dimPercent).toBe(25);
+    expect(DEFAULT_WALLPAPER_CONFIG.panelsOpacityPercent).toBe(58);
+    expect(DEFAULT_WALLPAPER_CONFIG.chatOpacityPercent).toBe(36);
+
+    useThemeStore.getState().setTheme('midnight');
+    useThemeStore.getState().setWallpaper({
+      enabled: true,
+      sourceType: 'url',
+      imageUrl: 'https://example.com/oled-wall.jpg',
+    });
+
+    const root = document.documentElement;
+    expect(root.dataset.theme).toBe('midnight');
+    expect(root.dataset.hasWallpaper).toBe('true');
+    expect(root.style.getPropertyValue('--wallpaper-dim')).toBe('0.25');
+    expect(root.style.getPropertyValue('--wallpaper-panels-opacity')).toBe('0.58');
+    expect(root.style.getPropertyValue('--wallpaper-chat-opacity')).toBe('0.36');
+    expect(root.style.getPropertyValue('--wallpaper-blur')).toBe('0px');
+    expect(root.style.getPropertyValue('--wallpaper-pos-x')).toBe('50%');
+    expect(root.style.getPropertyValue('--wallpaper-pos-y')).toBe('50%');
+
+    // Customize sliders, then reset adjustments while keeping the photo active
+    useThemeStore.getState().setWallpaper({
+      dimPercent: 75,
+      panelsOpacityPercent: 90,
+      chatOpacityPercent: 80,
+      blurPx: 14,
+      posX: 15,
+      posY: 85,
+    });
+    expect(root.style.getPropertyValue('--wallpaper-dim')).toBe('0.75');
+
+    useThemeStore.getState().resetWallpaperAdjustments();
+    const afterReset = useThemeStore.getState().wallpaper;
+    expect(afterReset.enabled).toBe(true);
+    expect(afterReset.imageUrl).toBe('https://example.com/oled-wall.jpg');
+    expect(afterReset.dimPercent).toBe(25);
+    expect(afterReset.panelsOpacityPercent).toBe(58);
+    expect(afterReset.chatOpacityPercent).toBe(36);
+    expect(afterReset.blurPx).toBe(0);
+    expect(root.style.getPropertyValue('--wallpaper-dim')).toBe('0.25');
+    expect(root.style.getPropertyValue('--wallpaper-panels-opacity')).toBe('0.58');
+    expect(root.style.getPropertyValue('--wallpaper-chat-opacity')).toBe('0.36');
+  });
+
+  it('migrates uncustomized legacy wallpaper defaults while honoring explicit user customizations', () => {
+    // Legacy uncustomized defaults (45 / 78 / 55 without schema v2) upgrade cleanly
+    localStorage.setItem(
+      'balacopapo:wallpaper',
+      JSON.stringify({
+        enabled: true,
+        sourceType: 'url',
+        imageUrl: 'https://example.com/legacy.jpg',
+        fit: 'cover',
+        zoomPercent: 100,
+        posX: 50,
+        posY: 50,
+        blurPx: 4,
+        dimPercent: 45,
+        panelsOpacityPercent: 78,
+        panelsBlurPx: 12,
+        chatOpacityPercent: 55,
+        chatBlurPx: 0,
+      }),
+    );
+    const migrated = readStoredWallpaper();
+    expect(migrated.dimPercent).toBe(25);
+    expect(migrated.panelsOpacityPercent).toBe(58);
+    expect(migrated.chatOpacityPercent).toBe(36);
+    expect(migrated.blurPx).toBe(4);
+
+    // Explicitly customized sliders are preserved and clamped
+    localStorage.setItem(
+      'balacopapo:wallpaper',
+      JSON.stringify({
+        enabled: true,
+        sourceType: 'url',
+        imageUrl: 'https://example.com/custom.jpg',
+        dimPercent: 65,
+        panelsOpacityPercent: 85,
+        chatOpacityPercent: 40,
+      }),
+    );
+    const custom = readStoredWallpaper();
+    expect(custom.dimPercent).toBe(65);
+    expect(custom.panelsOpacityPercent).toBe(85);
+    expect(custom.chatOpacityPercent).toBe(40);
+
+    // Explicit v2 config that intentionally chose 45/78/55 is honored
+    localStorage.setItem('balacopapo:wallpaper-version', '2');
+    localStorage.setItem(
+      'balacopapo:wallpaper',
+      JSON.stringify({
+        enabled: true,
+        sourceType: 'url',
+        imageUrl: 'https://example.com/v2.jpg',
+        dimPercent: 45,
+        panelsOpacityPercent: 78,
+        chatOpacityPercent: 55,
+      }),
+    );
+    const v2 = readStoredWallpaper();
+    expect(v2.dimPercent).toBe(45);
+    expect(v2.panelsOpacityPercent).toBe(78);
+    expect(v2.chatOpacityPercent).toBe(55);
+
+    applyAppearanceToDocument('oled-green', false, [], v2, v2.imageUrl);
+    expect(document.documentElement.dataset.theme).toBe('oled-green');
+    expect(document.documentElement.style.getPropertyValue('--wallpaper-dim')).toBe('0.45');
   });
 });

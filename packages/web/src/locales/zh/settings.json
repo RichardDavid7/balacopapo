@@ -87,7 +87,8 @@
         "unavailable": "所选摄像头不可用。",
         "notFound": "未检测到摄像头。",
         "generic": "无法启动摄像头预览。"
-      }
+      },
+      "antiFlickerBrowserHint": "硬件级防闪烁需要在 Windows 上使用 Balacopapo 桌面端应用；大多数网络摄像头在网页浏览器中会忽略电源频率限制。"
     },
     "title": "语音与视频",
     "volume": {
@@ -448,7 +449,26 @@
       "save": "保存 Last.fm",
       "disconnect": "解除绑定",
       "saved": "Last.fm 设置已保存",
-      "disconnected": "已解除 Last.fm 账号绑定"
+      "disconnected": "已解除 Last.fm 账号绑定",
+      "apiKeyLabel": "个人 API Key（可选）",
+      "apiKeyPlaceholder": "粘贴 32 位 Last.fm API 密钥...",
+      "apiKeySavedPlaceholder": "已保存 ({{preview}}) — 留空则保持不变",
+      "apiKeyHint": "可选的个人 Last.fm API 密钥。设置后，您的请求将优先使用此密钥而非实例密钥。",
+      "apiKeySavedBadge": "已保存: {{preview}}",
+      "apiSecretLabel": "API Secret / Shared Secret（可选）",
+      "apiSecretPlaceholder": "粘贴您的 Last.fm Shared Secret...",
+      "apiSecretSavedPlaceholder": "已保存 — 留空则保持不变",
+      "apiSecretHint": "与个人 API Key 配对的可选 Last.fm Shared Secret（加密存储）。",
+      "apiSecretSavedBadge": "密钥已保存",
+      "showApiKey": "显示 API Key",
+      "hideApiKey": "隐藏 API Key",
+      "showApiSecret": "显示 API Secret",
+      "hideApiSecret": "隐藏 API Secret",
+      "clearCredentials": "清除 API 凭据",
+      "credentialsCleared": "已清除 Last.fm API 凭据",
+      "invalidApiKey": "API Key 必须是 32 位十六进制字符（a–f、0–9）。",
+      "invalidApiSecret": "API Secret 必须为 16–128 个字符且不能包含空格。",
+      "helpText": "需要 API 密钥？免费创建地址："
     },
     "subtitle": "管理您的动态状态 (Rich Presence)、Last.fm 以及个人资料上的认证链接。",
     "presence": {

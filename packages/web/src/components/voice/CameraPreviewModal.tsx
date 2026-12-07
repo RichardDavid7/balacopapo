@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
 import {
-  applyCameraFlickerConstraint,
   getCameraCaptureSpec,
+  scheduleCameraFlickerReapply,
   type CameraFlickerFrequency,
   type CameraQualityPreset,
 } from '../../utils/screenShare';
@@ -38,6 +38,7 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const flickerCleanupRef = useRef<(() => void) | null>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -51,6 +52,8 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
   });
 
   const stopPreviewStream = () => {
+    flickerCleanupRef.current?.();
+    flickerCleanupRef.current = null;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
@@ -104,13 +107,15 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
       streamRef.current = stream;
       const vTrack = stream.getVideoTracks()[0];
       const uvcState = useVoiceStore.getState();
-      void applyCameraFlickerConstraint(vTrack, uvcState.cameraFlickerFrequency, {
+      flickerCleanupRef.current?.();
+      flickerCleanupRef.current = scheduleCameraFlickerReapply(vTrack, uvcState.cameraFlickerFrequency, {
         lowLightCompensation: uvcState.cameraLowLightCompensation,
         deviceLabel: vTrack?.label ?? null,
-      }).then((res) => {
-        if (!cancelled) {
-          setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
-        }
+        onResult: (res) => {
+          if (!cancelled) {
+            setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+          }
+        },
       });
       if (vTrack && !cancelled) {
         const caps = typeof vTrack.getCapabilities === 'function' ? vTrack.getCapabilities() : null;
@@ -152,16 +157,23 @@ export function CameraPreviewModal({ open: openProp, onClose: onCloseProp }: Cam
     const vTrack = streamRef.current?.getVideoTracks()[0];
     if (!vTrack || vTrack.readyState !== 'live') return;
     let cancelled = false;
-    void applyCameraFlickerConstraint(vTrack, cameraFlickerFrequency, {
+    flickerCleanupRef.current?.();
+    const stopReapply = scheduleCameraFlickerReapply(vTrack, cameraFlickerFrequency, {
       lowLightCompensation: cameraLowLightCompensation,
       deviceLabel: vTrack.label || null,
-    }).then((res) => {
-      if (!cancelled) {
-        setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
-      }
+      onResult: (res) => {
+        if (!cancelled) {
+          setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+        }
+      },
     });
+    flickerCleanupRef.current = stopReapply;
     return () => {
       cancelled = true;
+      stopReapply();
+      if (flickerCleanupRef.current === stopReapply) {
+        flickerCleanupRef.current = null;
+      }
     };
   }, [open, cameraFlickerFrequency, cameraLowLightCompensation]);
 

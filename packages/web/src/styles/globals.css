@@ -374,7 +374,7 @@
     inset: 0;
     z-index: 0;
     pointer-events: none;
-    background: rgba(0, 0, 0, var(--wallpaper-dim, 0.45));
+    background: rgba(0, 0, 0, var(--wallpaper-dim, 0.25));
   }
 
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root {
@@ -383,30 +383,63 @@
     background-color: transparent !important;
   }
 
-  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base {
-    background-color: rgb(var(--bg-base) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  /* Keep the outer AppLayout shell transparent so nested columns never compound
+     opacity on top of --bg-base, while leaving modal/settings .bg-surface-base controls solid. */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) {
+    background-color: transparent !important;
   }
 
-  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-channel {
-    background-color: rgb(var(--bg-channel) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  /* SpaceSidebar rail applies a single translucent --bg-base scrim (lighter on desktop
+     where it sits over ChannelSidebar's left gutter). */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) nav.bg-surface-base {
+    background-color: rgb(var(--bg-base) / var(--wallpaper-panels-opacity, 0.58)) !important;
   }
 
-  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-members {
-    background-color: rgb(var(--bg-members) / var(--wallpaper-panels-opacity, 0.78)) !important;
+  html[data-viewport="desktop"][data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) nav.bg-surface-base {
+    background-color: rgb(var(--bg-base) / 0.28) !important;
   }
 
-  :root[data-has-wallpaper="true"][data-wallpaper-panels-blur="true"]:not([data-low-power="true"]) #root :is(.bg-surface-channel, .bg-surface-members):not(.glass-modal) {
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-channel:not(.glass-modal):not(.glass-modal *) {
+    background-color: rgb(var(--bg-channel) / var(--wallpaper-panels-opacity, 0.58)) !important;
+  }
+
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-members:not(.glass-modal):not(.glass-modal *) {
+    background-color: rgb(var(--bg-members) / var(--wallpaper-panels-opacity, 0.58)) !important;
+  }
+
+  :root[data-has-wallpaper="true"][data-wallpaper-panels-blur="true"]:not([data-low-power="true"]) #root :is(.bg-surface-channel, .bg-surface-members):not(.glass-modal):not(.glass-modal *) {
     -webkit-backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
     backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
   }
 
-  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-chat {
-    background-color: rgb(var(--bg-chat) / var(--wallpaper-chat-opacity, 0.55)) !important;
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal):not(.glass-modal *) {
+    background-color: rgb(var(--bg-chat) / var(--wallpaper-chat-opacity, 0.36)) !important;
   }
 
-  :root[data-has-wallpaper="true"][data-wallpaper-chat-blur="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal) {
+  :root[data-has-wallpaper="true"][data-wallpaper-chat-blur="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal):not(.glass-modal *) {
     -webkit-backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
     backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
+  }
+
+  /* Keep AppLayout's right-column wrapper transparent when hosting MainContent + RightPanel
+     so chat, voice, and member columns each apply only a single scrim layer. */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat:has(> .bg-surface-chat, > .bg-surface-base) {
+    background-color: transparent !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /* Non-fullscreen voice view inside MainContent uses a single translucent --bg-base scrim. */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat > .bg-surface-base {
+    background-color: rgb(var(--bg-base) / var(--wallpaper-chat-opacity, 0.36)) !important;
+  }
+
+  /* Nested headers inside MainContent / Explore / Friends / ProjectHub inherit their column's single scrim. */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat > .bg-surface-chat > .bg-surface-chat,
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat > .bg-surface-base > .bg-surface-base {
+    background-color: transparent !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 
   * {

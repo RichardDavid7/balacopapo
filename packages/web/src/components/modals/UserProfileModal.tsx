@@ -38,6 +38,7 @@ export function UserProfileModal() {
   const activeModal = useUIStore((s) => s.activeModal);
   const modalData = useUIStore((s) => s.modalData);
   const closeModal = useUIStore((s) => s.closeModal);
+  const openImagePreview = useUIStore((s) => s.openImagePreview);
   const addToast = useUIStore((s) => s.addToast);
   const navigate = useNavigate();
   const f = useFormatters();
@@ -133,11 +134,14 @@ export function UserProfileModal() {
     }
   }, [isOpen]);
 
-  // Escape to close
+  // Escape to close (ignore while an image preview overlay is open above the modal)
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeModal();
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented || useUIStore.getState().imagePreviewUrl) return;
+        closeModal();
+      }
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
@@ -149,6 +153,13 @@ export function UserProfileModal() {
 
   const { baseName, domain } = parseFederatedUsername(user.username);
   const displayName = user.displayName ?? baseName;
+
+  const trimmedOrigin = userOrigin.replace(/\/+$/, '');
+  const avatarSrc = user.avatar
+    ? (user.avatar.startsWith('http') || user.avatar.startsWith('blob:') || user.avatar.startsWith('data:') || user.avatar.startsWith('/')
+      ? user.avatar
+      : `${trimmedOrigin}/api/uploads/${user.avatar}`)
+    : null;
 
   // Banner. Another instance's assets are absolute URLs
   // (`normalizeUserAssets`); a bare filename is the page's own instance's.
@@ -265,16 +276,45 @@ export function UserProfileModal() {
 
         {/* Header (avatar + name) */}
         <div className="px-5 flex-shrink-0 relative">
-          <Avatar
-            src={user.avatar}
-            name={displayName}
-            size={96}
-            status={shownStatus}
-            userId={user.homeUserId ?? user.id}
-            user={user}
-            ring={{ width: 4, color: 'rgba(20,20,26,0.82)' }}
-            className="mt-[-52px] mb-2"
-          />
+          {avatarSrc ? (
+            <button
+              type="button"
+              onClick={() => openImagePreview(avatarSrc)}
+              aria-label={t('common:imagePreview.openAvatar', { name: displayName })}
+              title={t('common:imagePreview.openAvatar', { name: displayName })}
+              className="group relative mt-[-52px] mb-2 inline-flex rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+            >
+              <Avatar
+                src={avatarSrc}
+                name={displayName}
+                size={96}
+                status={shownStatus}
+                userId={user.homeUserId ?? user.id}
+                user={user}
+                ring={{ width: 4, color: 'rgba(20,20,26,0.82)' }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[4px] rounded-full bg-black/0 group-hover:bg-black/35 group-focus-visible:bg-black/35 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white drop-shadow">
+                  <circle cx="11" cy="11" r="7" />
+                  <path strokeLinecap="round" d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
+                </svg>
+              </span>
+            </button>
+          ) : (
+            <Avatar
+              src={user.avatar}
+              name={displayName}
+              size={96}
+              status={shownStatus}
+              userId={user.homeUserId ?? user.id}
+              user={user}
+              ring={{ width: 4, color: 'rgba(20,20,26,0.82)' }}
+              className="mt-[-52px] mb-2"
+            />
+          )}
 
           <div className="mb-3">
             <ProfileSpaceNickname member={memberContext} />

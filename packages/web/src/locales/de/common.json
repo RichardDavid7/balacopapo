@@ -162,7 +162,9 @@
       "auto": "Automatisch (nach Sprache)",
       "dmy": "Tag/Monat/Jahr (15/03/2026)",
       "mdy": "Monat/Tag/Jahr (03/15/2026)",
-      "ymd": "Jahr-Monat-Tag (2026-03-15)"
+      "ymd": "Jahr-Monat-Tag (2026-03-15)",
+      "shortMonth": "Abgekürzter Monat (14. Apr. 2025)",
+      "longMonth": "Ausgeschriebener Monat (14. April 2025)"
     },
     "numberFormat": {
       "label": "Zahlentrennzeichen",
@@ -195,5 +197,12 @@
     "submitted": "Meldung an die Instanz-Admins gesendet.",
     "submitFailed": "Meldung konnte nicht gesendet werden.",
     "reportUser": "Benutzer melden"
+  },
+  "imagePreview": {
+    "openAvatar": "Profilbild von {{name}} ansehen",
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
+    "resetZoom": "Zoom zurücksetzen (100 %)",
+    "close": "Schließen"
   }
 }

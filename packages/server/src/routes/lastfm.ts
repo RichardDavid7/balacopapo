@@ -25,6 +25,8 @@ export async function lastfmRoutes(app: FastifyInstance): Promise<void> {
           isDeleted: schema.users.isDeleted,
           lastfmUsername: schema.users.lastfmUsername,
           lastfmShowNowPlaying: schema.users.lastfmShowNowPlaying,
+          lastfmApiKey: schema.users.lastfmApiKey,
+          lastfmApiSecret: schema.users.lastfmApiSecret,
         })
         .from(schema.users)
         .where(eq(schema.users.id, userId))
@@ -37,6 +39,11 @@ export async function lastfmRoutes(app: FastifyInstance): Promise<void> {
       const data = await getLastFmNowPlaying(
         target.lastfmUsername ?? null,
         target.lastfmShowNowPlaying !== 0,
+        {
+          userId: target.id,
+          userApiKey: target.lastfmApiKey ?? null,
+          userApiSecret: target.lastfmApiSecret ?? null,
+        },
       );
       return reply.code(200).send(data);
     },

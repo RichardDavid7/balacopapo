@@ -21,23 +21,32 @@ const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_SOUNDBOARD_NAME = 40;
 const MAX_SOUNDBOARD_EMOJI = 16;
 const MAX_SOUNDBOARD_FOLDER = 32;
-const SAFE_FILE_NAME = /^[a-zA-Z0-9_-]+\.(wav|mp3|ogg|webm|m4a|aac|flac|opus)$/;
+const SAFE_FILE_NAME = /^[a-zA-Z0-9_-]+\.(wav|mp3|ogg|webm|m4a|aac|flac|opus)$/i;
 
 const MIME_TO_EXT: Record<string, string> = {
   'audio/wav': 'wav',
   'audio/x-wav': 'wav',
   'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
+  'audio/mpeg3': 'mp3',
+  'audio/x-mpeg-3': 'mp3',
+  'audio/x-mpeg': 'mp3',
   'audio/ogg': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/vorbis': 'ogg',
   'audio/opus': 'opus',
   'audio/webm': 'webm',
   'video/webm': 'webm',
   'audio/mp4': 'm4a',
+  'audio/mp4a-latm': 'm4a',
   'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
   'video/mp4': 'm4a',
   'audio/aac': 'aac',
   'audio/x-aac': 'aac',
+  'audio/aacp': 'aac',
   'audio/flac': 'flac',
   'audio/x-flac': 'flac',
 };
@@ -354,6 +363,15 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
   // POST /api/soundboard/:id/promote — copy an existing space sound to the instance (without folder)
   app.post<{ Params: { id: string } }>('/api/soundboard/:id/promote', {
+    onRequest: async (request) => {
+      if (
+        request.headers['content-type']?.toLowerCase().includes('application/json')
+        && (!request.headers['content-length'] || request.headers['content-length'] === '0')
+        && !request.headers['transfer-encoding']
+      ) {
+        delete request.headers['content-type'];
+      }
+    },
     preHandler: authenticate,
   }, async (request, reply) => {
     if (!isInstanceAdmin(request.userId)) {
@@ -370,21 +388,47 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 404, 'not_found');
     }
     if (source.scopeType !== 'space') {
-      return sendError(reply, 400, 'validation_failed');
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'scopeType',
+        reason: 'Only space sounds can be promoted to instance defaults',
+      });
     }
-    if (!SAFE_FILE_NAME.test(source.fileName)) {
-      return sendError(reply, 400, 'validation_failed');
+
+    const rawFileName = typeof source.fileName === 'string' ? source.fileName.trim() : '';
+    if (!rawFileName || rawFileName.includes('\0') || /[/\\]/.test(rawFileName)) {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Invalid source file name',
+      });
+    }
+
+    const baseName = path.basename(rawFileName);
+    if (!baseName || baseName === '.' || baseName === '..') {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Invalid source file name',
+      });
     }
 
     const baseDir = path.resolve(soundboardDir());
-    const srcPath = path.resolve(baseDir, path.basename(source.fileName));
+    const srcPath = path.resolve(baseDir, baseName);
     if (!srcPath.startsWith(baseDir + path.sep)) {
-      return sendError(reply, 400, 'validation_failed');
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Source file path outside soundboard directory',
+      });
     }
 
-    const ext = path.extname(srcPath).toLowerCase().replace(/^\./, '');
+    let ext = path.extname(baseName).toLowerCase().replace(/^\./, '');
+    if ((!ext || !EXT_TO_MIME[ext]) && source.mimeType) {
+      const normalizedMime = source.mimeType.toLowerCase().split(';')[0]!.trim();
+      ext = MIME_TO_EXT[normalizedMime] ?? '';
+    }
     if (!ext || !EXT_TO_MIME[ext]) {
-      return sendError(reply, 400, 'validation_failed');
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Unsupported audio file extension',
+      });
     }
 
     const newFileName = `${randomUUID()}.${ext}`;
@@ -423,7 +467,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         emoji: source.emoji,
         folder: null,
         fileName: newFileName,
-        mimeType: source.mimeType,
+        mimeType: EXT_TO_MIME[ext] ?? source.mimeType,
         durationMs: source.durationMs,
         position: nextPos,
         uploadedBy: request.userId,

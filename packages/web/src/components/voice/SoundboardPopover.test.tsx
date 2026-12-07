@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { SoundboardListResponse, SoundboardSound } from '@backspace/shared';
+import type { SoundboardListResponse, SoundboardSound, User } from '@backspace/shared';
+import { HttpError } from '../../api/client';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn<(params?: { spaceId?: string; includeHidden?: boolean }) => Promise<SoundboardListResponse>>(),
+  create: vi.fn<(formData: FormData) => Promise<SoundboardSound>>(),
   promote: vi.fn<(id: string) => Promise<SoundboardSound>>(),
   playSoundUrl: vi.fn(),
   setSoundboardVolume: vi.fn(),
@@ -19,6 +21,7 @@ vi.mock('../../api/client', async (importOriginal) => {
       soundboard: {
         ...actual.api.soundboard,
         list: (...args: Parameters<typeof actual.api.soundboard.list>) => mocks.list(...args),
+        create: (...args: Parameters<typeof actual.api.soundboard.create>) => mocks.create(...args),
         promote: (...args: Parameters<typeof actual.api.soundboard.promote>) => mocks.promote(...args),
       },
     },
@@ -44,9 +47,32 @@ vi.mock('../../hooks/useLiveKit', () => ({
 }));
 
 import { SoundboardPopover } from './SoundboardPopover';
+import { SoundboardManagerPanel } from './SoundboardManagerPanel';
+import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
+
+function makeUser(overrides: Partial<User> = {}): User {
+  return {
+    id: 'user-1',
+    username: 'admin',
+    displayName: 'Admin',
+    avatar: null,
+    banner: null,
+    accentColor: null,
+    avatarColor: null,
+    bio: null,
+    status: 'online',
+    customStatus: null,
+    isAdmin: false,
+    createdAt: 1_700_000_000_000,
+    homeInstance: null,
+    homeUserId: null,
+    replicatedInstances: [],
+    ...overrides,
+  };
+}
 
 function makeSound(overrides: Partial<SoundboardSound> = {}): SoundboardSound {
   return {
@@ -135,6 +161,7 @@ beforeEach(() => {
   mocks.publishData.mockResolvedValue(undefined);
   mocks.list.mockResolvedValue(buildListResponse());
 
+  useAuthStore.setState({ user: null });
   useUIStore.setState({ toasts: [] });
   useSpaceStore.setState({
     channelToSpaceMap: new Map([['vc-1', 'space-1']]),
@@ -346,6 +373,149 @@ describe('SoundboardPopover', () => {
 
       const restoredToggle = await screen.findByRole('button', { name: 'Import mode (copy space sounds to instance)' });
       expect(restoredToggle).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('supports federated space import for home admins using FormData with extensioned filename and hides it when user is not home admin', async () => {
+      useSpaceStore.setState({
+        channelToSpaceMap: new Map([['vc-1', 'space-1']]),
+        channelOriginMap: new Map([['vc-1', 'https://remote.example']]),
+      });
+
+      // Remote host reports canManageInstance=true, but home user is NOT admin -> hidden.
+      useAuthStore.setState({ user: makeUser({ isAdmin: false }) });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true }));
+      const { unmount } = render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Applause/i });
+      expect(screen.queryByRole('button', { name: /Import mode/i })).not.toBeInTheDocument();
+      unmount();
+
+      // Home user IS admin, even when remote host reports canManageInstance=false -> visible and imports via home api.soundboard.create.
+      useAuthStore.setState({ user: makeUser({ isAdmin: true }) });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: false }));
+
+      const importedSound = makeSound({
+        id: 'home-inst-1',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Rimshot',
+        emoji: '🥁',
+        folder: null,
+        fileUrl: '/api/soundboard/files/imported.mp3',
+      });
+      mocks.create.mockResolvedValue(importedSound);
+
+      // URL without extension to also verify MIME fallback extension (audio/mp3 -> .mp3).
+      const noExtRemoteSound = makeSound({
+        id: 'space-no-ext',
+        scopeType: 'space',
+        scopeId: 'space-1',
+        name: 'Rimshot',
+        emoji: '🥁',
+        folder: null,
+        fileUrl: '/api/soundboard/files/raw-clip',
+        durationMs: 1450,
+      });
+      mocks.list.mockResolvedValue(buildListResponse({
+        canManageInstance: false,
+        scopedSounds: [SPACE_MEME_1, noExtRemoteSound],
+      }));
+
+      const audioBytes = new Uint8Array([10, 20, 30, 40]);
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(new Blob([audioBytes], { type: 'audio/mp3' }), { status: 200 }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Rimshot/i });
+
+      const importToggle = screen.getByRole('button', { name: 'Import mode (copy space sounds to instance)' });
+      fireEvent.click(importToggle);
+      fireEvent.click(screen.getByRole('button', { name: /Rimshot/i }));
+
+      await waitFor(() => {
+        expect(mocks.create).toHaveBeenCalledTimes(1);
+      });
+      expect(mocks.promote).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith('https://remote.example/api/soundboard/files/raw-clip');
+
+      const sentFormData = mocks.create.mock.calls[0]![0];
+      expect(sentFormData.get('name')).toBe('Rimshot');
+      expect(sentFormData.get('emoji')).toBe('🥁');
+      expect(sentFormData.get('durationMs')).toBe('1450');
+      expect(sentFormData.get('scopeType')).toBe('instance');
+      const uploadedFile = sentFormData.get('file') as File;
+      expect(uploadedFile).toBeInstanceOf(File);
+      expect(uploadedFile.name).toBe('raw-clip.mp3');
+
+      expect(useUIStore.getState().toasts.some((t) => t.message === 'Copied "Rimshot" to instance sounds.' && t.type === 'success')).toBe(true);
+    });
+
+    it('surfaces localized error toasts for 403, 404, 413, 400, and generic failures', async () => {
+      useAuthStore.setState({ user: makeUser({ isAdmin: true }) });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageInstance: true }));
+
+      render(<SoundboardPopover isOpen onClose={vi.fn()} />);
+      await screen.findByRole('button', { name: /Applause/i });
+      fireEvent.click(screen.getByRole('button', { name: 'Import mode (copy space sounds to instance)' }));
+
+      const cases: Array<{ err: unknown; expectedMsg: string }> = [
+        {
+          err: new HttpError(403, 'Forbidden', null, 'forbidden'),
+          expectedMsg: "You don't have permission to import sounds to this instance.",
+        },
+        {
+          err: new HttpError(404, 'Not found', null, 'not_found'),
+          expectedMsg: 'Source sound file could not be found.',
+        },
+        {
+          err: new HttpError(413, 'Payload too large', null, 'validation_failed'),
+          expectedMsg: 'Sound file exceeds the maximum allowed size.',
+        },
+        {
+          err: new HttpError(400, 'Validation failed', null, 'validation_failed'),
+          expectedMsg: 'Invalid sound file or metadata for import.',
+        },
+        {
+          err: new Error('Network down'),
+          expectedMsg: 'Could not import sound to instance: Network down',
+        },
+      ];
+
+      for (const { err, expectedMsg } of cases) {
+        useUIStore.setState({ toasts: [] });
+        mocks.promote.mockRejectedValueOnce(err);
+        fireEvent.click(screen.getByRole('button', { name: /Applause/i }));
+        await waitFor(() => {
+          expect(useUIStore.getState().toasts.some((t) => t.message === expectedMsg && t.type === 'warning')).toBe(true);
+        });
+      }
+    });
+
+    it('renders inline import-to-instance action on space rows in SoundboardManagerPanel for home admins', async () => {
+      useAuthStore.setState({ user: makeUser({ isAdmin: true }) });
+      mocks.list.mockResolvedValue(buildListResponse({ canManageScope: true, canManageInstance: false }));
+      mocks.promote.mockResolvedValue(makeSound({
+        id: 'inst-from-mgr',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Applause',
+        emoji: '👏',
+        folder: null,
+      }));
+
+      render(<SoundboardManagerPanel scopeType="space" scopeId="space-1" origin="" />);
+      await screen.findByText('Applause');
+
+      const importButtons = screen.getAllByRole('button', { name: 'Import to instance' });
+      // Only space sound rows get the inline import action, not the instance override row.
+      expect(importButtons).toHaveLength(3);
+
+      fireEvent.click(importButtons[0]!);
+      await waitFor(() => {
+        expect(mocks.promote).toHaveBeenCalledTimes(1);
+      });
+      expect(useUIStore.getState().toasts.some((t) => t.message === 'Copied "Applause" to instance sounds.' && t.type === 'success')).toBe(true);
     });
   });
 

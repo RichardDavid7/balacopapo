@@ -11,7 +11,14 @@ import {
 const PREVIEW_TIMESTAMP = new Date(2026, 2, 15, 14, 5).getTime();
 
 const TIME_OPTIONS: readonly TimeFormatPreference[] = ['auto', '24h', '12h'];
-const DATE_OPTIONS: readonly DateFormatPreference[] = ['auto', 'dmy', 'mdy', 'ymd'];
+const DATE_OPTIONS: readonly DateFormatPreference[] = [
+  'auto',
+  'dmy',
+  'mdy',
+  'ymd',
+  'shortMonth',
+  'longMonth',
+];
 const NUMBER_OPTIONS: readonly NumberFormatPreference[] = ['auto', 'comma-decimal', 'dot-decimal'];
 
 /**
@@ -97,7 +104,7 @@ export function LanguageSection() {
             </div>
           </div>
 
-          {/* Date format (Auto / DD/MM/YYYY / MM/DD/YYYY / YYYY-MM-DD) */}
+          {/* Date format (Auto / DD/MM/YYYY / MM/DD/YYYY / YYYY-MM-DD / Short month / Long month) */}
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-txt-secondary">
               {t('common:regional.dateFormat.label')}
@@ -139,7 +146,7 @@ export function LanguageSection() {
           <div className="rounded-md bg-surface-base border border-border-soft px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-txt-tertiary">{t('common:regional.preview')}</span>
             <span className="font-mono text-txt-primary tabular-nums">
-              {formatters.formatDateTime(PREVIEW_TIMESTAMP)} · {formatters.formatNumber(1234567)} · {formatters.formatBytes(1536)}
+              {formatters.formatNumericDate(PREVIEW_TIMESTAMP)} · {formatters.formatDateTime(PREVIEW_TIMESTAMP)} · {formatters.formatNumber(1234567)} · {formatters.formatBytes(1536)}
             </span>
           </div>
         </div>

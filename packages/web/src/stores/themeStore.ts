@@ -79,10 +79,10 @@ export const DEFAULT_WALLPAPER_CONFIG: WallpaperConfig = {
   posX: 50,
   posY: 50,
   blurPx: 0,
-  dimPercent: 45,
-  panelsOpacityPercent: 78,
+  dimPercent: 25,
+  panelsOpacityPercent: 58,
   panelsBlurPx: 12,
-  chatOpacityPercent: 55,
+  chatOpacityPercent: 36,
   chatBlurPx: 0,
 };
 
@@ -92,6 +92,13 @@ const PREFERRED_DARK_STORAGE_KEY = 'balacopapo:preferred-dark-theme';
 const PREFERRED_LIGHT_STORAGE_KEY = 'balacopapo:preferred-light-theme';
 const CUSTOM_THEMES_STORAGE_KEY = 'balacopapo:custom-themes';
 const WALLPAPER_STORAGE_KEY = 'balacopapo:wallpaper';
+const WALLPAPER_VERSION_STORAGE_KEY = 'balacopapo:wallpaper-version';
+const WALLPAPER_SCHEMA_VERSION = '2';
+const LEGACY_DEFAULT_WALLPAPER_SCRIM = {
+  dimPercent: 45,
+  panelsOpacityPercent: 78,
+  chatOpacityPercent: 55,
+} as const;
 const LOW_POWER_STORAGE_KEY = 'balacopapo:low-power';
 
 const CUSTOM_CSS_VAR_KEYS = [
@@ -262,7 +269,7 @@ function readStoredCustomThemes(): CustomTheme[] {
   }
 }
 
-function readStoredWallpaper(): WallpaperConfig {
+export function readStoredWallpaper(): WallpaperConfig {
   try {
     const raw = localStorage.getItem(WALLPAPER_STORAGE_KEY);
     if (!raw) return DEFAULT_WALLPAPER_CONFIG;
@@ -271,20 +278,38 @@ function readStoredWallpaper(): WallpaperConfig {
       parsed.sourceType === 'upload' || parsed.sourceType === 'url' ? parsed.sourceType : 'none';
     const fit: WallpaperFit =
       parsed.fit === 'contain' || parsed.fit === 'zoom' ? parsed.fit : 'cover';
+
+    const storedVersion = localStorage.getItem(WALLPAPER_VERSION_STORAGE_KEY);
+    const isUncustomizedLegacyDefaults =
+      storedVersion !== WALLPAPER_SCHEMA_VERSION
+      && parsed.dimPercent === LEGACY_DEFAULT_WALLPAPER_SCRIM.dimPercent
+      && parsed.panelsOpacityPercent === LEGACY_DEFAULT_WALLPAPER_SCRIM.panelsOpacityPercent
+      && parsed.chatOpacityPercent === LEGACY_DEFAULT_WALLPAPER_SCRIM.chatOpacityPercent;
+
+    const rawDim = isUncustomizedLegacyDefaults
+      ? DEFAULT_WALLPAPER_CONFIG.dimPercent
+      : (parsed.dimPercent ?? DEFAULT_WALLPAPER_CONFIG.dimPercent);
+    const rawPanelsOpacity = isUncustomizedLegacyDefaults
+      ? DEFAULT_WALLPAPER_CONFIG.panelsOpacityPercent
+      : (parsed.panelsOpacityPercent ?? DEFAULT_WALLPAPER_CONFIG.panelsOpacityPercent);
+    const rawChatOpacity = isUncustomizedLegacyDefaults
+      ? DEFAULT_WALLPAPER_CONFIG.chatOpacityPercent
+      : (parsed.chatOpacityPercent ?? DEFAULT_WALLPAPER_CONFIG.chatOpacityPercent);
+
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : false,
       sourceType,
       imageUrl: typeof parsed.imageUrl === 'string' ? sanitizeWallpaperUrl(parsed.imageUrl) : '',
       fit,
-      zoomPercent: Math.round(clamp(parsed.zoomPercent ?? 100, 50, 250)),
-      posX: Math.round(clamp(parsed.posX ?? 50, 0, 100)),
-      posY: Math.round(clamp(parsed.posY ?? 50, 0, 100)),
-      blurPx: Math.round(clamp(parsed.blurPx ?? 0, 0, 40)),
-      dimPercent: Math.round(clamp(parsed.dimPercent ?? 45, 0, 90)),
-      panelsOpacityPercent: Math.round(clamp(parsed.panelsOpacityPercent ?? 78, 15, 100)),
-      panelsBlurPx: Math.round(clamp(parsed.panelsBlurPx ?? 12, 0, 32)),
-      chatOpacityPercent: Math.round(clamp(parsed.chatOpacityPercent ?? 55, 0, 100)),
-      chatBlurPx: Math.round(clamp(parsed.chatBlurPx ?? 0, 0, 24)),
+      zoomPercent: Math.round(clamp(parsed.zoomPercent ?? DEFAULT_WALLPAPER_CONFIG.zoomPercent, 50, 250)),
+      posX: Math.round(clamp(parsed.posX ?? DEFAULT_WALLPAPER_CONFIG.posX, 0, 100)),
+      posY: Math.round(clamp(parsed.posY ?? DEFAULT_WALLPAPER_CONFIG.posY, 0, 100)),
+      blurPx: Math.round(clamp(parsed.blurPx ?? DEFAULT_WALLPAPER_CONFIG.blurPx, 0, 40)),
+      dimPercent: Math.round(clamp(rawDim, 0, 90)),
+      panelsOpacityPercent: Math.round(clamp(rawPanelsOpacity, 15, 100)),
+      panelsBlurPx: Math.round(clamp(parsed.panelsBlurPx ?? DEFAULT_WALLPAPER_CONFIG.panelsBlurPx, 0, 32)),
+      chatOpacityPercent: Math.round(clamp(rawChatOpacity, 0, 100)),
+      chatBlurPx: Math.round(clamp(parsed.chatBlurPx ?? DEFAULT_WALLPAPER_CONFIG.chatBlurPx, 0, 24)),
     };
   } catch {
     return DEFAULT_WALLPAPER_CONFIG;
@@ -562,6 +587,7 @@ function persistThemePreferences(state: {
     localStorage.setItem(PREFERRED_LIGHT_STORAGE_KEY, state.preferredLightThemeId);
     localStorage.setItem(CUSTOM_THEMES_STORAGE_KEY, JSON.stringify(state.customThemes));
     localStorage.setItem(WALLPAPER_STORAGE_KEY, JSON.stringify(state.wallpaper));
+    localStorage.setItem(WALLPAPER_VERSION_STORAGE_KEY, WALLPAPER_SCHEMA_VERSION);
   } catch {
     // ignore storage quota errors
   }

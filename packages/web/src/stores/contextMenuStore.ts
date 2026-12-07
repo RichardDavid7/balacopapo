@@ -68,10 +68,11 @@ interface ContextMenuState {
     position: { x: number; y: number };
     items: ContextMenuItem[];
   } | null;
+  targetKey: string | null;
   openSubmenuKey: string | null;
   closeGuard: boolean;
 
-  open: (position: { x: number; y: number }, items: ContextMenuItem[]) => void;
+  open: (position: { x: number; y: number }, items: ContextMenuItem[], targetKey?: string | null) => void;
   close: () => void;
   setOpenSubmenu: (key: string | null) => void;
   setCloseGuard: (locked: boolean) => void;
@@ -79,14 +80,15 @@ interface ContextMenuState {
 
 export const useContextMenuStore = create<ContextMenuState>((set) => ({
   menu: null,
+  targetKey: null,
   openSubmenuKey: null,
   closeGuard: false,
 
-  open: (position, items) =>
-    set({ menu: { position, items }, openSubmenuKey: null, closeGuard: false }),
+  open: (position, items, targetKey = null) =>
+    set({ menu: { position, items }, targetKey: targetKey ?? null, openSubmenuKey: null, closeGuard: false }),
 
   close: () =>
-    set({ menu: null, openSubmenuKey: null, closeGuard: false }),
+    set({ menu: null, targetKey: null, openSubmenuKey: null, closeGuard: false }),
 
   setOpenSubmenu: (key) =>
     set({ openSubmenuKey: key }),

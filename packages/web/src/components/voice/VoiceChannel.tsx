@@ -1,6 +1,8 @@
 import React, { useCallback, useMemo } from 'react';
 import { useVoiceStore, type VoiceChannelElapsed } from '../../stores/voiceStore';
-import { useSpaceStore } from '../../stores/spaceStore';
+import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
+import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
 import { useSelfIdInChannel } from '../../utils/channelUser';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
@@ -53,6 +55,10 @@ interface VoiceChannelProps {
   locked?: boolean;
   canManage?: boolean;
   onSettingsClick?: () => void;
+  headerDragProps?: {
+    draggable: boolean;
+    onDragStart: (e: React.DragEvent) => void;
+  };
   voiceUserHandlers?: (userId: string, channelId: string) => {
     draggable: boolean;
     isBeingDragged: boolean;
@@ -70,7 +76,7 @@ interface VoiceChannelProps {
 }
 
 /** Wrapper component for the volume slider so it can use hooks (useState). */
-export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, voiceUserHandlers, dropZone }: VoiceChannelProps) {
+export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, headerDragProps, voiceUserHandlers, dropZone }: VoiceChannelProps) {
   const { t } = useTranslation(['voice', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
   const isActive = useVoiceStore((s) => s.currentVoiceChannelId === channelId);
@@ -107,81 +113,108 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
   });
   const members = useSpaceStore((s) => s.members);
   const channelToSpaceMap = useSpaceStore((s) => s.channelToSpaceMap);
+  const selfAuthUser = useAuthStore((s) => s.user);
   // The user's row id on the channel's instance: the ids in `voiceUsers` are
   // that instance's.
   const myIdHere = useSelfIdInChannel(channelId);
+  const spaceId = channelToSpaceMap.get(channelId);
+  const channelOrigin = getChannelOrigin(channelId);
 
   const openContextMenu = useContextMenuStore((s) => s.open);
+  const contextTargetKey = useContextMenuStore((s) => (s.menu !== null ? s.targetKey : null));
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent, userId: string) => {
-      if (userId === myIdHere) return;
       e.preventDefault();
       e.stopPropagation();
 
-      // Build moderation items
-      const modItems = buildVoiceModMenuItems(userId, channelId);
+      const isSelf = userId === myIdHere;
+      const stateMembers = useSpaceStore.getState().members;
+      const currentSpaceId = useSpaceStore.getState().channelToSpaceMap.get(channelId);
+      const origin = getChannelOrigin(channelId);
+      const member = stateMembers.find((m) => m.userId === userId && (!currentSpaceId || m.spaceId === currentSpaceId))
+        ?? stateMembers.find((m) => m.userId === userId);
+      const participant = useVoiceStore.getState().participants.find((p) => p.userId === userId);
+      const profileUser = member?.user
+        ?? participant?.cachedUser
+        ?? (isSelf && origin === '' ? useAuthStore.getState().user : null);
+      const anchor = e.currentTarget.getBoundingClientRect();
 
-      const items: ContextMenuItem[] = [...modItems];
+      // Build profile + moderation items (self gets view-profile + space mute/deafen/move when permitted)
+      const items: ContextMenuItem[] = buildVoiceModMenuItems(userId, channelId, {
+        isSelf,
+        onViewProfile: profileUser
+          ? () => {
+              useUIStore.getState().openUserProfile(
+                profileUser,
+                origin,
+                anchor,
+                'right',
+                currentSpaceId ? { spaceId: currentSpaceId, userId } : undefined,
+              );
+            }
+          : undefined,
+      });
 
-      // Separator after mod items
-      if (modItems.length > 0) {
-        items.push({ key: 'mod-end-sep', type: 'separator' });
+      if (!isSelf) {
+        if (items.length > 0) {
+          items.push({ key: 'mod-end-sep', type: 'separator' });
+        }
+
+        // Mute User checkbox
+        items.push({
+          key: 'mute-user',
+          type: 'checkbox',
+          label: t('voice:participantMenu.muteUser'),
+          subscribe: useVoiceStore.subscribe,
+          getChecked: () => useVoiceStore.getState().participantMutes.get(userId) ?? false,
+          onChange: (checked) => useVoiceStore.getState().setParticipantMute(userId, checked),
+        });
+
+        // Mute Soundboard checkbox (per-user)
+        items.push({
+          key: 'mute-soundboard-user',
+          type: 'checkbox',
+          label: t('voice:soundboard.muteUser'),
+          subscribe: useVoiceStore.subscribe,
+          getChecked: () => useVoiceStore.getState().soundboardMutedUserIds.has(userId),
+          onChange: (checked) => useVoiceStore.getState().setUserSoundboardMuted(userId, checked),
+        });
+
+        items.push({ key: 'vol-sep', type: 'separator' });
+
+        // Volume slider
+        items.push({
+          key: 'volume',
+          type: 'custom',
+          render: () => React.createElement(VolumeSliderItem, { userId }),
+        });
+
+        items.push({ key: 'report-sep', type: 'separator' });
+        items.push({
+          key: 'report-user',
+          type: 'action',
+          label: t('common:reports.reportUser'),
+          danger: true,
+          icon: React.createElement(
+            'svg',
+            { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
+            React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
+          ),
+          onClick: () => {
+            const label = member?.nickname || member?.user.displayName || member?.user.username || userId;
+            openReportModal({
+              targetType: 'user',
+              targetUserId: userId,
+              targetUserLabel: label,
+              channelId,
+            });
+          },
+        });
       }
 
-      // Mute User checkbox
-      items.push({
-        key: 'mute-user',
-        type: 'checkbox',
-        label: t('voice:participantMenu.muteUser'),
-        subscribe: useVoiceStore.subscribe,
-        getChecked: () => useVoiceStore.getState().participantMutes.get(userId) ?? false,
-        onChange: (checked) => useVoiceStore.getState().setParticipantMute(userId, checked),
-      });
-
-      // Mute Soundboard checkbox (per-user)
-      items.push({
-        key: 'mute-soundboard-user',
-        type: 'checkbox',
-        label: t('voice:soundboard.muteUser'),
-        subscribe: useVoiceStore.subscribe,
-        getChecked: () => useVoiceStore.getState().soundboardMutedUserIds.has(userId),
-        onChange: (checked) => useVoiceStore.getState().setUserSoundboardMuted(userId, checked),
-      });
-
-      items.push({ key: 'vol-sep', type: 'separator' });
-
-      // Volume slider
-      items.push({
-        key: 'volume',
-        type: 'custom',
-        render: () => React.createElement(VolumeSliderItem, { userId }),
-      });
-
-      items.push({ key: 'report-sep', type: 'separator' });
-      items.push({
-        key: 'report-user',
-        type: 'action',
-        label: t('common:reports.reportUser'),
-        danger: true,
-        icon: React.createElement(
-          'svg',
-          { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, className: 'flex-shrink-0' },
-          React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7' }),
-        ),
-        onClick: () => {
-          const member = useSpaceStore.getState().members.find((m) => m.userId === userId);
-          const label = member?.nickname || member?.user.displayName || member?.user.username || userId;
-          openReportModal({
-            targetType: 'user',
-            targetUserId: userId,
-            targetUserLabel: label,
-            channelId,
-          });
-        },
-      });
-
-      openContextMenu({ x: e.clientX, y: e.clientY }, items);
+      if (items.length === 0) return;
+      openContextMenu({ x: e.clientX, y: e.clientY }, items, `voice-channel-user:${channelId}:${userId}`);
     },
     [myIdHere, channelId, openContextMenu, t],
   );
@@ -195,6 +228,8 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
       className={dropZone?.isDragOver && dropZone?.isValidTarget ? 'rounded-[8px] ring-1 ring-accent-mint/40' : ''}
     >
       <button
+        draggable={headerDragProps?.draggable}
+        onDragStart={headerDragProps?.onDragStart}
         onClick={onClick}
         className={`relative w-full flex items-center gap-1.5 px-[10px] h-8 rounded-[6px] group transition-colors ${
           locked
@@ -259,7 +294,8 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
       {voiceUsers.length > 0 && (
         <div className="ml-9 mt-0.5 space-y-0.5">
           {voiceUsers.map((userId) => {
-            const member = members.find(m => m.userId === userId);
+            const member = members.find(m => m.userId === userId && (!spaceId || m.spaceId === spaceId))
+              ?? members.find(m => m.userId === userId);
             const participant = participants.find(p => p.userId === userId);
             const displayName = member?.nickname || member?.user.displayName || member?.user.username || participant?.username || userId;
             const avatar = member?.user.avatar ?? null;
@@ -273,7 +309,6 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
               : (participant?.isMuted ?? wsStatus?.isMuted ?? false);
             const hasCamera = participant?.isCameraOn ?? wsStatus?.isCameraOn ?? false;
             const isScreenSharing = participant?.isScreenSharing ?? wsStatus?.isScreenSharing ?? false;
-            const spaceId = channelToSpaceMap.get(channelId);
             const isSpaceMuted = spaceMutedUserIds.has(`${spaceId}:${userId}`);
             const isSpaceDeafened = spaceDeafenedUserIds.has(`${spaceId}:${userId}`);
             const isPermissionMuted = permissionMutedUserIds.has(`${spaceId}:${userId}`);
@@ -293,13 +328,22 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
               : null;
 
             const userDrag = voiceUserHandlers?.(userId, channelId);
-            const isDraggable = !!(userDrag?.draggable && userId !== myIdHere);
+            const isDraggable = Boolean(userDrag?.draggable);
             const isBeingDragged = userDrag?.isBeingDragged ?? false;
+            const profileUser = member?.user
+              ?? participant?.cachedUser
+              ?? (userId === myIdHere && channelOrigin === '' ? selfAuthUser : null);
+            const rowTargetKey = `voice-channel-user:${channelId}:${userId}`;
+            const isContextHighlighted = contextTargetKey === rowTargetKey;
 
             return (
               <div
                 key={userId}
-                className={`px-[10px] py-1 rounded-[6px] hover:bg-interactive-hover transition-colors ${
+                className={`px-[10px] py-1 rounded-[6px] transition-colors ${
+                  isContextHighlighted
+                    ? 'bg-interactive-hover ring-1 ring-accent-primary/40'
+                    : 'hover:bg-interactive-hover'
+                } ${
                   isDraggable ? 'cursor-grab active:cursor-grabbing' : ''
                 } ${isBeingDragged ? 'opacity-50' : ''}`}
                 draggable={isDraggable}
@@ -324,6 +368,16 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   isSpeaking={speakingUserIds.has(userId)}
                   activeSoundboard={activeSoundboardUsers.get(userId) ?? null}
                   connectionWarning={connectionWarning}
+                  onNameClick={profileUser ? (e) => {
+                    useContextMenuStore.getState().close();
+                    useUIStore.getState().openUserProfile(
+                      profileUser,
+                      channelOrigin,
+                      e.currentTarget.getBoundingClientRect(),
+                      'right',
+                      spaceId ? { spaceId, userId } : undefined,
+                    );
+                  } : undefined}
                 />
               </div>
             );

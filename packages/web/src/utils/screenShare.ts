@@ -143,13 +143,75 @@ export async function applyCameraFlickerConstraint(
       await track.applyConstraints({
         advanced: [{ powerLineFrequency: hz } as MediaTrackConstraintSet],
       });
-      result.appliedPowerLine = true;
+      const caps = typeof track.getCapabilities === 'function'
+        ? (track.getCapabilities() as Record<string, unknown> | undefined)
+        : undefined;
+      const settings = typeof track.getSettings === 'function'
+        ? (track.getSettings() as Record<string, unknown> | undefined)
+        : undefined;
+      const hasCap = Array.isArray(caps?.powerLineFrequency)
+        ? caps.powerLineFrequency.length > 0
+        : caps?.powerLineFrequency != null;
+      const settingVal = settings?.powerLineFrequency;
+      const hasMatchingSetting = typeof settingVal === 'number'
+        ? settingVal === hz
+        : settingVal != null;
+      result.appliedPowerLine = hasMatchingSetting || (hasCap && settingVal === undefined);
     } catch {
       // Browser/driver does not expose W3C powerLineFrequency
     }
   }
 
   return result;
+}
+
+export const CAMERA_FLICKER_SETTLE_DELAYS_MS = [0, 400, 1200] as const;
+
+/**
+ * Applies UVC hardware anti-flicker immediately and re-applies across
+ * Windows MediaFoundation capture startup settle windows (`400ms`, `1200ms`)
+ * while the track stays `'live'`. Returns a cancel function for cleanup.
+ */
+export function scheduleCameraFlickerReapply(
+  track: MediaStreamTrack | null | undefined,
+  flicker: CameraFlickerFrequency,
+  opts?: {
+    lowLightCompensation?: boolean;
+    deviceLabel?: string | null;
+    onResult?: (res: CameraHardwareControlResult) => void;
+  },
+): () => void {
+  if (!track || track.readyState !== 'live') {
+    return () => {};
+  }
+  let cancelled = false;
+  const timers: Array<ReturnType<typeof setTimeout>> = [];
+
+  const runAttempt = () => {
+    if (cancelled || track.readyState !== 'live') return;
+    void applyCameraFlickerConstraint(track, flicker, {
+      lowLightCompensation: opts?.lowLightCompensation,
+      deviceLabel: opts?.deviceLabel ?? (track.label || null),
+    }).then((res) => {
+      if (!cancelled) {
+        opts?.onResult?.(res);
+      }
+    });
+  };
+
+  for (const delayMs of CAMERA_FLICKER_SETTLE_DELAYS_MS) {
+    if (delayMs === 0) {
+      runAttempt();
+    } else {
+      timers.push(setTimeout(runAttempt, delayMs));
+    }
+  }
+
+  return () => {
+    cancelled = true;
+    for (const t of timers) clearTimeout(t);
+    timers.length = 0;
+  };
 }
 
 let _cameraOverdriveTimers: Array<ReturnType<typeof setTimeout>> = [];

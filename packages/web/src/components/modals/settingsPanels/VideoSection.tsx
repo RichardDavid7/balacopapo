@@ -7,6 +7,7 @@ import { isElectron, getElectronAPI } from '../../../platform/platform';
 import {
   applyCameraFlickerConstraint,
   getCameraCaptureSpec,
+  scheduleCameraFlickerReapply,
   type CameraFlickerFrequency,
   type CameraQualityPreset,
 } from '../../../utils/screenShare';
@@ -122,10 +123,11 @@ export function VideoSection() {
   // Tracks whether the active in-flight preview-start request is still wanted
   // (cancellable by Stop preview, unmount, visibility change, or re-click).
   const startGenRef = useRef(0);
+  const flickerCleanupRef = useRef<(() => void) | null>(null);
 
-  // Stop the user-owned pre-call getUserMedia stream and release the camera
-  // light. macOS holds the LED on for ~2s after release (hardware debounce).
   const stopPreCall = () => {
+    flickerCleanupRef.current?.();
+    flickerCleanupRef.current = null;
     if (previewStreamRef.current) {
       previewStreamRef.current.getTracks().forEach((t) => t.stop());
       previewStreamRef.current = null;
@@ -357,13 +359,15 @@ export function VideoSection() {
         }
         previewStreamRef.current = stream;
         const vTrack = stream.getVideoTracks()[0];
-        void applyCameraFlickerConstraint(vTrack, vs.cameraFlickerFrequency, {
+        flickerCleanupRef.current?.();
+        flickerCleanupRef.current = scheduleCameraFlickerReapply(vTrack, vs.cameraFlickerFrequency, {
           lowLightCompensation: vs.cameraLowLightCompensation,
           deviceLabel: vTrack?.label ?? null,
-        }).then((res) => {
-          if (mountedRef.current) {
-            setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
-          }
+          onResult: (res) => {
+            if (mountedRef.current) {
+              setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+            }
+          },
         });
         const videoEl = previewVideoRef.current;
         if (videoEl) {
@@ -400,18 +404,107 @@ export function VideoSection() {
     const vTrack = previewStreamRef.current?.getVideoTracks()[0];
     if (!vTrack || vTrack.readyState !== 'live') return;
     let cancelled = false;
-    void applyCameraFlickerConstraint(vTrack, cameraFlickerFrequency, {
+    flickerCleanupRef.current?.();
+    flickerCleanupRef.current = null;
+    const stopReapply = scheduleCameraFlickerReapply(vTrack, cameraFlickerFrequency, {
       lowLightCompensation: cameraLowLightCompensation,
       deviceLabel: vTrack.label || null,
-    }).then((res) => {
-      if (!cancelled && mountedRef.current) {
-        setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
-      }
+      onResult: (res) => {
+        if (!cancelled && mountedRef.current) {
+          setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+        }
+      },
     });
+    flickerCleanupRef.current = stopReapply;
+    return () => {
+      cancelled = true;
+      stopReapply();
+      if (flickerCleanupRef.current === stopReapply) {
+        flickerCleanupRef.current = null;
+      }
+    };
+  }, [previewActive, isCameraOn, cameraFlickerFrequency, cameraLowLightCompensation]);
+
+  // Keep nativeUvcActive badge accurate even when preview is dormant or in-call (isCameraOn === true).
+  useEffect(() => {
+    if (permState !== 'granted' || previewActive) return;
+
+    let cancelled = false;
+    const electronApi = getElectronAPI();
+
+    const syncNativeStatus = async () => {
+      if (isCameraOn && electronApi?.applyCameraUvc && !electronApi?.probeCameraUvc) {
+        const room = getActiveRoom();
+        const camPub = room
+          ? Array.from(room.localParticipant.trackPublications.values()).find(
+              (pub) => pub.source === Track.Source.Camera,
+            )
+          : undefined;
+        const mst = camPub?.track?.mediaStreamTrack;
+        if (mst && mst.readyState === 'live') {
+          const res = await applyCameraFlickerConstraint(mst, cameraFlickerFrequency, {
+            lowLightCompensation: cameraLowLightCompensation,
+            deviceLabel: mst.label || null,
+          });
+          if (!cancelled && mountedRef.current) {
+            setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+          }
+          return;
+        }
+      }
+
+      if (!electronApi?.probeCameraUvc) {
+        if (!cancelled && mountedRef.current) {
+          setNativeUvcActive(false);
+        }
+        return;
+      }
+
+      try {
+        const probe = await electronApi.probeCameraUvc();
+        if (cancelled || !mountedRef.current) return;
+        if (!probe.available || !probe.supported) {
+          setNativeUvcActive(false);
+          return;
+        }
+        const selectedDev = cameraDeviceId
+          ? devices.find((d) => d.deviceId === cameraDeviceId)
+          : activeDeviceId
+            ? devices.find((d) => d.deviceId === activeDeviceId)
+            : undefined;
+        const selectedLabel = selectedDev?.label?.trim().toLowerCase() || '';
+        const matchingDevices = selectedLabel
+          ? probe.devices.filter((d) => {
+              const name = d.name.trim().toLowerCase();
+              const vp = d.vidPid?.trim().toLowerCase();
+              return name.includes(selectedLabel)
+                || selectedLabel.includes(name)
+                || (Boolean(vp) && selectedLabel.includes(vp!));
+            })
+          : probe.devices;
+        const candidates = matchingDevices.length > 0 ? matchingDevices : probe.devices;
+        setNativeUvcActive(candidates.some((d) => d.supportsPowerLine || d.supportsLowLightComp));
+      } catch {
+        if (!cancelled && mountedRef.current) {
+          setNativeUvcActive(false);
+        }
+      }
+    };
+
+    void syncNativeStatus();
     return () => {
       cancelled = true;
     };
-  }, [previewActive, isCameraOn, cameraFlickerFrequency, cameraLowLightCompensation]);
+  }, [
+    permState,
+    previewActive,
+    isCameraOn,
+    cameraDeviceId,
+    activeDeviceId,
+    cameraFlickerFrequency,
+    cameraLowLightCompensation,
+    devices,
+  ]);
 
   // Component-unmount cleanup: stop any live preview stream so the LED goes off
   // when the modal closes / settings tab changes / route changes.
@@ -453,13 +546,15 @@ export function VideoSection() {
       }
       previewStreamRef.current = stream;
       const vTrack = stream.getVideoTracks()[0];
-      void applyCameraFlickerConstraint(vTrack, vs.cameraFlickerFrequency, {
+      flickerCleanupRef.current?.();
+      flickerCleanupRef.current = scheduleCameraFlickerReapply(vTrack, vs.cameraFlickerFrequency, {
         lowLightCompensation: vs.cameraLowLightCompensation,
         deviceLabel: vTrack?.label ?? null,
-      }).then((res) => {
-        if (mountedRef.current) {
-          setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
-        }
+        onResult: (res) => {
+          if (mountedRef.current) {
+            setNativeUvcActive(res.nativeAvailable && (res.appliedPowerLine || res.appliedLowLightComp));
+          }
+        },
       });
       const videoEl = previewVideoRef.current;
       if (videoEl) {
@@ -736,6 +831,11 @@ export function VideoSection() {
                 </button>
               ))}
             </div>
+            {!isElectron() && !nativeUvcActive && (
+              <div className="text-[11px] text-txt-tertiary">
+                {t('settings:voice.video.antiFlickerBrowserHint')}
+              </div>
+            )}
           </div>
 
           {/* Constant FPS in low light */}

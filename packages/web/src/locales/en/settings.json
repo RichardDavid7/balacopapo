@@ -87,7 +87,8 @@
         "unavailable": "Selected camera is unavailable.",
         "notFound": "No camera detected.",
         "generic": "Could not start camera preview."
-      }
+      },
+      "antiFlickerBrowserHint": "Hardware anti-flicker requires the Balacopapo Desktop app on Windows; web browsers ignore power-line frequency constraints on most webcams."
     },
     "title": "Voice & Video",
     "volume": {
@@ -449,7 +450,26 @@
       "save": "Save Last.fm",
       "disconnect": "Unlink",
       "saved": "Last.fm settings saved",
-      "disconnected": "Last.fm account unlinked"
+      "disconnected": "Last.fm account unlinked",
+      "apiKeyLabel": "Personal API Key (optional)",
+      "apiKeyPlaceholder": "Paste your 32-character Last.fm API key...",
+      "apiKeySavedPlaceholder": "Saved ({{preview}}) — leave blank to keep",
+      "apiKeyHint": "Optional personal Last.fm API key. If set, your requests use it instead of the instance key.",
+      "apiKeySavedBadge": "Saved: {{preview}}",
+      "apiSecretLabel": "API Secret / Shared Secret (optional)",
+      "apiSecretPlaceholder": "Paste your Last.fm Shared Secret...",
+      "apiSecretSavedPlaceholder": "Saved — leave blank to keep",
+      "apiSecretHint": "Optional Last.fm Shared Secret paired with your personal API key (stored encrypted).",
+      "apiSecretSavedBadge": "Secret saved",
+      "showApiKey": "Show API key",
+      "hideApiKey": "Hide API key",
+      "showApiSecret": "Show API secret",
+      "hideApiSecret": "Hide API secret",
+      "clearCredentials": "Clear API credentials",
+      "credentialsCleared": "Last.fm API credentials cleared",
+      "invalidApiKey": "API Key must be a 32-character hexadecimal key (a–f, 0–9).",
+      "invalidApiSecret": "API Secret must be 16–128 characters with no spaces.",
+      "helpText": "Need an API key? Create a free one at"
     },
     "subtitle": "Manage your Rich Presence activity, Last.fm integration, and verified profile links.",
     "presence": {

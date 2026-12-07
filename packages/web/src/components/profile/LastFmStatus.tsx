@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LastFmNowPlayingResponse } from '@backspace/shared';
+import { useAuthStore } from '../../stores/authStore';
 import { getApiForOrigin } from '../../utils/crossStoreResolvers';
 import { sanitizeHttpUrl } from '../../utils/safeExternalUrl';
 
@@ -23,6 +24,11 @@ export function LastFmStatus({
   showDiagnostics = false,
 }: LastFmStatusProps) {
   const { t } = useTranslation(['social']);
+  const selfUser = useAuthStore((s) => s.user);
+  const selfCredVersion =
+    selfUser && selfUser.id === userId && !origin
+      ? `${selfUser.lastfmHasApiKey ? '1' : '0'}:${selfUser.lastfmApiKeyPreview ?? ''}:${selfUser.lastfmHasApiSecret ? '1' : '0'}:${selfUser.profileUpdatedAt ?? 0}`
+      : '';
   const [data, setData] = useState<LastFmNowPlayingResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -52,7 +58,7 @@ export function LastFmStatus({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [userId, username, showNowPlaying, origin]);
+  }, [userId, username, showNowPlaying, origin, selfCredVersion]);
 
   if (!username) return null;
 

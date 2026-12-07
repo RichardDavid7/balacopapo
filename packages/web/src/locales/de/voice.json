@@ -24,7 +24,9 @@
     "watchCamera": "Kamera ansehen",
     "stopWatchingCamera": "Kamera nicht mehr ansehen",
     "muteUser": "Nutzer stummschalten",
-    "userVolume": "Nutzerlautstärke"
+    "userVolume": "Nutzerlautstärke",
+    "viewProfile": "Profil ansehen",
+    "openUserProfile": "Profil von {{name}} ansehen"
   },
   "incomingCall": {
     "status": "Eingehender Sprachanruf…",
@@ -463,6 +465,12 @@
     "importModeDone": "Fertig",
     "importedToInstance": "„{{name}}“ in Instanz-Sounds kopiert.",
     "importFailed": "Sound konnte nicht in die Instanz importiert werden.",
+    "importToInstance": "In Instanz importieren",
+    "importFailedForbidden": "Du hast keine Berechtigung, Sounds in diese Instanz zu importieren.",
+    "importFailedNotFound": "Die Quelldatei des Sounds wurde nicht gefunden.",
+    "importFailedTooLarge": "Die Sounddatei überschreitet die maximal zulässige Größe.",
+    "importFailedInvalid": "Ungültige Sounddatei oder Metadaten für den Import.",
+    "importFailedReason": "Sound konnte nicht in die Instanz importiert werden: {{reason}}",
     "muteFolder": "Alle Sounds in {{folder}} stummschalten",
     "unmuteFolder": "Stummschaltung für {{folder}} aufheben"
   },

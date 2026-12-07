@@ -40,11 +40,11 @@ import { parseLiveKitRemoteControl } from '../p2p/p2pControlProtocol';
 import { remoteControlManager } from '../p2p/remoteControlManager';
 import { resolveAudioPolicyHierarchy } from '../utils/audioPolicy';
 import {
-  applyCameraFlickerConstraint,
   buildScreenShareOptions,
   applyOverdrive,
   clearCameraOverdriveTimers,
   getCameraCaptureSpec,
+  scheduleCameraFlickerReapply,
   scheduleCameraOverdrive,
   scheduleScreenShareOverdrive,
   republishScreenShare,
@@ -54,6 +54,7 @@ import {
   settleScreenShareAfterReconnect,
   resolveNativeOverdrive,
   syncScreenShareAudio,
+  type CameraFlickerFrequency,
 } from '../utils/screenShare';
 import { encodeStreamWatch, parseShareSignal, parseStreamWatch, streamWatchFor, streamWatchKey } from '../utils/streamWatchProtocol';
 import { decodeSoundboardPlay, isSafeSoundboardFileUrl } from '../utils/soundboardProtocol';
@@ -650,6 +651,25 @@ export function useLiveKit() {
   const roomRef = useRef<Room | null>(null);
   const connectedChannelRef = useRef<string | null>(null);
   const switchCameraGenRef = useRef(0);
+  const cameraFlickerCleanupRef = useRef<(() => void) | null>(null);
+
+  const cancelCameraFlickerSchedule = useCallback(() => {
+    cameraFlickerCleanupRef.current?.();
+    cameraFlickerCleanupRef.current = null;
+  }, []);
+
+  const rescheduleCameraFlicker = useCallback((
+    mst: MediaStreamTrack | null | undefined,
+    flicker: CameraFlickerFrequency,
+    lowLightCompensation: boolean,
+  ) => {
+    cancelCameraFlickerSchedule();
+    if (!mst || mst.readyState !== 'live') return;
+    cameraFlickerCleanupRef.current = scheduleCameraFlickerReapply(mst, flicker, {
+      lowLightCompensation,
+      deviceLabel: mst.label || null,
+    });
+  }, [cancelCameraFlickerSchedule]);
   
   const isMuted = useVoiceStore((s) => s.isMuted);
   const isDeafened = useVoiceStore((s) => s.isDeafened);
@@ -1320,11 +1340,10 @@ export function useLiveKit() {
         } else {
           await r.switchActiveDevice('videoinput', target);
         }
-        const mst = camPub.track?.mediaStreamTrack;
-        void applyCameraFlickerConstraint(mst, vs.cameraFlickerFrequency, {
-          lowLightCompensation: vs.cameraLowLightCompensation,
-          deviceLabel: mst?.label ?? null,
-        });
+        if (myGen === switchCameraGenRef.current) {
+          const mst = camPub.track?.mediaStreamTrack;
+          rescheduleCameraFlicker(mst, vs.cameraFlickerFrequency, vs.cameraLowLightCompensation);
+        }
         scheduleCameraOverdrive(r, spec);
       } catch (err) {
         console.error('[LiveKit] Camera hot-swap failed:', err);
@@ -1354,22 +1373,25 @@ export function useLiveKit() {
         useUIStore.getState().addToast(i18n.t('voice:deviceAlerts.cameraSwitchFailed'), 'warning');
       }
     })();
-  }, [cameraDeviceId, isCameraOn, isConnected]);
+  }, [cameraDeviceId, isCameraOn, isConnected, rescheduleCameraFlicker]);
 
   // Live-apply hardware UVC anti-flicker (50/60 Hz) and low-light constant-FPS lock
   // without restarting or interrupting the camera stream.
   useEffect(() => {
     const r = roomRef.current;
-    if (!r || !isConnected || !isCameraOn) return;
+    if (!r || !isConnected || !isCameraOn) {
+      cancelCameraFlickerSchedule();
+      return;
+    }
     const camPub = r.localParticipant.getTrackPublications()
       .find(p => p.source === Track.Source.Camera);
     const mst = camPub?.track?.mediaStreamTrack;
     if (!mst || mst.readyState !== 'live') return;
-    void applyCameraFlickerConstraint(mst, cameraFlickerFrequency, {
-      lowLightCompensation: cameraLowLightCompensation,
-      deviceLabel: mst.label || null,
-    });
-  }, [cameraFlickerFrequency, cameraLowLightCompensation, isCameraOn, isConnected]);
+    rescheduleCameraFlicker(mst, cameraFlickerFrequency, cameraLowLightCompensation);
+    return () => {
+      cancelCameraFlickerSchedule();
+    };
+  }, [cameraFlickerFrequency, cameraLowLightCompensation, isCameraOn, isConnected, rescheduleCameraFlicker, cancelCameraFlickerSchedule]);
 
   // Live-upgrade camera resolution/framerate/bitrate when cameraQuality changes mid-call.
   const prevCameraQualityRef = useRef(cameraQuality);
@@ -1393,16 +1415,13 @@ export function useLiveKit() {
           frameRate: spec.encoding.maxFramerate,
         });
         const mst = videoTrack.mediaStreamTrack;
-        void applyCameraFlickerConstraint(mst, vs.cameraFlickerFrequency, {
-          lowLightCompensation: vs.cameraLowLightCompensation,
-          deviceLabel: mst?.label || null,
-        });
+        rescheduleCameraFlicker(mst, vs.cameraFlickerFrequency, vs.cameraLowLightCompensation);
         scheduleCameraOverdrive(r, spec);
       } catch (err) {
         console.warn('[LiveKit] Failed to live-update camera quality:', err);
       }
     })();
-  }, [cameraQuality, isCameraOn, isConnected]);
+  }, [cameraQuality, isCameraOn, isConnected, rescheduleCameraFlicker]);
 
   const connect = useCallback(async (channelId: string, isDm?: boolean) => {
     const storedId = isDm ? `dm-${channelId}` : channelId;
@@ -1662,6 +1681,14 @@ export function useLiveKit() {
         if (publication.source === Track.Source.Camera) {
           const mst = publication.track?.mediaStreamTrack;
           if (mst) {
+            const vs = useVoiceStore.getState();
+            rescheduleCameraFlicker(mst, vs.cameraFlickerFrequency, vs.cameraLowLightCompensation);
+            publication.track?.on(TrackEvent.Restarted, () => {
+              if (roomRef.current !== newRoom) return;
+              const restartedMst = publication.track?.mediaStreamTrack;
+              const latest = useVoiceStore.getState();
+              rescheduleCameraFlicker(restartedMst, latest.cameraFlickerFrequency, latest.cameraLowLightCompensation);
+            });
             // Replace any prior listener — on a re-publish the underlying track is new.
             mst.onended = async () => {
               // User-initiated camera-off → skip the probe + toast entirely.
@@ -1712,6 +1739,7 @@ export function useLiveKit() {
       newRoom.on(RoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
         if (publication.source === Track.Source.Camera) {
           clearCameraOverdriveTimers();
+          cancelCameraFlickerSchedule();
         }
         if (publication.source === Track.Source.ScreenShare) {
           // screenShare decides whether the share is over: a stop (ours, the
@@ -1895,6 +1923,7 @@ export function useLiveKit() {
         useStreamPointerStore.getState().reset();
         SpeakingDetector.getInstance().clear();
         clearCameraOverdriveTimers();
+        cancelCameraFlickerSchedule();
         setConnectionState(ConnectionState.Disconnected);
         setIsConnecting(false);
         setConnectedChannelId(null);
@@ -1968,7 +1997,7 @@ export function useLiveKit() {
       }
     }
     finally { if (gen === _connectGeneration) setIsConnecting(false); }
-  }, [updateParticipants, handleDataReceived, releasePendingAudioLease]);
+  }, [updateParticipants, handleDataReceived, releasePendingAudioLease, rescheduleCameraFlicker, cancelCameraFlickerSchedule]);
 
   const disconnect = useCallback(async () => {
     const gen = ++_connectGeneration;
@@ -1981,6 +2010,7 @@ export function useLiveKit() {
     releaseRoomAudioLease(roomRef.current || _activeRoom);
     SpeakingDetector.getInstance().clear();
     clearCameraOverdriveTimers();
+    cancelCameraFlickerSchedule();
     deactivateHwOverdrive();
     connectedChannelRef.current = null;
     setConnectedChannelId(null);
@@ -2004,7 +2034,7 @@ export function useLiveKit() {
     useVoiceStore.getState().setVoiceConnectionStatus('disconnected');
     useVoiceStore.getState().setSpeakingParticipants(new Set());
     useVoiceStore.setState({ participants: [], isLiveKitConnected: false });
-  }, [releasePendingAudioLease]);
+  }, [releasePendingAudioLease, cancelCameraFlickerSchedule]);
 
   const toggleMic = useCallback(async () => { 
     await AudioManager.getInstance().resumeContext();
@@ -2084,6 +2114,7 @@ export function useLiveKit() {
       _connectGeneration++;
       SpeakingDetector.getInstance().clear();
       clearCameraOverdriveTimers();
+      cancelCameraFlickerSchedule();
       deactivateHwOverdrive();
       AudioManager.getInstance().releaseInputStream();
     useStreamPointerStore.getState().reset();
@@ -2097,7 +2128,7 @@ export function useLiveKit() {
         void destroyRoom(roomToDestroy);
       }
     };
-  }, [releasePendingAudioLease]);
+  }, [releasePendingAudioLease, cancelCameraFlickerSchedule]);
 
 
   return { room, isConnected, isConnecting, connectionState, connectedChannelId, connectionError, connect, disconnect, toggleMic };

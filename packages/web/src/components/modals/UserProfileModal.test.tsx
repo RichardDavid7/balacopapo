@@ -24,6 +24,7 @@ vi.mock('../../utils/mutuals', () => ({
 }));
 
 import { UserProfileModal } from './UserProfileModal';
+import { ImagePreview } from '../chat/ImagePreview';
 import { useUIStore } from '../../stores/uiStore';
 import { useSocialStore } from '../../stores/socialStore';
 import { api, HttpError } from '../../api/client';
@@ -41,7 +42,7 @@ function makeUser(overrides: Partial<User>): User {
 
 describe('UserProfileModal', () => {
   beforeEach(() => {
-    useUIStore.setState({ activeModal: null, modalData: {} });
+    useUIStore.setState({ activeModal: null, modalData: {}, imagePreviewUrl: null });
   });
 
   it('renders emoji shortcodes in the bio and custom status as emoji (issue #252)', () => {
@@ -143,6 +144,76 @@ describe('UserProfileModal', () => {
 
       expect(screen.getByText('Send Message')).toBeInTheDocument();
       expect(screen.getByText('Add Friend')).toBeInTheDocument();
+    });
+  });
+
+  describe('profile photo open & zoom (R2)', () => {
+    it('opens ImagePreview over the modal when clicking a user avatar and preserves userProfile on Escape', () => {
+      const user = makeUser({ avatar: 'avatar-123.png', displayName: 'James' });
+      useUIStore.getState().openModal('userProfile', { userId: user.id, user, origin: '' });
+
+      render(
+        <MemoryRouter>
+          <UserProfileModal />
+          <ImagePreview />
+        </MemoryRouter>,
+      );
+
+      const avatarBtn = screen.getByRole('button', { name: "View James's avatar" });
+      fireEvent.click(avatarBtn);
+
+      expect(useUIStore.getState().imagePreviewUrl).toBe('/api/uploads/avatar-123.png');
+      expect(useUIStore.getState().activeModal).toBe('userProfile');
+
+      const previewDialog = screen.getByRole('dialog', { name: 'Image preview' });
+      expect(previewDialog).toBeInTheDocument();
+
+      // Zoom in inside the preview
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(screen.getByRole('button', { name: 'Reset zoom (100%)' })).toHaveTextContent('125%');
+
+      // First Escape closes only ImagePreview, keeping UserProfileModal open
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(useUIStore.getState().imagePreviewUrl).toBeNull();
+      expect(useUIStore.getState().activeModal).toBe('userProfile');
+      expect(screen.getByText('James')).toBeInTheDocument();
+
+      // Second Escape closes UserProfileModal
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(useUIStore.getState().activeModal).toBeNull();
+    });
+
+    it('resolves bare upload avatar filenames against federated userOrigin', () => {
+      const user = makeUser({ avatar: 'remote-avatar.webp', displayName: 'Yoko' });
+      useUIStore.getState().openModal('userProfile', {
+        userId: user.id,
+        user,
+        origin: 'https://orbit.test',
+      });
+
+      render(
+        <MemoryRouter>
+          <UserProfileModal />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: "View Yoko's avatar" }));
+      expect(useUIStore.getState().imagePreviewUrl).toBe('https://orbit.test/api/uploads/remote-avatar.webp');
+      expect(useUIStore.getState().activeModal).toBe('userProfile');
+    });
+
+    it('does not make the initial-letter fallback avatar clickable when user has no avatar', () => {
+      const user = makeUser({ avatar: null, displayName: 'James' });
+      useUIStore.getState().openModal('userProfile', { userId: user.id, user, origin: '' });
+
+      render(
+        <MemoryRouter>
+          <UserProfileModal />
+        </MemoryRouter>,
+      );
+
+      expect(screen.queryByRole('button', { name: /avatar/i })).toBeNull();
+      expect(useUIStore.getState().imagePreviewUrl).toBeNull();
     });
   });
 });

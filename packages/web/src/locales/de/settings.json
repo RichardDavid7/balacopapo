@@ -87,7 +87,8 @@
         "unavailable": "Die ausgewählte Kamera ist nicht verfügbar.",
         "notFound": "Keine Kamera gefunden.",
         "generic": "Die Kameravorschau konnte nicht gestartet werden."
-      }
+      },
+      "antiFlickerBrowserHint": "Hardware-Anti-Flimmern erfordert die Balacopapo-Desktop-App unter Windows; Webbrowser ignorieren Netzfrequenz-Vorgaben bei den meisten Webcams."
     },
     "title": "Sprache & Video",
     "volume": {
@@ -449,7 +450,26 @@
       "save": "Last.fm speichern",
       "disconnect": "Trennen",
       "saved": "Last.fm-Einstellungen gespeichert",
-      "disconnected": "Last.fm-Konto getrennt"
+      "disconnected": "Last.fm-Konto getrennt",
+      "apiKeyLabel": "Persönlicher API-Schlüssel (optional)",
+      "apiKeyPlaceholder": "32-stelligen Last.fm-API-Schlüssel einfügen...",
+      "apiKeySavedPlaceholder": "Gespeichert ({{preview}}) — leer lassen zum Behalten",
+      "apiKeyHint": "Optionaler persönlicher Last.fm-API-Schlüssel. Wenn gesetzt, nutzen deine Anfragen ihn statt des Instanzschlüssels.",
+      "apiKeySavedBadge": "Gespeichert: {{preview}}",
+      "apiSecretLabel": "Last.fm-API-Secret / Shared Secret (optional)",
+      "apiSecretPlaceholder": "Last.fm Shared Secret einfügen...",
+      "apiSecretSavedPlaceholder": "Gespeichert — leer lassen zum Behalten",
+      "apiSecretHint": "Optionales Last.fm Shared Secret zu deinem persönlichen API-Schlüssel (verschlüsselt gespeichert).",
+      "apiSecretSavedBadge": "Secret gespeichert",
+      "showApiKey": "API-Schlüssel anzeigen",
+      "hideApiKey": "API-Schlüssel verbergen",
+      "showApiSecret": "API Secret anzeigen",
+      "hideApiSecret": "API Secret verbergen",
+      "clearCredentials": "API-Zugangsdaten löschen",
+      "credentialsCleared": "Last.fm-API-Zugangsdaten gelöscht",
+      "invalidApiKey": "Der API-Schlüssel muss ein 32-stelliger Hexadezimal-Schlüssel (a–f, 0–9) sein.",
+      "invalidApiSecret": "Das API Secret muss 16–128 Zeichen lang sein und darf keine Leerzeichen enthalten.",
+      "helpText": "Brauchst du einen API-Schlüssel? Erstelle kostenlos einen unter"
     },
     "subtitle": "Verwalte deine Rich-Presence-Aktivität, Last.fm und verifizierte Profillinks.",
     "presence": {

@@ -151,8 +151,11 @@ export const useUIStore = create<UIState>()(
 
       setShowDms: (show) => set({ showDms: show }),
 
-      openImagePreview: (url) => set({ activeModal: 'imagePreview', imagePreviewUrl: url }),
-      closeImagePreview: () => set({ activeModal: null, imagePreviewUrl: null }),
+      openImagePreview: (url) => set({ imagePreviewUrl: url }),
+      closeImagePreview: () => set((state) => ({
+        imagePreviewUrl: null,
+        ...(state.activeModal === 'imagePreview' ? { activeModal: null } : {}),
+      })),
 
       openUserProfile: (user, origin, anchor, placement = 'right', member) => {
         if (get().isMobile) {
