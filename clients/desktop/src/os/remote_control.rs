@@ -20,6 +20,8 @@ pub enum RemoteControlState {
         controller: String,
         allow_mouse: bool,
         allow_keyboard: bool,
+        allow_gamepad: bool,
+        gamepad_slot: Option<u8>,
     },
 }
 
@@ -29,6 +31,16 @@ pub enum RemoteInputEvent {
     MouseMove { nx: f32, ny: f32 },
     MouseButton { button: String, pressed: bool },
     KeyPress { code: String, pressed: bool },
+    GamepadState {
+        slot: u8,
+        buttons: u16,
+        lt: u8,
+        rt: u8,
+        lx: i16,
+        ly: i16,
+        rx: i16,
+        ry: i16,
+    },
 }
 
 impl RemoteControlState {
@@ -39,11 +51,28 @@ impl RemoteControlState {
     }
 
     pub fn approve(&mut self, allow_mouse: bool, allow_keyboard: bool) {
+        self.approve_with_gamepad(allow_mouse, allow_keyboard, false, None);
+    }
+
+    pub fn approve_with_gamepad(
+        &mut self,
+        allow_mouse: bool,
+        allow_keyboard: bool,
+        allow_gamepad: bool,
+        gamepad_slot: Option<u8>,
+    ) {
         if let Self::PendingConsent { requester } = self.clone() {
+            let safe_slot = if allow_gamepad {
+                gamepad_slot.filter(|s| (1..=4).contains(s)).or(Some(1))
+            } else {
+                None
+            };
             *self = Self::Active {
                 controller: requester,
                 allow_mouse,
                 allow_keyboard,
+                allow_gamepad,
+                gamepad_slot: safe_slot,
             };
         }
     }
@@ -58,6 +87,8 @@ impl RemoteControlState {
         let Self::Active {
             allow_mouse,
             allow_keyboard,
+            allow_gamepad,
+            gamepad_slot,
             ..
         } = self
         else {
@@ -74,6 +105,9 @@ impl RemoteControlState {
             }
             RemoteInputEvent::MouseButton { .. } => *allow_mouse,
             RemoteInputEvent::KeyPress { .. } => *allow_keyboard,
+            RemoteInputEvent::GamepadState { slot, .. } => {
+                *allow_gamepad && *gamepad_slot == Some(*slot)
+            }
         }
     }
 }
@@ -125,5 +159,33 @@ mod tests {
         st.panic_revoke();
         assert!(!st.accepts_event(&move_ev));
         assert_eq!(st, RemoteControlState::Idle);
+
+        // Controle virtual no slot 2 apenas
+        st.request_from("Jogador2".to_string());
+        st.approve_with_gamepad(false, false, true, Some(2));
+        let pad2 = RemoteInputEvent::GamepadState {
+            slot: 2,
+            buttons: 0x1000,
+            lt: 0,
+            rt: 255,
+            lx: 0,
+            ly: 0,
+            rx: 0,
+            ry: 0,
+        };
+        let pad1 = RemoteInputEvent::GamepadState {
+            slot: 1,
+            buttons: 0x1000,
+            lt: 0,
+            rt: 0,
+            lx: 0,
+            ly: 0,
+            rx: 0,
+            ry: 0,
+        };
+        assert!(st.accepts_event(&pad2));
+        assert!(!st.accepts_event(&pad1));
+        assert!(!st.accepts_event(&move_ev));
+        assert!(!st.accepts_event(&key_ev));
     }
 }

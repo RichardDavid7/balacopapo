@@ -23,6 +23,10 @@ import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { remoteControlManager } from '../../p2p/remoteControlManager';
+import {
+  RemoteControlHostPopover,
+  RemoteControlViewerPopover,
+} from './RemoteControlPopovers';
 import { useAuthStore } from '../../stores/authStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { getSfxVolume } from '../../utils/sfx';
@@ -353,9 +357,18 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const rcHostAvailability = useRemoteControlStore((s) => s.hostAvailability[userId]);
   const rcOutgoingRequest = useRemoteControlStore((s) => s.outgoingRequest);
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
-  const rcActiveController = useRemoteControlStore((s) => s.activeController);
+  const rcActiveControllers = useRemoteControlStore((s) => s.activeControllers);
+  const rcAllowRequests = useRemoteControlStore((s) => s.allowRequests);
+  const kbGamepadEmulation = useRemoteControlStore((s) => s.keyboardGamepadEmulation);
+  const setKbGamepadEmulation = useRemoteControlStore((s) => s.setKeyboardGamepadEmulation);
+  const rcActiveCount = Object.keys(rcActiveControllers).length;
   const isControllingThisStream =
     !isLocal && liveScreenTrack !== null && isWatching && rcControllingHost?.hostUserId === userId;
+  const hasRemoteMouse = isControllingThisStream && Boolean(rcControllingHost?.permissions.mouse);
+  const hasRemoteKeyboard = isControllingThisStream && Boolean(rcControllingHost?.permissions.keyboard);
+  const hasRemoteGamepad = isControllingThisStream && Boolean(rcControllingHost?.permissions.gamepad);
+  const remoteGamepadSlot = hasRemoteGamepad ? rcControllingHost?.permissions.gamepadSlot ?? null : null;
+  const [rcPopoverOpen, setRcPopoverOpen] = useState(false);
   const lastRemoteMoveAtRef = useRef(0);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
 
@@ -369,31 +382,59 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   }, []);
 
   useEffect(() => {
-    if (!isControllingThisStream && document.pointerLockElement === containerRef.current) {
+    if (!hasRemoteMouse && document.pointerLockElement === containerRef.current) {
       document.exitPointerLock?.();
     }
-  }, [isControllingThisStream]);
+  }, [hasRemoteMouse]);
 
-  // Phase 8C: capture keyboard input while viewer has approved control of this stream.
-  // Never intercepts Ctrl+Alt+Escape (reserved for panic kill-switch).
+  // Phase 8C/8D: capture keyboard input while viewer has approved keyboard control
+  // (or optional Keyboard->Gamepad emulation when gamepad-only).
+  // Never intercepts Ctrl+Alt+Escape (reserved for panic kill-switch), and avoids
+  // hijacking chat text inputs while not pointer-locked.
   useEffect(() => {
-    if (!isControllingThisStream) return;
+    const captureKb = hasRemoteKeyboard || (hasRemoteGamepad && kbGamepadEmulation);
+    if (!captureKb) return;
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (isPointerLocked) return false;
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      return Boolean(el.isContentEditable || el.closest?.('[contenteditable="true"]'));
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) {
-        remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'down' });
+      if (isEditableTarget(e.target)) return;
+      if (hasRemoteKeyboard) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'down' });
+        }
+      } else if (hasRemoteGamepad && kbGamepadEmulation) {
+        if (remoteControlManager.handleViewerKeyboardGamepadKey(userId, e.code, true)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
-      e.preventDefault();
-      e.stopPropagation();
-      remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'up' });
+      if (isEditableTarget(e.target)) return;
+      if (hasRemoteKeyboard) {
+        e.preventDefault();
+        e.stopPropagation();
+        remoteControlManager.sendKeyInput(userId, { code: e.code, action: 'up' });
+      } else if (hasRemoteGamepad && kbGamepadEmulation) {
+        if (remoteControlManager.handleViewerKeyboardGamepadKey(userId, e.code, false)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }
     };
     const onBlur = () => {
       remoteControlManager.releaseViewerHeldKeys();
+      remoteControlManager.releaseViewerGamepad();
     };
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
@@ -403,8 +444,9 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', onBlur);
       remoteControlManager.releaseViewerHeldKeys();
+      remoteControlManager.releaseViewerGamepad();
     };
-  }, [isControllingThisStream, userId]);
+  }, [hasRemoteKeyboard, hasRemoteGamepad, kbGamepadEmulation, isPointerLocked, userId]);
   const activePointers = Object.values(allPointers).filter((p) => p.streamIdentity === participant.identity);
   const contentBox = computeVideoContentBox(boxDims.w, boxDims.h, boxDims.vw, boxDims.vh);
 
@@ -526,7 +568,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
-      if (isControllingThisStream) {
+      if (hasRemoteMouse) {
         if (isPointerLocked) {
           e.preventDefault();
           e.stopPropagation();
@@ -585,18 +627,18 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return nextZoom;
       });
     },
-    [isControllingThisStream, isPointerLocked, userId, large, liveScreenTrack, isWatching, clampPan],
+    [hasRemoteMouse, isPointerLocked, userId, large, liveScreenTrack, isWatching, clampPan],
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!liveScreenTrack || !isWatching) return;
 
-      // Ignore clicks on overlay buttons
-      if ((e.target as HTMLElement | null)?.closest('button')) return;
+      // Ignore clicks on overlay buttons or open remote-control popovers
+      if ((e.target as HTMLElement | null)?.closest('button, [role="dialog"]')) return;
 
       // Phase 8C/8D: direct remote mouse button press (left/middle/right)
-      if (isControllingThisStream) {
+      if (hasRemoteMouse) {
         if (isPointerLocked) {
           e.preventDefault();
           e.stopPropagation();
@@ -657,12 +699,12 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
     },
-    [isControllingThisStream, isPointerLocked, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isControllingThisStream) {
+      if (hasRemoteMouse) {
         if (isPointerLocked) {
           const dx = e.movementX || 0;
           const dy = e.movementY || 0;
@@ -724,12 +766,12 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       const dy = e.clientY - panStartRef.current.y;
       setPan(clampPan(panStartRef.current.panX + dx, panStartRef.current.panY + dy, zoom));
     },
-    [isControllingThisStream, isPointerLocked, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isControllingThisStream && !(e.target as HTMLElement | null)?.closest('button')) {
+      if (hasRemoteMouse && !(e.target as HTMLElement | null)?.closest('button, [role="dialog"]')) {
         if (isPointerLocked) {
           e.preventDefault();
           e.stopPropagation();
@@ -767,7 +809,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(false);
       panStartRef.current = null;
     },
-    [isControllingThisStream, isPointerLocked, userId],
+    [hasRemoteMouse, isPointerLocked, userId],
   );
 
   // Mobile / touch draggable crosshair handle: offset 64px above the finger, fires ping on release
@@ -909,8 +951,8 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      // While controlling remotely, right-click goes to the remote PC (via pointerdown/up) instead of opening our menu.
-      if (isControllingThisStream) return;
+      // While controlling mouse remotely, right-click goes to the remote PC (via pointerdown/up) instead of opening our menu.
+      if (hasRemoteMouse) return;
 
       const items: ContextMenuItem[] = [];
 
@@ -971,6 +1013,30 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
               handleViewerWatchToggle({ userId, identity }, false);
             },
           });
+          const rcState = useRemoteControlStore.getState();
+          if (rcState.controllingHost?.hostUserId === userId) {
+            items.push({
+              key: 'release-remote-control',
+              type: 'action',
+              label: t('voice:remoteControl.releaseControl'),
+              danger: true,
+              onClick: () => remoteControlManager.releaseMyControl(),
+            });
+          } else if (rcState.outgoingRequest?.hostUserId === userId) {
+            items.push({
+              key: 'cancel-remote-control',
+              type: 'action',
+              label: t('voice:remoteControl.cancelRequest'),
+              onClick: () => remoteControlManager.cancelOutgoingRequest(),
+            });
+          } else {
+            items.push({
+              key: 'request-remote-control',
+              type: 'action',
+              label: t('voice:remoteControl.requestButton'),
+              onClick: () => setRcPopoverOpen(true),
+            });
+          }
         } else {
           items.push({
             key: 'watch-stream',
@@ -1027,7 +1093,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
-    [isControllingThisStream, isLocal, userId, participant.identity, openContextMenu, t],
+    [hasRemoteMouse, isLocal, userId, participant.identity, openContextMenu, t],
   );
 
   const handleWatch = useCallback(() => {
@@ -1049,7 +1115,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           ? 'bg-black rounded-none ring-0'
           : isControllingThisStream
             ? 'bg-surface-base rounded-xl ring-2 ring-accent-mint'
-            : isLocal && rcActiveController
+            : isLocal && rcActiveCount > 0
               ? 'bg-surface-base rounded-xl ring-2 ring-accent-rose'
               : 'bg-surface-base rounded-xl ring-1 ring-white/[0.06] hover:ring-white/10'
       } ${
@@ -1271,25 +1337,45 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         {!isLocal && hasVideo && isWatching && (
           rcControllingHost?.hostUserId === userId ? (
             <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (document.pointerLockElement === containerRef.current) {
-                    document.exitPointerLock?.();
-                  } else {
-                    containerRef.current?.requestPointerLock?.();
-                  }
-                }}
-                title={t('voice:remoteControl.relativeMouseHint')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
-                  isPointerLocked
-                    ? 'bg-accent-primary text-white border-white/25'
-                    : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
-                }`}
-              >
-                <span>{isPointerLocked ? t('voice:remoteControl.relativeMouseLocked') : t('voice:remoteControl.relativeMouseToggle')}</span>
-              </button>
+              {hasRemoteMouse && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (document.pointerLockElement === containerRef.current) {
+                      document.exitPointerLock?.();
+                    } else {
+                      containerRef.current?.requestPointerLock?.();
+                    }
+                  }}
+                  title={t('voice:remoteControl.relativeMouseHint')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    isPointerLocked
+                      ? 'bg-accent-primary text-white border-white/25'
+                      : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
+                  }`}
+                >
+                  <span>{isPointerLocked ? t('voice:remoteControl.relativeMouseLocked') : t('voice:remoteControl.relativeMouseToggle')}</span>
+                </button>
+              )}
+              {hasRemoteGamepad && !hasRemoteKeyboard && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setKbGamepadEmulation(!kbGamepadEmulation);
+                  }}
+                  aria-pressed={kbGamepadEmulation}
+                  title={t('voice:remoteControl.keyboardGamepadHint')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    kbGamepadEmulation
+                      ? 'bg-accent-primary text-white border-white/25'
+                      : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
+                  }`}
+                >
+                  <span>{t('voice:remoteControl.keyboardGamepadToggle')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -1297,8 +1383,13 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   remoteControlManager.releaseMyControl();
                 }}
                 title={t('voice:remoteControl.releaseControl')}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
               >
+                {remoteGamepadSlot && (
+                  <span className="px-1 rounded bg-black/20 text-[10px] font-bold tabular-nums">
+                    {t('voice:remoteControl.gamepadSlotShort', { slot: remoteGamepadSlot })}
+                  </span>
+                )}
                 <span>{t('voice:remoteControl.controlActiveBadge')}</span>
               </button>
             </>
@@ -1314,32 +1405,94 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             >
               <span>{t('voice:remoteControl.requestPending')}</span>
             </button>
-          ) : rcHostAvailability?.allowRequests ? (
+          ) : (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRcPopoverOpen((prev) => !prev);
+                }}
+                aria-expanded={rcPopoverOpen}
+                title={
+                  rcHostAvailability?.allowRequests === false
+                    ? t('voice:remoteControl.requestsDisabledHint', { name: displayName })
+                    : t('voice:remoteControl.requestButton')
+                }
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  rcPopoverOpen
+                    ? 'bg-accent-primary border-accent-primary text-white'
+                    : rcHostAvailability?.allowRequests === false
+                      ? 'bg-black/55 hover:bg-black/75 border-white/10 text-white/60'
+                      : 'bg-black/75 hover:bg-black/90 border-white/15 text-white/95'
+                }`}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
+                  <rect x="2" y="6" width="20" height="12" rx="6" />
+                  <path d="M8 10v4M6 12h4M15 11h.01M17 13h.01" strokeLinecap="round" />
+                </svg>
+                <span>{t('voice:remoteControl.requestButton')}</span>
+              </button>
+              {rcPopoverOpen && (
+                <RemoteControlViewerPopover
+                  hostUserId={userId}
+                  hostName={displayName}
+                  hostAllowRequests={rcHostAvailability?.allowRequests}
+                  occupiedSlots={rcHostAvailability?.occupiedGamepadSlots}
+                  onClose={() => setRcPopoverOpen(false)}
+                />
+              )}
+            </div>
+          )
+        )}
+        {isLocal && hasVideo && (
+          <div className="relative flex items-center gap-1.5">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                remoteControlManager.requestControl(userId, displayName);
+                setRcPopoverOpen((prev) => !prev);
               }}
-              title={t('voice:remoteControl.requestButton')}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-black/75 hover:bg-black/90 border border-white/15 text-white/90 transition-colors cursor-pointer"
+              aria-expanded={rcPopoverOpen}
+              title={t('voice:remoteControl.hostPopoverTitle')}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                rcPopoverOpen || rcActiveCount > 0
+                  ? 'bg-accent-primary border-accent-primary text-white'
+                  : rcAllowRequests
+                    ? 'bg-black/75 hover:bg-black/90 border-accent-mint/40 text-white/95'
+                    : 'bg-black/65 hover:bg-black/85 border-white/15 text-white/75'
+              }`}
             >
-              <span>{t('voice:remoteControl.requestButton')}</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
+                <rect x="2" y="6" width="20" height="12" rx="6" />
+                <path d="M8 10v4M6 12h4M15 11h.01M17 13h.01" strokeLinecap="round" />
+              </svg>
+              <span>
+                {rcActiveCount > 0
+                  ? t('voice:remoteControl.hostButtonCount', { n: rcActiveCount })
+                  : t('voice:remoteControl.hostButton')}
+              </span>
             </button>
-          ) : null
-        )}
-        {isLocal && hasVideo && rcActiveController && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              remoteControlManager.triggerKillSwitch();
-            }}
-            title={t('voice:remoteControl.panicButton')}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-rose hover:bg-accent-rose/90 border border-white/20 text-white transition-colors cursor-pointer"
-          >
-            <span>{t('voice:remoteControl.hostControlBadge', { name: rcActiveController.displayName })}</span>
-          </button>
+            {rcPopoverOpen && (
+              <RemoteControlHostPopover
+                watchers={watcherList}
+                onClose={() => setRcPopoverOpen(false)}
+              />
+            )}
+            {rcActiveCount > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  remoteControlManager.triggerKillSwitch();
+                }}
+                title={t('voice:remoteControl.panicButton')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-rose hover:bg-accent-rose/90 border border-white/20 text-white transition-colors cursor-pointer"
+              >
+                <span>{t('voice:remoteControl.panicButton')}</span>
+              </button>
+            )}
+          </div>
         )}
         {large && hasVideo && isWatching && zoom > 1 && (
           <button

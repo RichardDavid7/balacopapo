@@ -265,6 +265,8 @@ interface BackspaceElectronAPI {
   getRemoteInputCapability?: () => Promise<{
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+    gamepadAvailable?: boolean;
+    gamepadBackend?: 'win32_vigem' | 'none';
   }>;
   setRemoteInputArmed?: (armed: boolean, displayId?: string | null, sourceId?: string | null) => void;
   injectRemoteMouse?: (payload: {
@@ -278,6 +280,17 @@ interface BackspaceElectronAPI {
     relative?: boolean;
   }) => void;
   injectRemoteKey?: (payload: { code: string; action: 'down' | 'up' }) => void;
+  injectRemoteGamepad?: (payload: {
+    slot: 1 | 2 | 3 | 4;
+    buttons: number;
+    lt: number;
+    rt: number;
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+  }) => void;
+  unplugRemoteGamepad?: (slot?: 1 | 2 | 3 | 4) => void;
   releaseRemoteKeys?: (codes?: string[]) => void;
   heartbeatRemoteInput?: () => void;
 

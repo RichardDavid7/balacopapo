@@ -2,11 +2,17 @@
 //!
 //! Reads line-delimited input commands from stdin and dispatches them via Win32
 //! `SendInput` with Per-Monitor V2 DPI awareness, exact DWM window frame bounds
-//! (`MW`), multi-monitor virtual-desktop absolute positioning (`M`), and raw
-//! relative mouse deltas (`MR`) for 3D camera / Pointer Lock games.
+//! (`MW`), multi-monitor virtual-desktop absolute positioning (`M`), raw
+//! relative mouse deltas (`MR`) for 3D camera / Pointer Lock games, and up to
+//! 4 independent virtual Xbox 360 gamepads (`GP` / `GP_PLUG` / `GP_UNPLUG` /
+//! `GP_UNPLUG_ALL`) via the Windows `ViGEmBus` kernel driver.
 
 #[cfg(not(target_os = "windows"))]
 fn main() {
+    if std::env::args().any(|a| a == "--probe") {
+        println!("{{\"mouseKeyboard\":false,\"gamepad\":false,\"gamepadBackend\":\"none\"}}");
+        return;
+    }
     eprintln!("balacopapo-remote-input only runs on Windows.");
     std::process::exit(1);
 }
@@ -32,6 +38,540 @@ mod win_input {
         GetSystemMetrics, GetWindowRect, IsWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
         SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
+
+    pub mod vigem {
+        use std::ffi::c_void;
+        use std::mem::{size_of, zeroed};
+        use std::ptr::{null, null_mut};
+        use std::thread;
+        use std::time::Duration;
+
+        use windows_sys::core::GUID;
+        use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+            SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
+            SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+        };
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GetLastError, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
+            INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        use windows_sys::Win32::System::IO::{
+            CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
+        };
+        use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+        /// `{96E42B22-F5E9-42F8-B043-ED0F932F014F}` — `GUID_DEVINTERFACE_BUSENUM_VIGEM`.
+        pub const GUID_DEVINTERFACE_BUSENUM_VIGEM: GUID = GUID {
+            data1: 0x96E4_2B22,
+            data2: 0xF5E9,
+            data3: 0x42F8,
+            data4: [0xB0, 0x43, 0xED, 0x0F, 0x93, 0x2F, 0x01, 0x4F],
+        };
+
+        pub const FILE_DEVICE_BUSENUM: u32 = 0x0000_002A;
+        pub const METHOD_BUFFERED: u32 = 0;
+        pub const FILE_READ_DATA: u32 = 0x0001;
+        pub const FILE_WRITE_DATA: u32 = 0x0002;
+        pub const IOCTL_VIGEM_BASE: u32 = 0x801;
+        pub const VIGEM_COMMON_VERSION: u32 = 0x0001;
+
+        pub const VIGEM_TARGET_XBOX360_WIRED: u32 = 0;
+        pub const XBOX360_VID: u16 = 0x045E;
+        pub const XBOX360_PID: u16 = 0x028E;
+
+        pub const fn ctl_code(device_type: u32, function: u32, method: u32, access: u32) -> u32 {
+            (device_type << 16) | (access << 14) | (function << 2) | method
+        }
+
+        pub const IOCTL_VIGEM_PLUGIN_TARGET: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE,
+            METHOD_BUFFERED,
+            FILE_WRITE_DATA,
+        );
+        pub const IOCTL_VIGEM_UNPLUG_TARGET: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE + 0x001,
+            METHOD_BUFFERED,
+            FILE_WRITE_DATA,
+        );
+        pub const IOCTL_VIGEM_CHECK_VERSION: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE + 0x002,
+            METHOD_BUFFERED,
+            FILE_WRITE_DATA,
+        );
+        pub const IOCTL_XUSB_SUBMIT_REPORT: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE + 0x005,
+            METHOD_BUFFERED,
+            FILE_WRITE_DATA,
+        );
+        pub const IOCTL_VIGEM_WAIT_DEVICE_READY: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE + 0x007,
+            METHOD_BUFFERED,
+            FILE_WRITE_DATA,
+        );
+        pub const IOCTL_XUSB_GET_USER_INDEX: u32 = ctl_code(
+            FILE_DEVICE_BUSENUM,
+            IOCTL_VIGEM_BASE + 0x008,
+            METHOD_BUFFERED,
+            FILE_READ_DATA | FILE_WRITE_DATA,
+        );
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct VigemCheckVersion {
+            pub size: u32,
+            pub version: u32,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct VigemPluginTarget {
+            pub size: u32,
+            pub serial_no: u32,
+            pub target_type: u32,
+            pub vendor_id: u16,
+            pub product_id: u16,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct VigemUnplugTarget {
+            pub size: u32,
+            pub serial_no: u32,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct VigemWaitDeviceReady {
+            pub size: u32,
+            pub serial_no: u32,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+        pub struct XusbReport {
+            pub w_buttons: u16,
+            pub b_left_trigger: u8,
+            pub b_right_trigger: u8,
+            pub s_thumb_lx: i16,
+            pub s_thumb_ly: i16,
+            pub s_thumb_rx: i16,
+            pub s_thumb_ry: i16,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct XusbSubmitReport {
+            pub size: u32,
+            pub serial_no: u32,
+            pub report: XusbReport,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct XusbGetUserIndex {
+            pub size: u32,
+            pub serial_no: u32,
+            pub user_index: u32,
+        }
+
+        #[derive(Clone, Copy, Debug)]
+        struct PluggedPad {
+            serial: u32,
+            _xinput_index: Option<u32>,
+        }
+
+        fn ioctl_overlapped(
+            handle: HANDLE,
+            code: u32,
+            in_ptr: *const c_void,
+            in_len: u32,
+            out_ptr: *mut c_void,
+            out_len: u32,
+            timeout_ms: u32,
+        ) -> bool {
+            unsafe {
+                let event = CreateEventW(null(), 1, 0, null());
+                if event.is_null() {
+                    return false;
+                }
+                let mut ov: OVERLAPPED = zeroed();
+                ov.hEvent = event;
+                let mut transferred: u32 = 0;
+
+                let ok = DeviceIoControl(
+                    handle,
+                    code,
+                    in_ptr,
+                    in_len,
+                    out_ptr,
+                    out_len,
+                    &mut transferred,
+                    &mut ov,
+                );
+                let result = if ok != 0 {
+                    true
+                } else if GetLastError() == ERROR_IO_PENDING {
+                    let wait = WaitForSingleObject(event, timeout_ms);
+                    if wait == WAIT_OBJECT_0 {
+                        GetOverlappedResult(handle, &ov, &mut transferred, 0) != 0
+                    } else {
+                        let _ = CancelIoEx(handle, &ov);
+                        let _ = WaitForSingleObject(event, 100);
+                        false
+                    }
+                } else {
+                    false
+                };
+                let _ = CloseHandle(event);
+                result
+            }
+        }
+
+        fn open_vigem_bus_handle() -> Option<HANDLE> {
+            unsafe {
+                let dev_info = SetupDiGetClassDevsW(
+                    &GUID_DEVINTERFACE_BUSENUM_VIGEM,
+                    null(),
+                    null_mut(),
+                    DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+                );
+                if dev_info == -1 || dev_info == 0 {
+                    return None;
+                }
+
+                let mut iface_data: SP_DEVICE_INTERFACE_DATA = zeroed();
+                iface_data.cbSize = size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
+                let mut member_index: u32 = 0;
+                let mut found: Option<HANDLE> = None;
+
+                while SetupDiEnumDeviceInterfaces(
+                    dev_info,
+                    null(),
+                    &GUID_DEVINTERFACE_BUSENUM_VIGEM,
+                    member_index,
+                    &mut iface_data,
+                ) != 0
+                {
+                    member_index += 1;
+                    let mut required_size: u32 = 0;
+                    let _ = SetupDiGetDeviceInterfaceDetailW(
+                        dev_info,
+                        &iface_data,
+                        null_mut(),
+                        0,
+                        &mut required_size,
+                        null_mut(),
+                    );
+                    if required_size < size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 {
+                        continue;
+                    }
+
+                    let mut buf = vec![0u8; required_size as usize];
+                    let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+                    (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+
+                    if SetupDiGetDeviceInterfaceDetailW(
+                        dev_info,
+                        &iface_data,
+                        detail,
+                        required_size,
+                        null_mut(),
+                        null_mut(),
+                    ) == 0
+                    {
+                        continue;
+                    }
+
+                    let path_ptr = (*detail).DevicePath.as_ptr();
+                    let handle = CreateFileW(
+                        path_ptr,
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        null(),
+                        OPEN_EXISTING,
+                        FILE_FLAG_OVERLAPPED,
+                        null_mut(),
+                    );
+                    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                        continue;
+                    }
+
+                    let check = VigemCheckVersion {
+                        size: size_of::<VigemCheckVersion>() as u32,
+                        version: VIGEM_COMMON_VERSION,
+                    };
+                    if ioctl_overlapped(
+                        handle,
+                        IOCTL_VIGEM_CHECK_VERSION,
+                        (&check as *const VigemCheckVersion).cast(),
+                        size_of::<VigemCheckVersion>() as u32,
+                        null_mut(),
+                        0,
+                        300,
+                    ) {
+                        found = Some(handle);
+                        break;
+                    }
+
+                    let _ = CloseHandle(handle);
+                }
+
+                let _ = SetupDiDestroyDeviceInfoList(dev_info);
+                found
+            }
+        }
+
+        pub struct VigemManager {
+            handle: Option<HANDLE>,
+            connect_attempted: bool,
+            slots: [Option<PluggedPad>; 4],
+        }
+
+        impl Default for VigemManager {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl VigemManager {
+            pub fn new() -> Self {
+                Self {
+                    handle: None,
+                    connect_attempted: false,
+                    slots: [None; 4],
+                }
+            }
+
+            pub fn probe_available() -> bool {
+                if let Some(handle) = open_vigem_bus_handle() {
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+
+            fn ensure_handle(&mut self) -> Option<HANDLE> {
+                if let Some(h) = self.handle {
+                    return Some(h);
+                }
+                if self.connect_attempted {
+                    return None;
+                }
+                self.connect_attempted = true;
+                self.handle = open_vigem_bus_handle();
+                self.handle
+            }
+
+            fn plug_raw(handle: HANDLE, serial: u32) -> bool {
+                let plugin = VigemPluginTarget {
+                    size: size_of::<VigemPluginTarget>() as u32,
+                    serial_no: serial,
+                    target_type: VIGEM_TARGET_XBOX360_WIRED,
+                    vendor_id: XBOX360_VID,
+                    product_id: XBOX360_PID,
+                };
+                if !ioctl_overlapped(
+                    handle,
+                    IOCTL_VIGEM_PLUGIN_TARGET,
+                    (&plugin as *const VigemPluginTarget).cast(),
+                    size_of::<VigemPluginTarget>() as u32,
+                    null_mut(),
+                    0,
+                    500,
+                ) {
+                    return false;
+                }
+                let wait = VigemWaitDeviceReady {
+                    size: size_of::<VigemWaitDeviceReady>() as u32,
+                    serial_no: serial,
+                };
+                // Older ViGEmBus (<1.17) may not implement WAIT_DEVICE_READY; proceed best-effort.
+                let _ = ioctl_overlapped(
+                    handle,
+                    IOCTL_VIGEM_WAIT_DEVICE_READY,
+                    (&wait as *const VigemWaitDeviceReady).cast(),
+                    size_of::<VigemWaitDeviceReady>() as u32,
+                    null_mut(),
+                    0,
+                    400,
+                );
+                true
+            }
+
+            fn unplug_raw(handle: HANDLE, serial: u32) {
+                let unplug = VigemUnplugTarget {
+                    size: size_of::<VigemUnplugTarget>() as u32,
+                    serial_no: serial,
+                };
+                let _ = ioctl_overlapped(
+                    handle,
+                    IOCTL_VIGEM_UNPLUG_TARGET,
+                    (&unplug as *const VigemUnplugTarget).cast(),
+                    size_of::<VigemUnplugTarget>() as u32,
+                    null_mut(),
+                    0,
+                    300,
+                );
+            }
+
+            fn submit_raw(handle: HANDLE, serial: u32, report: XusbReport) -> bool {
+                let submit = XusbSubmitReport {
+                    size: size_of::<XusbSubmitReport>() as u32,
+                    serial_no: serial,
+                    report,
+                };
+                ioctl_overlapped(
+                    handle,
+                    IOCTL_XUSB_SUBMIT_REPORT,
+                    (&submit as *const XusbSubmitReport).cast(),
+                    size_of::<XusbSubmitReport>() as u32,
+                    null_mut(),
+                    0,
+                    150,
+                )
+            }
+
+            fn query_user_index(handle: HANDLE, serial: u32) -> Option<u32> {
+                for attempt in 0..5 {
+                    let mut req = XusbGetUserIndex {
+                        size: size_of::<XusbGetUserIndex>() as u32,
+                        serial_no: serial,
+                        user_index: 0,
+                    };
+                    if ioctl_overlapped(
+                        handle,
+                        IOCTL_XUSB_GET_USER_INDEX,
+                        (&req as *const XusbGetUserIndex).cast(),
+                        size_of::<XusbGetUserIndex>() as u32,
+                        (&mut req as *mut XusbGetUserIndex).cast(),
+                        size_of::<XusbGetUserIndex>() as u32,
+                        150,
+                    ) && req.user_index < 4
+                    {
+                        return Some(req.user_index);
+                    }
+                    if attempt < 4 {
+                        thread::sleep(Duration::from_millis(12));
+                    }
+                }
+                None
+            }
+
+            /// Plugs a virtual Xbox 360 controller for logical player `slot` (`1..=4`).
+            /// When lower XInput quadrants are unoccupied, transient spacer targets are
+            /// plugged and immediately removed so `xusb22.sys` pins this controller to
+            /// exact XInput quadrant `slot - 1` (Player 1..4).
+            pub fn plug_slot(&mut self, slot: u8) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_some() {
+                    return true;
+                }
+                let Some(handle) = self.ensure_handle() else {
+                    return false;
+                };
+
+                let serial = 100 + u32::from(slot);
+                let desired_xinput = u32::from(slot - 1);
+
+                if !Self::plug_raw(handle, serial) {
+                    return false;
+                }
+
+                let mut assigned = Self::query_user_index(handle, serial);
+                if let Some(got) = assigned {
+                    if got < desired_xinput {
+                        // Re-plug using transient spacers to claim the requested XInput quadrant.
+                        Self::unplug_raw(handle, serial);
+                        let mut spacers: Vec<u32> = Vec::new();
+                        let needed = (desired_xinput - got).min(3);
+                        for s_i in 0..needed {
+                            let spacer_serial = 201 + s_i;
+                            if Self::plug_raw(handle, spacer_serial) {
+                                spacers.push(spacer_serial);
+                            }
+                        }
+                        if Self::plug_raw(handle, serial) {
+                            assigned = Self::query_user_index(handle, serial);
+                        } else {
+                            for sp in spacers {
+                                Self::unplug_raw(handle, sp);
+                            }
+                            return false;
+                        }
+                        for sp in spacers {
+                            Self::unplug_raw(handle, sp);
+                        }
+                    }
+                }
+
+                let _ = Self::submit_raw(handle, serial, XusbReport::default());
+                self.slots[idx] = Some(PluggedPad {
+                    serial,
+                    _xinput_index: assigned,
+                });
+                true
+            }
+
+            pub fn submit_slot(&mut self, slot: u8, report: XusbReport) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_none() && !self.plug_slot(slot) {
+                    return false;
+                }
+                let (Some(handle), Some(pad)) = (self.handle, self.slots[idx]) else {
+                    return false;
+                };
+                Self::submit_raw(handle, pad.serial, report)
+            }
+
+            pub fn unplug_slot(&mut self, slot: u8) {
+                if !(1..=4).contains(&slot) {
+                    return;
+                }
+                let idx = (slot - 1) as usize;
+                if let Some(pad) = self.slots[idx].take() {
+                    if let Some(handle) = self.handle {
+                        let _ = Self::submit_raw(handle, pad.serial, XusbReport::default());
+                        Self::unplug_raw(handle, pad.serial);
+                    }
+                }
+            }
+
+            pub fn unplug_all(&mut self) {
+                for slot in 1..=4 {
+                    self.unplug_slot(slot);
+                }
+            }
+        }
+
+        impl Drop for VigemManager {
+            fn drop(&mut self) {
+                self.unplug_all();
+                if let Some(handle) = self.handle.take() {
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                }
+            }
+        }
+    }
 
     fn enable_dpi_awareness() {
         unsafe {
@@ -215,14 +755,43 @@ mod win_input {
         }
     }
 
-    pub fn dispatch_line(line: &str) -> bool {
+    pub fn parse_gamepad_command(parts: &mut std::str::SplitWhitespace<'_>) -> Option<(u8, vigem::XusbReport)> {
+        let slot = parts.next()?.parse::<u8>().ok()?;
+        if !(1..=4).contains(&slot) {
+            return None;
+        }
+        let buttons = parts.next()?.parse::<u16>().ok()?;
+        let lt = parts.next()?.parse::<u8>().ok()?;
+        let rt = parts.next()?.parse::<u8>().ok()?;
+        let lx = parts.next()?.parse::<i16>().ok()?;
+        let ly = parts.next()?.parse::<i16>().ok()?;
+        let rx = parts.next()?.parse::<i16>().ok()?;
+        let ry = parts.next()?.parse::<i16>().ok()?;
+        Some((
+            slot,
+            vigem::XusbReport {
+                w_buttons: buttons,
+                b_left_trigger: lt,
+                b_right_trigger: rt,
+                s_thumb_lx: lx,
+                s_thumb_ly: ly,
+                s_thumb_rx: rx,
+                s_thumb_ry: ry,
+            },
+        ))
+    }
+
+    pub fn dispatch_line(line: &str, pads: &mut vigem::VigemManager) -> bool {
         let mut parts = line.split_whitespace();
         let Some(cmd) = parts.next() else {
             return true;
         };
         match cmd {
             "READY" | "PING" => {}
-            "Q" => return false,
+            "Q" => {
+                pads.unplug_all();
+                return false;
+            }
             "M" => {
                 if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
                     if let (Ok(ax), Ok(ay)) = (x.parse::<i32>(), y.parse::<i32>()) {
@@ -269,36 +838,73 @@ mod win_input {
                     }
                 }
             }
+            "GP" => {
+                if let Some((slot, report)) = parse_gamepad_command(&mut parts) {
+                    let _ = pads.submit_slot(slot, report);
+                }
+            }
+            "GP_PLUG" => {
+                if let Some(s) = parts.next() {
+                    if let Ok(slot) = s.parse::<u8>() {
+                        let _ = pads.plug_slot(slot);
+                    }
+                }
+            }
+            "GP_UNPLUG" => {
+                if let Some(s) = parts.next() {
+                    if let Ok(slot) = s.parse::<u8>() {
+                        pads.unplug_slot(slot);
+                    }
+                }
+            }
+            "GP_UNPLUG_ALL" => {
+                pads.unplug_all();
+            }
             _ => {}
         }
         true
     }
 
     pub fn run() {
+        if std::env::args().any(|a| a == "--probe") {
+            let gamepad = vigem::VigemManager::probe_available();
+            let backend = if gamepad { "win32_vigem" } else { "none" };
+            println!(
+                "{{\"mouseKeyboard\":true,\"gamepad\":{},\"gamepadBackend\":\"{}\"}}",
+                gamepad, backend
+            );
+            return;
+        }
         enable_dpi_awareness();
+        let mut pads = vigem::VigemManager::new();
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
             match line {
                 Ok(text) => {
-                    if !dispatch_line(text.trim()) {
+                    if !dispatch_line(text.trim(), &mut pads) {
                         break;
                     }
                 }
                 Err(_) => break,
             }
         }
+        pads.unplug_all();
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::mem::{align_of, size_of};
 
         #[test]
         fn quit_and_noop_commands_parse_cleanly() {
-            assert!(dispatch_line("READY"));
-            assert!(dispatch_line("PING"));
-            assert!(dispatch_line(""));
-            assert!(!dispatch_line("Q"));
+            let mut pads = vigem::VigemManager::new();
+            assert!(dispatch_line("READY", &mut pads));
+            assert!(dispatch_line("PING", &mut pads));
+            assert!(dispatch_line("", &mut pads));
+            assert!(dispatch_line("GP_UNPLUG 2", &mut pads));
+            assert!(dispatch_line("GP_UNPLUG_ALL", &mut pads));
+            assert!(!dispatch_line("Q", &mut pads));
         }
 
         #[test]
@@ -307,6 +913,49 @@ mod win_input {
             assert!(is_extended_vk(0x5b)); // MetaLeft
             assert!(is_extended_vk(0xa3)); // ControlRight
             assert!(!is_extended_vk(0x57)); // KeyW
+        }
+
+        #[test]
+        fn vigem_ioctl_codes_and_struct_layouts_match_bus_shared_h() {
+            assert_eq!(vigem::IOCTL_VIGEM_PLUGIN_TARGET, 0x002A_A004);
+            assert_eq!(vigem::IOCTL_VIGEM_UNPLUG_TARGET, 0x002A_A008);
+            assert_eq!(vigem::IOCTL_VIGEM_CHECK_VERSION, 0x002A_A00C);
+            assert_eq!(vigem::IOCTL_XUSB_SUBMIT_REPORT, 0x002A_A018);
+            assert_eq!(vigem::IOCTL_VIGEM_WAIT_DEVICE_READY, 0x002A_A020);
+            assert_eq!(vigem::IOCTL_XUSB_GET_USER_INDEX, 0x002A_E024);
+
+            assert_eq!(size_of::<vigem::VigemCheckVersion>(), 8);
+            assert_eq!(size_of::<vigem::VigemPluginTarget>(), 16);
+            assert_eq!(size_of::<vigem::VigemUnplugTarget>(), 8);
+            assert_eq!(size_of::<vigem::VigemWaitDeviceReady>(), 8);
+            assert_eq!(size_of::<vigem::XusbReport>(), 12);
+            assert_eq!(size_of::<vigem::XusbSubmitReport>(), 20);
+            assert_eq!(size_of::<vigem::XusbGetUserIndex>(), 12);
+            assert_eq!(align_of::<vigem::XusbSubmitReport>(), 4);
+        }
+
+        #[test]
+        fn parses_gamepad_command_and_rejects_invalid_slots() {
+            let mut parts = "2 4096 128 255 -32768 32767 100 -200".split_whitespace();
+            let parsed = parse_gamepad_command(&mut parts).expect("valid slot 2 report");
+            assert_eq!(parsed.0, 2);
+            assert_eq!(
+                parsed.1,
+                vigem::XusbReport {
+                    w_buttons: 0x1000,
+                    b_left_trigger: 128,
+                    b_right_trigger: 255,
+                    s_thumb_lx: -32768,
+                    s_thumb_ly: 32767,
+                    s_thumb_rx: 100,
+                    s_thumb_ry: -200,
+                }
+            );
+
+            let mut invalid_slot = "5 0 0 0 0 0 0 0".split_whitespace();
+            assert!(parse_gamepad_command(&mut invalid_slot).is_none());
+            let mut zero_slot = "0 0 0 0 0 0 0 0".split_whitespace();
+            assert!(parse_gamepad_command(&mut zero_slot).is_none());
         }
     }
 }

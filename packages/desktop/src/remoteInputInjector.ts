@@ -22,9 +22,24 @@ export interface RemoteKeyInputEvent {
   action: 'down' | 'up';
 }
 
+export type GamepadSlot = 1 | 2 | 3 | 4;
+
+export interface RemoteGamepadInputEvent {
+  slot: GamepadSlot;
+  buttons: number;
+  lt: number;
+  rt: number;
+  lx: number;
+  ly: number;
+  rx: number;
+  ry: number;
+}
+
 export interface RemoteInputCapability {
   available: boolean;
   backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+  gamepadAvailable?: boolean;
+  gamepadBackend?: 'win32_vigem' | 'none';
 }
 
 export interface DisplayRect {
@@ -256,10 +271,12 @@ export class RemoteInputInjector {
   private targetDisplayId: string | null = null;
   private targetWindowHwnd: number | null = null;
   private heldKeys = new Set<string>();
+  private activeGamepadSlots = new Set<GamepadSlot>();
   private winHelper: ChildProcess | null = null;
   private winHelperSupportsWindowAndRel = false;
   private customBackend: InputDispatchBackend | null = null;
   private linuxTool: 'xdotool' | 'none' | null = null;
+  private cachedGamepadProbe: { at: number; available: boolean; backend: 'win32_vigem' | 'none' } | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchdogMs: number;
 
@@ -274,6 +291,10 @@ export class RemoteInputInjector {
 
   getHeldKeys(): string[] {
     return Array.from(this.heldKeys);
+  }
+
+  getActiveGamepadSlots(): GamepadSlot[] {
+    return Array.from(this.activeGamepadSlots).sort((a, b) => a - b);
   }
 
   setTargetCaptureSource(displayId?: string | null, sourceId?: string | null): void {
@@ -292,15 +313,64 @@ export class RemoteInputInjector {
 
   probeCapability(): RemoteInputCapability {
     if (this.customBackend) {
-      return { available: true, backend: 'win32_sendinput' };
+      return {
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: 'win32_vigem',
+      };
     }
     if (process.platform === 'win32') {
-      return { available: true, backend: 'win32_sendinput' };
+      const gp = this.probeWinGamepadCapability();
+      return {
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: gp.available,
+        gamepadBackend: gp.backend,
+      };
     }
     if (process.platform === 'linux') {
       const tool = this.detectLinuxTool();
-      if (tool === 'xdotool') return { available: true, backend: 'linux_xdotool' };
+      if (tool === 'xdotool') {
+        return {
+          available: true,
+          backend: 'linux_xdotool',
+          gamepadAvailable: false,
+          gamepadBackend: 'none',
+        };
+      }
     }
+    return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
+  }
+
+  private probeWinGamepadCapability(): { available: boolean; backend: 'win32_vigem' | 'none' } {
+    const now = Date.now();
+    if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < 10_000) {
+      return { available: this.cachedGamepadProbe.available, backend: this.cachedGamepadProbe.backend };
+    }
+    const rustBin = this.findRustInputBinary();
+    if (!rustBin) {
+      this.cachedGamepadProbe = { at: now, available: false, backend: 'none' };
+      return { available: false, backend: 'none' };
+    }
+    try {
+      const res = spawnSync(rustBin, ['--probe'], {
+        timeout: 1500,
+        windowsHide: true,
+        encoding: 'utf8',
+      });
+      if (res.status === 0 && typeof res.stdout === 'string') {
+        const parsed = JSON.parse(res.stdout.trim()) as { gamepad?: unknown; gamepadBackend?: unknown };
+        const available = parsed.gamepad === true;
+        const backend: 'win32_vigem' | 'none' =
+          available && parsed.gamepadBackend === 'win32_vigem' ? 'win32_vigem' : 'none';
+        this.cachedGamepadProbe = { at: now, available, backend };
+        return { available, backend };
+      }
+    } catch {
+      // ignore probe errors
+    }
+    this.cachedGamepadProbe = { at: now, available: false, backend: 'none' };
     return { available: false, backend: 'none' };
   }
 
@@ -315,6 +385,7 @@ export class RemoteInputInjector {
     if (!armed) {
       this.clearKeyWatchdog();
       this.releaseAllKeys();
+      this.unplugGamepad();
       this.armed = false;
       this.teardownBackend();
       return;
@@ -434,6 +505,66 @@ export class RemoteInputInjector {
     return this.dispatchKeyToOs(event.code, isDown);
   }
 
+  injectGamepad(event: RemoteGamepadInputEvent): boolean {
+    if (!this.armed) return false;
+    const slot = event.slot;
+    if (slot !== 1 && slot !== 2 && slot !== 3 && slot !== 4) return false;
+
+    const clampInt = (n: number, min: number, max: number): number => {
+      if (typeof n !== 'number' || !Number.isFinite(n)) return 0;
+      return Math.max(min, Math.min(max, Math.round(n)));
+    };
+
+    const buttons = clampInt(event.buttons, 0, 0xffff);
+    const lt = clampInt(event.lt, 0, 255);
+    const rt = clampInt(event.rt, 0, 255);
+    const lx = clampInt(event.lx, -32768, 32767);
+    const ly = clampInt(event.ly, -32768, 32767);
+    const rx = clampInt(event.rx, -32768, 32767);
+    const ry = clampInt(event.ry, -32768, 32767);
+
+    const line = `GP ${slot} ${buttons} ${lt} ${rt} ${lx} ${ly} ${rx} ${ry}`;
+    this.activeGamepadSlots.add(slot);
+    this.refreshKeyWatchdog();
+
+    if (this.customBackend) {
+      this.customBackend.sendCommand(line);
+      return true;
+    }
+
+    if (process.platform === 'win32') {
+      this.ensureBackend();
+      if (this.winHelperSupportsWindowAndRel) {
+        this.writeWinLine(line);
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  unplugGamepad(slot?: number): void {
+    if (slot === 1 || slot === 2 || slot === 3 || slot === 4) {
+      this.activeGamepadSlots.delete(slot);
+      const line = `GP_UNPLUG ${slot}`;
+      if (this.customBackend) {
+        this.customBackend.sendCommand(line);
+      } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+        this.writeWinLine(line);
+      }
+      return;
+    }
+    const hadSlots = this.activeGamepadSlots.size > 0;
+    this.activeGamepadSlots.clear();
+    if (!hadSlots && !this.armed) return;
+    if (this.customBackend) {
+      this.customBackend.sendCommand('GP_UNPLUG_ALL');
+    } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+      this.writeWinLine('GP_UNPLUG_ALL');
+    }
+  }
+
   releaseAllKeys(extraCodes?: string[]): string[] {
     this.clearKeyWatchdog();
     const toRelease = new Set<string>(this.heldKeys);
@@ -450,6 +581,17 @@ export class RemoteInputInjector {
     return list;
   }
 
+  private resetAllActiveGamepadsNeutral(): void {
+    for (const slot of this.activeGamepadSlots) {
+      const line = `GP ${slot} 0 0 0 0 0 0 0`;
+      if (this.customBackend) {
+        this.customBackend.sendCommand(line);
+      } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+        this.writeWinLine(line);
+      }
+    }
+  }
+
   private clearKeyWatchdog(): void {
     if (this.watchdogTimer !== null) {
       clearTimeout(this.watchdogTimer);
@@ -459,12 +601,16 @@ export class RemoteInputInjector {
 
   private refreshKeyWatchdog(): void {
     this.clearKeyWatchdog();
-    if (!this.armed || this.heldKeys.size === 0 || this.watchdogMs <= 0) return;
+    if (!this.armed || (this.heldKeys.size === 0 && this.activeGamepadSlots.size === 0) || this.watchdogMs <= 0) return;
     this.watchdogTimer = setTimeout(() => {
       this.watchdogTimer = null;
       if (this.heldKeys.size > 0) {
         console.warn('[RemoteInputInjector] Key-hold watchdog expired — releasing held keys');
         this.releaseAllKeys();
+      }
+      if (this.activeGamepadSlots.size > 0) {
+        console.warn('[RemoteInputInjector] Gamepad watchdog expired — resetting active slots to neutral');
+        this.resetAllActiveGamepadsNeutral();
       }
     }, this.watchdogMs);
   }

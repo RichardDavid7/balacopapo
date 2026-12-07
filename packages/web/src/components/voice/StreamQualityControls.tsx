@@ -151,7 +151,9 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
   const setNativeBitrateMbps = useP2PScreenShareStore((s) => s.setNativeBitrateMbps);
   const nativeProbe = useP2PScreenShareStore((s) => s.nativeProbe);
   const setNativeProbe = useP2PScreenShareStore((s) => s.setNativeProbe);
-  const allowRemoteControlRequests = useRemoteControlStore((s) => s.allowRequests);
+  const allowRemoteControlRequests = useRemoteControlStore((s) =>
+    isScreenSharing ? s.allowRequests : s.allowOnShareDefault,
+  );
 
   useEffect(() => {
     if (streamEngineMode !== 'native_gpu') return;

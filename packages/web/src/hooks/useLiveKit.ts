@@ -957,18 +957,34 @@ export function useLiveKit() {
         if (sharerIdentity) {
           useVoiceStore.getState().recordStreamWatch(sharerIdentity, participant.identity, sw.watching);
           if (sw.watching && sharerIdentity === room.localParticipant.identity) {
-            remoteControlManager.announceHostStatus(resolveParticipantUserId(participant.identity));
+            const viewerListedId =
+              useVoiceStore.getState().participants.find((p) => p.identity === participant.identity)?.userId
+              ?? resolveParticipantUserId(participant.identity);
+            remoteControlManager.announceHostStatus(viewerListedId);
           }
         }
         return;
       }
       const rcEnvelope = parseLiveKitRemoteControl(payload);
       if (rcEnvelope) {
-        const myUserId = resolveParticipantUserId(room.localParticipant.identity);
-        if (rcEnvelope.targetUserId && rcEnvelope.targetUserId !== myUserId) {
+        const voiceParticipants = useVoiceStore.getState().participants;
+        const localIdentity = room.localParticipant.identity;
+        const myResolvedId = resolveParticipantUserId(localIdentity);
+        const myListedId = voiceParticipants.find((p) => p.isLocal || p.identity === localIdentity)?.userId;
+        if (rcEnvelope.targetIdentity && rcEnvelope.targetIdentity !== localIdentity) {
           return;
         }
-        const senderUserId = resolveParticipantUserId(participant.identity);
+        if (
+          !rcEnvelope.targetIdentity
+          && rcEnvelope.targetUserId
+          && rcEnvelope.targetUserId !== myResolvedId
+          && rcEnvelope.targetUserId !== myListedId
+        ) {
+          return;
+        }
+        const senderUserId =
+          voiceParticipants.find((p) => p.identity === participant.identity)?.userId
+          ?? resolveParticipantUserId(participant.identity);
         const senderName = resolveParticipantDisplayName(participant);
         remoteControlManager.handleIncomingControlMessage(senderUserId, senderName, rcEnvelope.msg);
         return;

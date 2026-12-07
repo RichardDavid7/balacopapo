@@ -128,4 +128,61 @@ describe('remoteInputInjector (Phase 8C)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('dispatches clamped virtual gamepad slots 1-4, unplugs cleanly, and resets on watchdog expiry', () => {
+    vi.useFakeTimers();
+    try {
+      const commands: string[] = [];
+      const injector = new RemoteInputInjector(
+        { sendCommand: (line) => commands.push(line), shutdown: () => {} },
+        { watchdogMs: 1000 },
+      );
+
+      // Rejected while disarmed
+      expect(
+        injector.injectGamepad({
+          slot: 2,
+          buttons: 0x1000,
+          lt: 128,
+          rt: 255,
+          lx: -32768,
+          ly: 32767,
+          rx: 0,
+          ry: 0,
+        }),
+      ).toBe(false);
+
+      injector.setArmed(true);
+      expect(
+        injector.injectGamepad({
+          slot: 2,
+          buttons: 0x1000,
+          lt: 300,
+          rt: -10,
+          lx: -40000,
+          ly: 40000,
+          rx: 120,
+          ry: -240,
+        }),
+      ).toBe(true);
+      expect(commands).toContain('GP 2 4096 255 0 -32768 32767 120 -240');
+      expect(injector.getActiveGamepadSlots()).toEqual([2]);
+
+      // Watchdog resets slot 2 to neutral when packets stop arriving
+      vi.advanceTimersByTime(1100);
+      expect(commands).toContain('GP 2 0 0 0 0 0 0 0');
+
+      // Explicit per-slot unplug + disarm unplug all
+      injector.unplugGamepad(2);
+      expect(commands).toContain('GP_UNPLUG 2');
+      expect(injector.getActiveGamepadSlots()).toEqual([]);
+
+      injector.injectGamepad({ slot: 4, buttons: 0x2000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      injector.setArmed(false);
+      expect(commands).toContain('GP_UNPLUG_ALL');
+      expect(injector.getActiveGamepadSlots()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

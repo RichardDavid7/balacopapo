@@ -51,11 +51,11 @@ Este documento descreve a evolução técnica do aplicativo nativo **Balacopapo 
 ## Fase D4 — Controle Remoto Seguro (Controlar Outro PC)
 > *Objetivo:* permitir ajudar um amigo ou controlar outro PC durante uma transmissão de tela, com segurança rígida.
 
-- [x] **Protocolo de sessão sobre DataChannel:**
-  - Fluxo de solicitação → **consentimento explícito do dono da tela** (diálogo nativo do SO + aprovação por sessão) antes de aceitar qualquer evento de mouse ou teclado.
-  - Mapeamento preciso de coordenadas normalizadas `[0..1]` para a janela (HWND) ou monitor compartilhado, além de modo mouse relativo 3D.
+- [x] **Protocolo de sessão sobre DataChannel (até 4 controladores simultâneos):**
+  - Botão **Pedir controle** sempre visível na barra da transmissão (e no menu de contexto), permitindo solicitar dispositivos específicos; **consentimento explícito do dono da tela** com seleção granular de **Mouse**, **Teclado** e **Controle (Jogadores 1, 2, 3, 4)** antes de aprovar e edição ao vivo durante a sessão.
+  - Mapeamento preciso de coordenadas normalizadas `[0..1]` para a janela (HWND) ou monitor compartilhado, além de modo mouse relativo 3D e captura de gamepad W3C (60 Hz + emulação opcional Teclado→Controle).
 - [x] **Injeção nativa de entrada:**
-  - Windows (`clients/remote-input-helper` via `SendInput` nativo) e Linux (`xdotool` / `ydotool`); suporte macOS (`CGEvent`) previsto como evolução futura.
+  - Windows (`clients/remote-input-helper` via `SendInput` nativo + até 4 controles virtuais Xbox 360 mapeados nos slots XInput 1–4 via IOCTL `ViGEmBus`) e Linux (`xdotool` / `ydotool`); suporte macOS (`CGEvent`) previsto como evolução futura.
 - [x] **Proteções obrigatórias:**
   - Indicador visual destacado no overlay indicando quem está no controle.
   - **Botão e atalho de pânico local** (`Ctrl + Alt + Esc`) que revoga o controle instantaneamente a qualquer momento, mesmo se o mouse remoto estiver se movendo.

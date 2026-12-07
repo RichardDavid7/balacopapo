@@ -116,4 +116,78 @@ describe('p2pControlProtocol', () => {
       }),
     ).toBe(true);
   });
+
+  it('round-trips input:gamepad with clamping and enforces per-device permissions across multiple controllers', () => {
+    const rawPad = encodeP2PControlMessage({
+      type: 'input:gamepad',
+      buttons: 0x1001,
+      lt: 300,
+      rt: -5,
+      lx: -40000,
+      ly: 40000,
+      rx: 120,
+      ry: -240,
+      sessionToken: 'tok-p2',
+    });
+    expect(parseP2PControlMessage(rawPad)).toEqual({
+      type: 'input:gamepad',
+      buttons: 0x1001,
+      lt: 255,
+      rt: 0,
+      lx: -32768,
+      ly: 32767,
+      rx: 120,
+      ry: -240,
+      sessionToken: 'tok-p2',
+    });
+
+    const guard = {
+      allowRemoteControlRequests: true,
+      activeControllerUserId: 'player-1',
+      activeControllers: {
+        'player-1': {
+          sessionToken: 'tok-p1',
+          permissions: { mouse: true, keyboard: false, gamepad: true, gamepadSlot: 1 as const },
+        },
+        'player-2': {
+          sessionToken: 'tok-p2',
+          permissions: { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 2 as const },
+        },
+      },
+    };
+
+    const mouseP1 = { type: 'input:mouse' as const, x: 0.5, y: 0.5, action: 'move' as const, sessionToken: 'tok-p1' };
+    const keyP1 = { type: 'input:key' as const, code: 'KeyW', action: 'down' as const, sessionToken: 'tok-p1' };
+    const padP2 = {
+      type: 'input:gamepad' as const,
+      buttons: 0x1000,
+      lt: 0,
+      rt: 255,
+      lx: 0,
+      ly: 0,
+      rx: 0,
+      ry: 0,
+      sessionToken: 'tok-p2',
+    };
+    const mouseP2 = { type: 'input:mouse' as const, x: 0.5, y: 0.5, action: 'down' as const, button: 0, sessionToken: 'tok-p2' };
+
+    expect(isRemoteControlInputAllowed('player-1', mouseP1, guard)).toBe(true);
+    expect(isRemoteControlInputAllowed('player-1', keyP1, guard)).toBe(false);
+    expect(isRemoteControlInputAllowed('player-2', padP2, guard)).toBe(true);
+    expect(isRemoteControlInputAllowed('player-2', mouseP2, guard)).toBe(false);
+  });
+
+  it('round-trips LiveKit remote control envelopes with targetIdentity', () => {
+    const msg = {
+      type: 'input:request' as const,
+      requesterId: 'viewer-1',
+      requestedPermissions: { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 3 as const },
+    };
+    const encoded = encodeLiveKitRemoteControl(msg, 'host-local-1', 'host-home-1:Host');
+    expect(parseLiveKitRemoteControl(encoded)).toEqual({
+      targetUserId: 'host-local-1',
+      targetIdentity: 'host-home-1:Host',
+      msg,
+    });
+  });
 });

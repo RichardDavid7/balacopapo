@@ -829,6 +829,15 @@ export async function publishScreenShare(
       isScreenSharing: true,
       screenShareAudio: audioToPublish ? 'published' : idleScreenShareAudioState(),
     });
+    const shareSourceId = _liveSource?.id ?? null;
+    const shareTrackSettings = videoTrack.getSettings?.() as { displayId?: string } | undefined;
+    const shareDisplayId =
+      shareTrackSettings?.displayId
+      ?? (shareSourceId?.startsWith('screen:') ? (shareSourceId.split(':')[1] ?? null) : null);
+    remoteControlManager.handleHostStreamStarted({
+      displayId: shareDisplayId,
+      sourceId: shareSourceId,
+    });
     scheduleScreenShareOverdrive(room);
     scheduleEncoderDetection(room, opts.publish.videoCodec, videoTrack.id);
     const voiceState = useVoiceStore.getState();

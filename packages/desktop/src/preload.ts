@@ -254,7 +254,12 @@ contextBridge.exposeInMainWorld('backspace', {
   },
 
   // Phase 8C: Native Remote Input Injection (strictly opt-in & gated by main-process armed state)
-  getRemoteInputCapability: (): Promise<{ available: boolean; backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none' }> => {
+  getRemoteInputCapability: (): Promise<{
+    available: boolean;
+    backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+    gamepadAvailable?: boolean;
+    gamepadBackend?: 'win32_vigem' | 'none';
+  }> => {
     return ipcRenderer.invoke('remote-input:capability');
   },
   setRemoteInputArmed: (armed: boolean, displayId?: string | null, sourceId?: string | null): void => {
@@ -274,6 +279,21 @@ contextBridge.exposeInMainWorld('backspace', {
   },
   injectRemoteKey: (payload: { code: string; action: 'down' | 'up' }): void => {
     ipcRenderer.send('remote-input:key', payload);
+  },
+  injectRemoteGamepad: (payload: {
+    slot: 1 | 2 | 3 | 4;
+    buttons: number;
+    lt: number;
+    rt: number;
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+  }): void => {
+    ipcRenderer.send('remote-input:gamepad', payload);
+  },
+  unplugRemoteGamepad: (slot?: 1 | 2 | 3 | 4): void => {
+    ipcRenderer.send('remote-input:unplug-gamepad', slot);
   },
   releaseRemoteKeys: (codes?: string[]): void => {
     ipcRenderer.send('remote-input:release-keys', codes);

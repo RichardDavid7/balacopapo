@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { REQUEST_TTL_MS, remoteControlManager } from './remoteControlManager';
+import {
+  mapKeyboardCodesToXusb,
+  mapStandardGamepadToXusb,
+  REQUEST_TTL_MS,
+  remoteControlManager,
+  XUSB_BUTTON,
+} from './remoteControlManager';
 import { useRemoteControlStore } from '../stores/remoteControlStore';
 import { useP2PScreenShareStore } from '../stores/p2pScreenShareStore';
 import { useVoiceStore } from '../stores/voiceStore';
@@ -254,6 +260,7 @@ describe('RemoteControlManager (Phase 8B security & permissions)', () => {
       hostName: 'Host',
       sessionToken: 'sess-xyz',
       grantedAt: Date.now(),
+      permissions: { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
     });
 
     expect(remoteControlManager.sendMouseInput('other-host', { x: 0.5, y: 0.5, action: 'move' })).toBe(false);
@@ -272,6 +279,136 @@ describe('RemoteControlManager (Phase 8B security & permissions)', () => {
     expect(sent).toContainEqual({
       targetUserId: 'host-9',
       msg: { type: 'input:key', code: 'KeyW', action: 'up', sessionToken: 'sess-xyz' },
+    });
+  });
+
+  it('supports up to 4 concurrent gamepad players (slots 1-4) with strict per-device gating and live permission updates', () => {
+    const setRemoteInputArmed = vi.fn();
+    const injectRemoteMouse = vi.fn();
+    const injectRemoteKey = vi.fn();
+    const injectRemoteGamepad = vi.fn();
+    const unplugRemoteGamepad = vi.fn();
+    const releaseRemoteKeys = vi.fn();
+    window.backspace = {
+      setRemoteInputArmed,
+      injectRemoteMouse,
+      injectRemoteKey,
+      injectRemoteGamepad,
+      unplugRemoteGamepad,
+      releaseRemoteKeys,
+    } as unknown as BackspaceElectronAPI;
+
+    try {
+      remoteControlManager.handleHostStreamStarted({ displayId: 'disp-1', sourceId: 'window:555:0' });
+      expect(useRemoteControlStore.getState().allowRequests).toBe(true);
+
+      // Player 1 requests mouse + keyboard + gamepad slot 1
+      remoteControlManager.handleIncomingControlMessage('p1', 'Alice', {
+        type: 'input:request',
+        requesterId: 'p1',
+        requestedPermissions: { mouse: true, keyboard: true, gamepad: true, gamepadSlot: 1 },
+      });
+      expect(remoteControlManager.approveRequest('p1', { mouse: true, keyboard: false, gamepad: true, gamepadSlot: 1 })).toBe(true);
+      expect(setRemoteInputArmed).toHaveBeenLastCalledWith(true, 'disp-1', 'window:555:0');
+
+      // Player 2 gets gamepad slot 2 ONLY — Player 1 stays connected!
+      remoteControlManager.handleIncomingControlMessage('p2', 'Bob', {
+        type: 'input:request',
+        requesterId: 'p2',
+        requestedPermissions: { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 2 },
+      });
+      expect(remoteControlManager.approveRequest('p2', { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 2 })).toBe(true);
+
+      // Direct host grant for Player 3 (slot 3) and Player 4 (slot 4)
+      expect(remoteControlManager.grantDirectControl('p3', 'Carol', { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 3 })).toBe(true);
+      expect(remoteControlManager.grantDirectControl('p4', 'Dave', { mouse: false, keyboard: false, gamepad: true, gamepadSlot: 4 })).toBe(true);
+
+      const ctrls = useRemoteControlStore.getState().activeControllers;
+      expect(Object.keys(ctrls)).toHaveLength(4);
+      expect(useRemoteControlStore.getState().getOccupiedGamepadSlots()).toEqual([1, 2, 3, 4]);
+
+      // Player 1: mouse allowed, keyboard BLOCKED, gamepad routed to slot 1
+      remoteControlManager.handleIncomingControlMessage('p1', 'Alice', {
+        type: 'input:key',
+        code: 'KeyW',
+        action: 'down',
+        sessionToken: ctrls.p1!.sessionToken,
+      });
+      expect(injectRemoteKey).not.toHaveBeenCalled();
+
+      remoteControlManager.handleIncomingControlMessage('p2', 'Bob', {
+        type: 'input:gamepad',
+        buttons: XUSB_BUTTON.A,
+        lt: 0,
+        rt: 200,
+        lx: 1000,
+        ly: 32767,
+        rx: 0,
+        ry: 0,
+        sessionToken: ctrls.p2!.sessionToken,
+      });
+      expect(injectRemoteGamepad).toHaveBeenCalledWith({
+        slot: 2,
+        buttons: XUSB_BUTTON.A,
+        lt: 0,
+        rt: 200,
+        lx: 1000,
+        ly: 32767,
+        rx: 0,
+        ry: 0,
+      });
+
+      // Live slot change: move Player 2 from slot 2 -> disables gamepad (unplugs slot 2) and enables keyboard
+      expect(
+        remoteControlManager.updateControllerPermissions('p2', {
+          mouse: false,
+          keyboard: true,
+          gamepad: false,
+          gamepadSlot: null,
+        }),
+      ).toBe(true);
+      expect(unplugRemoteGamepad).toHaveBeenCalledWith(2);
+
+      // Revoking a single player unplugs only their slot and keeps injector armed for the others
+      remoteControlManager.revokeController('p3');
+      expect(unplugRemoteGamepad).toHaveBeenCalledWith(3);
+      expect(Object.keys(useRemoteControlStore.getState().activeControllers)).toHaveLength(3);
+    } finally {
+      delete window.backspace;
+    }
+  });
+
+  it('maps W3C standard gamepad axes (inverting Y for XInput) and keyboard emulation cleanly', () => {
+    const fakeButtons = Array.from({ length: 17 }, (_, i) => ({
+      pressed: i === 0 || i === 12,
+      touched: false,
+      value: i === 6 ? 0.5 : i === 7 ? 1 : (i === 0 || i === 12 ? 1 : 0),
+    })) as unknown as readonly GamepadButton[];
+
+    const report = mapStandardGamepadToXusb({
+      buttons: fakeButtons,
+      // W3C axes[1] = -1 is UP -> XInput sThumbLY must be +32767
+      axes: [1, -1, 0.02, 1],
+    });
+    expect(report).toEqual({
+      buttons: XUSB_BUTTON.A | XUSB_BUTTON.DPAD_UP,
+      lt: 128,
+      rt: 255,
+      lx: 32767,
+      ly: 32767,
+      rx: 0, // within 0.06 deadzone
+      ry: -32768,
+    });
+
+    const kb = mapKeyboardCodesToXusb(new Set(['KeyW', 'KeyD', 'Space', 'KeyE']));
+    expect(kb).toEqual({
+      buttons: XUSB_BUTTON.A,
+      lt: 0,
+      rt: 255,
+      lx: 32767,
+      ly: 32767,
+      rx: 0,
+      ry: 0,
     });
   });
 });

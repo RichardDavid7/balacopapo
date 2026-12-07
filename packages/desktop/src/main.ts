@@ -35,7 +35,12 @@ import {
 } from './richPresenceIpc';
 import { resolveGameIcon } from './gameIcons';
 import { KeybindManager } from './keybindManager';
-import { RemoteInputInjector, type RemoteKeyInputEvent, type RemoteMouseInputEvent } from './remoteInputInjector';
+import {
+  RemoteInputInjector,
+  type RemoteGamepadInputEvent,
+  type RemoteKeyInputEvent,
+  type RemoteMouseInputEvent,
+} from './remoteInputInjector';
 import { OverlayManager } from './overlay/OverlayManager';
 import type { OverlayConfig, OverlayDisplayInfo, OverlayEvent } from './overlay/types';
 import { deriveStartMinimizedFromArgs, parseExecPathFromDesktopFile, shouldReapplyAppImage } from './autoLaunch';
@@ -1126,7 +1131,7 @@ function registerIpcHandlers(): void {
       cancelId: 1,
       noLink: true,
       title: 'Controle Remoto do Sistema',
-      message: 'Permitir injeção nativa de mouse e teclado nesta sessão de transmissão?',
+      message: 'Permitir controle remoto (mouse, teclado ou controles virtuais 1–4) nesta sessão de transmissão?',
       detail: 'Pressione Ctrl+Alt+Esc a qualquer momento para desativar imediatamente o controle remoto.',
     }).then((res) => {
       remoteInputPromptInFlight = false;
@@ -1154,6 +1159,15 @@ function registerIpcHandlers(): void {
     if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectKey(payload);
+  });
+  ipcMain.on('remote-input:gamepad', (event, payload: RemoteGamepadInputEvent) => {
+    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    if (!payload || typeof payload !== 'object') return;
+    remoteInputInjector.injectGamepad(payload);
+  });
+  ipcMain.on('remote-input:unplug-gamepad', (event, slot?: number) => {
+    if (!isTrustedMainFrame(event)) return;
+    remoteInputInjector.unplugGamepad(typeof slot === 'number' ? slot : undefined);
   });
   ipcMain.on('remote-input:release-keys', (event, codes?: string[]) => {
     if (!isTrustedMainFrame(event)) return;
