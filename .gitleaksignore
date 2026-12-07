@@ -22,3 +22,9 @@ fa7a5f831dba56916ae5e55c4c24bdb0f1110e08:packages/server/src/routes/federation.p
 
 # Context-menu separator key ("ch-notif-sep2"), false positive on generic-api-key.
 611f5129313ac954d0bba570d7cdde37678f4954:packages/web/src/components/layout/ChannelSidebar.tsx:generic-api-key:461
+
+# Dummy unit-test fixtures (mock LiveKit secret, AES-256-GCM test vector, mock Last.fm key).
+a4f84eac8e15a1f31de8e54bc2eec31c2c8166d9:packages/server/src/utils/secretCrypto.test.ts:generic-api-key:6
+a4f84eac8e15a1f31de8e54bc2eec31c2c8166d9:packages/server/src/routes/lastfm.test.ts:generic-api-key:150
+e4a0716efd1a732311f93cbc1251fead58b706fd:packages/server/src/routes/music.test.ts:generic-api-key:78
+e4a0716efd1a732311f93cbc1251fead58b706fd:packages/server/src/routes/spaceApiKeys.multiBot.test.ts:generic-api-key:86

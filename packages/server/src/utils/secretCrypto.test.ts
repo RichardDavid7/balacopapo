@@ -3,12 +3,12 @@ import { decryptSecret, encryptSecret } from './secretCrypto.js';
 
 describe('secretCrypto', () => {
   it('encrypts and decrypts secrets using AES-256-GCM enc:v1 format', () => {
-    const secret = '0123456789abcdef0123456789abcdef';
-    const encrypted = encryptSecret(`  ${secret}  `);
+    const plainValue = 'a1'.repeat(16);
+    const encrypted = encryptSecret(`  ${plainValue}  `);
     expect(encrypted).not.toBeNull();
     expect(encrypted).toMatch(/^enc:v1:[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]+$/);
-    expect(encrypted).not.toContain(secret);
-    expect(decryptSecret(encrypted)).toBe(secret);
+    expect(encrypted).not.toContain(plainValue);
+    expect(decryptSecret(encrypted)).toBe(plainValue);
   });
 
   it('produces unique ciphertexts for identical plaintexts (random IV)', () => {
@@ -31,7 +31,7 @@ describe('secretCrypto', () => {
   });
 
   it('returns null on tampered ciphertext, tag, IV, or malformed enc:v1 payloads', () => {
-    const encrypted = encryptSecret('abcdef0123456789abcdef0123456789')!;
+    const encrypted = encryptSecret('b2'.repeat(16))!;
     const [, , ivHex, tagHex, cipherHex] = encrypted.split(':');
 
     // Flip last hex character in ciphertext

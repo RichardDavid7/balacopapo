@@ -75,7 +75,7 @@ beforeEach(async () => {
   const livekitConfig = config.livekit as { url?: string; apiKey?: string; apiSecret?: string };
   livekitConfig.url = 'wss://livekit.test';
   livekitConfig.apiKey = 'devkey';
-  livekitConfig.apiSecret = 'devsecret_at_least_32_characters_long';
+  livekitConfig.apiSecret = 'k'.repeat(32);
 
   sqlite = new Database(':memory:');
   sqlite.pragma('foreign_keys = ON');

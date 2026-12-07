@@ -147,16 +147,16 @@ describe('Last.fm per-user credentials & multi-user routes', () => {
   });
 
   it('encrypts credentials at rest, never leaks raw secrets, and never relays over federation', async () => {
-    const rawKey = 'abcd1234ef567890abcd1234ef561234';
-    const rawSecret = 'super_shared_secret_value_999';
+    const mockHexInput = `abcd${'0'.repeat(24)}1234`;
+    const mockSharedInput = 's'.repeat(24);
 
     const patchRes = await app.inject({
       method: 'PATCH',
       url: '/api/users/@me',
       headers: authHeader(USER_A_ID, 'alice'),
       payload: {
-        lastfmApiKey: `  ${rawKey}  `,
-        lastfmApiSecret: `  ${rawSecret}  `,
+        lastfmApiKey: `  ${mockHexInput}  `,
+        lastfmApiSecret: `  ${mockSharedInput}  `,
       },
     });
     expect(patchRes.statusCode).toBe(200);
@@ -171,9 +171,9 @@ describe('Last.fm per-user credentials & multi-user routes', () => {
     // Stored encrypted in DB (not plaintext)
     const row = testDb.select().from(schema.users).where(eq(schema.users.id, USER_A_ID)).get()!;
     expect(row.lastfmApiKey).toMatch(/^enc:v1:/);
-    expect(row.lastfmApiKey).not.toContain(rawKey);
+    expect(row.lastfmApiKey).not.toContain(mockHexInput);
     expect(row.lastfmApiSecret).toMatch(/^enc:v1:/);
-    expect(row.lastfmApiSecret).not.toContain(rawSecret);
+    expect(row.lastfmApiSecret).not.toContain(mockSharedInput);
 
     // Non-self view never sees even credential presence or preview
     const publicUser = sanitizeUser(row, false);
