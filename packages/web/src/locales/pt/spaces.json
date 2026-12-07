@@ -440,7 +440,10 @@
       "neverUsed": "Nunca usada ainda",
       "revoke": "Revogar",
       "connectHeading": "Como conectar um app",
-      "connectDesc": "Cole a URL da instância e sua chave no Balacopapo Utilidades ou envie no cabeçalho X-Api-Key:"
+      "connectDesc": "Cole a URL da instância e sua chave no Balacopapo Utilidades ou envie no cabeçalho X-Api-Key:",
+      "activeChannelsLabel": "Ativa em:",
+      "activeChannelBadge": "{{channel}} · {{botName}}",
+      "multiBotNote": "Você pode criar várias chaves de API para executar vários bots simultaneamente em canais de voz diferentes neste grupo (no máximo 1 bot ativo por canal de voz)."
     },
     "auditLog": {
       "title": "Registro de Auditoria",

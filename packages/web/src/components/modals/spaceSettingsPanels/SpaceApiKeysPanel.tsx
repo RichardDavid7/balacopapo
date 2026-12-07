@@ -112,6 +112,9 @@ export function SpaceApiKeysPanel({ spaceId, origin }: SpaceApiKeysPanelProps) {
       <div>
         <h2 className="text-lg font-semibold text-txt-primary">{t('spaces:settings.apiKeys.title')}</h2>
         <p className="text-sm text-txt-tertiary mt-1">{t('spaces:settings.apiKeys.subtitle')}</p>
+        <p className="text-xs text-txt-secondary mt-2 rounded-md border border-border-soft bg-surface-base/60 px-3 py-2">
+          {t('spaces:settings.apiKeys.multiBotNote')}
+        </p>
       </div>
 
       {error && (
@@ -249,6 +252,24 @@ export function SpaceApiKeysPanel({ spaceId, origin }: SpaceApiKeysPanelProps) {
                         : t('spaces:settings.apiKeys.neverUsed')}
                     </span>
                   </div>
+                  {item.activeChannels && item.activeChannels.length > 0 && (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                      <span className="text-[11px] text-txt-tertiary">
+                        {t('spaces:settings.apiKeys.activeChannelsLabel')}
+                      </span>
+                      {item.activeChannels.map((ch) => (
+                        <span
+                          key={ch.channelId}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-accent-mint/15 text-accent-mint"
+                        >
+                          {t('spaces:settings.apiKeys.activeChannelBadge', {
+                            channel: ch.channelName,
+                            botName: ch.botName,
+                          })}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <button

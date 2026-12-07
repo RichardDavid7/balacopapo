@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
+import { config } from '../config.js';
 import { setWorkerId } from '../utils/snowflake.js';
-import { resetMusicSessionsForTests } from '../utils/musicState.js';
+import { BOT_LEASE_TTL_MS, resetMusicSessionsForTests } from '../utils/musicState.js';
 import {
   DEFAULT_EVERYONE_PERMISSIONS,
   PermissionBits,
@@ -36,12 +37,14 @@ vi.mock('../utils/auth.js', () => ({
   },
 }));
 
+const sendToSpaceMock = vi.fn();
+
 vi.mock('../ws/handler.js', () => ({
   connectionManager: {
     getRoom: () => ({
       participants: { size: mockRoomListenerCount },
     }),
-    sendToSpace: vi.fn(),
+    sendToSpace: sendToSpaceMock,
   },
 }));
 
@@ -64,9 +67,15 @@ const now = 1_700_000_000_000;
 let app: FastifyInstance;
 
 beforeEach(async () => {
+  vi.useRealTimers();
+  sendToSpaceMock.mockClear();
   resetMusicSessionsForTests();
   currentUserId = 'member';
   mockRoomListenerCount = 4;
+  const livekitConfig = config.livekit as { url?: string; apiKey?: string; apiSecret?: string };
+  livekitConfig.url = 'wss://livekit.test';
+  livekitConfig.apiKey = 'devkey';
+  livekitConfig.apiSecret = 'devsecret_at_least_32_characters_long';
 
   sqlite = new Database(':memory:');
   sqlite.pragma('foreign_keys = ON');
@@ -487,5 +496,325 @@ describe('music routes — normal voting commands vs bypass controls', () => {
     const jumped = jumpRes.json() as { currentTrack: { id: string } | null; queue: Array<{ id: string }> };
     expect(jumped.currentTrack?.id).toBe(t2!.id);
     expect(jumped.queue.some((t) => t.id === t2!.id)).toBe(false);
+  });
+});
+
+describe('music routes — multi-bot isolation, space music listing, 409 lock & 4-level stereo', () => {
+  const VOICE_CHANNEL_2_ID = 'voice-music-2';
+  const HIDDEN_VOICE_CHANNEL_ID = 'voice-music-hidden';
+  const CATEGORY_ID = 'cat-music-1';
+
+  function decodeJwtPayload(jwt: string): { sub?: string; name?: string; metadata?: string } {
+    const part = jwt.split('.')[1] ?? '';
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as {
+      sub?: string;
+      name?: string;
+      metadata?: string;
+    };
+  }
+
+  beforeEach(() => {
+    testDb.insert(schema.instanceSettings).values({ id: 1, allowStereoAudio: 1, updatedAt: now }).onConflictDoNothing().run();
+    testDb.insert(schema.channelCategories).values({
+      id: CATEGORY_ID,
+      spaceId: SPACE_ID,
+      name: 'Voice Cat',
+      position: 0,
+      createdAt: now,
+    }).run();
+    testDb.insert(schema.channels).values([
+      {
+        id: VOICE_CHANNEL_2_ID,
+        spaceId: SPACE_ID,
+        name: 'Stage',
+        type: 'voice',
+        categoryId: CATEGORY_ID,
+        position: 1,
+        createdAt: now,
+      },
+      {
+        id: HIDDEN_VOICE_CHANNEL_ID,
+        spaceId: SPACE_ID,
+        name: 'VIP Room',
+        type: 'voice',
+        position: 2,
+        createdAt: now,
+      },
+    ]).run();
+    // Hide HIDDEN_VOICE_CHANNEL_ID from @everyone (regular members)
+    testDb.insert(schema.channelOverrides).values({
+      channelId: HIDDEN_VOICE_CHANNEL_ID,
+      targetType: 'role',
+      targetId: SPACE_ID,
+      allow: '0',
+      deny: permissionsToString(PermissionBits.VIEW_CHANNEL),
+    }).run();
+  });
+
+  async function createKey(name: string): Promise<{ id: string; secret: string }> {
+    const { generateSpaceApiKey } = await import('../utils/spaceApiKeyAuth.js');
+    const { secret, keyPrefix, keyHash } = generateSpaceApiKey();
+    const id = `key-${name}-${Math.random().toString(36).slice(2, 8)}`;
+    testDb.insert(schema.spaceApiKeys).values({
+      id,
+      spaceId: SPACE_ID,
+      name,
+      keyPrefix,
+      keyHash,
+      scopes: JSON.stringify(['music']),
+      createdBy: 'owner',
+      createdAt: now,
+    }).run();
+    return { id, secret };
+  }
+
+  it('allows two space API keys to operate concurrently on distinct channels with isolated LiveKit identities', async () => {
+    const key1 = await createKey('BotOne');
+    const key2 = await createKey('BotTwo');
+
+    const tok1 = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/livekit-token`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botName: 'DJ Alpha' },
+    });
+    expect(tok1.statusCode).toBe(200);
+    const claims1 = decodeJwtPayload((tok1.json() as { token: string }).token);
+    expect(claims1.sub).toBe(`bot-music-${key1.id}-${VOICE_CHANNEL_ID}:DJ Alpha`);
+    expect(JSON.parse(claims1.metadata!)).toMatchObject({ bot: true, displayName: 'DJ Alpha', stereo: true });
+
+    const tok2 = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_2_ID}/livekit-token`,
+      headers: { 'x-api-key': key2.secret },
+      payload: { botName: 'DJ Beta' },
+    });
+    expect(tok2.statusCode).toBe(200);
+    const claims2 = decodeJwtPayload((tok2.json() as { token: string }).token);
+    expect(claims2.sub).toBe(`bot-music-${key2.id}-${VOICE_CHANNEL_2_ID}:DJ Beta`);
+
+    // Both report connected independently
+    const rep1 = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botConnected: true, botName: 'DJ Alpha', status: 'playing' },
+    });
+    expect(rep1.statusCode).toBe(200);
+    expect(rep1.json()).toMatchObject({
+      channelId: VOICE_CHANNEL_ID,
+      botConnected: true,
+      botKeyId: key1.id,
+      botParticipantId: `bot-music-${key1.id}-${VOICE_CHANNEL_ID}`,
+    });
+
+    const rep2 = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_2_ID}/state`,
+      headers: { 'x-api-key': key2.secret },
+      payload: { botConnected: true, botName: 'DJ Beta', status: 'playing' },
+    });
+    expect(rep2.statusCode).toBe(200);
+    expect(rep2.json()).toMatchObject({
+      channelId: VOICE_CHANNEL_2_ID,
+      botConnected: true,
+      botKeyId: key2.id,
+      botParticipantId: `bot-music-${key2.id}-${VOICE_CHANNEL_2_ID}`,
+    });
+  });
+
+  it('rejects a second bot on the same channel with 409 bot_channel_occupied without draining commands, while idle polling never locks free channels', async () => {
+    const key1 = await createKey('Alpha');
+    const key2 = await createKey('Beta');
+
+    // Key1 polls commands on empty channel 1 -> does NOT lock channel 1
+    const idlePoll = await app.inject({
+      method: 'GET',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/commands`,
+      headers: { 'x-api-key': key1.secret },
+    });
+    expect(idlePoll.statusCode).toBe(200);
+    expect(idlePoll.json()).toEqual({ commands: [] });
+
+    // Key1 sends truly idle state on channel 1 -> still does NOT lock channel 1
+    const idleState = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botConnected: false, status: 'idle', currentTrack: null, queue: [] },
+    });
+    expect(idleState.statusCode).toBe(200);
+
+    // Key2 can freely take channel 1
+    const tok2 = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/livekit-token`,
+      headers: { 'x-api-key': key2.secret },
+      payload: { botName: 'Beta Bot' },
+    });
+    expect(tok2.statusCode).toBe(200);
+
+    // Immediate botConnected: false during pre-connect grace does NOT drop Key2's lock
+    const preConnReport = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key2.secret },
+      payload: { botConnected: false },
+    });
+    expect(preConnReport.statusCode).toBe(200);
+
+    // Queue a command while Key2 holds the channel
+    currentUserId = 'member';
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/abc', title: 'Locked Song' },
+    });
+
+    // Key1 is blocked with 409 on /commands, /state, and /livekit-token, and command stays in queue
+    const cmdBlocked = await app.inject({
+      method: 'GET',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/commands`,
+      headers: { 'x-api-key': key1.secret },
+    });
+    expect(cmdBlocked.statusCode).toBe(409);
+    expect(cmdBlocked.json()).toMatchObject({ code: 'bot_channel_occupied', details: { botName: 'Beta Bot' } });
+
+    const stateBlocked = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botConnected: true },
+    });
+    expect(stateBlocked.statusCode).toBe(409);
+    expect((stateBlocked.json() as { code: string }).code).toBe('bot_channel_occupied');
+
+    const tokBlocked = await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/livekit-token`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botName: 'Alpha Bot' },
+    });
+    expect(tokBlocked.statusCode).toBe(409);
+
+    // Key2 still receives the queued command intact
+    const cmdOk = await app.inject({
+      method: 'GET',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/commands`,
+      headers: { 'x-api-key': key2.secret },
+    });
+    expect(cmdOk.statusCode).toBe(200);
+    expect((cmdOk.json() as { commands: unknown[] }).commands).toHaveLength(1);
+  });
+
+  it('lists active music states for a space filtered by VIEW_CHANNEL and prunes expired leases on read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+
+    const key1 = await createKey('VisibleBot');
+    const key2 = await createKey('HiddenBot');
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key1.secret },
+      payload: { botConnected: true, botName: 'VisibleBot', status: 'playing' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/music/bot/${HIDDEN_VOICE_CHANNEL_ID}/state`,
+      headers: { 'x-api-key': key2.secret },
+      payload: { botConnected: true, botName: 'HiddenBot', status: 'playing' },
+    });
+
+    // Non-member gets 403 not_space_member
+    currentUserId = 'outsider';
+    testDb.insert(schema.users).values({ id: 'outsider', username: 'outsider', passwordHash: 'x', createdAt: now }).run();
+    const outsiderRes = await app.inject({ method: 'GET', url: `/api/spaces/${SPACE_ID}/music` });
+    expect(outsiderRes.statusCode).toBe(403);
+    expect((outsiderRes.json() as { code: string }).code).toBe('not_space_member');
+
+    // Regular member only sees VOICE_CHANNEL_ID (not HIDDEN_VOICE_CHANNEL_ID)
+    currentUserId = 'member';
+    const memberRes = await app.inject({ method: 'GET', url: `/api/spaces/${SPACE_ID}/music` });
+    expect(memberRes.statusCode).toBe(200);
+    const memberStates = (memberRes.json() as { states: Array<{ channelId: string }> }).states;
+    expect(memberStates.map((s) => s.channelId)).toEqual([VOICE_CHANNEL_ID]);
+
+    // Owner sees both channels
+    currentUserId = 'owner';
+    const ownerRes = await app.inject({ method: 'GET', url: `/api/spaces/${SPACE_ID}/music` });
+    expect(ownerRes.statusCode).toBe(200);
+    expect((ownerRes.json() as { states: Array<{ channelId: string }> }).states.map((s) => s.channelId).sort()).toEqual([
+      VOICE_CHANNEL_ID,
+      HIDDEN_VOICE_CHANNEL_ID,
+    ].sort());
+
+    // Advance beyond BOT_LEASE_TTL_MS: listing prunes expired leases and emits music_state_updated
+    sendToSpaceMock.mockClear();
+    vi.setSystemTime(now + BOT_LEASE_TTL_MS + 1_000);
+    currentUserId = 'member';
+    const afterExpiry = await app.inject({ method: 'GET', url: `/api/spaces/${SPACE_ID}/music` });
+    expect(afterExpiry.statusCode).toBe(200);
+    expect((afterExpiry.json() as { states: unknown[] }).states).toEqual([]);
+    expect(sendToSpaceMock).toHaveBeenCalledWith(
+      SPACE_ID,
+      expect.objectContaining({
+        type: 'music_state_updated',
+        state: expect.objectContaining({ channelId: VOICE_CHANNEL_ID, botConnected: false, botKeyId: null }),
+      }),
+    );
+  });
+
+  it('computes stereo via strict 4-level intersection and embeds stereo + maxBitrateBps in token metadata', async () => {
+    const key = await createKey('StereoBot');
+    const url = `/api/music/bot/${VOICE_CHANNEL_2_ID}/livekit-token`;
+
+    const fetchTok = async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url,
+        headers: { 'x-api-key': key.secret },
+        payload: { botName: 'StereoBot' },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { token: string; stereo: boolean; maxBitrateBps: number };
+      const claims = decodeJwtPayload(body.token);
+      return { body, meta: JSON.parse(claims.metadata!) as { stereo?: boolean; maxBitrateBps?: number } };
+    };
+
+    // All 4 levels allow -> stereo = true
+    let out = await fetchTok();
+    expect(out.body.stereo).toBe(true);
+    expect(out.meta.stereo).toBe(true);
+    expect(out.meta.maxBitrateBps).toBe(out.body.maxBitrateBps);
+
+    // Instance disables stereo even though channel/category/space allow -> stereo = false
+    testDb.update(schema.instanceSettings).set({ allowStereoAudio: 0 }).run();
+    out = await fetchTok();
+    expect(out.body.stereo).toBe(false);
+    expect(out.meta.stereo).toBe(false);
+    testDb.update(schema.instanceSettings).set({ allowStereoAudio: 1 }).run();
+
+    // Space disables stereo even though channel has explicit 1 -> stereo = false
+    testDb.update(schema.spaces).set({ allowStereoAudio: 0 }).run();
+    testDb.update(schema.channels).set({ allowStereoAudio: 1 }).run();
+    out = await fetchTok();
+    expect(out.body.stereo).toBe(false);
+    expect(out.meta.stereo).toBe(false);
+    testDb.update(schema.spaces).set({ allowStereoAudio: null }).run();
+
+    // Category disables stereo even though channel has explicit 1 -> stereo = false
+    testDb.update(schema.channelCategories).set({ allowStereoAudio: 0 }).run();
+    out = await fetchTok();
+    expect(out.body.stereo).toBe(false);
+    expect(out.meta.stereo).toBe(false);
+    testDb.update(schema.channelCategories).set({ allowStereoAudio: null }).run();
+
+    // Channel disables stereo -> stereo = false
+    testDb.update(schema.channels).set({ allowStereoAudio: 0 }).run();
+    out = await fetchTok();
+    expect(out.body.stereo).toBe(false);
+    expect(out.meta.stereo).toBe(false);
   });
 });

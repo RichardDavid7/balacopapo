@@ -11,9 +11,39 @@ import type {
   MusicVoteAction,
 } from '@backspace/shared';
 
+export const PRE_CONNECT_GRACE_MS = 15_000;
+export const BOT_LEASE_TTL_MS = 35_000;
+
+export type BotLockRole = 'music' | 'voice_bridge';
+
+export interface BotCallerIdentity {
+  /** Stable slot owner identifier: `key:<keyId>`, `global`, or `user:<userId>`. */
+  ownerId: string;
+  keyId: string | null;
+  defaultName: string;
+}
+
+export interface ChannelBotLock {
+  ownerId: string;
+  keyId: string | null;
+  botName: string;
+  lastSeenAt: number;
+  music: { active: boolean; connected: boolean; tokenIssuedAt: number | null } | null;
+  voiceBridge: { active: boolean; lastSeenAt: number } | null;
+}
+
+export type BotSlotCheckResult =
+  | { ok: true; claimed: boolean; lock: ChannelBotLock | null }
+  | { ok: false; occupiedBy: ChannelBotLock };
+
+export type BotSlotReleaseResult =
+  | { ok: true; stateChanged: boolean; state: MusicPlayerState }
+  | { ok: false; occupiedBy: ChannelBotLock };
+
 interface ChannelMusicSession {
   state: MusicPlayerState;
   commands: MusicBotCommand[];
+  activeBotLock: ChannelBotLock | null;
 }
 
 const DEFAULT_VOTE_SKIP_PCT = 50;
@@ -33,6 +63,56 @@ export function requiredSkipVotes(listenerCount: number, thresholdPct: number): 
   return Math.max(1, Math.ceil((listeners * pct) / 100));
 }
 
+function buildBotParticipantId(channelId: string, keyId: string | null): string {
+  return keyId ? `bot-music-${keyId}-${channelId}` : `bot-music-${channelId}`;
+}
+
+function cloneBotLock(lock: ChannelBotLock): ChannelBotLock {
+  return {
+    ownerId: lock.ownerId,
+    keyId: lock.keyId,
+    botName: lock.botName,
+    lastSeenAt: lock.lastSeenAt,
+    music: lock.music ? { ...lock.music } : null,
+    voiceBridge: lock.voiceBridge ? { ...lock.voiceBridge } : null,
+  };
+}
+
+function cloneMusicState(state: MusicPlayerState): MusicPlayerState {
+  const playNextVotes: Record<string, string[]> = {};
+  for (const [trackId, voters] of Object.entries(state.playNextVotes ?? {})) {
+    playNextVotes[trackId] = [...voters];
+  }
+  return {
+    ...state,
+    queue: [...state.queue],
+    skipVotes: [...state.skipVotes],
+    pauseVotes: [...(state.pauseVotes ?? [])],
+    stopVotes: [...(state.stopVotes ?? [])],
+    playNextVotes,
+  };
+}
+
+function pruneExpiredBotLock(session: ChannelMusicSession, now = Date.now()): boolean {
+  const lock = session.activeBotLock;
+  if (!lock) return false;
+  if (now - lock.lastSeenAt <= BOT_LEASE_TTL_MS) return false;
+
+  session.activeBotLock = null;
+  const { state } = session;
+  const changed =
+    state.botConnected
+    || (state.botKeyId ?? null) !== null
+    || (state.botParticipantId ?? null) !== null;
+  state.botConnected = false;
+  state.botKeyId = null;
+  state.botParticipantId = null;
+  if (changed) {
+    state.updatedAt = now;
+  }
+  return changed;
+}
+
 function getOrCreateSession(channelId: string, listenerCount: number): ChannelMusicSession {
   let session = sessions.get(channelId);
   if (!session) {
@@ -41,6 +121,8 @@ function getOrCreateSession(channelId: string, listenerCount: number): ChannelMu
         channelId,
         botConnected: false,
         botName: 'Balacopapo Música',
+        botKeyId: null,
+        botParticipantId: null,
         status: 'idle',
         currentTrack: null,
         positionSec: 0,
@@ -56,6 +138,7 @@ function getOrCreateSession(channelId: string, listenerCount: number): ChannelMu
         listenerCount: Math.max(0, listenerCount),
       },
       commands: [],
+      activeBotLock: null,
     };
     sessions.set(channelId, session);
   } else {
@@ -148,20 +231,282 @@ export function inferMusicSource(url: string, explicit?: MusicSourceKind): Music
   return 'url';
 }
 
-export function getMusicState(channelId: string, listenerCount: number): MusicPlayerState {
+export function getMusicState(
+  channelId: string,
+  listenerCount: number,
+  opts?: { now?: number; onExpired?: (state: MusicPlayerState) => void },
+): MusicPlayerState {
   const session = getOrCreateSession(channelId, listenerCount);
-  const playNextVotes: Record<string, string[]> = {};
-  for (const [trackId, voters] of Object.entries(session.state.playNextVotes ?? {})) {
-    playNextVotes[trackId] = [...voters];
+  const transitioned = pruneExpiredBotLock(session, opts?.now ?? Date.now());
+  const snapshot = cloneMusicState(session.state);
+  if (transitioned && opts?.onExpired) {
+    opts.onExpired(snapshot);
   }
-  return {
-    ...session.state,
-    queue: [...session.state.queue],
-    skipVotes: [...session.state.skipVotes],
-    pauseVotes: [...(session.state.pauseVotes ?? [])],
-    stopVotes: [...(session.state.stopVotes ?? [])],
-    playNextVotes,
+  return snapshot;
+}
+
+export function getActiveMusicStateIfAny(
+  channelId: string,
+  listenerCount: number,
+  opts?: { now?: number; onExpired?: (state: MusicPlayerState) => void },
+): MusicPlayerState | null {
+  const session = sessions.get(channelId);
+  if (!session) return null;
+  session.state.listenerCount = Math.max(0, listenerCount);
+  const transitioned = pruneExpiredBotLock(session, opts?.now ?? Date.now());
+  const snapshot = cloneMusicState(session.state);
+  if (transitioned && opts?.onExpired) {
+    opts.onExpired(snapshot);
+  }
+  return snapshot;
+}
+
+export function getChannelActiveBotLock(
+  channelId: string,
+  opts?: { now?: number; onExpired?: (state: MusicPlayerState) => void },
+): ChannelBotLock | null {
+  const session = sessions.get(channelId);
+  if (!session) return null;
+  const transitioned = pruneExpiredBotLock(session, opts?.now ?? Date.now());
+  if (transitioned && opts?.onExpired) {
+    opts.onExpired(cloneMusicState(session.state));
+  }
+  return session.activeBotLock ? cloneBotLock(session.activeBotLock) : null;
+}
+
+export function isActiveBotStatePatch(
+  patch: Partial<{
+    botConnected: boolean;
+    status: MusicPlaybackStatus;
+    currentTrack: MusicTrack | null;
+    queue: MusicTrack[];
+  }>,
+): boolean {
+  return (
+    patch.botConnected === true
+    || (patch.status !== undefined && patch.status !== 'idle')
+    || (patch.currentTrack !== undefined && patch.currentTrack !== null)
+    || (Array.isArray(patch.queue) && patch.queue.length > 0)
+  );
+}
+
+export function claimOrVerifyBotSlot(
+  channelId: string,
+  caller: BotCallerIdentity,
+  opts: {
+    mode: 'verify_only' | 'claim';
+    claimRole?: BotLockRole;
+    botName?: string;
+    resetMusicGrace?: boolean;
+    now?: number;
+    listenerCount?: number;
+    onExpired?: (state: MusicPlayerState) => void;
+  },
+): BotSlotCheckResult {
+  const now = opts.now ?? Date.now();
+  let session = sessions.get(channelId);
+
+  if (session) {
+    if (opts.listenerCount !== undefined) {
+      session.state.listenerCount = Math.max(0, opts.listenerCount);
+    }
+    const transitioned = pruneExpiredBotLock(session, now);
+    if (transitioned && opts.onExpired) {
+      opts.onExpired(cloneMusicState(session.state));
+    }
+  }
+
+  const existingLock = session?.activeBotLock ?? null;
+  if (existingLock && existingLock.ownerId !== caller.ownerId) {
+    return { ok: false, occupiedBy: cloneBotLock(existingLock) };
+  }
+
+  if (existingLock && existingLock.ownerId === caller.ownerId) {
+    existingLock.lastSeenAt = now;
+    if (opts.botName && opts.botName.trim()) {
+      existingLock.botName = opts.botName.trim().slice(0, 64);
+    }
+    if (opts.mode === 'claim' && opts.claimRole) {
+      if (opts.claimRole === 'music') {
+        if (opts.resetMusicGrace) {
+          existingLock.music = { active: true, connected: false, tokenIssuedAt: now };
+        } else if (!existingLock.music) {
+          existingLock.music = { active: true, connected: false, tokenIssuedAt: null };
+        } else {
+          existingLock.music.active = true;
+        }
+        if (opts.resetMusicGrace && session) {
+          session.state.botKeyId = caller.keyId;
+          session.state.botParticipantId = buildBotParticipantId(channelId, caller.keyId);
+        }
+      } else {
+        existingLock.voiceBridge = { active: true, lastSeenAt: now };
+      }
+    }
+    return {
+      ok: true,
+      claimed: opts.mode === 'claim',
+      lock: cloneBotLock(existingLock),
+    };
+  }
+
+  if (opts.mode === 'verify_only') {
+    return { ok: true, claimed: false, lock: null };
+  }
+
+  session ??= getOrCreateSession(channelId, opts.listenerCount ?? 0);
+  const botName = (opts.botName?.trim() || caller.defaultName || 'Balacopapo Música').slice(0, 64);
+  const newLock: ChannelBotLock = {
+    ownerId: caller.ownerId,
+    keyId: caller.keyId,
+    botName,
+    lastSeenAt: now,
+    music: opts.claimRole === 'music'
+      ? { active: true, connected: false, tokenIssuedAt: opts.resetMusicGrace ? now : null }
+      : null,
+    voiceBridge: opts.claimRole === 'voice_bridge'
+      ? { active: true, lastSeenAt: now }
+      : null,
   };
+  session.activeBotLock = newLock;
+  if (opts.claimRole === 'music' && opts.resetMusicGrace) {
+    session.state.botKeyId = caller.keyId;
+    session.state.botParticipantId = buildBotParticipantId(channelId, caller.keyId);
+  }
+  return { ok: true, claimed: true, lock: cloneBotLock(newLock) };
+}
+
+export function drainBotCommandsForCaller(
+  channelId: string,
+  caller: BotCallerIdentity,
+  opts?: { now?: number; listenerCount?: number; onExpired?: (state: MusicPlayerState) => void },
+): { ok: true; commands: MusicBotCommand[] } | { ok: false; occupiedBy: ChannelBotLock } {
+  const now = opts?.now ?? Date.now();
+  const check = claimOrVerifyBotSlot(channelId, caller, {
+    mode: 'verify_only',
+    now,
+    listenerCount: opts?.listenerCount,
+    onExpired: opts?.onExpired,
+  });
+  if (!check.ok) {
+    return check;
+  }
+
+  const commands = drainBotCommands(channelId);
+  if (commands.length > 0) {
+    claimOrVerifyBotSlot(channelId, caller, {
+      mode: 'claim',
+      claimRole: 'music',
+      now,
+      listenerCount: opts?.listenerCount,
+    });
+  }
+  return { ok: true, commands };
+}
+
+export function releaseBotSlot(
+  channelId: string,
+  caller: BotCallerIdentity,
+  role?: BotLockRole,
+  opts?: { now?: number; onExpired?: (state: MusicPlayerState) => void },
+): BotSlotReleaseResult {
+  const now = opts?.now ?? Date.now();
+  const session = sessions.get(channelId);
+  if (!session) {
+    return {
+      ok: true,
+      stateChanged: false,
+      state: {
+        channelId,
+        botConnected: false,
+        botName: 'Balacopapo Música',
+        botKeyId: null,
+        botParticipantId: null,
+        status: 'idle',
+        currentTrack: null,
+        positionSec: 0,
+        updatedAt: now,
+        volume: 80,
+        loopMode: 'off',
+        queue: [],
+        voteSkipThresholdPct: DEFAULT_VOTE_SKIP_PCT,
+        skipVotes: [],
+        pauseVotes: [],
+        stopVotes: [],
+        playNextVotes: {},
+        listenerCount: 0,
+      },
+    };
+  }
+
+  const expiredTransition = pruneExpiredBotLock(session, now);
+  if (expiredTransition && opts?.onExpired) {
+    opts.onExpired(cloneMusicState(session.state));
+  }
+
+  const lock = session.activeBotLock;
+  if (lock && lock.ownerId !== caller.ownerId) {
+    return { ok: false, occupiedBy: cloneBotLock(lock) };
+  }
+
+  let stateChanged = false;
+  const clearMusic = !role || role === 'music';
+  const clearBridge = !role || role === 'voice_bridge';
+
+  if (lock) {
+    if (clearMusic) {
+      lock.music = null;
+    }
+    if (clearBridge) {
+      lock.voiceBridge = null;
+    }
+    if (!lock.music?.active && !lock.voiceBridge?.active) {
+      session.activeBotLock = null;
+    }
+  }
+
+  if (clearMusic) {
+    const { state } = session;
+    const hadMusicState =
+      state.botConnected
+      || (state.botKeyId ?? null) !== null
+      || (state.botParticipantId ?? null) !== null;
+    state.botConnected = false;
+    state.botKeyId = null;
+    state.botParticipantId = null;
+    if (hadMusicState) {
+      state.updatedAt = now;
+      stateChanged = true;
+    }
+  }
+
+  return { ok: true, stateChanged, state: cloneMusicState(session.state) };
+}
+
+export function releaseBotLocksForKey(
+  keyId: string,
+  now = Date.now(),
+): Array<{ channelId: string; state: MusicPlayerState }> {
+  const released: Array<{ channelId: string; state: MusicPlayerState }> = [];
+  for (const [channelId, session] of sessions.entries()) {
+    const lock = session.activeBotLock;
+    if (!lock || lock.keyId !== keyId) continue;
+
+    session.activeBotLock = null;
+    const { state } = session;
+    const wasMusicActive =
+      state.botConnected
+      || (state.botKeyId ?? null) !== null
+      || (state.botParticipantId ?? null) !== null;
+    state.botConnected = false;
+    state.botKeyId = null;
+    state.botParticipantId = null;
+    if (wasMusicActive) {
+      state.updatedAt = now;
+      released.push({ channelId, state: cloneMusicState(state) });
+    }
+  }
+  return released;
 }
 
 export function enqueueMusicTrack(
@@ -533,14 +878,80 @@ export function applyBotStateReport(
     queue: MusicTrack[];
   }>,
   listenerCount: number,
+  caller?: BotCallerIdentity,
+  opts?: { now?: number },
 ): MusicPlayerState {
+  const now = opts?.now ?? Date.now();
   const session = getOrCreateSession(channelId, listenerCount);
+  pruneExpiredBotLock(session, now);
   const { state } = session;
   const prevTrackId = state.currentTrack?.id ?? null;
   const hasPendingCommands = session.commands.length > 0;
 
   if (typeof patch.botConnected === 'boolean') state.botConnected = patch.botConnected;
-  if (typeof patch.botName === 'string' && patch.botName.trim()) state.botName = patch.botName.trim().slice(0, 64);
+  if (typeof patch.botName === 'string' && patch.botName.trim()) {
+    state.botName = patch.botName.trim().slice(0, 64);
+    if (session.activeBotLock && (!caller || session.activeBotLock.ownerId === caller.ownerId)) {
+      session.activeBotLock.botName = state.botName;
+    }
+  }
+
+  if (caller) {
+    if (patch.botConnected === true) {
+      if (!session.activeBotLock) {
+        session.activeBotLock = {
+          ownerId: caller.ownerId,
+          keyId: caller.keyId,
+          botName: state.botName || caller.defaultName || 'Balacopapo Música',
+          lastSeenAt: now,
+          music: { active: true, connected: true, tokenIssuedAt: null },
+          voiceBridge: null,
+        };
+      } else if (session.activeBotLock.ownerId === caller.ownerId) {
+        session.activeBotLock.lastSeenAt = now;
+        session.activeBotLock.music = {
+          active: true,
+          connected: true,
+          tokenIssuedAt: session.activeBotLock.music?.tokenIssuedAt ?? null,
+        };
+      }
+      state.botKeyId = caller.keyId;
+      state.botParticipantId = buildBotParticipantId(channelId, caller.keyId);
+    } else if (patch.botConnected === false) {
+      const lock = session.activeBotLock;
+      if (lock && lock.ownerId === caller.ownerId) {
+        const musicLock = lock.music;
+        if (musicLock) {
+          const activePatch = isActiveBotStatePatch(patch);
+          const shouldClearMusic =
+            musicLock.connected === true
+            || (musicLock.tokenIssuedAt !== null
+              ? now - musicLock.tokenIssuedAt > PRE_CONNECT_GRACE_MS
+              : !activePatch);
+          if (shouldClearMusic) {
+            lock.music = null;
+            state.botKeyId = null;
+            state.botParticipantId = null;
+            if (!lock.voiceBridge?.active) {
+              session.activeBotLock = null;
+            }
+          } else {
+            lock.lastSeenAt = now;
+            state.botKeyId = caller.keyId;
+            state.botParticipantId = buildBotParticipantId(channelId, caller.keyId);
+          }
+        } else {
+          state.botKeyId = null;
+          state.botParticipantId = null;
+        }
+      } else if (!lock) {
+        state.botKeyId = null;
+        state.botParticipantId = null;
+      }
+    } else if (session.activeBotLock && session.activeBotLock.ownerId === caller.ownerId) {
+      session.activeBotLock.lastSeenAt = now;
+    }
+  }
 
   if (!hasPendingCommands) {
     if (patch.status === 'idle' || patch.status === 'playing' || patch.status === 'paused') state.status = patch.status;
@@ -573,8 +984,8 @@ export function applyBotStateReport(
     state.stopVotes = [];
   }
   prunePlayNextVotes(state);
-  state.updatedAt = Date.now();
-  return getMusicState(channelId, listenerCount);
+  state.updatedAt = now;
+  return getMusicState(channelId, listenerCount, { now });
 }
 
 export function drainBotCommands(channelId: string): MusicBotCommand[] {

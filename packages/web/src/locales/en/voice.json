@@ -548,7 +548,10 @@
     "bypassPlayNextTitle": "Play \"{{title}}\" next (Bypass)",
     "playTrackNowTitle": "Play \"{{title}}\" now (Bypass)",
     "shuffleQueue": "Shuffle",
-    "queueEmptyHint": "Queue is empty — search a song or paste a URL above."
+    "queueEmptyHint": "Queue is empty — search a song or paste a URL above.",
+    "channelBotShort": "Music bot",
+    "channelActiveIdleTitle": "{{botName}} connected in this channel",
+    "channelActivePlayingTitle": "{{botName}} playing: {{track}}"
   },
   "cameraPreview": {
     "title": "Camera Preview",

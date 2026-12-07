@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
 import type {
   MusicControlAction,
   MusicControlRequest,
+  MusicPlayerState,
   MusicQueueAddRequest,
   MusicSettingsRequest,
   MusicSourceKind,
@@ -12,7 +13,7 @@ import type {
 import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
-import { hasPermission, PermissionBits } from '../utils/permissions.js';
+import { hasPermission, isMember, PermissionBits } from '../utils/permissions.js';
 import { sendError } from '../utils/httpErrors.js';
 import { connectionManager } from '../ws/handler.js';
 import {
@@ -23,12 +24,16 @@ import {
 import {
   applyBotStateReport,
   applyMusicControl,
-  drainBotCommands,
+  claimOrVerifyBotSlot,
+  drainBotCommandsForCaller,
   enqueueMusicTrack,
+  getActiveMusicStateIfAny,
   getMusicState,
+  isActiveBotStatePatch,
   toggleMusicVote,
   toggleVoteSkip,
   updateMusicSettings,
+  type BotCallerIdentity,
 } from '../utils/musicState.js';
 
 const VALID_CONTROL_ACTIONS = new Set<MusicControlAction>([
@@ -128,11 +133,15 @@ async function authorizeBotForSpace(
   request: FastifyRequest,
   reply: FastifyReply,
   channelSpaceId: string,
-): Promise<{ botDefaultName: string } | null> {
+): Promise<BotCallerIdentity | null> {
   const rawApiKey = extractApiKeyFromRequest(request);
   if (rawApiKey) {
     if (isGlobalMusicBotKey(rawApiKey)) {
-      return { botDefaultName: 'Balacopapo Música' };
+      return {
+        ownerId: 'global',
+        keyId: null,
+        defaultName: 'Balacopapo Música',
+      };
     }
     const resolved = resolveSpaceApiKey(rawApiKey, 'music');
     if (!resolved) {
@@ -143,7 +152,11 @@ async function authorizeBotForSpace(
       sendError(reply, 403, 'forbidden');
       return null;
     }
-    return { botDefaultName: resolved.name || 'Balacopapo Música' };
+    return {
+      ownerId: `key:${resolved.id}`,
+      keyId: resolved.id,
+      defaultName: resolved.name || 'Balacopapo Música',
+    };
   }
 
   await authenticate(request, reply);
@@ -151,7 +164,11 @@ async function authorizeBotForSpace(
   const db = getDb();
   const user = db.select({ isAdmin: schema.users.isAdmin }).from(schema.users).where(eq(schema.users.id, request.userId)).get();
   if (user?.isAdmin === 1 || hasPermission(request.userId, channelSpaceId, PermissionBits.MANAGE_SPACE)) {
-    return { botDefaultName: 'Balacopapo Música' };
+    return {
+      ownerId: `user:${request.userId}`,
+      keyId: null,
+      defaultName: 'Balacopapo Música',
+    };
   }
   sendError(reply, 403, 'forbidden');
   return null;
@@ -159,6 +176,55 @@ async function authorizeBotForSpace(
 
 export async function musicRoutes(app: FastifyInstance): Promise<void> {
   // ─── User-Facing Music Endpoints ─────────────────────────────────────────
+
+  app.get<{ Params: { spaceId: string } }>(
+    '/api/spaces/:spaceId/music',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { spaceId } = request.params;
+      const db = getDb();
+      const space = db
+        .select({ id: schema.spaces.id, ownerId: schema.spaces.ownerId })
+        .from(schema.spaces)
+        .where(eq(schema.spaces.id, spaceId))
+        .get();
+      if (!space) {
+        return sendError(reply, 404, 'space_not_found');
+      }
+
+      const user = db
+        .select({ isAdmin: schema.users.isAdmin })
+        .from(schema.users)
+        .where(eq(schema.users.id, request.userId))
+        .get();
+      if (space.ownerId !== request.userId && user?.isAdmin !== 1 && !isMember(spaceId, request.userId)) {
+        return sendError(reply, 403, 'not_space_member');
+      }
+
+      const voiceChannels = db
+        .select({ id: schema.channels.id })
+        .from(schema.channels)
+        .where(and(eq(schema.channels.spaceId, spaceId), eq(schema.channels.type, 'voice')))
+        .all();
+
+      const states: MusicPlayerState[] = [];
+      for (const ch of voiceChannels) {
+        if (!hasPermission(request.userId, spaceId, PermissionBits.VIEW_CHANNEL, ch.id)) {
+          continue;
+        }
+        const state = getActiveMusicStateIfAny(ch.id, countVoiceListeners(ch.id), {
+          onExpired: (expiredState) => {
+            connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state: expiredState });
+          },
+        });
+        if (state && (state.botConnected || state.currentTrack !== null || state.queue.length > 0)) {
+          states.push(state);
+        }
+      }
+
+      return reply.code(200).send({ states });
+    },
+  );
 
   app.get<{ Params: { channelId: string } }>(
     '/api/channels/:channelId/music',
@@ -173,7 +239,13 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)) {
         return sendError(reply, 403, 'missing_permission', { permission: 'VIEW_CHANNEL' });
       }
-      return reply.code(200).send(getMusicState(channelId, countVoiceListeners(channelId)));
+      return reply.code(200).send(
+        getMusicState(channelId, countVoiceListeners(channelId), {
+          onExpired: (state) => {
+            connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+          },
+        }),
+      );
     },
   );
 
@@ -372,7 +444,23 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
       if (!auth) return;
 
-      const state = applyBotStateReport(channelId, request.body ?? {}, countVoiceListeners(channelId));
+      const rawBody = (request.body ?? {}) as Record<string, unknown>;
+      const isActive = isActiveBotStatePatch(rawBody);
+      const listenerCount = countVoiceListeners(channelId);
+      const slot = claimOrVerifyBotSlot(channelId, auth, {
+        mode: isActive ? 'claim' : 'verify_only',
+        claimRole: isActive ? 'music' : undefined,
+        botName: typeof rawBody.botName === 'string' ? rawBody.botName : undefined,
+        listenerCount,
+        onExpired: (expiredState) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+        },
+      });
+      if (!slot.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: slot.occupiedBy.botName });
+      }
+
+      const state = applyBotStateReport(channelId, rawBody, listenerCount, auth);
       connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);
     },
@@ -390,7 +478,17 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
       if (!auth) return;
 
-      return reply.code(200).send({ commands: drainBotCommands(channelId) });
+      const result = drainBotCommandsForCaller(channelId, auth, {
+        listenerCount: countVoiceListeners(channelId),
+        onExpired: (expiredState) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+        },
+      });
+      if (!result.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: result.occupiedBy.botName });
+      }
+
+      return reply.code(200).send({ commands: result.commands });
     },
   );
 
@@ -409,6 +507,24 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
       if (!auth) return;
 
+      const botName = (request.body?.botName?.trim() || auth.defaultName).slice(0, 48);
+      const rawAvatar = typeof request.body?.botAvatarUrl === 'string' ? request.body.botAvatarUrl.trim() : '';
+      const botAvatarUrl = /^https?:\/\/.{1,500}$/i.test(rawAvatar) ? rawAvatar : null;
+
+      const slot = claimOrVerifyBotSlot(channelId, auth, {
+        mode: 'claim',
+        claimRole: 'music',
+        botName,
+        resetMusicGrace: true,
+        listenerCount: countVoiceListeners(channelId),
+        onExpired: (expiredState) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+        },
+      });
+      if (!slot.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: slot.occupiedBy.botName });
+      }
+
       const space = db.select().from(schema.spaces).where(eq(schema.spaces.id, channel.spaceId)).get();
       const category = channel.categoryId
         ? db.select().from(schema.channelCategories).where(eq(schema.channelCategories.id, channel.categoryId)).get()
@@ -422,16 +538,23 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         ?? inst?.maxAudioBitrateKbps
         ?? 510;
       const maxBitrateKbps = Math.max(64, Math.min(510, rawMaxKbps));
-      const stereo = (channel.allowStereoAudio ?? category?.allowStereoAudio ?? space?.allowStereoAudio ?? 1) !== 0;
+      const stereo =
+        (inst?.allowStereoAudio ?? 1) !== 0
+        && (space?.allowStereoAudio ?? 1) !== 0
+        && (category?.allowStereoAudio ?? 1) !== 0
+        && (channel.allowStereoAudio ?? 1) !== 0;
 
-      const botName = (request.body?.botName?.trim() || auth.botDefaultName).slice(0, 48);
-      const rawAvatar = typeof request.body?.botAvatarUrl === 'string' ? request.body.botAvatarUrl.trim() : '';
-      const botAvatarUrl = /^https?:\/\/.{1,500}$/i.test(rawAvatar) ? rawAvatar : null;
-
+      const botParticipantId = auth.keyId ? `bot-music-${auth.keyId}-${channelId}` : `bot-music-${channelId}`;
       const token = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
-        identity: `bot-music-${channelId}:${botName}`,
+        identity: `${botParticipantId}:${botName}`,
         name: botName,
-        metadata: JSON.stringify({ bot: true, displayName: botName, avatar: botAvatarUrl }),
+        metadata: JSON.stringify({
+          bot: true,
+          displayName: botName,
+          avatar: botAvatarUrl,
+          stereo,
+          maxBitrateBps: maxBitrateKbps * 1000,
+        }),
         ttl: '6h',
       });
       token.addGrant({

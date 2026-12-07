@@ -443,7 +443,10 @@
       "neverUsed": "Ещё не использовался",
       "revoke": "Отозвать",
       "connectHeading": "Как подключить приложение",
-      "connectDesc": "Вставьте URL инстанса и ключ в Balacopapo Utilidades или передайте его в заголовке X-Api-Key:"
+      "connectDesc": "Вставьте URL инстанса и ключ в Balacopapo Utilidades или передайте его в заголовке X-Api-Key:",
+      "activeChannelsLabel": "Активен в:",
+      "activeChannelBadge": "{{channel}} · {{botName}}",
+      "multiBotNote": "Вы можете создать несколько ключей API, чтобы одновременно запускать нескольких ботов в разных голосовых каналах (не более 1 активного бота на голосовой канал)."
     },
     "auditLog": {
       "title": "Журнал аудита",

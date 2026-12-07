@@ -46,7 +46,23 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
     || hasPermissionBit(channelPerms, PermissionBits.MANAGE_MUSIC)
     || hasPermissionBit(spacePerms, PermissionBits.MANAGE_SPACE);
 
-  const botUserId = `bot-music-${channelId}`;
+  const botUserId = useVoiceStore((s) => {
+    const list = s.participants ?? [];
+    const byStateId = state?.botParticipantId
+      ? list.find((p) => p.userId === state.botParticipantId)
+      : undefined;
+    if (byStateId) return byStateId.userId;
+
+    const byLegacyId = list.find((p) => p.userId === `bot-music-${channelId}`);
+    if (byLegacyId) return byLegacyId.userId;
+
+    const byChannelSuffix = list.find(
+      (p) => p.userId.startsWith('bot-music-') && p.userId.endsWith(`-${channelId}`),
+    );
+    if (byChannelSuffix) return byChannelSuffix.userId;
+
+    return state?.botParticipantId ?? `bot-music-${channelId}`;
+  });
   const localBotVolume = useVoiceStore((s) => s.participantVolumes.get(botUserId) ?? 100);
   const localBotMuted = useVoiceStore((s) => s.participantMutes.get(botUserId) ?? false);
   const setParticipantVolume = useVoiceStore((s) => s.setParticipantVolume);
@@ -189,11 +205,20 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
       </span>
       <div className="min-w-0 flex-1">
         <div className="text-xs font-semibold text-txt-primary truncate">
-          {currentTrack ? currentTrack.title : t('voice:music.title')}
+          {currentTrack
+            ? currentTrack.title
+            : (state?.botConnected && state.botName ? state.botName : t('voice:music.title'))}
         </div>
         <div className="text-[10px] text-txt-tertiary truncate">
           {currentTrack
-            ? (currentTrack.artist || currentTrack.requestedByName)
+            ? (
+              <>
+                <span>{currentTrack.artist || currentTrack.requestedByName}</span>
+                {state?.botConnected && state.botName && (
+                  <span> · {state.botName}</span>
+                )}
+              </>
+            )
             : (state?.botConnected ? t('voice:music.idleReady') : t('voice:music.botOfflineShort'))}
         </div>
       </div>

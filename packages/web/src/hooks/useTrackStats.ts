@@ -31,6 +31,72 @@ interface CodecInfo {
   opusMode: 'voice' | 'music' | null;
 }
 
+const TF_STEREO = 0;
+const TF_NO_DTX = 1;
+
+interface TrackInfoLike {
+  stereo?: boolean;
+  disableDtx?: boolean;
+  audioFeatures?: readonly number[];
+}
+
+export interface TrackAudioHints {
+  trackStereo: boolean | null;
+  trackDisableDtx: boolean | null;
+}
+
+function parseParticipantMetadataStereo(metadata: string | null | undefined): boolean | null {
+  if (!metadata) return null;
+  try {
+    const parsed = JSON.parse(metadata) as { stereo?: unknown };
+    return typeof parsed?.stereo === 'boolean' ? parsed.stereo : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolvePublicationAudioHints(
+  trackInfo: TrackInfoLike | null | undefined,
+  metadataStereo: boolean | null,
+): TrackAudioHints {
+  let trackStereo: boolean | null = null;
+  if (trackInfo?.stereo === false) {
+    trackStereo = false;
+  } else if (trackInfo?.stereo === true || trackInfo?.audioFeatures?.includes(TF_STEREO)) {
+    trackStereo = true;
+  } else if (trackInfo?.audioFeatures && trackInfo.audioFeatures.length > 0) {
+    trackStereo = null;
+  } else if (metadataStereo !== null) {
+    trackStereo = metadataStereo;
+  }
+
+  const trackDisableDtx: boolean | null =
+    trackInfo?.disableDtx === true || trackInfo?.audioFeatures?.includes(TF_NO_DTX)
+      ? true
+      : null;
+
+  return { trackStereo, trackDisableDtx };
+}
+
+function resolveAudioChannels(
+  codecInfo: CodecInfo | null,
+  trackStereo: boolean | null,
+): 'mono' | 'stereo' | null {
+  if (codecInfo?.channels === 'stereo') return 'stereo';
+  if (trackStereo === true) return 'stereo';
+  if (trackStereo === false) return 'mono';
+  return codecInfo?.channels ?? null;
+}
+
+function resolveOpusMode(
+  codecInfo: CodecInfo | null,
+  trackDisableDtx: boolean | null,
+): 'voice' | 'music' | null {
+  if (codecInfo?.opusMode) return codecInfo.opusMode;
+  const isOpus = !codecInfo || codecInfo.name.toLowerCase() === 'opus';
+  return isOpus && trackDisableDtx === true ? 'music' : null;
+}
+
 function parseCodecInfo(report: { mimeType?: unknown; sdpFmtpLine?: unknown; channels?: unknown }): CodecInfo {
   const mime = typeof report.mimeType === 'string' ? report.mimeType : '';
   const name = mime.split('/')[1] ?? mime;
@@ -117,6 +183,8 @@ interface TrackIdentity {
   direction: TrackDirection;
   participantIdentity: string | null;
   participantName: string | null;
+  trackStereo: boolean | null;
+  trackDisableDtx: boolean | null;
 }
 
 interface PrevSample {
@@ -294,14 +362,20 @@ export function useTrackStats(enabled: boolean): TrackStatsSnapshot | null {
       const identityMap = new Map<string, TrackIdentity>();
 
       // Local tracks
+      const localMetaStereo = parseParticipantMetadataStereo(room.localParticipant.metadata);
       for (const pub of room.localParticipant.trackPublications.values()) {
         const mst = pub.track?.mediaStreamTrack;
         if (mst) {
+          const hints = resolvePublicationAudioHints(
+            (pub as { trackInfo?: TrackInfoLike }).trackInfo,
+            localMetaStereo,
+          );
           identityMap.set(mst.id, {
             source: mapSource(pub.source),
             direction: 'send',
             participantIdentity: null,
             participantName: null,
+            ...hints,
           });
         }
       }
@@ -309,14 +383,20 @@ export function useTrackStats(enabled: boolean): TrackStatsSnapshot | null {
       // Remote tracks
       for (const [, rp] of room.remoteParticipants) {
         const name = parseUsername(rp.identity);
+        const remoteMetaStereo = parseParticipantMetadataStereo(rp.metadata);
         for (const pub of rp.trackPublications.values()) {
           const mst = pub.track?.mediaStreamTrack;
           if (mst) {
+            const hints = resolvePublicationAudioHints(
+              (pub as { trackInfo?: TrackInfoLike }).trackInfo,
+              remoteMetaStereo,
+            );
             identityMap.set(mst.id, {
               source: mapSource(pub.source),
               direction: 'recv',
               participantIdentity: rp.identity,
               participantName: name,
+              ...hints,
             });
           }
         }
@@ -401,8 +481,8 @@ export function useTrackStats(enabled: boolean): TrackStatsSnapshot | null {
                   participantName: null,
                   bitrate,
                   codec,
-                  channels: codecInfo?.channels ?? null,
-                  opusMode: codecInfo?.opusMode ?? null,
+                  channels: resolveAudioChannels(codecInfo, identity.trackStereo),
+                  opusMode: resolveOpusMode(codecInfo, identity.trackDisableDtx),
                   packetLoss: null,
                   jitter: null,
                 });
@@ -565,8 +645,8 @@ export function useTrackStats(enabled: boolean): TrackStatsSnapshot | null {
                   participantName: identity.participantName,
                   bitrate,
                   codec,
-                  channels: codecInfo?.channels ?? null,
-                  opusMode: codecInfo?.opusMode ?? null,
+                  channels: resolveAudioChannels(codecInfo, identity.trackStereo),
+                  opusMode: resolveOpusMode(codecInfo, identity.trackDisableDtx),
                   packetLoss: perTrackLoss,
                   jitter,
                 });

@@ -136,6 +136,10 @@ function broadcastLocalCodecCaps(room: Room): void {
     .catch(() => { /* best effort */ });
 }
 
+export function isBotIdentity(identity: string | null | undefined): boolean {
+  return Boolean(identity && (identity.startsWith('bot-music-') || identity.startsWith('bot-bridge-')));
+}
+
 function scheduleAutoCodecRecompute(room: Room, immediate = false): void {
   const existing = _roomCodecRecomputeTimers.get(room);
   if (existing) clearTimeout(existing);
@@ -149,7 +153,7 @@ function scheduleAutoCodecRecompute(room: Room, immediate = false): void {
       const reportedCaps: ParticipantCodecCapabilities[] = [];
       let unknownRemoteCount = 0;
       room.remoteParticipants.forEach((rp) => {
-        if (rp.identity.startsWith('bot-music-')) return;
+        if (isBotIdentity(rp.identity)) return;
         const caps = peerMap.get(rp.identity);
         if (caps) {
           reportedCaps.push(caps);
@@ -1577,7 +1581,7 @@ export function useLiveKit() {
         guardedUpdate();
         if (isCurrent() && newRoom.state === ConnectionState.Connected) {
           const displayName = resolveParticipantDisplayName(participant);
-          if (displayName && !participant.identity.startsWith('bot-music-')) {
+          if (displayName && !isBotIdentity(participant.identity)) {
             window.backspace?.dispatchOverlayEvent?.({
               kind: 'toast',
               title: i18n.t('voice:overlay.userJoined', { name: displayName }),
@@ -1603,7 +1607,7 @@ export function useLiveKit() {
         }
         // Share our video codec capabilities with the newly joined participant
         // and schedule a debounced Auto codec re-evaluation once they reply.
-        if (isCurrent() && !participant.identity.startsWith('bot-music-')) {
+        if (isCurrent() && !isBotIdentity(participant.identity)) {
           broadcastLocalCodecCaps(newRoom);
           scheduleAutoCodecRecompute(newRoom);
         }
@@ -1621,11 +1625,11 @@ export function useLiveKit() {
           useVoiceStore.getState().evictWatcher(participant.identity);
           remoteControlManager.handlePeerDisconnected(resolveParticipantUserId(participant.identity));
           getRoomPeerCodecMap(newRoom).delete(participant.identity);
-          if (!participant.identity.startsWith('bot-music-')) {
+          if (!isBotIdentity(participant.identity)) {
             scheduleAutoCodecRecompute(newRoom);
           }
           const displayName = resolveParticipantDisplayName(participant);
-          if (displayName && !participant.identity.startsWith('bot-music-')) {
+          if (displayName && !isBotIdentity(participant.identity)) {
             window.backspace?.dispatchOverlayEvent?.({
               kind: 'toast',
               title: i18n.t('voice:overlay.userLeft', { name: displayName }),

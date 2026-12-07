@@ -217,6 +217,7 @@
   "dm_call_in_progress": "Já há uma chamada em andamento nesta conversa.",
   "dm_call_not_found": "Essa chamada já foi encerrada.",
   "file_not_found": "Não foi possível encontrar esse arquivo.",
+  "bot_channel_occupied": "Outro bot ({{botName}}) já está ativo neste canal de voz.",
   "directory_disabled": "Esta instância não está conectada a um diretório.",
   "directory_unreachable": "O Espaço Externo não está acessível no momento. O Espaço Interno continua funcionando.",
   "directory_private_space": "Defina o grupo como público ou por solicitação antes de listá-lo.",

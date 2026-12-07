@@ -116,6 +116,8 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
     <button class="nav-btn" data-tab="logs">📋 Logs</button>
 
     <div class="sidebar-foot">
+      <label for="quickProfileSelect" class="muted" style="margin:0 0 4px;font-size:11px">Perfil ativo</label>
+      <select id="quickProfileSelect" style="margin-bottom:8px;padding:5px 8px;font-size:12px"></select>
       <div class="status-row">
         <span id="dot" class="dot"></span>
         <b id="stateLabel">Parado</b>
@@ -412,7 +414,48 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
     <!-- TAB: CONEXÃO & ATUALIZAÇÕES -->
     <section id="tab-connect" class="tab">
       <h2>Conexão &amp; Atualizações</h2>
+
       <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <div>
+            <b>Perfis de Conexão (Espaços / API Keys)</b>
+            <div class="muted" style="margin-top:2px">Salve múltiplos Espaços e alterne rapidamente entre chaves e configurações da Ponte Discord.</div>
+          </div>
+          <button class="sec sm" id="btnToggleNewProfile">+ Novo perfil</button>
+        </div>
+        <div id="profilesList" class="muted">Carregando perfis…</div>
+
+        <div id="newProfileBox" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <div class="grid-2">
+            <div>
+              <label for="newProfileName">Nome do perfil</label>
+              <input type="text" id="newProfileName" placeholder="Ex.: Espaço da Galera">
+            </div>
+            <div>
+              <label for="newProfileBotName">Nome do bot (opcional)</label>
+              <input type="text" id="newProfileBotName" placeholder="Balacopapo Música">
+            </div>
+          </div>
+          <label for="newProfileUrl">URL da instância Balacopapo</label>
+          <input type="text" id="newProfileUrl" placeholder="https://seu-balacopapo.com">
+          <label for="newProfileKey">Chave de API do Espaço</label>
+          <input type="password" id="newProfileKey" placeholder="bp_..." autocomplete="new-password">
+          <label class="ch-check" style="margin-top:10px">
+            <input type="checkbox" id="newProfileActivate" checked> Ativar este perfil imediatamente
+          </label>
+          <div class="row" style="margin-top:12px">
+            <button id="btnCreateProfile">Criar perfil</button>
+            <button class="sec" id="btnCancelNewProfile">Cancelar</button>
+          </div>
+        </div>
+        <div id="profilesErr" class="err-box"></div>
+        <div id="profilesOk" class="ok-box"></div>
+      </div>
+
+      <div class="card">
+        <label for="profileName">Nome do perfil atual</label>
+        <input type="text" id="profileName" placeholder="Perfil Padrão">
+
         <label for="baseUrl">URL da instância Balacopapo</label>
         <input type="text" id="baseUrl" placeholder="https://seu-balacopapo.com">
 
@@ -520,12 +563,27 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), r = s % 60; return m + ':' + String(r).padStart(2, '0'); };
-const api = async (p, o) => { const r = await fetch(p, o); const j = await r.json(); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; };
+const api = async (p, o) => {
+  const r = await fetch(p, o);
+  const j = await r.json();
+  if (!r.ok) {
+    const err = new Error(j.error || ('HTTP ' + r.status));
+    err.status = r.status;
+    err.code = j.code;
+    err.botName = j.botName;
+    throw err;
+  }
+  return j;
+};
 
 let lastStatus = null;
 let selectedChannelId = '';
 let selectedChannelIdsConfig = [];
 let availableChannels = [];
+let savedProfiles = [];
+let activeProfileId = '';
+let refreshSeq = 0;
+let refreshAbort = null;
 let volDebounce = null;
 let draggingVol = false;
 let navidromeConfigured = false;
@@ -545,12 +603,189 @@ let selectedDlnaServerId = '';
 let dlnaBreadcrumbs = [{ id: '0', title: 'Raiz' }];
 let currentDlnaObjectId = '0';
 
+// ─── Helpers WebRTC Estéreo (escopo estrito por Room, multi m=audio BUNDLE) ───
+function buildOpusFmtpParams(rawConfig, maxBitrateBps, stereo) {
+  const order = [];
+  const map = new Map();
+  const parts = String(rawConfig || '').split(';');
+  for (const raw of parts) {
+    const token = raw.trim();
+    if (!token) continue;
+    const eq = token.indexOf('=');
+    const key = (eq >= 0 ? token.slice(0, eq) : token).trim();
+    const lower = key.toLowerCase();
+    if (lower === 'stereo' || lower === 'sprop-stereo' || lower === 'usedtx' || lower === 'maxaveragebitrate') {
+      continue;
+    }
+    if (!map.has(lower)) order.push(lower);
+    map.set(lower, eq >= 0 ? (key + '=' + token.slice(eq + 1).trim()) : key);
+  }
+  const setParam = (k, v) => {
+    const lower = k.toLowerCase();
+    if (!map.has(lower)) order.push(lower);
+    map.set(lower, k + '=' + v);
+  };
+  setParam('usedtx', '0');
+  if (maxBitrateBps > 0) setParam('maxaveragebitrate', String(Math.round(maxBitrateBps)));
+  if (stereo) {
+    setParam('stereo', '1');
+    setParam('sprop-stereo', '1');
+  } else {
+    setParam('stereo', '0');
+  }
+  return order.map(k => map.get(k)).join(';');
+}
+
+function mungeStereoOpusSdp(sdp, maxBitrateBps, stereo) {
+  if (!sdp || typeof sdp !== 'string') return sdp;
+  const eol = sdp.indexOf('\\r\\n') >= 0 ? '\\r\\n' : '\\n';
+  const lines = sdp.split(/\\r?\\n/);
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!/^m=audio\\b/i.test(line)) {
+      out.push(line);
+      i++;
+      continue;
+    }
+    const secStart = i;
+    i++;
+    while (i < lines.length && !/^m=/i.test(lines[i])) i++;
+    const secLines = lines.slice(secStart, i);
+    const opusPts = [];
+    for (const sl of secLines) {
+      const m = sl.match(/^a=rtpmap:(\\d+)\\s+opus\\/48000\\/2\\b/i);
+      if (m && !opusPts.includes(m[1])) opusPts.push(m[1]);
+    }
+    if (!opusPts.length) {
+      for (const sl of secLines) out.push(sl);
+      continue;
+    }
+    const seenPts = new Set();
+    const updatedSec = [];
+    for (const sl of secLines) {
+      const fm = sl.match(/^a=fmtp:(\\d+)\\s*(.*)$/i);
+      if (fm && opusPts.includes(fm[1])) {
+        const pt = fm[1];
+        seenPts.add(pt);
+        updatedSec.push('a=fmtp:' + pt + ' ' + buildOpusFmtpParams(fm[2], maxBitrateBps, stereo));
+      } else {
+        updatedSec.push(sl);
+      }
+    }
+    for (const pt of opusPts) {
+      if (seenPts.has(pt)) continue;
+      const fmtpLine = 'a=fmtp:' + pt + ' ' + buildOpusFmtpParams('', maxBitrateBps, stereo);
+      const rtpmapRe = new RegExp('^a=rtpmap:' + pt + '\\\\b', 'i');
+      const rtpmapIdx = updatedSec.findIndex(sl => rtpmapRe.test(sl));
+      if (rtpmapIdx >= 0) updatedSec.splice(rtpmapIdx + 1, 0, fmtpLine);
+      else updatedSec.push(fmtpLine);
+    }
+    for (const sl of updatedSec) out.push(sl);
+  }
+  return out.join(eol);
+}
+
+function patchPeerConnection(pc, maxBitrateBps, stereo) {
+  if (!pc || pc.__bpStereoPatched) return;
+  pc.__bpStereoPatched = true;
+  if (typeof pc.createOffer === 'function') {
+    const origCreateOffer = pc.createOffer.bind(pc);
+    pc.createOffer = async (opts) => {
+      const desc = await origCreateOffer(opts);
+      if (desc && desc.sdp) {
+        return { type: desc.type, sdp: mungeStereoOpusSdp(desc.sdp, maxBitrateBps, stereo) };
+      }
+      return desc;
+    };
+  }
+  if (typeof pc.setLocalDescription === 'function') {
+    const origSetLocal = pc.setLocalDescription.bind(pc);
+    pc.setLocalDescription = async (desc) => {
+      if (desc && desc.sdp) {
+        desc = { type: desc.type, sdp: mungeStereoOpusSdp(desc.sdp, maxBitrateBps, stereo) };
+      }
+      return origSetLocal(desc);
+    };
+  }
+  if (typeof pc.setRemoteDescription === 'function') {
+    const origSetRemote = pc.setRemoteDescription.bind(pc);
+    pc.setRemoteDescription = async (desc) => {
+      if (desc && desc.sdp) {
+        desc = { type: desc.type, sdp: mungeStereoOpusSdp(desc.sdp, maxBitrateBps, stereo) };
+      }
+      return origSetRemote(desc);
+    };
+  }
+}
+
+function installRoomStereoSdpMunging(room, maxBitrateBps, stereo) {
+  const engine = room && room.engine;
+  if (!engine || typeof engine.configure !== 'function') return;
+  const patchTransport = (pub) => {
+    if (!pub || pub.__bpTransportPatched) return;
+    pub.__bpTransportPatched = true;
+    if (pub._pc) patchPeerConnection(pub._pc, maxBitrateBps, stereo);
+    if (typeof pub.createPC === 'function') {
+      const origCreatePC = pub.createPC.bind(pub);
+      pub.createPC = function () {
+        const pc = origCreatePC();
+        patchPeerConnection(pc, maxBitrateBps, stereo);
+        return pc;
+      };
+    }
+  };
+  const origConfigure = engine.configure.bind(engine);
+  engine.configure = async function (...args) {
+    const res = await origConfigure(...args);
+    patchTransport(engine.pcManager && engine.pcManager.publisher);
+    return res;
+  };
+  if (engine.pcManager && engine.pcManager.publisher) {
+    patchTransport(engine.pcManager.publisher);
+  }
+}
+
+async function preparePublishAudioTrack(track, stereo) {
+  if (!track || !stereo) return;
+  if (typeof track.applyConstraints === 'function') {
+    try { await track.applyConstraints({ channelCount: 2 }); } catch {}
+  }
+  const origGetSettings = typeof track.getSettings === 'function' ? track.getSettings.bind(track) : null;
+  if (origGetSettings) {
+    track.getSettings = () => {
+      const base = origGetSettings() || {};
+      return base.channelCount === 2 ? base : Object.assign({}, base, { channelCount: 2 });
+    };
+  }
+  const origGetConstraints = typeof track.getConstraints === 'function' ? track.getConstraints.bind(track) : null;
+  if (origGetConstraints) {
+    track.getConstraints = () => {
+      const base = origGetConstraints() || {};
+      return base.channelCount === 2 ? base : Object.assign({}, base, { channelCount: 2 });
+    };
+  }
+}
+
+async function applySenderMaxBitrate(pub, maxBitrateBps) {
+  const sender = pub && pub.track && pub.track.sender;
+  if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+  try {
+    const params = sender.getParameters() || {};
+    if (!Array.isArray(params.encodings) || !params.encodings.length) params.encodings = [{}];
+    params.encodings[0].maxBitrate = maxBitrateBps;
+    await sender.setParameters(params);
+  } catch {}
+}
+
 // ─── WebVoiceEngine: publica áudio 48 kHz ESTÉREO real via livekit-client (forceStereo + TF_STEREO) ───
 const engines = new Map();
 
 class WebVoiceEngine {
   constructor(channelId) {
     this.channelId = channelId;
+    this.sessionId = null;
     this.room = null;
     this.connecting = false;
     this.ctx = null;
@@ -558,6 +793,9 @@ class WebVoiceEngine {
     this.dest = null;
     this.audio = null;
     this.playingGen = -1;
+    this.endingGen = -1;
+    this.completedGen = -1;
+    this.occupiedUntil = 0;
     this.startSec = 0;
     this.posTimer = null;
   }
@@ -568,33 +806,46 @@ class WebVoiceEngine {
     this.ctx = new AC({ sampleRate: 48000 });
     this.gain = this.ctx.createGain();
     this.gain.gain.value = 0.8;
+    this.gain.channelCount = 2;
+    this.gain.channelCountMode = 'explicit';
+    this.gain.channelInterpretation = 'speakers';
     this.dest = this.ctx.createMediaStreamDestination();
     this.dest.channelCount = 2;
     this.dest.channelCountMode = 'explicit';
+    this.dest.channelInterpretation = 'speakers';
     this.audio = document.createElement('audio');
     this.audio.preload = 'none';
     const src = this.ctx.createMediaElementSource(this.audio);
     src.connect(this.gain);
     this.gain.connect(this.dest);
 
-    this.audio.onended = () => {
+    this.audio.addEventListener('ended', () => {
       const gen = this.playingGen;
-      if (gen <= 0) return;
-      this.playingGen = -1;
-      void api('/api/channels/' + encodeURIComponent(this.channelId) + '/ended', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gen, failed: false }),
-      }).then(() => refresh()).catch(() => {});
-    };
-    this.audio.onerror = () => {
+      if (gen > 0) void this.notifyEnded(gen, false);
+    });
+    this.audio.addEventListener('error', () => {
       const gen = this.playingGen;
-      if (gen <= 0 || !this.audio.getAttribute('src')) return;
-      this.playingGen = -1;
-      void api('/api/channels/' + encodeURIComponent(this.channelId) + '/ended', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gen, failed: true }),
-      }).then(() => refresh()).catch(() => {});
-    };
+      if (gen > 0 && this.audio.getAttribute('src')) void this.notifyEnded(gen, true);
+    });
+  }
+
+  async notifyEnded(gen, failed) {
+    if (gen <= 0 || this.completedGen === gen || this.endingGen === gen) return;
+    this.endingGen = gen;
+    try {
+      const r = await fetch('/api/channels/' + encodeURIComponent(this.channelId) + '/ended', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gen, failed: Boolean(failed) }),
+      });
+      if (r.ok) {
+        this.completedGen = gen;
+        this.endingGen = -1;
+        await refresh();
+        return;
+      }
+    } catch {}
+    if (this.endingGen === gen) this.endingGen = -1;
   }
 
   async connect() {
@@ -607,13 +858,16 @@ class WebVoiceEngine {
       const LK = window.LivekitClient;
       if (!LK) throw new Error('livekit-client não carregado');
 
-      const room = new LK.Room({ adaptiveStream: false, dynacast: false });
-      await room.connect(creds.url, creds.token, { autoSubscribe: false });
-
       const maxBitrateBps = Math.max(64000, Math.min(510000, Math.round(creds.maxBitrateBps || 510000)));
       const stereo = creds.stereo !== false;
+
+      const room = new LK.Room({ adaptiveStream: false, dynacast: false });
+      installRoomStereoSdpMunging(room, maxBitrateBps, stereo);
+      await room.connect(creds.url, creds.token, { autoSubscribe: false });
+
       const track = this.dest.stream.getAudioTracks()[0];
-      await room.localParticipant.publishTrack(track, {
+      await preparePublishAudioTrack(track, stereo);
+      const pub = await room.localParticipant.publishTrack(track, {
         name: 'music',
         source: LK.Track.Source.Microphone,
         audioPreset: { maxBitrate: maxBitrateBps },
@@ -621,8 +875,10 @@ class WebVoiceEngine {
         red: false,
         forceStereo: stereo,
       });
+      await applySenderMaxBitrate(pub, maxBitrateBps);
 
       this.room = room;
+      this.occupiedUntil = 0;
       const kbps = Math.round(maxBitrateBps / 1000);
       room.on(LK.RoomEvent.Disconnected, () => {
         if (this.room === room) {
@@ -643,6 +899,9 @@ class WebVoiceEngine {
         }),
       });
     } catch (err) {
+      if (err.status === 409 || err.code === 'bot_channel_occupied') {
+        this.occupiedUntil = Date.now() + 15000;
+      }
       showBox('playerErr', 'LiveKit: ' + err.message);
       void api('/api/channels/' + encodeURIComponent(this.channelId) + '/voice-state', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -665,19 +924,31 @@ class WebVoiceEngine {
 
   async disconnect() {
     this.stopAudio();
+    this.sessionId = null;
+    this.completedGen = -1;
+    this.endingGen = -1;
+    this.occupiedUntil = 0;
     const room = this.room;
     this.room = null;
     if (room) await room.disconnect().catch(() => {});
   }
 
   sync(p) {
-    if (!p.wantConnected) {
+    if (p.sessionId) {
+      if (this.sessionId && this.sessionId !== p.sessionId) {
+        this.stopAudio();
+        this.completedGen = -1;
+        this.endingGen = -1;
+      }
+      this.sessionId = p.sessionId;
+    }
+    if (!p.wantConnected || p.occupiedBy) {
       if (this.room) void this.disconnect();
       else this.stopAudio();
       return;
     }
     if (!this.room && !this.connecting) {
-      void this.connect();
+      if (Date.now() >= this.occupiedUntil) void this.connect();
       return;
     }
     if (!this.room || !this.audio || !this.gain || !this.ctx) return;
@@ -690,15 +961,27 @@ class WebVoiceEngine {
       return;
     }
 
+    if (p.generation <= this.completedGen) {
+      return;
+    }
+
+    if (this.audio.ended && this.playingGen === p.generation && p.status === 'playing') {
+      void this.notifyEnded(p.generation, false);
+      return;
+    }
+
     if (this.playingGen !== p.generation) {
+      this.completedGen = -1;
+      this.endingGen = -1;
       this.playingGen = p.generation;
       this.startSec = p.startSec || 0;
       if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
       this.audio.src = '/api/channels/' + encodeURIComponent(this.channelId) + '/stream?gen=' + p.generation;
+      this.audio.load();
       if (p.status === 'playing') void this.audio.play().catch(() => {});
       if (this.posTimer) clearInterval(this.posTimer);
       this.posTimer = setInterval(() => {
-        if (!this.audio || this.audio.paused || this.playingGen !== p.generation) return;
+        if (!this.audio || this.audio.paused || this.audio.ended || this.playingGen !== p.generation) return;
         const sec = Math.floor(this.startSec + (this.audio.currentTime || 0));
         void api('/api/channels/' + encodeURIComponent(this.channelId) + '/position', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -710,7 +993,7 @@ class WebVoiceEngine {
 
     if (p.status === 'paused' && !this.audio.paused) {
       this.audio.pause();
-    } else if (p.status === 'playing' && this.audio.paused) {
+    } else if (p.status === 'playing' && this.audio.paused && !this.audio.ended) {
       if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
       void this.audio.play().catch(() => {});
     }
@@ -723,6 +1006,11 @@ function syncVoiceEngines(channels) {
     if (!c.active || !c.player) continue;
     activeIds.add(c.id);
     let eng = engines.get(c.id);
+    if (eng && c.player.sessionId && eng.sessionId && eng.sessionId !== c.player.sessionId) {
+      void eng.disconnect();
+      engines.delete(c.id);
+      eng = null;
+    }
     if (!eng) {
       eng = new WebVoiceEngine(c.id);
       engines.set(c.id, eng);
@@ -839,6 +1127,7 @@ class BridgeVoiceEngine {
     this.connecting = false;
     this.epoch = 0;
     this.retryAfter = 0;
+    this.occupiedChannelId = null;
   }
 
   attachRemoteTrack(track, publication, participant) {
@@ -901,10 +1190,14 @@ class BridgeVoiceEngine {
         numberOfInputs: 0,
         numberOfOutputs: 1,
         outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'speakers',
       });
       const dest = ctx.createMediaStreamDestination();
       dest.channelCount = 2;
       dest.channelCountMode = 'explicit';
+      dest.channelInterpretation = 'speakers';
       playbackNode.connect(dest);
       this.playbackNode = playbackNode;
       this.dest = dest;
@@ -949,7 +1242,11 @@ class BridgeVoiceEngine {
       });
       if (this.epoch !== epoch) return;
 
+      const maxBitrateBps = Math.max(64000, Math.min(510000, Math.round(creds.maxBitrateBps || 510000)));
+      const stereo = creds.stereo !== false;
+
       const room = new LK.Room({ adaptiveStream: false, dynacast: false });
+      installRoomStereoSdpMunging(room, maxBitrateBps, stereo);
       this.room = room;
 
       room.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
@@ -985,10 +1282,9 @@ class BridgeVoiceEngine {
         }
       }
 
-      const maxBitrateBps = Math.max(64000, Math.min(510000, Math.round(creds.maxBitrateBps || 510000)));
-      const stereo = creds.stereo !== false;
       const outTrack = dest.stream.getAudioTracks()[0];
-      await room.localParticipant.publishTrack(outTrack, {
+      await preparePublishAudioTrack(outTrack, stereo);
+      const pub = await room.localParticipant.publishTrack(outTrack, {
         name: 'discord-bridge',
         source: LK.Track.Source.Microphone,
         audioPreset: { maxBitrate: maxBitrateBps },
@@ -996,6 +1292,8 @@ class BridgeVoiceEngine {
         red: false,
         forceStereo: stereo,
       });
+      await applySenderMaxBitrate(pub, maxBitrateBps);
+      this.occupiedChannelId = null;
 
       const kbps = Math.round(maxBitrateBps / 1000);
       await api('/api/bridge/lk-state', {
@@ -1008,8 +1306,14 @@ class BridgeVoiceEngine {
       });
     } catch (err) {
       if (this.epoch === epoch) {
-        this.retryAfter = Date.now() + 5000;
-        showBox('bridgeErr', 'Ponte LiveKit: ' + err.message);
+        if (err.status === 409 || err.code === 'bot_channel_occupied') {
+          this.occupiedChannelId = channelId;
+          this.retryAfter = Date.now() + 60000;
+          showBox('bridgeErr', 'Canal ocupado: ' + err.message);
+        } else {
+          this.retryAfter = Date.now() + 5000;
+          showBox('bridgeErr', 'Ponte LiveKit: ' + err.message);
+        }
         void api('/api/bridge/lk-state', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1069,6 +1373,12 @@ class BridgeVoiceEngine {
 
   sync(bridge) {
     if (bridge && bridge.state === 'running' && bridge.balacopapoChannelId) {
+      if (this.occupiedChannelId && this.occupiedChannelId === bridge.balacopapoChannelId) {
+        return;
+      }
+      if (this.occupiedChannelId && this.occupiedChannelId !== bridge.balacopapoChannelId) {
+        this.occupiedChannelId = null;
+      }
       if (this.room && this.channelId !== bridge.balacopapoChannelId) {
         this.retryAfter = 0;
         void this.connect(bridge.balacopapoChannelId);
@@ -1080,6 +1390,7 @@ class BridgeVoiceEngine {
       return;
     }
     this.retryAfter = 0;
+    this.occupiedChannelId = null;
     if (this.room || this.ws || this.ctx || this.connecting) {
       void this.disconnect();
     }
@@ -1105,7 +1416,9 @@ function renderChannelChecks() {
   }
   $('channelChecks').innerHTML = availableChannels.map(c =>
     '<label class="ch-check"><input type="checkbox" value="' + esc(c.id) + '" ' +
-    (selectedChannelIdsConfig.includes(c.id) ? 'checked' : '') + '> 🔊 ' + esc(c.name) + '</label>'
+    (selectedChannelIdsConfig.includes(c.id) ? 'checked' : '') + '> 🔊 ' + esc(c.name) +
+    (c.activeBot ? ' <span class="pill accent">Em uso: ' + esc(c.activeBot.botName) + '</span>' : '') +
+    '</label>'
   ).join('');
   $('channelChecks').querySelectorAll('input').forEach(inp => {
     inp.onchange = () => {
@@ -1122,10 +1435,128 @@ function renderBridgeBalacopapoSelect() {
     return;
   }
   sel.innerHTML = availableChannels.map(c =>
-    '<option value="' + esc(c.id) + '">🔊 ' + esc(c.name) + '</option>'
+    '<option value="' + esc(c.id) + '">🔊 ' + esc(c.name) + (c.activeBot ? ' (em uso: ' + esc(c.activeBot.botName) + ')' : '') + '</option>'
   ).join('');
   if (availableChannels.some(c => c.id === prev)) sel.value = prev;
   else sel.value = availableChannels[0].id;
+}
+
+function renderProfiles(profiles, activeId) {
+  savedProfiles = Array.isArray(profiles) ? profiles : [];
+  activeProfileId = activeId || '';
+  const quick = $('quickProfileSelect');
+  if (quick) {
+    quick.innerHTML = savedProfiles.length
+      ? savedProfiles.map(p => '<option value="' + esc(p.id) + '"' + (p.id === activeProfileId ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('')
+      : '<option value="">Perfil Padrão</option>';
+    if (activeProfileId) quick.value = activeProfileId;
+  }
+  const list = $('profilesList');
+  if (!list) return;
+  if (!savedProfiles.length) {
+    list.innerHTML = '<span class="muted">Nenhum perfil cadastrado.</span>';
+    return;
+  }
+  list.innerHTML = savedProfiles.map(p =>
+    '<div class="source-card">' +
+      '<div>' +
+        '<b>' + esc(p.name) + '</b> ' +
+        (p.isActive ? '<span class="pill ok">Ativo</span> ' : '') +
+        (p.discordTokenSet ? '<span class="pill accent">Ponte configurada</span>' : '') +
+        '<div class="muted">' + esc(p.baseUrl || 'URL do Espaço não configurada') + (p.hasApiKey ? ' · Chave salva' : ' · Sem chave') + '</div>' +
+      '</div>' +
+      '<div class="row">' +
+        (!p.isActive ? '<button class="sm" data-prof-use="' + esc(p.id) + '">Usar</button>' : '') +
+        '<button class="sec sm" data-prof-rename="' + esc(p.id) + '">Renomear</button>' +
+        '<button class="danger sm" data-prof-del="' + esc(p.id) + '"' + (savedProfiles.length <= 1 ? ' disabled' : '') + '>Remover</button>' +
+      '</div>' +
+    '</div>'
+  ).join('');
+
+  list.querySelectorAll('[data-prof-use]').forEach(btn => {
+    btn.onclick = () => void activateProfile(btn.getAttribute('data-prof-use'));
+  });
+  list.querySelectorAll('[data-prof-rename]').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.getAttribute('data-prof-rename');
+      const cur = savedProfiles.find(x => x.id === id);
+      if (!cur) return;
+      const nextName = window.prompt('Novo nome para o perfil:', cur.name);
+      if (!nextName || !nextName.trim()) return;
+      void renameProfile(id, nextName.trim());
+    };
+  });
+  list.querySelectorAll('[data-prof-del]').forEach(btn => {
+    btn.onclick = () => void deleteProfile(btn.getAttribute('data-prof-del'));
+  });
+}
+
+function disconnectLocalEngines() {
+  for (const eng of engines.values()) void eng.disconnect();
+  engines.clear();
+  void bridgeEngine.disconnect();
+}
+
+function resetLocalProfileState() {
+  disconnectLocalEngines();
+  availableChannels = [];
+  discordGuilds = [];
+  discordChannels = [];
+  selectedChannelId = '';
+  selectedChannelIdsConfig = [];
+  savedBridgeBalacopapoChannelId = '';
+  savedDiscordGuildId = '';
+  savedDiscordChannelId = '';
+  $('apiKey').value = '';
+  $('discordBotToken').value = '';
+  $('channelSelect').innerHTML = '';
+  $('discordGuildSelect').innerHTML = '<option value="">Clique em "Carregar comunidades"</option>';
+  $('discordChannelSelect').innerHTML = '<option value="">Selecione uma Comunidade Discord</option>';
+  renderChannelChecks();
+  renderBridgeBalacopapoSelect();
+  showBox('connErr', ''); showBox('connOk', '');
+  showBox('bridgeErr', ''); showBox('bridgeOk', '');
+  showBox('playerErr', '');
+}
+
+async function activateProfile(id) {
+  if (!id || id === activeProfileId) return;
+  showBox('profilesErr', ''); showBox('profilesOk', '');
+  try {
+    resetLocalProfileState();
+    await api('/api/profiles/' + encodeURIComponent(id) + '/activate', { method: 'POST' });
+    await loadSettings();
+    await refresh();
+    showBox('profilesOk', 'Perfil alterado!');
+  } catch (e) {
+    showBox('profilesErr', e.message);
+    await loadSettings().catch(() => {});
+  }
+}
+
+async function renameProfile(id, name) {
+  showBox('profilesErr', ''); showBox('profilesOk', '');
+  try {
+    await api('/api/profiles/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    await loadSettings();
+    showBox('profilesOk', 'Perfil renomeado.');
+  } catch (e) { showBox('profilesErr', e.message); }
+}
+
+async function deleteProfile(id) {
+  showBox('profilesErr', ''); showBox('profilesOk', '');
+  try {
+    const wasActive = id === activeProfileId;
+    if (wasActive) resetLocalProfileState();
+    await api('/api/profiles/' + encodeURIComponent(id), { method: 'DELETE' });
+    await loadSettings();
+    await refresh();
+    showBox('profilesOk', 'Perfil removido.');
+  } catch (e) { showBox('profilesErr', e.message); }
 }
 
 function updateAvatarPreview(imgId, url) {
@@ -1137,6 +1568,8 @@ function updateAvatarPreview(imgId, url) {
 
 async function loadSettings() {
   const s = await api('/api/settings');
+  renderProfiles(s.profiles || [], s.activeProfileId || '');
+  $('profileName').value = s.activeProfileName || '';
   $('baseUrl').value = s.baseUrl || '';
   $('botName').value = s.botName || 'Balacopapo Música';
   $('botAvatarUrl').value = s.botAvatarUrl || '';
@@ -1312,7 +1745,11 @@ function renderStatus(s) {
   }
 
   if (s.channels?.length) {
-    availableChannels = s.channels.map(c => ({ id: c.id, name: c.name }));
+    availableChannels = s.channels.map(c => ({ id: c.id, name: c.name, activeBot: c.activeBot || null }));
+    renderChannelChecks();
+    renderBridgeBalacopapoSelect();
+  } else if (s.state === 'stopped') {
+    availableChannels = [];
     renderChannelChecks();
     renderBridgeBalacopapoSelect();
   }
@@ -1440,7 +1877,17 @@ function renderStatus(s) {
 }
 
 async function refresh() {
-  try { renderStatus(await api('/api/status')); } catch {}
+  const seq = ++refreshSeq;
+  if (refreshAbort) {
+    try { refreshAbort.abort(); } catch {}
+  }
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  refreshAbort = ac;
+  try {
+    const status = await api('/api/status', ac ? { signal: ac.signal } : undefined);
+    if (seq !== refreshSeq) return;
+    renderStatus(status);
+  } catch {}
 }
 
 async function sendControl(action, value) {
@@ -1547,6 +1994,7 @@ $('bridgeBotAvatarUrl').oninput = e => updateAvatarPreview('bridgeBotAvatarPrevi
 
 function readForm() {
   return {
+    profileName: $('profileName').value,
     baseUrl: $('baseUrl').value,
     apiKey: $('apiKey').value,
     botName: $('botName').value,
@@ -1555,6 +2003,43 @@ function readForm() {
     channelIds: selectedChannelIdsConfig,
   };
 }
+
+$('quickProfileSelect').onchange = e => {
+  void activateProfile(e.target.value);
+};
+$('btnToggleNewProfile').onclick = () => {
+  const box = $('newProfileBox');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+};
+$('btnCancelNewProfile').onclick = () => {
+  $('newProfileBox').style.display = 'none';
+};
+$('btnCreateProfile').onclick = async () => {
+  showBox('profilesErr', ''); showBox('profilesOk', '');
+  const activate = $('newProfileActivate').checked;
+  try {
+    if (activate) resetLocalProfileState();
+    await api('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: $('newProfileName').value,
+        botName: $('newProfileBotName').value || undefined,
+        baseUrl: $('newProfileUrl').value,
+        apiKey: $('newProfileKey').value,
+        activate,
+      }),
+    });
+    $('newProfileName').value = '';
+    $('newProfileBotName').value = '';
+    $('newProfileUrl').value = '';
+    $('newProfileKey').value = '';
+    $('newProfileBox').style.display = 'none';
+    await loadSettings();
+    await refresh();
+    showBox('profilesOk', 'Perfil criado com sucesso!');
+  } catch (e) { showBox('profilesErr', e.message); }
+};
 
 $('btnTest').onclick = async () => {
   showBox('connErr', ''); showBox('connOk', '');
@@ -1574,6 +2059,7 @@ $('btnTest').onclick = async () => {
 $('btnSaveStart').onclick = async () => {
   showBox('connErr', ''); showBox('connOk', '');
   try {
+    disconnectLocalEngines();
     await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readForm()) });
     $('apiKey').value = '';
     await api('/api/start', { method: 'POST' });
@@ -1583,11 +2069,18 @@ $('btnSaveStart').onclick = async () => {
   } catch (e) { showBox('connErr', e.message); }
 };
 
-$('btnStopBot').onclick = async () => { await api('/api/stop', { method: 'POST' }); refresh(); };
+$('btnStopBot').onclick = async () => {
+  disconnectLocalEngines();
+  await api('/api/stop', { method: 'POST' });
+  refresh();
+};
 $('quickToggle').onclick = async () => {
-  if (lastStatus?.state === 'running') await api('/api/stop', { method: 'POST' });
-  else {
+  if (lastStatus?.state === 'running') {
+    disconnectLocalEngines();
+    await api('/api/stop', { method: 'POST' });
+  } else {
     try {
+      disconnectLocalEngines();
       const form = readForm();
       if (form.baseUrl || form.apiKey) {
         await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
@@ -1726,6 +2219,8 @@ $('btnTestSaveDiscord').onclick = async () => {
 
 $('btnStartBridge').onclick = async () => {
   showBox('bridgeErr', ''); showBox('bridgeOk', '');
+  bridgeEngine.occupiedChannelId = null;
+  bridgeEngine.retryAfter = 0;
   const balCh = $('bridgeBalacopapoChannel').value;
   const guildId = $('discordGuildSelect').value;
   const discCh = $('discordChannelSelect').value;

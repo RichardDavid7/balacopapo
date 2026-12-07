@@ -437,7 +437,10 @@
       "neverUsed": "Noch nie verwendet",
       "revoke": "Widerrufen",
       "connectHeading": "App verbinden",
-      "connectDesc": "Füge die Instanz-URL und deinen Schlüssel in Balacopapo Utilidades ein oder sende ihn im Header X-Api-Key:"
+      "connectDesc": "Füge die Instanz-URL und deinen Schlüssel in Balacopapo Utilidades ein oder sende ihn im Header X-Api-Key:",
+      "activeChannelsLabel": "Aktiv in:",
+      "activeChannelBadge": "{{channel}} · {{botName}}",
+      "multiBotNote": "Du kannst mehrere API-Schlüssel erstellen, um mehrere Bots gleichzeitig in verschiedenen Sprachkanälen auszuführen (höchstens 1 aktiver Bot pro Sprachkanal)."
     },
     "auditLog": {
       "title": "Audit-Protokoll",

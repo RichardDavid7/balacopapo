@@ -1,16 +1,26 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  BOT_LEASE_TTL_MS,
+  PRE_CONNECT_GRACE_MS,
   applyBotStateReport,
   applyMusicControl,
+  claimOrVerifyBotSlot,
   drainBotCommands,
+  drainBotCommandsForCaller,
   enqueueMusicTrack,
+  getActiveMusicStateIfAny,
+  getChannelActiveBotLock,
   getMusicState,
   inferMusicSource,
+  isActiveBotStatePatch,
+  releaseBotLocksForKey,
+  releaseBotSlot,
   requiredSkipVotes,
   resetMusicSessionsForTests,
   toggleMusicVote,
   toggleVoteSkip,
   updateMusicSettings,
+  type BotCallerIdentity,
 } from './musicState.js';
 
 describe('musicState vote-skip % and bot API', () => {
@@ -364,5 +374,203 @@ describe('musicState vote-skip % and bot API', () => {
     expect(afterDrain.queue.map((t) => t.id)).toEqual([trackA.id]);
     // trackA is now at index 0, so its playNextVotes must be pruned
     expect(afterDrain.playNextVotes).toEqual({});
+  });
+});
+
+describe('musicState multi-bot locks, grace window, sub-roles & TTL pruning', () => {
+  const botA: BotCallerIdentity = { ownerId: 'key:k-a', keyId: 'k-a', defaultName: 'Bot A' };
+  const botB: BotCallerIdentity = { ownerId: 'key:k-b', keyId: 'k-b', defaultName: 'Bot B' };
+
+  beforeEach(() => {
+    resetMusicSessionsForTests();
+  });
+
+  it('does not claim a free channel during idle polling (verify_only) and claims only when commands exist', () => {
+    const t0 = Date.now();
+    const emptyPoll = drainBotCommandsForCaller('ch-free', botA, { now: t0 });
+    expect(emptyPoll).toEqual({ ok: true, commands: [] });
+    expect(getChannelActiveBotLock('ch-free', { now: t0 })).toBeNull();
+
+    // Truly idle state patch also does not claim
+    expect(isActiveBotStatePatch({ botConnected: false, status: 'idle', currentTrack: null, queue: [] })).toBe(false);
+    const verifyCheck = claimOrVerifyBotSlot('ch-free', botA, { mode: 'verify_only', now: t0 });
+    expect(verifyCheck).toEqual({ ok: true, claimed: false, lock: null });
+    expect(getChannelActiveBotLock('ch-free', { now: t0 })).toBeNull();
+
+    // Once a track is queued, draining commands claims the channel for Bot A
+    enqueueMusicTrack('ch-free', {
+      url: 'https://youtu.be/1',
+      title: 'Track 1',
+      requestedByUserId: 'u1',
+      requestedByName: 'Alice',
+    }, 2);
+    const drained = drainBotCommandsForCaller('ch-free', botA, { now: t0 + 100 });
+    expect(drained.ok).toBe(true);
+    if (drained.ok) {
+      expect(drained.commands).toHaveLength(1);
+    }
+    const lock = getChannelActiveBotLock('ch-free', { now: t0 + 100 });
+    expect(lock?.ownerId).toBe('key:k-a');
+    expect(lock?.music?.active).toBe(true);
+
+    // Enqueue another command: Bot B gets occupied and MUST NOT drain it
+    enqueueMusicTrack('ch-free', {
+      url: 'https://youtu.be/2',
+      title: 'Track 2',
+      requestedByUserId: 'u1',
+      requestedByName: 'Alice',
+    }, 2);
+    const botBAttempt = drainBotCommandsForCaller('ch-free', botB, { now: t0 + 200 });
+    expect(botBAttempt.ok).toBe(false);
+    const botADrain = drainBotCommandsForCaller('ch-free', botA, { now: t0 + 300 });
+    expect(botADrain.ok).toBe(true);
+    if (botADrain.ok) {
+      expect(botADrain.commands).toHaveLength(1);
+      expect(botADrain.commands[0]?.type).toBe('play');
+    }
+  });
+
+  it('protects pre-connect window after livekit-token and clears music lock after connected or grace expiry', () => {
+    const t0 = 1_700_000_000_000;
+    const tokenClaim = claimOrVerifyBotSlot('ch-grace', botA, {
+      mode: 'claim',
+      claimRole: 'music',
+      botName: 'Bot A',
+      resetMusicGrace: true,
+      now: t0,
+    });
+    expect(tokenClaim.ok).toBe(true);
+    expect(getMusicState('ch-grace', 1, { now: t0 }).botKeyId).toBe('k-a');
+    expect(getMusicState('ch-grace', 1, { now: t0 }).botParticipantId).toBe('bot-music-k-a-ch-grace');
+
+    // Immediate botConnected: false during prepareTrack() within PRE_CONNECT_GRACE_MS keeps lock
+    applyBotStateReport('ch-grace', { botConnected: false, status: 'playing' }, 1, botA, { now: t0 + 1_000 });
+    expect(getChannelActiveBotLock('ch-grace', { now: t0 + 1_000 })?.music?.active).toBe(true);
+    expect(claimOrVerifyBotSlot('ch-grace', botB, { mode: 'verify_only', now: t0 + 1_500 }).ok).toBe(false);
+
+    // Once connected=true, subsequent botConnected=false releases the music lock immediately
+    applyBotStateReport('ch-grace', { botConnected: true }, 1, botA, { now: t0 + 2_000 });
+    expect(getChannelActiveBotLock('ch-grace', { now: t0 + 2_000 })?.music?.connected).toBe(true);
+    const afterDisconnect = applyBotStateReport('ch-grace', { botConnected: false, status: 'idle', currentTrack: null }, 1, botA, { now: t0 + 3_000 });
+    expect(afterDisconnect.botConnected).toBe(false);
+    expect(afterDisconnect.botKeyId).toBeNull();
+    expect(afterDisconnect.botParticipantId).toBeNull();
+    expect(getChannelActiveBotLock('ch-grace', { now: t0 + 3_000 })).toBeNull();
+
+    // If never connected, botConnected=false after PRE_CONNECT_GRACE_MS also clears lock
+    claimOrVerifyBotSlot('ch-grace', botA, {
+      mode: 'claim',
+      claimRole: 'music',
+      resetMusicGrace: true,
+      now: t0 + 10_000,
+    });
+    applyBotStateReport('ch-grace', { botConnected: false }, 1, botA, { now: t0 + 10_000 + PRE_CONNECT_GRACE_MS + 1 });
+    expect(getChannelActiveBotLock('ch-grace', { now: t0 + 10_000 + PRE_CONNECT_GRACE_MS + 1 })).toBeNull();
+  });
+
+  it('allows same key to hold music + voice_bridge independently without cross-release', () => {
+    const t0 = 1_700_000_000_000;
+    expect(claimOrVerifyBotSlot('ch-dual', botA, { mode: 'claim', claimRole: 'music', resetMusicGrace: true, now: t0 }).ok).toBe(true);
+    expect(claimOrVerifyBotSlot('ch-dual', botA, { mode: 'claim', claimRole: 'voice_bridge', now: t0 + 100 }).ok).toBe(true);
+    applyBotStateReport('ch-dual', { botConnected: true }, 2, botA, { now: t0 + 200 });
+
+    const lockBoth = getChannelActiveBotLock('ch-dual', { now: t0 + 200 });
+    expect(lockBoth?.music?.active).toBe(true);
+    expect(lockBoth?.voiceBridge?.active).toBe(true);
+
+    // Releasing music keeps voice_bridge active and still blocks Bot B
+    const relMusic = releaseBotSlot('ch-dual', botA, 'music', { now: t0 + 300 });
+    expect(relMusic.ok).toBe(true);
+    if (relMusic.ok) {
+      expect(relMusic.stateChanged).toBe(true);
+      expect(relMusic.state.botConnected).toBe(false);
+      expect(relMusic.state.botKeyId).toBeNull();
+    }
+    const lockAfterMusicRelease = getChannelActiveBotLock('ch-dual', { now: t0 + 300 });
+    expect(lockAfterMusicRelease?.music).toBeNull();
+    expect(lockAfterMusicRelease?.voiceBridge?.active).toBe(true);
+    expect(claimOrVerifyBotSlot('ch-dual', botB, { mode: 'claim', claimRole: 'voice_bridge', now: t0 + 400 }).ok).toBe(false);
+
+    // Releasing voice_bridge clears the entire channel lock
+    const relBridge = releaseBotSlot('ch-dual', botA, 'voice_bridge', { now: t0 + 500 });
+    expect(relBridge.ok).toBe(true);
+    expect(getChannelActiveBotLock('ch-dual', { now: t0 + 500 })).toBeNull();
+    expect(claimOrVerifyBotSlot('ch-dual', botB, { mode: 'claim', claimRole: 'music', now: t0 + 600 }).ok).toBe(true);
+  });
+
+  it('prunes expired leases across all read helpers and releases all locks on key revocation', () => {
+    const t0 = 1_700_000_000_000;
+    claimOrVerifyBotSlot('ch-ttl-1', botA, { mode: 'claim', claimRole: 'music', resetMusicGrace: true, now: t0 });
+    applyBotStateReport('ch-ttl-1', { botConnected: true }, 1, botA, { now: t0 + 100 });
+
+    claimOrVerifyBotSlot('ch-ttl-2', botA, { mode: 'claim', claimRole: 'music', resetMusicGrace: true, now: t0 });
+    applyBotStateReport('ch-ttl-2', { botConnected: true }, 1, botA, { now: t0 + 100 });
+
+    claimOrVerifyBotSlot('ch-ttl-3', botB, { mode: 'claim', claimRole: 'music', resetMusicGrace: true, now: t0 });
+    applyBotStateReport('ch-ttl-3', { botConnected: true }, 1, botB, { now: t0 + 100 });
+
+    // Revoking key k-a releases ch-ttl-1 and ch-ttl-2 without touching ch-ttl-3 (key k-b)
+    const released = releaseBotLocksForKey('k-a', t0 + 500);
+    expect(released.map((r) => r.channelId).sort()).toEqual(['ch-ttl-1', 'ch-ttl-2']);
+    expect(getChannelActiveBotLock('ch-ttl-1', { now: t0 + 500 })).toBeNull();
+    expect(getChannelActiveBotLock('ch-ttl-2', { now: t0 + 500 })).toBeNull();
+    expect(getChannelActiveBotLock('ch-ttl-3', { now: t0 + 500 })?.keyId).toBe('k-b');
+
+    // Lease expiration on ch-ttl-3 is pruned by getActiveMusicStateIfAny / getMusicState and triggers onExpired
+    const expiredEvents: string[] = [];
+    const expiredState = getActiveMusicStateIfAny('ch-ttl-3', 1, {
+      now: t0 + 100 + BOT_LEASE_TTL_MS + 1,
+      onExpired: (st) => expiredEvents.push(st.channelId),
+    });
+    expect(expiredEvents).toEqual(['ch-ttl-3']);
+    expect(expiredState?.botConnected).toBe(false);
+    expect(expiredState?.botKeyId).toBeNull();
+    expect(expiredState?.botParticipantId).toBeNull();
+    expect(getChannelActiveBotLock('ch-ttl-3', { now: t0 + 100 + BOT_LEASE_TTL_MS + 1 })).toBeNull();
+  });
+
+  it('keeps music lock held after draining a play command and reporting active pre-token state (tokenIssuedAt: null)', () => {
+    const t0 = Date.now();
+    enqueueMusicTrack('ch-pre-token', {
+      url: 'https://youtu.be/prep',
+      title: 'Preparing Track',
+      requestedByUserId: 'u1',
+      requestedByName: 'Alice',
+    }, 2);
+
+    const drained = drainBotCommandsForCaller('ch-pre-token', botA, { now: t0 });
+    expect(drained.ok).toBe(true);
+    const lockBefore = getChannelActiveBotLock('ch-pre-token', { now: t0 });
+    expect(lockBefore?.music).toEqual({ active: true, connected: false, tokenIssuedAt: null });
+
+    // prepareTrack() reports botConnected: false with status: 'playing' and currentTrack before calling /livekit-token
+    const activeTrack = getMusicState('ch-pre-token', 2, { now: t0 }).currentTrack;
+    applyBotStateReport(
+      'ch-pre-token',
+      { botConnected: false, status: 'playing', currentTrack: activeTrack },
+      2,
+      botA,
+      { now: t0 + 20_000 },
+    );
+
+    const lockDuringPrep = getChannelActiveBotLock('ch-pre-token', { now: t0 + 20_000 });
+    expect(lockDuringPrep?.ownerId).toBe('key:k-a');
+    expect(lockDuringPrep?.music?.active).toBe(true);
+    expect(claimOrVerifyBotSlot('ch-pre-token', botB, { mode: 'verify_only', now: t0 + 20_500 }).ok).toBe(false);
+
+    // If bot goes completely idle before obtaining a token, lock is cleared
+    applyBotStateReport(
+      'ch-pre-token',
+      { botConnected: false, status: 'idle', currentTrack: null, queue: [] },
+      2,
+      botA,
+      { now: t0 + 21_000 },
+    );
+    expect(getChannelActiveBotLock('ch-pre-token', { now: t0 + 21_000 })).toBeNull();
+
+    // releaseBotSlot on an unseen channel does not allocate an empty session
+    const relUnseen = releaseBotSlot('ch-never-created', botA, undefined, { now: t0 });
+    expect(relUnseen.ok).toBe(true);
+    expect(getActiveMusicStateIfAny('ch-never-created', 0, { now: t0 })).toBeNull();
   });
 });

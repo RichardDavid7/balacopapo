@@ -217,6 +217,7 @@
   "dm_call_in_progress": "此对话中已有通话正在进行。",
   "dm_call_not_found": "此通话已结束。",
   "file_not_found": "未找到该文件。",
+  "bot_channel_occupied": "另一个机器人 ({{botName}}) 已在此语音频道中运行。",
   "directory_disabled": "此实例未连接到任何目录。",
   "directory_unreachable": "外部空间目前无法访问。内部空间仍可正常使用。",
   "directory_private_space": "请先将空间设为公开或需申请，再将其列入目录。",

@@ -248,6 +248,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   dm_call_in_progress: 'A call is already running in this conversation',
   dm_call_not_found: 'This call has already ended',
   file_not_found: 'File not found',
+  bot_channel_occupied: 'Another bot ({{botName}}) is already active in this voice channel',
   directory_disabled: 'The directory is not configured on this instance',
   directory_unreachable: 'The directory could not be reached',
   directory_private_space: 'A private space cannot be listed in the directory',

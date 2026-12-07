@@ -127,6 +127,7 @@ function resetStores(
     spacePermissions: new Map(opts.spacePerms ? [['sp-1', opts.spacePerms]] : []),
   });
   useVoiceStore.setState({
+    participants: [],
     participantVolumes: new Map(),
     participantMutes: new Map(),
   });
@@ -273,5 +274,152 @@ describe('MusicMiniPlayer', () => {
     });
     render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
     expect(screen.getByText('Queue is empty — search a song or paste a URL above.')).toBeInTheDocument();
+  });
+
+  it('targets per-key botParticipantId for local volume/mute and displays botName when connected', async () => {
+    const user = userEvent.setup({ delay: null });
+    resetStores({
+      isAdmin: false,
+      stateOverrides: {
+        botName: 'Radio Lounge Bot',
+        botParticipantId: 'bot-music-key-42-ch-music',
+      },
+    });
+    useVoiceStore.setState({
+      participants: [
+        {
+          identity: 'bot-music-key-42-ch-music:Radio Lounge Bot',
+          userId: 'bot-music-key-42-ch-music',
+          username: 'Radio Lounge Bot',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          isLocal: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+      ],
+    });
+
+    const { unmount } = render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+    expect(screen.getByText(/Radio Lounge Bot/)).toBeInTheDocument();
+
+    const localSlider = screen.getByLabelText('My volume');
+    fireEvent.change(localSlider, { target: { value: '65' } });
+    expect(useVoiceStore.getState().participantVolumes.get('bot-music-key-42-ch-music')).toBe(65);
+    expect(useVoiceStore.getState().participantVolumes.has('bot-music-ch-music')).toBe(false);
+
+    const muteBtn = getButton('Mute music for me');
+    await user.click(muteBtn);
+    expect(useVoiceStore.getState().participantMutes.get('bot-music-key-42-ch-music')).toBe(true);
+    unmount();
+
+    // Idle state also displays botName and dynamically matches room participant when botParticipantId is omitted
+    resetStores({
+      isAdmin: false,
+      stateOverrides: {
+        botName: 'Stage Bot',
+        botParticipantId: undefined,
+        currentTrack: null,
+        queue: [],
+      },
+    });
+    useVoiceStore.setState({
+      participants: [
+        {
+          identity: 'bot-music-key-99-ch-music:Stage Bot',
+          userId: 'bot-music-key-99-ch-music',
+          username: 'Stage Bot',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          isLocal: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+      ],
+    });
+
+    render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+    expect(screen.getByText('Stage Bot')).toBeInTheDocument();
+    const idleSlider = screen.getByLabelText('My volume');
+    fireEvent.change(idleSlider, { target: { value: '120' } });
+    expect(useVoiceStore.getState().participantVolumes.get('bot-music-key-99-ch-music')).toBe(120);
+  });
+
+  it('prefers state.botParticipantId over an earlier departing bot in participants during handoff', async () => {
+    const user = userEvent.setup({ delay: null });
+    resetStores({
+      isAdmin: false,
+      stateOverrides: {
+        botName: 'New DJ Bot',
+        botParticipantId: 'bot-music-k2-ch-music',
+      },
+    });
+    useVoiceStore.setState({
+      participants: [
+        {
+          identity: 'bot-music-k1-ch-music:Old DJ Bot',
+          userId: 'bot-music-k1-ch-music',
+          username: 'Old DJ Bot',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          isLocal: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+        {
+          identity: 'bot-music-k2-ch-music:New DJ Bot',
+          userId: 'bot-music-k2-ch-music',
+          username: 'New DJ Bot',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          isLocal: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+      ],
+    });
+
+    render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+
+    const localSlider = screen.getByLabelText('My volume');
+    fireEvent.change(localSlider, { target: { value: '85' } });
+    expect(useVoiceStore.getState().participantVolumes.get('bot-music-k2-ch-music')).toBe(85);
+    expect(useVoiceStore.getState().participantVolumes.has('bot-music-k1-ch-music')).toBe(false);
+
+    await user.click(getButton('Mute music for me'));
+    expect(useVoiceStore.getState().participantMutes.get('bot-music-k2-ch-music')).toBe(true);
+    expect(useVoiceStore.getState().participantMutes.has('bot-music-k1-ch-music')).toBe(false);
   });
 });

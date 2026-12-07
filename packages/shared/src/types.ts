@@ -1534,6 +1534,10 @@ export interface MusicPlayerState {
   channelId: string;
   botConnected: boolean;
   botName: string;
+  /** ID of the per-space API key currently holding the bot slot for this channel (if any). */
+  botKeyId?: string | null;
+  /** LiveKit participant user ID (identity prefix) of the active music bot for this channel. */
+  botParticipantId?: string | null;
   status: MusicPlaybackStatus;
   currentTrack: MusicTrack | null;
   positionSec: number;
@@ -2526,6 +2530,8 @@ export interface SpaceApiKeySummary {
   createdBy: string | null;
   lastUsedAt: number | null;
   createdAt: number;
+  /** Voice channels where this API key currently holds an active bot lock. */
+  activeChannels?: Array<{ channelId: string; channelName: string; botName: string }>;
 }
 
 export interface CreateSpaceApiKeyRequest {
@@ -2552,6 +2558,7 @@ export interface SpaceBotInfoResponse {
   voiceChannels: Array<{
     id: string;
     name: string;
+    activeBot?: { keyId: string | null; botName: string } | null;
   }>;
 }
 

@@ -550,7 +550,10 @@
     "bypassPlayNextTitle": "Tocar \"{{title}}\" a seguir (Bypass)",
     "playTrackNowTitle": "Tocar \"{{title}}\" agora (Bypass)",
     "shuffleQueue": "Embaralhar",
-    "queueEmptyHint": "A fila está vazia — busque uma música ou cole uma URL acima."
+    "queueEmptyHint": "A fila está vazia — busque uma música ou cole uma URL acima.",
+    "channelBotShort": "Bot de música",
+    "channelActiveIdleTitle": "{{botName}} conectado neste canal",
+    "channelActivePlayingTitle": "{{botName}} tocando: {{track}}"
   },
   "cameraPreview": {
     "title": "Prévia da Câmera",

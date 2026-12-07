@@ -13,6 +13,15 @@ import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
 import { hasPermission, PermissionBits } from '../utils/permissions.js';
 import { sendError } from '../utils/httpErrors.js';
+import { connectionManager } from '../ws/handler.js';
+import {
+  claimOrVerifyBotSlot,
+  getChannelActiveBotLock,
+  releaseBotLocksForKey,
+  releaseBotSlot,
+  type BotCallerIdentity,
+  type BotLockRole,
+} from '../utils/musicState.js';
 import {
   extractApiKeyFromRequest,
   generateSpaceApiKey,
@@ -55,7 +64,32 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         .orderBy(desc(schema.spaceApiKeys.createdAt))
         .all();
 
-      return reply.code(200).send({ apiKeys: rows.map(toSummary) });
+      const voiceChannels = db
+        .select({ id: schema.channels.id, name: schema.channels.name })
+        .from(schema.channels)
+        .where(and(eq(schema.channels.spaceId, spaceId), eq(schema.channels.type, 'voice')))
+        .all();
+
+      const activeByKeyId = new Map<string, Array<{ channelId: string; channelName: string; botName: string }>>();
+      for (const ch of voiceChannels) {
+        const lock = getChannelActiveBotLock(ch.id, {
+          onExpired: (state) => {
+            connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state });
+          },
+        });
+        if (lock?.keyId) {
+          const list = activeByKeyId.get(lock.keyId) ?? [];
+          list.push({ channelId: ch.id, channelName: ch.name, botName: lock.botName });
+          activeByKeyId.set(lock.keyId, list);
+        }
+      }
+
+      return reply.code(200).send({
+        apiKeys: rows.map((row) => ({
+          ...toSummary(row),
+          activeChannels: activeByKeyId.get(row.id) ?? [],
+        })),
+      });
     },
   );
 
@@ -141,6 +175,12 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       if (!deleted) {
         return sendError(reply, 404, 'not_found');
       }
+
+      const released = releaseBotLocksForKey(keyId);
+      for (const { state } of released) {
+        connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state });
+      }
+
       return reply.code(200).send({ success: true });
     },
   );
@@ -170,6 +210,18 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       .where(and(eq(schema.channels.spaceId, resolved.spaceId), eq(schema.channels.type, 'voice')))
       .all();
 
+    const mappedChannels = voiceChannels.map((ch) => {
+      const lock = getChannelActiveBotLock(ch.id, {
+        onExpired: (state) => {
+          connectionManager.sendToSpace(resolved.spaceId, { type: 'music_state_updated', state });
+        },
+      });
+      return {
+        ...ch,
+        activeBot: lock ? { keyId: lock.keyId, botName: lock.botName } : null,
+      };
+    });
+
     const payload: SpaceBotInfoResponse = {
       space,
       key: {
@@ -177,7 +229,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         name: resolved.name,
         scopes: resolved.scopes,
       },
-      voiceChannels,
+      voiceChannels: mappedChannels,
     };
     return reply.code(200).send(payload);
   });
@@ -207,6 +259,27 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'forbidden');
       }
 
+      const botName = (request.body?.botName?.trim() || resolved.name || 'Balacopapo App').slice(0, 48);
+      const rawAvatar = typeof request.body?.botAvatarUrl === 'string' ? request.body.botAvatarUrl.trim() : '';
+      const botAvatarUrl = /^https?:\/\/.{1,500}$/i.test(rawAvatar) ? rawAvatar : null;
+
+      const caller: BotCallerIdentity = {
+        ownerId: `key:${resolved.id}`,
+        keyId: resolved.id,
+        defaultName: resolved.name || 'Balacopapo App',
+      };
+      const slot = claimOrVerifyBotSlot(channelId, caller, {
+        mode: 'claim',
+        claimRole: 'voice_bridge',
+        botName,
+        onExpired: (state) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+        },
+      });
+      if (!slot.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: slot.occupiedBy.botName });
+      }
+
       const space = db.select().from(schema.spaces).where(eq(schema.spaces.id, channel.spaceId)).get();
       const category = channel.categoryId
         ? db.select().from(schema.channelCategories).where(eq(schema.channelCategories.id, channel.categoryId)).get()
@@ -220,17 +293,24 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         ?? inst?.maxAudioBitrateKbps
         ?? 510;
       const maxBitrateKbps = Math.max(64, Math.min(510, rawMaxKbps));
-      const stereo = (channel.allowStereoAudio ?? category?.allowStereoAudio ?? space?.allowStereoAudio ?? 1) !== 0;
+      const stereo =
+        (inst?.allowStereoAudio ?? 1) !== 0
+        && (space?.allowStereoAudio ?? 1) !== 0
+        && (category?.allowStereoAudio ?? 1) !== 0
+        && (channel.allowStereoAudio ?? 1) !== 0;
 
       const canBridge = resolved.scopes.includes('voice_bridge');
-      const botName = (request.body?.botName?.trim() || resolved.name || 'Balacopapo App').slice(0, 48);
-      const rawAvatar = typeof request.body?.botAvatarUrl === 'string' ? request.body.botAvatarUrl.trim() : '';
-      const botAvatarUrl = /^https?:\/\/.{1,500}$/i.test(rawAvatar) ? rawAvatar : null;
 
       const token = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
         identity: `bot-bridge-${resolved.id}-${channelId}:${botName}`,
         name: botName,
-        metadata: JSON.stringify({ bot: true, displayName: botName, avatar: botAvatarUrl }),
+        metadata: JSON.stringify({
+          bot: true,
+          displayName: botName,
+          avatar: botAvatarUrl,
+          stereo,
+          maxBitrateBps: maxBitrateKbps * 1000,
+        }),
         ttl: '6h',
       });
       token.addGrant({
@@ -250,6 +330,109 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         maxBitrateBps: maxBitrateKbps * 1000,
         stereo,
       });
+    },
+  );
+
+  app.post<{ Params: { channelId: string }; Body: { role?: unknown } }>(
+    '/api/spaces/bot/:channelId/release',
+    async (request, reply) => {
+      const rawApiKey = extractApiKeyFromRequest(request);
+      const resolved = rawApiKey ? resolveSpaceApiKey(rawApiKey) : null;
+      if (!resolved) {
+        return sendError(reply, 401, 'unauthorized');
+      }
+      if (!resolved.scopes.includes('voice_bridge') && !resolved.scopes.includes('music')) {
+        return sendError(reply, 403, 'forbidden');
+      }
+
+      const rawRole = request.body?.role;
+      let role: BotLockRole | undefined;
+      if (rawRole !== undefined) {
+        if (rawRole !== 'music' && rawRole !== 'voice_bridge') {
+          return sendError(reply, 400, 'validation_failed');
+        }
+        role = rawRole;
+      }
+
+      const { channelId } = request.params;
+      const db = getDb();
+      const channel = db.select().from(schema.channels).where(eq(schema.channels.id, channelId)).get();
+      if (!channel || channel.type !== 'voice') {
+        return sendError(reply, 404, 'channel_not_found');
+      }
+      if (channel.spaceId !== resolved.spaceId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+
+      const caller: BotCallerIdentity = {
+        ownerId: `key:${resolved.id}`,
+        keyId: resolved.id,
+        defaultName: resolved.name || 'Balacopapo App',
+      };
+      const result = releaseBotSlot(channelId, caller, role, {
+        onExpired: (expiredState) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+        },
+      });
+      if (!result.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: result.occupiedBy.botName });
+      }
+      if (result.stateChanged) {
+        connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+      }
+
+      return reply.code(200).send({ ok: true });
+    },
+  );
+
+  app.post<{ Params: { channelId: string }; Body: { role?: unknown } | undefined }>(
+    '/api/spaces/bot/:channelId/heartbeat',
+    async (request, reply) => {
+      const rawApiKey = extractApiKeyFromRequest(request);
+      const resolved = rawApiKey ? resolveSpaceApiKey(rawApiKey) : null;
+      if (!resolved) {
+        return sendError(reply, 401, 'unauthorized');
+      }
+      if (!resolved.scopes.includes('voice_bridge') && !resolved.scopes.includes('music')) {
+        return sendError(reply, 403, 'forbidden');
+      }
+
+      const rawRole = request.body?.role;
+      let role: BotLockRole = 'voice_bridge';
+      if (rawRole !== undefined) {
+        if (rawRole !== 'music' && rawRole !== 'voice_bridge') {
+          return sendError(reply, 400, 'validation_failed');
+        }
+        role = rawRole;
+      }
+
+      const { channelId } = request.params;
+      const db = getDb();
+      const channel = db.select().from(schema.channels).where(eq(schema.channels.id, channelId)).get();
+      if (!channel || channel.type !== 'voice') {
+        return sendError(reply, 404, 'channel_not_found');
+      }
+      if (channel.spaceId !== resolved.spaceId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+
+      const caller: BotCallerIdentity = {
+        ownerId: `key:${resolved.id}`,
+        keyId: resolved.id,
+        defaultName: resolved.name || 'Balacopapo App',
+      };
+      const slot = claimOrVerifyBotSlot(channelId, caller, {
+        mode: 'claim',
+        claimRole: role,
+        onExpired: (expiredState) => {
+          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+        },
+      });
+      if (!slot.ok) {
+        return sendError(reply, 409, 'bot_channel_occupied', { botName: slot.occupiedBy.botName });
+      }
+
+      return reply.code(200).send({ ok: true });
     },
   );
 }

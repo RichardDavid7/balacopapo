@@ -1,23 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isPrivateLanHttpUrl } from './dlna.js';
 import { appDataDir, cacheDir, settingsFile } from './paths.js';
 import { readBuildInfo, type UpdateChannel } from './updater.js';
 
-export interface Settings {
+export interface BotProfile {
+  id: string;
+  name: string;
   baseUrl: string;
   apiKey: string;
   /** Vazio = todos os canais de voz do Espaço. */
   channelIds: string[];
   botName: string;
   botAvatarUrl: string;
-  cacheMaxMb: number;
-  idleLeaveSec: number;
-  navidromeUrl: string;
-  navidromeUser: string;
-  navidromePassword: string;
-  updateChannel: UpdateChannel;
-  dlnaManualUrls: string[];
   discordBotToken: string;
   discordGuildId: string;
   discordChannelId: string;
@@ -28,21 +24,69 @@ export interface Settings {
   bridgeBotAvatarUrl: string;
 }
 
+export interface PublicBotProfile {
+  id: string;
+  name: string;
+  isActive: boolean;
+  baseUrl: string;
+  hasApiKey: boolean;
+  channelIds: string[];
+  botName: string;
+  botAvatarUrl: string;
+  discordTokenSet: boolean;
+  discordGuildId: string;
+  discordChannelId: string;
+  bridgeBalacopapoChannelId: string;
+  discordToBalacopapoVolume: number;
+  balacopapoToDiscordVolume: number;
+  bridgeBotName: string;
+  bridgeBotAvatarUrl: string;
+}
+
+export interface GlobalSettings {
+  cacheMaxMb: number;
+  idleLeaveSec: number;
+  navidromeUrl: string;
+  navidromeUser: string;
+  navidromePassword: string;
+  updateChannel: UpdateChannel;
+  dlnaManualUrls: string[];
+}
+
+export interface SettingsStore extends GlobalSettings {
+  version: 2;
+  activeProfileId: string;
+  profiles: BotProfile[];
+}
+
+export interface Settings extends GlobalSettings {
+  baseUrl: string;
+  apiKey: string;
+  /** Vazio = todos os canais de voz do Espaço. */
+  channelIds: string[];
+  botName: string;
+  botAvatarUrl: string;
+  discordBotToken: string;
+  discordGuildId: string;
+  discordChannelId: string;
+  bridgeBalacopapoChannelId: string;
+  discordToBalacopapoVolume: number;
+  balacopapoToDiscordVolume: number;
+  bridgeBotName: string;
+  bridgeBotAvatarUrl: string;
+}
+
+export const MAX_PROFILES = 50;
 const DEFAULT_UPDATE_CHANNEL: UpdateChannel = readBuildInfo().channel;
 
-export const DEFAULT_SETTINGS: Settings = {
+export const DEFAULT_PROFILE: BotProfile = {
+  id: 'default',
+  name: 'Perfil Padrão',
   baseUrl: '',
   apiKey: '',
   channelIds: [],
   botName: 'Balacopapo Música',
   botAvatarUrl: '',
-  cacheMaxMb: 2048,
-  idleLeaveSec: 300,
-  navidromeUrl: '',
-  navidromeUser: '',
-  navidromePassword: '',
-  updateChannel: DEFAULT_UPDATE_CHANNEL,
-  dlnaManualUrls: [],
   discordBotToken: '',
   discordGuildId: '',
   discordChannelId: '',
@@ -51,6 +95,33 @@ export const DEFAULT_SETTINGS: Settings = {
   balacopapoToDiscordVolume: 100,
   bridgeBotName: 'Ponte Discord',
   bridgeBotAvatarUrl: '',
+};
+
+export const DEFAULT_GLOBALS: GlobalSettings = {
+  cacheMaxMb: 2048,
+  idleLeaveSec: 300,
+  navidromeUrl: '',
+  navidromeUser: '',
+  navidromePassword: '',
+  updateChannel: DEFAULT_UPDATE_CHANNEL,
+  dlnaManualUrls: [],
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  baseUrl: DEFAULT_PROFILE.baseUrl,
+  apiKey: DEFAULT_PROFILE.apiKey,
+  channelIds: DEFAULT_PROFILE.channelIds,
+  botName: DEFAULT_PROFILE.botName,
+  botAvatarUrl: DEFAULT_PROFILE.botAvatarUrl,
+  ...DEFAULT_GLOBALS,
+  discordBotToken: DEFAULT_PROFILE.discordBotToken,
+  discordGuildId: DEFAULT_PROFILE.discordGuildId,
+  discordChannelId: DEFAULT_PROFILE.discordChannelId,
+  bridgeBalacopapoChannelId: DEFAULT_PROFILE.bridgeBalacopapoChannelId,
+  discordToBalacopapoVolume: DEFAULT_PROFILE.discordToBalacopapoVolume,
+  balacopapoToDiscordVolume: DEFAULT_PROFILE.balacopapoToDiscordVolume,
+  bridgeBotName: DEFAULT_PROFILE.bridgeBotName,
+  bridgeBotAvatarUrl: DEFAULT_PROFILE.bridgeBotAvatarUrl,
 };
 
 const MASKED_SECRET_RE = /^[•*\u2022]+$/;
@@ -82,9 +153,8 @@ function normalizeDlnaManualUrls(raw: unknown, fallback: string[]): string[] {
   return result;
 }
 
-export function normalizeSettings(input: Partial<Settings>, base: Settings = DEFAULT_SETTINGS): Settings {
-  const num = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : def);
-  let baseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim().replace(/\/+$/, '') : base.baseUrl;
+function normalizeBaseUrl(raw: unknown, fallback: string): string {
+  let baseUrl = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : fallback;
   if (baseUrl) {
     if (!/^https?:\/\//i.test(baseUrl)) throw new Error('A URL deve começar com http:// ou https://');
     try {
@@ -93,6 +163,19 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
       throw new Error('URL da instância inválida');
     }
   }
+  return baseUrl;
+}
+
+function normalizeAvatarUrl(raw: unknown, fallback: string, errMessage: string): string {
+  const clean = typeof raw === 'string' ? raw.trim() : fallback;
+  if (clean && !/^https?:\/\//i.test(clean)) {
+    throw new Error(errMessage);
+  }
+  return clean.slice(0, 500);
+}
+
+export function normalizeGlobals(input: Partial<GlobalSettings>, base: GlobalSettings = DEFAULT_GLOBALS): GlobalSettings {
+  const num = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : def);
   let navidromeUrl =
     typeof input.navidromeUrl === 'string' ? input.navidromeUrl.trim().replace(/\/+$/, '') : base.navidromeUrl;
   if (navidromeUrl) {
@@ -111,29 +194,12 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
       throw new Error('URL do Navidrome inválida');
     }
   }
-  const rawAvatar = typeof input.botAvatarUrl === 'string' ? input.botAvatarUrl.trim() : base.botAvatarUrl;
-  if (rawAvatar && !/^https?:\/\//i.test(rawAvatar)) {
-    throw new Error('A URL da foto do bot deve começar com http:// ou https://');
-  }
-  const rawBridgeAvatar =
-    typeof input.bridgeBotAvatarUrl === 'string' ? input.bridgeBotAvatarUrl.trim() : base.bridgeBotAvatarUrl;
-  if (rawBridgeAvatar && !/^https?:\/\//i.test(rawBridgeAvatar)) {
-    throw new Error('A URL da foto da ponte deve começar com http:// ou https://');
-  }
   const navidromeUser =
     typeof input.navidromeUser === 'string' ? input.navidromeUser.trim().slice(0, 128) : base.navidromeUser;
   const navidromePassword =
     typeof input.navidromePassword === 'string' && !isMaskedSecret(input.navidromePassword)
       ? input.navidromePassword.slice(0, 256)
       : base.navidromePassword;
-  const apiKey =
-    typeof input.apiKey === 'string' && !isMaskedSecret(input.apiKey)
-      ? input.apiKey.trim()
-      : base.apiKey;
-  const discordBotToken =
-    typeof input.discordBotToken === 'string' && !isMaskedSecret(input.discordBotToken)
-      ? input.discordBotToken.trim().slice(0, 256)
-      : base.discordBotToken;
   const updateChannel: UpdateChannel =
     input.updateChannel === 'alpha'
       ? 'alpha'
@@ -141,6 +207,54 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
         ? 'stable'
         : base.updateChannel;
   const dlnaManualUrls = normalizeDlnaManualUrls(input.dlnaManualUrls, base.dlnaManualUrls);
+
+  return {
+    cacheMaxMb: num(input.cacheMaxMb, base.cacheMaxMb),
+    idleLeaveSec: num(input.idleLeaveSec, base.idleLeaveSec),
+    navidromeUrl,
+    navidromeUser,
+    navidromePassword,
+    updateChannel,
+    dlnaManualUrls,
+  };
+}
+
+export function normalizeProfile(
+  input: Partial<BotProfile>,
+  base: BotProfile = DEFAULT_PROFILE,
+  options?: { requireNonEmptyName?: boolean },
+): BotProfile {
+  const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim().slice(0, 64) : base.id;
+  let name = base.name;
+  if (input.name !== undefined) {
+    const trimmed = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!trimmed) {
+      if (options?.requireNonEmptyName) {
+        throw new Error('Informe um nome para o perfil');
+      }
+    } else {
+      name = trimmed.slice(0, 64);
+    }
+  }
+  const baseUrl = normalizeBaseUrl(input.baseUrl, base.baseUrl);
+  const apiKey =
+    typeof input.apiKey === 'string' && !isMaskedSecret(input.apiKey)
+      ? input.apiKey.trim()
+      : base.apiKey;
+  const botAvatarUrl = normalizeAvatarUrl(
+    input.botAvatarUrl,
+    base.botAvatarUrl,
+    'A URL da foto do bot deve começar com http:// ou https://',
+  );
+  const bridgeBotAvatarUrl = normalizeAvatarUrl(
+    input.bridgeBotAvatarUrl,
+    base.bridgeBotAvatarUrl,
+    'A URL da foto da ponte deve começar com http:// ou https://',
+  );
+  const discordBotToken =
+    typeof input.discordBotToken === 'string' && !isMaskedSecret(input.discordBotToken)
+      ? input.discordBotToken.trim().slice(0, 256)
+      : base.discordBotToken;
   const discordGuildId =
     typeof input.discordGuildId === 'string' ? input.discordGuildId.trim().slice(0, 64) : base.discordGuildId;
   const discordChannelId =
@@ -154,22 +268,20 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
       ? input.bridgeBotName.trim()
       : base.bridgeBotName
   ).slice(0, 48);
+  const botName = (
+    typeof input.botName === 'string' && input.botName.trim() ? input.botName.trim() : base.botName
+  ).slice(0, 48);
 
   return {
+    id,
+    name,
     baseUrl,
     apiKey,
     channelIds: Array.isArray(input.channelIds)
       ? input.channelIds.filter((c): c is string => typeof c === 'string' && c.length > 0)
-      : base.channelIds,
-    botName: (typeof input.botName === 'string' && input.botName.trim() ? input.botName.trim() : base.botName).slice(0, 48),
-    botAvatarUrl: rawAvatar.slice(0, 500),
-    cacheMaxMb: num(input.cacheMaxMb, base.cacheMaxMb),
-    idleLeaveSec: num(input.idleLeaveSec, base.idleLeaveSec),
-    navidromeUrl,
-    navidromeUser,
-    navidromePassword,
-    updateChannel,
-    dlnaManualUrls,
+      : [...base.channelIds],
+    botName,
+    botAvatarUrl,
     discordBotToken,
     discordGuildId,
     discordChannelId,
@@ -177,36 +289,343 @@ export function normalizeSettings(input: Partial<Settings>, base: Settings = DEF
     discordToBalacopapoVolume: clampBridgeVolume(input.discordToBalacopapoVolume, base.discordToBalacopapoVolume),
     balacopapoToDiscordVolume: clampBridgeVolume(input.balacopapoToDiscordVolume, base.balacopapoToDiscordVolume),
     bridgeBotName,
-    bridgeBotAvatarUrl: rawBridgeAvatar.slice(0, 500),
+    bridgeBotAvatarUrl,
   };
 }
 
-export async function loadSettings(home = appDataDir(), env: NodeJS.ProcessEnv = process.env): Promise<Settings> {
-  let s = DEFAULT_SETTINGS;
-  try {
-    s = normalizeSettings(JSON.parse(await fs.readFile(settingsFile(home), 'utf8')) as Partial<Settings>);
-  } catch {
-    /* sem arquivo ainda */
+export function normalizeSettings(input: Partial<Settings>, base: Settings = DEFAULT_SETTINGS): Settings {
+  const globals = normalizeGlobals(input, base);
+  const profileBase: BotProfile = {
+    id: DEFAULT_PROFILE.id,
+    name: DEFAULT_PROFILE.name,
+    baseUrl: base.baseUrl,
+    apiKey: base.apiKey,
+    channelIds: base.channelIds,
+    botName: base.botName,
+    botAvatarUrl: base.botAvatarUrl,
+    discordBotToken: base.discordBotToken,
+    discordGuildId: base.discordGuildId,
+    discordChannelId: base.discordChannelId,
+    bridgeBalacopapoChannelId: base.bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: base.discordToBalacopapoVolume,
+    balacopapoToDiscordVolume: base.balacopapoToDiscordVolume,
+    bridgeBotName: base.bridgeBotName,
+    bridgeBotAvatarUrl: base.bridgeBotAvatarUrl,
+  };
+  const prof = normalizeProfile(input, profileBase);
+  return {
+    baseUrl: prof.baseUrl,
+    apiKey: prof.apiKey,
+    channelIds: prof.channelIds,
+    botName: prof.botName,
+    botAvatarUrl: prof.botAvatarUrl,
+    ...globals,
+    discordBotToken: prof.discordBotToken,
+    discordGuildId: prof.discordGuildId,
+    discordChannelId: prof.discordChannelId,
+    bridgeBalacopapoChannelId: prof.bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: prof.discordToBalacopapoVolume,
+    balacopapoToDiscordVolume: prof.balacopapoToDiscordVolume,
+    bridgeBotName: prof.bridgeBotName,
+    bridgeBotAvatarUrl: prof.bridgeBotAvatarUrl,
+  };
+}
+
+export function toPublicProfile(profile: BotProfile, activeProfileId: string): PublicBotProfile {
+  return {
+    id: profile.id,
+    name: profile.name,
+    isActive: profile.id === activeProfileId,
+    baseUrl: profile.baseUrl,
+    hasApiKey: Boolean(profile.apiKey),
+    channelIds: [...profile.channelIds],
+    botName: profile.botName,
+    botAvatarUrl: profile.botAvatarUrl,
+    discordTokenSet: Boolean(profile.discordBotToken),
+    discordGuildId: profile.discordGuildId,
+    discordChannelId: profile.discordChannelId,
+    bridgeBalacopapoChannelId: profile.bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: profile.discordToBalacopapoVolume,
+    balacopapoToDiscordVolume: profile.balacopapoToDiscordVolume,
+    bridgeBotName: profile.bridgeBotName,
+    bridgeBotAvatarUrl: profile.bridgeBotAvatarUrl,
+  };
+}
+
+export function getActiveProfile(store: SettingsStore): BotProfile {
+  return store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0]!;
+}
+
+export function storeToActiveSettings(store: SettingsStore): Settings {
+  const active = getActiveProfile(store);
+  return {
+    baseUrl: active.baseUrl,
+    apiKey: active.apiKey,
+    channelIds: [...active.channelIds],
+    botName: active.botName,
+    botAvatarUrl: active.botAvatarUrl,
+    cacheMaxMb: store.cacheMaxMb,
+    idleLeaveSec: store.idleLeaveSec,
+    navidromeUrl: store.navidromeUrl,
+    navidromeUser: store.navidromeUser,
+    navidromePassword: store.navidromePassword,
+    updateChannel: store.updateChannel,
+    dlnaManualUrls: [...store.dlnaManualUrls],
+    discordBotToken: active.discordBotToken,
+    discordGuildId: active.discordGuildId,
+    discordChannelId: active.discordChannelId,
+    bridgeBalacopapoChannelId: active.bridgeBalacopapoChannelId,
+    discordToBalacopapoVolume: active.discordToBalacopapoVolume,
+    balacopapoToDiscordVolume: active.balacopapoToDiscordVolume,
+    bridgeBotName: active.bridgeBotName,
+    bridgeBotAvatarUrl: active.bridgeBotAvatarUrl,
+  };
+}
+
+export function createProfileInStore(
+  store: SettingsStore,
+  input: Partial<BotProfile>,
+): { store: SettingsStore; profile: BotProfile } {
+  if (store.profiles.length >= MAX_PROFILES) {
+    throw new Error(`Limite máximo de ${MAX_PROFILES} perfis atingido`);
   }
-  // Variáveis de ambiente (modo headless) preenchem o que faltar.
-  if (!s.baseUrl && env.BALACOPAPO_URL) s = { ...s, baseUrl: env.BALACOPAPO_URL.trim().replace(/\/+$/, '') };
-  if (!s.apiKey && env.BALACOPAPO_API_KEY) s = { ...s, apiKey: env.BALACOPAPO_API_KEY.trim() };
-  if (!s.navidromeUrl && env.NAVIDROME_URL) {
+  const existingIds = new Set(store.profiles.map((p) => p.id));
+  let id = crypto.randomBytes(6).toString('hex');
+  while (existingIds.has(id)) {
+    id = crypto.randomBytes(6).toString('hex');
+  }
+  const derivedName =
+    typeof input.name === 'string'
+      ? input.name
+      : typeof input.botName === 'string' && input.botName.trim()
+        ? input.botName.trim()
+        : `Perfil ${store.profiles.length + 1}`;
+  const profile = normalizeProfile(
+    { ...input, id, name: derivedName },
+    { ...DEFAULT_PROFILE, id, name: `Perfil ${store.profiles.length + 1}` },
+    { requireNonEmptyName: true },
+  );
+  return {
+    store: {
+      ...store,
+      profiles: [...store.profiles, profile],
+    },
+    profile,
+  };
+}
+
+export function updateProfileInStore(
+  store: SettingsStore,
+  id: string,
+  patch: Partial<BotProfile>,
+): { store: SettingsStore; profile: BotProfile } {
+  const idx = store.profiles.findIndex((p) => p.id === id);
+  if (idx < 0) {
+    throw new Error('Perfil não encontrado');
+  }
+  const current = store.profiles[idx]!;
+  const updated = normalizeProfile(
+    { ...patch, id: current.id },
+    current,
+    { requireNonEmptyName: patch.name !== undefined },
+  );
+  const profiles = [...store.profiles];
+  profiles[idx] = updated;
+  return {
+    store: {
+      ...store,
+      profiles,
+    },
+    profile: updated,
+  };
+}
+
+export function deleteProfileInStore(store: SettingsStore, id: string): SettingsStore {
+  const idx = store.profiles.findIndex((p) => p.id === id);
+  if (idx < 0) {
+    throw new Error('Perfil não encontrado');
+  }
+  if (store.profiles.length <= 1) {
+    throw new Error('Não é possível remover o único perfil existente');
+  }
+  const remaining = store.profiles.filter((p) => p.id !== id);
+  const activeProfileId = store.activeProfileId === id ? remaining[0]!.id : store.activeProfileId;
+  return {
+    ...store,
+    activeProfileId,
+    profiles: remaining,
+  };
+}
+
+export function setActiveProfileInStore(store: SettingsStore, id: string): SettingsStore {
+  if (!store.profiles.some((p) => p.id === id)) {
+    throw new Error('Perfil não encontrado');
+  }
+  return {
+    ...store,
+    activeProfileId: id,
+  };
+}
+
+function normalizeRawStore(raw: unknown): SettingsStore {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      version: 2,
+      activeProfileId: DEFAULT_PROFILE.id,
+      profiles: [{ ...DEFAULT_PROFILE, channelIds: [] }],
+      ...DEFAULT_GLOBALS,
+      dlnaManualUrls: [],
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const globals = normalizeGlobals(obj as Partial<GlobalSettings>, DEFAULT_GLOBALS);
+
+  if (!Array.isArray(obj.profiles)) {
+    // Migração v1 -> v2 preservando integralmente todos os campos existentes
+    const v1 = obj as Partial<Settings>;
+    const migratedName =
+      typeof v1.botName === 'string' && v1.botName.trim() ? v1.botName.trim().slice(0, 64) : 'Perfil Principal';
+    const migrated = normalizeProfile(
+      {
+        ...v1,
+        id: 'default',
+        name: migratedName,
+      },
+      { ...DEFAULT_PROFILE, id: 'default', name: migratedName },
+    );
+    return {
+      version: 2,
+      activeProfileId: migrated.id,
+      profiles: [migrated],
+      ...globals,
+    };
+  }
+
+  const profiles: BotProfile[] = [];
+  const seenIds = new Set<string>();
+  for (const item of obj.profiles) {
+    if (!item || typeof item !== 'object') continue;
     try {
-      s = normalizeSettings({ navidromeUrl: env.NAVIDROME_URL }, s);
+      const p = normalizeProfile(item as Partial<BotProfile>, DEFAULT_PROFILE);
+      let pid = p.id || `p-${profiles.length + 1}`;
+      if (seenIds.has(pid)) {
+        pid = crypto.randomBytes(6).toString('hex');
+      }
+      seenIds.add(pid);
+      profiles.push({ ...p, id: pid });
+      if (profiles.length >= MAX_PROFILES) break;
+    } catch {
+      /* ignora perfil malformado */
+    }
+  }
+  if (profiles.length === 0) {
+    profiles.push({ ...DEFAULT_PROFILE, channelIds: [] });
+  }
+  const requestedActive = typeof obj.activeProfileId === 'string' ? obj.activeProfileId : '';
+  const activeProfileId = profiles.some((p) => p.id === requestedActive) ? requestedActive : profiles[0]!.id;
+
+  return {
+    version: 2,
+    activeProfileId,
+    profiles,
+    ...globals,
+  };
+}
+
+function applyEnvFallbacksToStore(store: SettingsStore, env: NodeJS.ProcessEnv): SettingsStore {
+  const active = getActiveProfile(store);
+  let nextActive = active;
+  let nextGlobals: GlobalSettings = {
+    cacheMaxMb: store.cacheMaxMb,
+    idleLeaveSec: store.idleLeaveSec,
+    navidromeUrl: store.navidromeUrl,
+    navidromeUser: store.navidromeUser,
+    navidromePassword: store.navidromePassword,
+    updateChannel: store.updateChannel,
+    dlnaManualUrls: store.dlnaManualUrls,
+  };
+
+  if (!nextActive.baseUrl && env.BALACOPAPO_URL) {
+    try {
+      nextActive = normalizeProfile({ baseUrl: env.BALACOPAPO_URL }, nextActive);
+    } catch {
+      nextActive = { ...nextActive, baseUrl: env.BALACOPAPO_URL.trim().replace(/\/+$/, '') };
+    }
+  }
+  if (!nextActive.apiKey && env.BALACOPAPO_API_KEY) {
+    nextActive = { ...nextActive, apiKey: env.BALACOPAPO_API_KEY.trim() };
+  }
+  if (!nextActive.discordBotToken && env.DISCORD_BOT_TOKEN) {
+    nextActive = { ...nextActive, discordBotToken: env.DISCORD_BOT_TOKEN.trim().slice(0, 256) };
+  }
+  if (!nextGlobals.navidromeUrl && env.NAVIDROME_URL) {
+    try {
+      nextGlobals = normalizeGlobals({ navidromeUrl: env.NAVIDROME_URL }, nextGlobals);
     } catch {
       /* ignora URL de ambiente inválida */
     }
   }
-  if (!s.navidromeUser && env.NAVIDROME_USER) s = { ...s, navidromeUser: env.NAVIDROME_USER.trim().slice(0, 128) };
-  if (!s.navidromePassword && env.NAVIDROME_PASSWORD) s = { ...s, navidromePassword: env.NAVIDROME_PASSWORD.slice(0, 256) };
-  if (!s.discordBotToken && env.DISCORD_BOT_TOKEN) s = { ...s, discordBotToken: env.DISCORD_BOT_TOKEN.trim().slice(0, 256) };
-  return s;
+  if (!nextGlobals.navidromeUser && env.NAVIDROME_USER) {
+    nextGlobals = { ...nextGlobals, navidromeUser: env.NAVIDROME_USER.trim().slice(0, 128) };
+  }
+  if (!nextGlobals.navidromePassword && env.NAVIDROME_PASSWORD) {
+    nextGlobals = { ...nextGlobals, navidromePassword: env.NAVIDROME_PASSWORD.slice(0, 256) };
+  }
+
+  if (nextActive === active) {
+    return { ...store, ...nextGlobals };
+  }
+  return {
+    ...store,
+    ...nextGlobals,
+    profiles: store.profiles.map((p) => (p.id === active.id ? nextActive : p)),
+  };
 }
 
-export async function saveSettings(s: Settings, home = appDataDir()): Promise<void> {
+export async function loadSettingsStore(
+  home = appDataDir(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SettingsStore> {
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(await fs.readFile(settingsFile(home), 'utf8'));
+  } catch {
+    /* sem arquivo ainda */
+  }
+  const store = normalizeRawStore(raw);
+  return applyEnvFallbacksToStore(store, env);
+}
+
+export async function saveSettingsStore(store: SettingsStore, home = appDataDir()): Promise<void> {
   await fs.mkdir(path.dirname(settingsFile(home)), { recursive: true });
-  await fs.writeFile(settingsFile(home), JSON.stringify(s, null, 2), { mode: 0o600 });
+  await fs.writeFile(settingsFile(home), JSON.stringify(store, null, 2), { mode: 0o600 });
+}
+
+export async function loadSettings(home = appDataDir(), env: NodeJS.ProcessEnv = process.env): Promise<Settings> {
+  const store = await loadSettingsStore(home, env);
+  return storeToActiveSettings(store);
+}
+
+export async function saveSettings(s: Settings, home = appDataDir(), profileName?: string): Promise<void> {
+  // Read-modify-write sem env fallbacks para preservar perfis inativos intactos em disco
+  const store = await loadSettingsStore(home, {});
+  const globals = normalizeGlobals(s, store);
+  const active = getActiveProfile(store);
+  const updatedActive = normalizeProfile(
+    {
+      ...s,
+      id: active.id,
+      name: typeof profileName === 'string' && profileName.trim() ? profileName.trim() : active.name,
+    },
+    active,
+  );
+  const nextStore: SettingsStore = {
+    version: 2,
+    activeProfileId: store.activeProfileId,
+    profiles: store.profiles.map((p) => (p.id === active.id ? updatedActive : p)),
+    ...globals,
+  };
+  await saveSettingsStore(nextStore, home);
 }
 
 export interface UtilitiesConfig {

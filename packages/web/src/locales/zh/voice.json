@@ -546,7 +546,10 @@
     "bypassPlayNextTitle": "让“{{title}}”下一首播放（管理员绕过）",
     "playTrackNowTitle": "立即播放“{{title}}”（管理员绕过）",
     "shuffleQueue": "随机排序",
-    "queueEmptyHint": "队列为空 — 在上方搜索歌曲或粘贴链接即可添加。"
+    "queueEmptyHint": "队列为空 — 在上方搜索歌曲或粘贴链接即可添加。",
+    "channelBotShort": "音乐机器人",
+    "channelActiveIdleTitle": "{{botName}} 已连接至此频道",
+    "channelActivePlayingTitle": "{{botName}} 正在播放：{{track}}"
   },
   "cameraPreview": {
     "title": "摄像头预览",

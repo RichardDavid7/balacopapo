@@ -539,6 +539,7 @@ export class BackspaceApiClient {
   };
 
   readonly music: {
+    listBySpace: (spaceId: string) => Promise<{ states: MusicPlayerState[] }>;
     getState: (channelId: string) => Promise<MusicPlayerState>;
     enqueue: (channelId: string, data: MusicQueueAddRequest) => Promise<MusicPlayerState>;
     voteSkip: (channelId: string) => Promise<{ state: MusicPlayerState; skipped: boolean; requiredVotes: number }>;
@@ -1254,6 +1255,8 @@ export class BackspaceApiClient {
     };
 
     this.music = {
+      listBySpace: (spaceId) =>
+        request<{ states: MusicPlayerState[] }>('GET', `/spaces/${encodeURIComponent(spaceId)}/music`),
       getState: (channelId) =>
         request<MusicPlayerState>('GET', `/channels/${encodeURIComponent(channelId)}/music`),
       enqueue: (channelId, data) =>

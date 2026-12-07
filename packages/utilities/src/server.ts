@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { MusicBotCommandType } from '@backspace/shared';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { ChannelOccupiedError } from './api.js';
 import type { Controller } from './controller.js';
 import {
   listDiscordGuilds,
@@ -17,7 +18,23 @@ import {
   pingNavidrome,
   searchNavidrome,
 } from './navidrome.js';
-import { isMaskedSecret, loadSettings, normalizeSettings, saveSettings } from './settings.js';
+import {
+  createProfileInStore,
+  deleteProfileInStore,
+  getActiveProfile,
+  isMaskedSecret,
+  loadSettings,
+  loadSettingsStore,
+  normalizeSettings,
+  saveSettings,
+  saveSettingsStore,
+  setActiveProfileInStore,
+  storeToActiveSettings,
+  toPublicProfile,
+  updateProfileInStore,
+  type BotProfile,
+  type SettingsStore,
+} from './settings.js';
 import { UI_HTML } from './ui.js';
 
 const require = createRequire(import.meta.url);
@@ -46,6 +63,16 @@ async function readJson(req: http.IncomingMessage): Promise<Record<string, unkno
 
 /** UI local (somente 127.0.0.1). Valida Host/Origin contra DNS rebinding e CSRF. */
 export function startUiServer(controller: Controller, home: string | undefined, port: number): Promise<http.Server> {
+  let storeChain: Promise<void> = Promise.resolve();
+  const withStoreLock = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = storeChain.then(fn, fn);
+    storeChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
   const send = (res: http.ServerResponse, code: number, body: unknown, type = 'application/json') => {
     const headers: Record<string, string> = {
       'Content-Type': `${type}; charset=utf-8`,
@@ -65,7 +92,7 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       const addr = server.address();
       const activePort = typeof addr === 'object' && addr ? addr.port : port;
       if (!isLocalHost(req.headers.host, activePort)) return send(res, 403, { error: 'host inválido' });
-      if (req.method === 'POST') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
         const origin = req.headers.origin;
         if (origin && !isLocalHost(origin.replace(/^https?:\/\//, ''), activePort)) {
           return send(res, 403, { error: 'origem inválida' });
@@ -87,9 +114,146 @@ export function startUiServer(controller: Controller, home: string | undefined, 
         controller.clearLogs();
         return send(res, 200, { ok: true });
       }
-      if (req.method === 'GET' && url === '/api/settings') {
-        const s = await loadSettings(home);
+
+      // ─── Perfis Multi-API & Configurações ──────────────────────────────────
+      if (req.method === 'GET' && url === '/api/profiles') {
+        const store = await loadSettingsStore(home);
         return send(res, 200, {
+          activeProfileId: store.activeProfileId,
+          profiles: store.profiles.map((p) => toPublicProfile(p, store.activeProfileId)),
+        });
+      }
+      if (req.method === 'POST' && url === '/api/profiles') {
+        const body = await readJson(req);
+        const activate = body.activate === true;
+        if (!activate) {
+          const created = await withStoreLock(async () => {
+            const diskStore = await loadSettingsStore(home, {});
+            const result = createProfileInStore(diskStore, body as Partial<BotProfile>);
+            await saveSettingsStore(result.store, home);
+            return result;
+          });
+          return send(res, 200, {
+            activeProfileId: created.store.activeProfileId,
+            profile: toPublicProfile(created.profile, created.store.activeProfileId),
+            profiles: created.store.profiles.map((p) => toPublicProfile(p, created.store.activeProfileId)),
+          });
+        }
+
+        // Pré-valida antes de parar o bot ativo; a mutação real ocorre dentro do mutex após stopLocked()
+        await withStoreLock(async () => {
+          const diskStore = await loadSettingsStore(home, {});
+          createProfileInStore(diskStore, body as Partial<BotProfile>);
+        });
+        let committedStore!: SettingsStore;
+        let createdProfile!: BotProfile;
+        await controller.switchProfile(async () => {
+          return withStoreLock(async () => {
+            const diskStore = await loadSettingsStore(home, {});
+            const created = createProfileInStore(diskStore, body as Partial<BotProfile>);
+            const nextStore = setActiveProfileInStore(created.store, created.profile.id);
+            await saveSettingsStore(nextStore, home);
+            createdProfile = created.profile;
+            committedStore = nextStore;
+            return loadSettings(home);
+          });
+        });
+        return send(res, 200, {
+          activeProfileId: committedStore.activeProfileId,
+          profile: toPublicProfile(createdProfile, committedStore.activeProfileId),
+          profiles: committedStore.profiles.map((p) => toPublicProfile(p, committedStore.activeProfileId)),
+          status: controller.status(),
+        });
+      }
+      const activateProfileMatch = req.method === 'POST' && url.match(/^\/api\/profiles\/([^/]+)\/activate$/);
+      if (activateProfileMatch && activateProfileMatch[1]) {
+        const profileId = decodeURIComponent(activateProfileMatch[1]);
+        await withStoreLock(async () => {
+          const diskStore = await loadSettingsStore(home, {});
+          setActiveProfileInStore(diskStore, profileId);
+        });
+        let committedStore!: SettingsStore;
+        await controller.switchProfile(async () => {
+          return withStoreLock(async () => {
+            const diskStore = await loadSettingsStore(home, {});
+            const nextStore = setActiveProfileInStore(diskStore, profileId);
+            await saveSettingsStore(nextStore, home);
+            committedStore = nextStore;
+            return loadSettings(home);
+          });
+        });
+        return send(res, 200, {
+          ok: true,
+          activeProfileId: committedStore.activeProfileId,
+          profiles: committedStore.profiles.map((p) => toPublicProfile(p, committedStore.activeProfileId)),
+          status: controller.status(),
+        });
+      }
+      const profileIdMatch =
+        (req.method === 'PATCH' || req.method === 'POST') && url.match(/^\/api\/profiles\/([^/]+)$/);
+      if (profileIdMatch && profileIdMatch[1]) {
+        const profileId = decodeURIComponent(profileIdMatch[1]);
+        const body = await readJson(req);
+        const updated = await withStoreLock(async () => {
+          const diskStore = await loadSettingsStore(home, {});
+          const resUpdate = updateProfileInStore(diskStore, profileId, body as Partial<BotProfile>);
+          await saveSettingsStore(resUpdate.store, home);
+          return resUpdate;
+        });
+        if (updated.profile.id === updated.store.activeProfileId) {
+          const activeSettings = await loadSettings(home);
+          controller.updateRuntimeSettings(activeSettings);
+        }
+        return send(res, 200, {
+          activeProfileId: updated.store.activeProfileId,
+          profile: toPublicProfile(updated.profile, updated.store.activeProfileId),
+          profiles: updated.store.profiles.map((p) => toPublicProfile(p, updated.store.activeProfileId)),
+        });
+      }
+      const deleteProfileMatch = req.method === 'DELETE' && url.match(/^\/api\/profiles\/([^/]+)$/);
+      if (deleteProfileMatch && deleteProfileMatch[1]) {
+        const profileId = decodeURIComponent(deleteProfileMatch[1]);
+        const preCheck = await withStoreLock(async () => {
+          const diskStore = await loadSettingsStore(home, {});
+          const nextStore = deleteProfileInStore(diskStore, profileId);
+          if (diskStore.activeProfileId !== profileId) {
+            await saveSettingsStore(nextStore, home);
+            return { deletedActive: false as const, nextStore };
+          }
+          return { deletedActive: true as const, nextStore };
+        });
+        let finalStore = preCheck.nextStore;
+        if (preCheck.deletedActive) {
+          await controller.switchProfile(async () => {
+            return withStoreLock(async () => {
+              const diskStore = await loadSettingsStore(home, {});
+              if (diskStore.profiles.some((p) => p.id === profileId)) {
+                const nextStore = deleteProfileInStore(diskStore, profileId);
+                await saveSettingsStore(nextStore, home);
+                finalStore = nextStore;
+              } else {
+                finalStore = diskStore;
+              }
+              return loadSettings(home);
+            });
+          });
+        }
+        return send(res, 200, {
+          ok: true,
+          activeProfileId: finalStore.activeProfileId,
+          profiles: finalStore.profiles.map((p) => toPublicProfile(p, finalStore.activeProfileId)),
+          ...(preCheck.deletedActive ? { status: controller.status() } : {}),
+        });
+      }
+
+      if (req.method === 'GET' && url === '/api/settings') {
+        const store = await loadSettingsStore(home);
+        const s = storeToActiveSettings(store);
+        const active = getActiveProfile(store);
+        return send(res, 200, {
+          activeProfileId: store.activeProfileId,
+          activeProfileName: active.name,
+          profiles: store.profiles.map((p) => toPublicProfile(p, store.activeProfileId)),
           baseUrl: s.baseUrl,
           botName: s.botName,
           botAvatarUrl: s.botAvatarUrl,
@@ -113,11 +277,19 @@ export function startUiServer(controller: Controller, home: string | undefined, 
         });
       }
       if (req.method === 'POST' && url === '/api/settings') {
-        const current = await loadSettings(home);
-        const next = normalizeSettings((await readJson(req)) as never, current);
-        await saveSettings(next, home);
+        const body = await readJson(req);
+        const { next, channelChanged } = await withStoreLock(async () => {
+          const current = await loadSettings(home);
+          const nextSettings = normalizeSettings(body as never, current);
+          const profileName = typeof body.profileName === 'string' ? body.profileName : undefined;
+          await saveSettings(nextSettings, home, profileName);
+          return {
+            next: nextSettings,
+            channelChanged: nextSettings.updateChannel !== current.updateChannel,
+          };
+        });
         controller.updateRuntimeSettings(next);
-        if (next.updateChannel !== current.updateChannel) {
+        if (channelChanged) {
           controller.updater.setChannel(next.updateChannel);
         }
         return send(res, 200, { ok: true });
@@ -136,9 +308,12 @@ export function startUiServer(controller: Controller, home: string | undefined, 
         if (rawChannel !== 'stable' && rawChannel !== 'alpha') {
           return send(res, 400, { error: 'Canal de atualização inválido (use "stable" ou "alpha")' });
         }
-        const current = await loadSettings(home);
-        const next = normalizeSettings({ updateChannel: rawChannel }, current);
-        await saveSettings(next, home);
+        const next = await withStoreLock(async () => {
+          const current = await loadSettings(home);
+          const updated = normalizeSettings({ updateChannel: rawChannel }, current);
+          await saveSettings(updated, home);
+          return updated;
+        });
         controller.updateRuntimeSettings(next);
         controller.updater.setChannel(rawChannel);
         return send(res, 200, controller.updater.getSnapshot());
@@ -204,12 +379,15 @@ export function startUiServer(controller: Controller, home: string | undefined, 
         const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
         if (!rawUrl) return send(res, 400, { error: 'Informe a URL XML do dispositivo DLNA' });
         const dlnaServer = await controller.dlna.addManual(rawUrl);
-        const current = await loadSettings(home);
-        const next = normalizeSettings(
-          { dlnaManualUrls: [...current.dlnaManualUrls, dlnaServer.locationUrl] },
-          current,
-        );
-        await saveSettings(next, home);
+        const next = await withStoreLock(async () => {
+          const current = await loadSettings(home);
+          const updated = normalizeSettings(
+            { dlnaManualUrls: [...current.dlnaManualUrls, dlnaServer.locationUrl] },
+            current,
+          );
+          await saveSettings(updated, home);
+          return updated;
+        });
         controller.updateRuntimeSettings(next);
         return send(res, 200, { server: dlnaServer, servers: controller.dlna.list() });
       }
@@ -277,27 +455,30 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       }
       if (req.method === 'POST' && url === '/api/bridge/start') {
         const body = await readJson(req);
-        const current = await loadSettings(home);
-        const patch: Partial<typeof current> = {};
-        if (typeof body.token === 'string' && !isMaskedSecret(body.token)) patch.discordBotToken = body.token;
-        if (typeof body.guildId === 'string' && body.guildId.trim()) patch.discordGuildId = body.guildId.trim();
-        if (typeof body.discordChannelId === 'string' && body.discordChannelId.trim()) {
-          patch.discordChannelId = body.discordChannelId.trim();
-        }
-        if (typeof body.balacopapoChannelId === 'string' && body.balacopapoChannelId.trim()) {
-          patch.bridgeBalacopapoChannelId = body.balacopapoChannelId.trim();
-        }
-        if (typeof body.discordToBalacopapoVolume === 'number') {
-          patch.discordToBalacopapoVolume = body.discordToBalacopapoVolume;
-        }
-        if (typeof body.balacopapoToDiscordVolume === 'number') {
-          patch.balacopapoToDiscordVolume = body.balacopapoToDiscordVolume;
-        }
-        if (typeof body.bridgeBotName === 'string') patch.bridgeBotName = body.bridgeBotName;
-        if (typeof body.bridgeBotAvatarUrl === 'string') patch.bridgeBotAvatarUrl = body.bridgeBotAvatarUrl;
+        const next = await withStoreLock(async () => {
+          const current = await loadSettings(home);
+          const patch: Partial<typeof current> = {};
+          if (typeof body.token === 'string' && !isMaskedSecret(body.token)) patch.discordBotToken = body.token;
+          if (typeof body.guildId === 'string' && body.guildId.trim()) patch.discordGuildId = body.guildId.trim();
+          if (typeof body.discordChannelId === 'string' && body.discordChannelId.trim()) {
+            patch.discordChannelId = body.discordChannelId.trim();
+          }
+          if (typeof body.balacopapoChannelId === 'string' && body.balacopapoChannelId.trim()) {
+            patch.bridgeBalacopapoChannelId = body.balacopapoChannelId.trim();
+          }
+          if (typeof body.discordToBalacopapoVolume === 'number') {
+            patch.discordToBalacopapoVolume = body.discordToBalacopapoVolume;
+          }
+          if (typeof body.balacopapoToDiscordVolume === 'number') {
+            patch.balacopapoToDiscordVolume = body.balacopapoToDiscordVolume;
+          }
+          if (typeof body.bridgeBotName === 'string') patch.bridgeBotName = body.bridgeBotName;
+          if (typeof body.bridgeBotAvatarUrl === 'string') patch.bridgeBotAvatarUrl = body.bridgeBotAvatarUrl;
 
-        const next = normalizeSettings(patch, current);
-        await saveSettings(next, home);
+          const updated = normalizeSettings(patch, current);
+          await saveSettings(updated, home);
+          return updated;
+        });
         controller.updateRuntimeSettings(next);
 
         const status = await controller.startBridge(
@@ -321,17 +502,20 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       }
       if (req.method === 'POST' && url === '/api/bridge/volumes') {
         const body = await readJson(req);
-        const current = await loadSettings(home);
-        const next = normalizeSettings(
-          {
-            discordToBalacopapoVolume:
-              typeof body.discordToBalacopapoVolume === 'number' ? body.discordToBalacopapoVolume : undefined,
-            balacopapoToDiscordVolume:
-              typeof body.balacopapoToDiscordVolume === 'number' ? body.balacopapoToDiscordVolume : undefined,
-          },
-          current,
-        );
-        await saveSettings(next, home);
+        const next = await withStoreLock(async () => {
+          const current = await loadSettings(home);
+          const updated = normalizeSettings(
+            {
+              discordToBalacopapoVolume:
+                typeof body.discordToBalacopapoVolume === 'number' ? body.discordToBalacopapoVolume : undefined,
+              balacopapoToDiscordVolume:
+                typeof body.balacopapoToDiscordVolume === 'number' ? body.balacopapoToDiscordVolume : undefined,
+            },
+            current,
+          );
+          await saveSettings(updated, home);
+          return updated;
+        });
         controller.setBridgeVolumes(next.discordToBalacopapoVolume, next.balacopapoToDiscordVolume);
         return send(res, 200, {
           ok: true,
@@ -475,6 +659,12 @@ export function startUiServer(controller: Controller, home: string | undefined, 
 
       send(res, 404, { error: 'não encontrado' });
     } catch (err) {
+      if (err instanceof ChannelOccupiedError) {
+        return send(res, 409, { error: err.message, code: err.code, botName: err.botName });
+      }
+      if (err instanceof Error && err.message === 'Perfil não encontrado') {
+        return send(res, 404, { error: err.message });
+      }
       send(res, 400, { error: (err as Error).message });
     }
   });

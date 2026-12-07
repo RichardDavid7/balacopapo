@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { MusicBotCommand, MusicTrack } from '@backspace/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BalacopapoApi } from './api.js';
+import { CHANNELS, SAMPLE_RATE } from './audio.js';
 import type { UtilitiesConfig } from './config.js';
 import { ChannelPlayer } from './player.js';
 import { TrackQueue } from './queue.js';
@@ -12,6 +13,7 @@ const t = (id: string): MusicTrack => ({
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -194,6 +196,118 @@ describe('ChannelPlayer queue commands', () => {
     await player.handleCommand(cmd('queue_jump', { trackId: 'd', nextTrackId: 'd' }));
     expect(player.queue.current?.id).toBe('d');
     expect(player.queue.queue.map((x) => x.id).sort()).toEqual(['b', 'c']);
+
+    await player.leave();
+  });
+
+  it('advances automatically via onTrackEnded and avoids re-enqueueing failed tracks in loopMode=queue', async () => {
+    const { player, api, cmd } = makePlayer();
+    const reportSpy = vi.mocked(api.reportState);
+
+    await player.handleCommand(cmd('loop', { loopMode: 'queue' }));
+    await player.handleCommand(cmd('play', { track: t('a') }));
+    await player.handleCommand(cmd('play', { track: t('b') }));
+    await player.handleCommand(cmd('play', { track: t('c') }));
+    await Promise.resolve();
+
+    const genA = player.snapshot().generation;
+    reportSpy.mockClear();
+
+    // Failed track must NOT be re-enqueued even when loopMode === 'queue'
+    await player.onTrackEnded(genA, true);
+    expect(player.queue.current?.id).toBe('b');
+    expect(player.queue.queue.map((x) => x.id)).toEqual(['c']);
+    expect(reportSpy).toHaveBeenCalledWith(
+      'ch-1',
+      expect.objectContaining({
+        currentTrack: expect.objectContaining({ id: 'b' }),
+        queue: [expect.objectContaining({ id: 'c' })],
+      }),
+    );
+
+    // Natural track end in loopMode === 'queue' re-enqueues 'b' and advances to 'c'
+    const genB = player.snapshot().generation;
+    await player.onTrackEnded(genB, false);
+    expect(player.queue.current?.id).toBe('c');
+    expect(player.queue.queue.map((x) => x.id)).toEqual(['b']);
+
+    // Stale generation is ignored (idempotent)
+    await player.onTrackEnded(genB, false);
+    expect(player.queue.current?.id).toBe('c');
+
+    // Each ChannelPlayer instance gets a distinct sessionId for UI completedGen reset
+    const { player: secondInstance } = makePlayer();
+    expect(typeof player.snapshot().sessionId).toBe('string');
+    expect(player.snapshot().sessionId.length).toBeGreaterThan(0);
+    expect(secondInstance.snapshot().sessionId).not.toBe(player.snapshot().sessionId);
+
+    await player.leave();
+  });
+
+  it('arms stream completion watchdog with pause/resume awareness, safety margin, and non-zero exit handling', async () => {
+    vi.useFakeTimers();
+    const { player, cmd } = makePlayer();
+
+    await player.handleCommand(cmd('play', { track: t('first') }));
+    await player.handleCommand(cmd('play', { track: t('second') }));
+    await Promise.resolve();
+
+    const gen1 = player.snapshot().generation;
+    (player as unknown as { streamStartedAtMs: number; streamStartSec: number }).streamStartedAtMs = Date.now();
+    (player as unknown as { streamStartSec: number }).streamStartSec = 0;
+
+    // 10 seconds of 48kHz stereo 16-bit PCM
+    const tenSecBytes = SAMPLE_RATE * CHANNELS * 2 * 10;
+    // Advance 4 seconds, then stream completes with exitCode !== 0 && pcmBytes > 0 (truncated stream)
+    await vi.advanceTimersByTimeAsync(4000);
+    player.onPosition(gen1, 4);
+    player.onStreamComplete(gen1, { exitCode: 1, pcmBytes: tenSecBytes, aborted: false });
+
+    // Remaining is (10 - 4)s = 6s + 5s safety margin = 11s
+    // Pause at +2s (remaining becomes ~4s + 5s margin)
+    await vi.advanceTimersByTimeAsync(2000);
+    await player.handleCommand(cmd('pause'));
+
+    // Stay paused for 20s -> watchdog MUST NOT fire while paused!
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(player.queue.current?.id).toBe('first');
+
+    // Resume -> re-arms watchdog with remaining (~4s + 5s margin = 9s)
+    await player.handleCommand(cmd('resume'));
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(player.queue.current?.id).toBe('first');
+
+    // Past 9s + safety margin -> watchdog advances automatically to 'second'!
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(player.queue.current?.id).toBe('second');
+
+    // Next track: aborted stream must NOT advance queue
+    await Promise.resolve();
+    const gen2 = player.snapshot().generation;
+    player.onStreamComplete(gen2, { exitCode: 0, pcmBytes: 1000, aborted: true });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(player.queue.current?.id).toBe('second');
+
+    // Immediate failure with 0 PCM bytes skips track immediately
+    await player.handleCommand(cmd('play', { track: t('third') }));
+    player.onStreamComplete(gen2, { exitCode: 1, pcmBytes: 0, aborted: false });
+    await Promise.resolve();
+    expect(player.queue.current?.id).toBe('third');
+
+    // Seek to startSec=30: decodedDurationSec=10s, lastPositionSec=34 -> effectivePlayed=4s -> 11s remaining
+    await player.handleCommand(cmd('play', { track: t('fourth') }));
+    await player.handleCommand(cmd('seek', { positionSec: 30 }));
+    await Promise.resolve();
+    const genSeek = player.snapshot().generation;
+    (player as unknown as { streamStartedAtMs: number; streamStartSec: number }).streamStartedAtMs = Date.now();
+    (player as unknown as { streamStartSec: number }).streamStartSec = 30;
+    player.onPosition(genSeek, 34);
+    player.onStreamComplete(genSeek, { exitCode: 0, pcmBytes: tenSecBytes, aborted: false });
+
+    await vi.advanceTimersByTimeAsync(10_500);
+    expect(player.queue.current?.id).toBe('third');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(player.queue.current?.id).toBe('fourth');
 
     await player.leave();
   });

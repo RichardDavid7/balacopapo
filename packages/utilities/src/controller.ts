@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import type { MusicBotCommandType, MusicSourceKind, MusicTrack } from '@backspace/shared';
-import { BalacopapoApi, RateLimitError, type BotInfo, type LivekitCredentials } from './api.js';
+import { BalacopapoApi, ChannelOccupiedError, RateLimitError, type BotInfo, type LivekitCredentials } from './api.js';
 import { AudioCache } from './cache.js';
 import {
   DiscordVoiceBridge,
@@ -96,12 +96,24 @@ export class Controller {
   private currentApi: BalacopapoApi | null = null;
   private cache: AudioCache;
   private loopToken = 0;
+  private lifecycleToken = 0;
+  private lifecycleChain: Promise<void> = Promise.resolve();
+  private bridgeOccupiedError: string | null = null;
 
   constructor(private readonly home = appDataDir(), initialUpdateChannel?: UpdateChannel) {
     this.cache = new AudioCache(cacheDir(home), 2048 * 1024 * 1024);
     this.discordBridge = new DiscordVoiceBridge(this.log);
     const channel = initialUpdateChannel ?? readSavedUpdateChannelSync(home);
     this.updater = new AutoUpdater(home, channel, this.log);
+  }
+
+  private enqueueLifecycle<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.lifecycleChain.then(fn, fn);
+    this.lifecycleChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   log = (msg: string): void => {
@@ -112,6 +124,7 @@ export class Controller {
   };
 
   status() {
+    const bridgeStatus = this.discordBridge.getStatus();
     return {
       state: this.state,
       error: this.error,
@@ -123,7 +136,10 @@ export class Controller {
         active: this.players.has(c.id),
         player: this.players.get(c.id)?.snapshot() ?? null,
       })),
-      bridge: this.discordBridge.getStatus(),
+      bridge: {
+        ...bridgeStatus,
+        error: bridgeStatus.error ?? this.bridgeOccupiedError,
+      },
       dlnaCount: this.dlna.list().length,
       update: this.updater.getSnapshot(),
       logs: this.logs.slice(-60),
@@ -156,18 +172,36 @@ export class Controller {
   }
 
   async start(settings: Settings): Promise<void> {
+    const token = ++this.lifecycleToken;
+    await this.enqueueLifecycle(() => this.startLocked(settings, token));
+  }
+
+  private async startLocked(settings: Settings, token: number): Promise<void> {
+    if (token !== this.lifecycleToken) return;
     if (this.state === 'starting' || this.state === 'running') return;
     this.state = 'starting';
     this.error = null;
     try {
-      this.info = await this.test(settings);
+      const info = await this.test(settings);
+      if (token !== this.lifecycleToken) {
+        this.state = 'stopped';
+        this.info = null;
+        return;
+      }
+      this.info = info;
       const scopes = this.info.key.scopes ?? [];
       const hasMusic = scopes.includes('music');
 
       let tools: ToolPaths = { ytdlpPath: '', ffmpegPath: '' };
       if (hasMusic) {
-        this.tools = await ensureTools(this.home, this.log);
-        tools = this.tools;
+        const ensured = await ensureTools(this.home, this.log);
+        if (token !== this.lifecycleToken) {
+          this.state = 'stopped';
+          this.info = null;
+          return;
+        }
+        this.tools = ensured;
+        tools = ensured;
       }
 
       const cfg = buildConfig(settings, tools, this.home);
@@ -187,6 +221,13 @@ export class Controller {
         this.cache = new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes);
         await this.cache.init();
         await this.cache.prune();
+        if (token !== this.lifecycleToken) {
+          this.currentCfg = null;
+          this.currentApi = null;
+          this.info = null;
+          this.state = 'stopped';
+          return;
+        }
         const resolver = new TrackResolver(cfg, this.cache, this.dlna);
 
         const channels = this.info.voiceChannels.filter(
@@ -200,16 +241,27 @@ export class Controller {
         );
         this.state = 'running';
 
-        const token = ++this.loopToken;
-        void this.pollLoop(token, api);
+        const loopTok = ++this.loopToken;
+        void this.pollLoop(loopTok, api);
       } else {
         this.players = new Map();
         this.log(
           `Conectado ao Espaço "${this.info.space.name}" — modo ponte de voz (escopos: ${scopes.join(', ')})`,
         );
         this.state = 'running';
+
+        const loopTok = ++this.loopToken;
+        void this.pollLoop(loopTok, api);
       }
     } catch (err) {
+      if (token !== this.lifecycleToken) {
+        this.currentCfg = null;
+        this.currentApi = null;
+        this.info = null;
+        this.error = null;
+        this.state = 'stopped';
+        return;
+      }
       this.state = 'error';
       this.error = (err as Error).message;
       this.log(`Erro ao iniciar: ${this.error}`);
@@ -217,16 +269,52 @@ export class Controller {
   }
 
   async stop(): Promise<void> {
+    this.lifecycleToken++;
+    await this.enqueueLifecycle(() => this.stopLocked());
+  }
+
+  private async stopLocked(): Promise<void> {
     this.loopToken++;
+    const api = this.currentApi;
+    const players = [...this.players.values()];
+    const bridgeChId = this.discordBridge.getStatus().balacopapoChannelId;
     this.currentCfg = null;
     this.currentApi = null;
-    const players = [...this.players.values()];
     this.players = new Map();
+    this.info = null;
+    this.error = null;
+    this.bridgeOccupiedError = null;
+
     await Promise.allSettled([
-      ...players.map((p) => p.leave()),
-      this.discordBridge.stop(),
+      ...players.map(async (p) => {
+        await p.leave();
+        await api?.releaseBotChannel(p.channelId).catch(() => undefined);
+      }),
+      (async () => {
+        await this.discordBridge.stop();
+        if (api && bridgeChId) {
+          await api.releaseBotChannel(bridgeChId, 'voice_bridge').catch(() => undefined);
+        }
+      })(),
     ]);
     this.state = 'stopped';
+  }
+
+  async switchProfile(applyStore: () => Promise<Settings>): Promise<void> {
+    const token = ++this.lifecycleToken;
+    await this.enqueueLifecycle(async () => {
+      await this.stopLocked();
+      const nextSettings = await applyStore();
+      this.discordBridge.setVolumes(
+        nextSettings.discordToBalacopapoVolume,
+        nextSettings.balacopapoToDiscordVolume,
+      );
+      this.updater.setChannel(nextSettings.updateChannel);
+      if (token !== this.lifecycleToken) return;
+      if (nextSettings.baseUrl && nextSettings.apiKey) {
+        await this.startLocked(nextSettings, token);
+      }
+    });
   }
 
   updateNavidromeSettings(s: Pick<Settings, 'navidromeUrl' | 'navidromeUser' | 'navidromePassword'>): void {
@@ -239,6 +327,9 @@ export class Controller {
   updateRuntimeSettings(s: Settings): void {
     this.discordBridge.setVolumes(s.discordToBalacopapoVolume, s.balacopapoToDiscordVolume);
     if (!this.currentCfg) return;
+    this.currentCfg.botName = s.botName;
+    this.currentCfg.botAvatarUrl = s.botAvatarUrl;
+    this.currentCfg.channelIds = [...s.channelIds];
     this.currentCfg.navidromeUrl = s.navidromeUrl;
     this.currentCfg.navidromeUser = s.navidromeUser;
     this.currentCfg.navidromePassword = s.navidromePassword;
@@ -300,12 +391,19 @@ export class Controller {
         this.currentCfg.balacopapoToDiscordVolume,
     };
 
+    this.bridgeOccupiedError = null;
     await this.discordBridge.start(startOptions);
     return this.discordBridge.getStatus();
   }
 
   async stopBridge(): Promise<void> {
+    this.bridgeOccupiedError = null;
+    const chId = this.discordBridge.getStatus().balacopapoChannelId;
+    const api = this.currentApi;
     await this.discordBridge.stop();
+    if (api && chId) {
+      await api.releaseBotChannel(chId, 'voice_bridge').catch(() => undefined);
+    }
   }
 
   async getBridgeLivekitCredentials(
@@ -548,14 +646,23 @@ export class Controller {
   }
 
   private async pollLoop(token: number, api: BalacopapoApi): Promise<void> {
+    const occupiedRetryAt = new Map<string, number>();
+    let lastBridgeHeartbeatAt = 0;
+
     while (token === this.loopToken) {
       const list = [...this.players.values()];
       let backoffMs = 0;
 
       for (const player of list) {
         if (token !== this.loopToken) return;
+        const retryAt = occupiedRetryAt.get(player.channelId);
+        if (retryAt && Date.now() < retryAt) {
+          continue;
+        }
         try {
           const cmds = await api.fetchCommands(player.channelId);
+          occupiedRetryAt.delete(player.channelId);
+          player.clearOccupied();
           for (const cmd of cmds) await player.handleCommand(cmd);
           if (player.lastError?.includes('429')) player.lastError = null;
         } catch (err) {
@@ -564,8 +671,39 @@ export class Controller {
             this.log(err.message);
             break;
           }
+          if (err instanceof ChannelOccupiedError) {
+            if (!occupiedRetryAt.has(player.channelId)) {
+              this.log(`[${player.channelId}] ${err.message}`);
+            }
+            occupiedRetryAt.set(player.channelId, Date.now() + 15_000);
+            player.setOccupied(err.botName, err.message);
+            continue;
+          }
           player.lastError = (err as Error).message;
         }
+      }
+
+      if (token !== this.loopToken) return;
+      const bridgeStatus = this.discordBridge.getStatus();
+      if ((bridgeStatus.state === 'running' || bridgeStatus.balacopapoConnected) && bridgeStatus.balacopapoChannelId) {
+        if (Date.now() - lastBridgeHeartbeatAt >= 15_000) {
+          lastBridgeHeartbeatAt = Date.now();
+          try {
+            await api.heartbeatBotChannel(bridgeStatus.balacopapoChannelId, 'voice_bridge');
+            this.bridgeOccupiedError = null;
+          } catch (err) {
+            if (err instanceof ChannelOccupiedError) {
+              this.bridgeOccupiedError = err.message;
+              this.log(`[${bridgeStatus.balacopapoChannelId}] Ponte interrompida: ${err.message}`);
+              this.discordBridge.setBalacopapoConnected(false, err.message);
+              await this.discordBridge.stop().catch(() => undefined);
+            } else if (err instanceof RateLimitError) {
+              backoffMs = Math.max(backoffMs, (err.retryAfterSec + 1) * 1000);
+            }
+          }
+        }
+      } else {
+        lastBridgeHeartbeatAt = 0;
       }
 
       if (backoffMs > 0) {
@@ -575,7 +713,7 @@ export class Controller {
 
       // Ritmo seguro para não estourar o limite de 200 req/min do IP (compartilhado com o cliente web)
       const anyActive = list.some((p) => p.snapshot().connected);
-      const baseMs = anyActive ? 2500 : 4500;
+      const baseMs = list.length === 0 ? 5000 : anyActive ? 2500 : 4500;
       const waitMs = Math.max(baseMs, list.length * 1500);
       await new Promise((r) => setTimeout(r, waitMs));
     }

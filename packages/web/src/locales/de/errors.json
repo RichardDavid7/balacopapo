@@ -217,6 +217,7 @@
   "dm_call_in_progress": "In dieser Unterhaltung läuft bereits ein Anruf.",
   "dm_call_not_found": "Dieser Anruf ist bereits beendet.",
   "file_not_found": "Diese Datei wurde nicht gefunden.",
+  "bot_channel_occupied": "Ein anderer Bot ({{botName}}) ist bereits in diesem Sprachkanal aktiv.",
   "directory_disabled": "Diese Instanz ist mit keinem Verzeichnis verbunden.",
   "directory_unreachable": "Der Äußere Space ist gerade nicht erreichbar. Der Innere Space funktioniert weiterhin.",
   "directory_private_space": "Stell den Space auf „Öffentlich“ oder „Auf Anfrage“, bevor du ihn eintragen lässt.",

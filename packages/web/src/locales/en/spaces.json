@@ -437,7 +437,10 @@
       "neverUsed": "Never used yet",
       "revoke": "Revoke",
       "connectHeading": "How to connect an app",
-      "connectDesc": "Paste the instance URL and your key in Balacopapo Utilidades or send it in the X-Api-Key header:"
+      "connectDesc": "Paste the instance URL and your key in Balacopapo Utilidades or send it in the X-Api-Key header:",
+      "activeChannelsLabel": "Active in:",
+      "activeChannelBadge": "{{channel}} · {{botName}}",
+      "multiBotNote": "You can create multiple API keys to run multiple bots simultaneously in different voice channels (at most 1 active bot per voice channel)."
     },
     "auditLog": {
       "title": "Audit Log",

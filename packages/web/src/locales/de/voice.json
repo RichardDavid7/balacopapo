@@ -548,7 +548,10 @@
     "bypassPlayNextTitle": "„{{title}}“ als Nächstes abspielen (Bypass)",
     "playTrackNowTitle": "„{{title}}“ sofort abspielen (Bypass)",
     "shuffleQueue": "Mischen",
-    "queueEmptyHint": "Die Warteschlange ist leer — suche einen Song oder füge oben eine URL ein."
+    "queueEmptyHint": "Die Warteschlange ist leer — suche einen Song oder füge oben eine URL ein.",
+    "channelBotShort": "Musik-Bot",
+    "channelActiveIdleTitle": "{{botName}} in diesem Kanal verbunden",
+    "channelActivePlayingTitle": "{{botName}} spielt: {{track}}"
   },
   "cameraPreview": {
     "title": "Kameravorschau",

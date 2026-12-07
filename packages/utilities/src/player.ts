@@ -1,10 +1,13 @@
+import crypto from 'node:crypto';
 import type http from 'node:http';
 import type { MusicBotCommand, MusicLoopMode, MusicPlaybackStatus, MusicTrack } from '@backspace/shared';
-import type { BalacopapoApi, LivekitCredentials } from './api.js';
-import { streamWav } from './audio.js';
+import { ChannelOccupiedError, type BalacopapoApi, type LivekitCredentials } from './api.js';
+import { CHANNELS, SAMPLE_RATE, streamWav, type StreamWavCompletion } from './audio.js';
 import type { UtilitiesConfig } from './config.js';
 import { TrackQueue } from './queue.js';
 import type { TrackResolver } from './resolver.js';
+
+const WATCHDOG_SAFETY_MARGIN_MS = 5000;
 
 /**
  * Um player por canal de voz: gerencia fila, resolve áudio (yt-dlp/local/URL),
@@ -12,6 +15,7 @@ import type { TrackResolver } from './resolver.js';
  * e reporta o estado ao servidor Balacopapo.
  */
 export class ChannelPlayer {
+  readonly sessionId = crypto.randomUUID();
   readonly queue = new TrackQueue();
   private status: MusicPlaybackStatus = 'idle';
   private volume = 80;
@@ -23,8 +27,16 @@ export class ChannelPlayer {
   private connected = false;
   private idleTimer: NodeJS.Timeout | null = null;
   private reportTimer: NodeJS.Timeout | null = null;
+  private watchdogTimer: NodeJS.Timeout | null = null;
   private resolveAbort: AbortController | null = null;
   private activeStreamCleanup: (() => void) | null = null;
+  private streamStartSec = 0;
+  private streamStartedAtMs = 0;
+  private pausedAtMs: number | null = null;
+  private accumulatedPausedMs = 0;
+  private lastPositionSec = 0;
+  private decodedDurationSec: number | null = null;
+  occupiedBy: string | null = null;
   lastError: string | null = null;
 
   constructor(
@@ -37,6 +49,7 @@ export class ChannelPlayer {
 
   snapshot() {
     return {
+      sessionId: this.sessionId,
       channelId: this.channelId,
       wantConnected: this.wantConnected,
       connected: this.connected,
@@ -54,8 +67,24 @@ export class ChannelPlayer {
       queue: this.queue.queue,
       volume: this.volume,
       loopMode: this.queue.loopMode,
+      occupiedBy: this.occupiedBy,
       lastError: this.lastError,
     };
+  }
+
+  setOccupied(botName?: string, message?: string): void {
+    this.occupiedBy = botName?.trim() || 'outro bot';
+    this.lastError = message ?? `Canal ocupado por outro bot (${this.occupiedBy})`;
+    this.wantConnected = false;
+  }
+
+  clearOccupied(): void {
+    if (this.occupiedBy !== null) {
+      this.occupiedBy = null;
+      if (this.lastError?.startsWith('Canal ocupado')) {
+        this.lastError = null;
+      }
+    }
   }
 
   // ─── Comandos vindos do servidor ou da UI ────────────────────────────────
@@ -73,11 +102,20 @@ export class ChannelPlayer {
       case 'pause':
         if (this.queue.current && this.status === 'playing') {
           this.status = 'paused';
+          this.pausedAtMs = Date.now();
+          this.clearWatchdogTimer();
         }
         break;
       case 'resume':
         if (this.queue.current && this.status === 'paused') {
           this.status = 'playing';
+          if (this.pausedAtMs !== null) {
+            this.accumulatedPausedMs += Math.max(0, Date.now() - this.pausedAtMs);
+            this.pausedAtMs = null;
+          }
+          if (this.decodedDurationSec !== null && this.streamStartedAtMs > 0) {
+            this.armWatchdog(this.generation);
+          }
         }
         break;
       case 'skip': {
@@ -151,7 +189,16 @@ export class ChannelPlayer {
   // ─── Ponte com o WebVoiceEngine (livekit-client na WebView) ──────────────
 
   async getCredentials(): Promise<LivekitCredentials> {
-    return this.api.getLivekitCredentials(this.channelId);
+    try {
+      const creds = await this.api.getLivekitCredentials(this.channelId);
+      this.clearOccupied();
+      return creds;
+    } catch (err) {
+      if (err instanceof ChannelOccupiedError) {
+        this.setOccupied(err.botName, err.message);
+      }
+      throw err;
+    }
   }
 
   async onVoiceState(connected: boolean, info?: string): Promise<void> {
@@ -162,18 +209,44 @@ export class ChannelPlayer {
 
   onPosition(gen: number, sec: number): void {
     if (gen !== this.generation) return;
-    if (Number.isFinite(sec) && sec >= 0) this.positionSec = sec;
+    if (Number.isFinite(sec) && sec >= 0) {
+      this.positionSec = sec;
+      if (sec > this.lastPositionSec) {
+        this.lastPositionSec = sec;
+      }
+    }
   }
 
   async onTrackEnded(gen: number, failed = false): Promise<void> {
     if (gen !== this.generation) return;
-    const next = failed && this.queue.loopMode === 'track' ? this.queue.advance() : this.queue.onTrackEnded();
+    let next: MusicTrack | null;
+    if (failed) {
+      // Nunca re-enfileirar uma faixa com falha mesmo com loopMode === 'queue'
+      this.queue.current = null;
+      next = this.queue.advance();
+    } else {
+      next = this.queue.onTrackEnded();
+    }
     if (next) {
       this.startCurrent(0);
     } else {
       this.stopPlayback();
     }
     await this.report();
+  }
+
+  onStreamComplete(gen: number, info: StreamWavCompletion): void {
+    if (info.aborted || gen !== this.generation) return;
+    if (info.pcmBytes > 0) {
+      this.decodedDurationSec = info.pcmBytes / (SAMPLE_RATE * CHANNELS * 2);
+      if (this.status === 'playing') {
+        this.armWatchdog(gen);
+      }
+      return;
+    }
+    if (info.exitCode !== 0 && info.pcmBytes === 0) {
+      void this.onTrackEnded(gen, true);
+    }
   }
 
   streamAudio(gen: number, res: http.ServerResponse): void {
@@ -183,10 +256,27 @@ export class ChannelPlayer {
       return;
     }
     this.activeStreamCleanup?.();
-    const cleanup = streamWav(this.cfg.ffmpegPath, this.resolvedInput, this.startSec, res, (msg) => {
-      this.lastError = msg;
-      this.log(`[${this.channelId}] ${msg}`);
-    });
+    this.clearWatchdogTimer();
+    this.streamStartSec = this.startSec;
+    this.streamStartedAtMs = Date.now();
+    this.pausedAtMs = this.status === 'paused' ? Date.now() : null;
+    this.accumulatedPausedMs = 0;
+    this.lastPositionSec = this.startSec;
+    this.decodedDurationSec = null;
+
+    const cleanup = streamWav(
+      this.cfg.ffmpegPath,
+      this.resolvedInput,
+      this.startSec,
+      res,
+      (msg) => {
+        this.lastError = msg;
+        this.log(`[${this.channelId}] ${msg}`);
+      },
+      (info) => {
+        this.onStreamComplete(gen, info);
+      },
+    );
     this.activeStreamCleanup = cleanup;
     res.once('close', () => {
       if (this.activeStreamCleanup === cleanup) {
@@ -197,7 +287,39 @@ export class ChannelPlayer {
 
   // ─── Reprodução ──────────────────────────────────────────────────────────
 
+  private clearWatchdogTimer(): void {
+    if (this.watchdogTimer) {
+      clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  private armWatchdog(gen: number): void {
+    this.clearWatchdogTimer();
+    if (
+      gen !== this.generation
+      || this.status !== 'playing'
+      || this.decodedDurationSec === null
+      || this.streamStartedAtMs <= 0
+    ) {
+      return;
+    }
+    const elapsedPlaySec = Math.max(0, (Date.now() - this.streamStartedAtMs - this.accumulatedPausedMs) / 1000);
+    const posPlayedSec = Math.max(0, this.lastPositionSec - this.streamStartSec);
+    const effectivePlayedSec = Math.max(elapsedPlaySec, posPlayedSec);
+    const remainingMs =
+      Math.max(0, Math.round((this.decodedDurationSec - effectivePlayedSec) * 1000)) + WATCHDOG_SAFETY_MARGIN_MS;
+
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (gen === this.generation && this.status === 'playing') {
+        void this.onTrackEnded(gen, false);
+      }
+    }, remainingMs);
+  }
+
   private cancelInFlightWork(): void {
+    this.clearWatchdogTimer();
     if (this.resolveAbort) {
       this.resolveAbort.abort();
       this.resolveAbort = null;
@@ -221,6 +343,12 @@ export class ChannelPlayer {
     this.status = 'playing';
     this.startSec = Math.max(0, Math.floor(startSec));
     this.positionSec = this.startSec;
+    this.streamStartSec = this.startSec;
+    this.streamStartedAtMs = 0;
+    this.pausedAtMs = null;
+    this.accumulatedPausedMs = 0;
+    this.lastPositionSec = this.startSec;
+    this.decodedDurationSec = null;
     this.lastError = null;
     this.clearIdleTimer();
     void this.prepareTrack(gen, track, abort.signal);
@@ -233,6 +361,12 @@ export class ChannelPlayer {
     this.status = 'idle';
     this.startSec = 0;
     this.positionSec = 0;
+    this.streamStartSec = 0;
+    this.streamStartedAtMs = 0;
+    this.pausedAtMs = null;
+    this.accumulatedPausedMs = 0;
+    this.lastPositionSec = 0;
+    this.decodedDurationSec = null;
     this.armIdleTimer();
   }
 
@@ -281,7 +415,12 @@ export class ChannelPlayer {
         loopMode: this.queue.loopMode,
         queue: this.queue.queue,
       });
+      this.clearOccupied();
     } catch (err) {
+      if (err instanceof ChannelOccupiedError) {
+        this.setOccupied(err.botName, err.message);
+        return;
+      }
       this.log(`[${this.channelId}] falha ao reportar estado: ${(err as Error).message}`);
     }
   }
@@ -312,6 +451,7 @@ export class ChannelPlayer {
 
   async join(): Promise<void> {
     this.lastError = null;
+    this.occupiedBy = null;
     this.wantConnected = true;
     this.armIdleTimer();
     await this.report(this.connected);
@@ -321,11 +461,20 @@ export class ChannelPlayer {
     this.clearIdleTimer();
     if (this.reportTimer) clearInterval(this.reportTimer);
     this.reportTimer = null;
+    this.cancelInFlightWork();
     this.generation++;
     this.resolvedInput = null;
     this.wantConnected = false;
     this.connected = false;
     this.status = 'idle';
+    this.startSec = 0;
+    this.positionSec = 0;
+    this.streamStartSec = 0;
+    this.streamStartedAtMs = 0;
+    this.pausedAtMs = null;
+    this.accumulatedPausedMs = 0;
+    this.lastPositionSec = 0;
+    this.decodedDurationSec = null;
     await this.report(false);
   }
 }

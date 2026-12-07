@@ -9,6 +9,7 @@ import { useSpaceStore } from '../../stores/spaceStore';
 import { P2PMeshManager } from '../../p2p/P2PMeshManager';
 import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
 import { wsSend } from '../../hooks/useWebSocket';
+import { isBotIdentity } from '../../hooks/useLiveKit';
 import { reconnectVoice } from '../../utils/voiceActions';
 import { useUIStore } from '../../stores/uiStore';
 
@@ -94,7 +95,7 @@ export function useP2PMeshSync(): void {
     }
 
     const remoteIds = participants
-      .filter((p) => !p.isLocal && p.userId && !p.identity.startsWith('bot-music-'))
+      .filter((p) => !p.isLocal && p.userId && !isBotIdentity(p.identity))
       .map((p) => p.userId);
     manager.syncRoomPeers(myUserId, roomKey, remoteIds);
     screenManager.syncRoomPeers(screenChannelId, remoteIds);

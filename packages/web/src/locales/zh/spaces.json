@@ -434,7 +434,10 @@
       "neverUsed": "尚未使用",
       "revoke": "吊销",
       "connectHeading": "如何连接应用",
-      "connectDesc": "将实例地址和密钥粘贴到 Balacopapo Utilidades，或通过 X-Api-Key 请求头发送："
+      "connectDesc": "将实例地址和密钥粘贴到 Balacopapo Utilidades，或通过 X-Api-Key 请求头发送：",
+      "activeChannelsLabel": "当前活跃频道：",
+      "activeChannelBadge": "{{channel}} · {{botName}}",
+      "multiBotNote": "您可以创建多个 API 密钥，以在不同的语音频道中同时运行多个机器人（每个语音频道最多同时运行 1 个机器人）。"
     },
     "auditLog": {
       "title": "审计日志",

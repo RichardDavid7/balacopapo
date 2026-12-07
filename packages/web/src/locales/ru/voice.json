@@ -552,7 +552,10 @@
     "bypassPlayNextTitle": "Поставить «{{title}}» следующим (Обход)",
     "playTrackNowTitle": "Включить «{{title}}» сейчас (Обход)",
     "shuffleQueue": "Перемешать",
-    "queueEmptyHint": "Очередь пуста — введите название трека или вставьте ссылку выше."
+    "queueEmptyHint": "Очередь пуста — введите название трека или вставьте ссылку выше.",
+    "channelBotShort": "Муз. бот",
+    "channelActiveIdleTitle": "{{botName}} подключён к этому каналу",
+    "channelActivePlayingTitle": "{{botName}} воспроизводит: {{track}}"
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",

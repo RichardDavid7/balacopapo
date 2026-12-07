@@ -217,6 +217,7 @@
   "dm_call_in_progress": "A call is already running in this conversation.",
   "dm_call_not_found": "This call has already ended.",
   "file_not_found": "That file could not be found.",
+  "bot_channel_occupied": "Another bot ({{botName}}) is already active in this voice channel.",
   "directory_disabled": "This instance is not connected to a directory.",
   "directory_unreachable": "Outer Space is not reachable right now. Inner Space still works.",
   "directory_private_space": "Set the space to public or request to join before listing it.",

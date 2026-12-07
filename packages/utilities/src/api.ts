@@ -4,7 +4,11 @@ import type { UtilitiesConfig } from './config.js';
 export interface BotInfo {
   space: { id: string; name: string };
   key: { id: string; name: string; scopes: string[] };
-  voiceChannels: { id: string; name: string }[];
+  voiceChannels: {
+    id: string;
+    name: string;
+    activeBot?: { keyId: string | null; botName: string } | null;
+  }[];
 }
 
 export interface LivekitCredentials {
@@ -30,6 +34,18 @@ export class RateLimitError extends Error {
   constructor(readonly retryAfterSec: number, message: string) {
     super(message);
     this.name = 'RateLimitError';
+  }
+}
+
+export class ChannelOccupiedError extends Error {
+  readonly status = 409;
+  readonly code = 'bot_channel_occupied';
+  constructor(
+    readonly botName: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ChannelOccupiedError';
   }
 }
 
@@ -66,6 +82,27 @@ export class BalacopapoApi {
         /* ignore */
       }
       throw new RateLimitError(retryAfter, `Rate limit (429) — aguardando ${retryAfter}s`);
+    }
+    if (res.status === 409) {
+      let botName: string | undefined;
+      let serverMsg = '';
+      try {
+        const parsed = JSON.parse(text) as {
+          code?: string;
+          error?: string;
+          details?: { botName?: unknown };
+        };
+        if (typeof parsed.details?.botName === 'string' && parsed.details.botName.trim()) {
+          botName = parsed.details.botName.trim();
+        }
+        if (typeof parsed.error === 'string') serverMsg = parsed.error;
+      } catch {
+        /* ignore */
+      }
+      const msg = botName
+        ? `Canal ocupado por outro bot (${botName})`
+        : serverMsg || 'Canal ocupado por outro bot';
+      throw new ChannelOccupiedError(botName, msg);
     }
     if (!res.ok) {
       throw new Error(`${method} ${route} → HTTP ${res.status}${text && !text.startsWith('<') ? `: ${text.slice(0, 120)}` : ''}`);
@@ -120,5 +157,21 @@ export class BalacopapoApi {
     );
     creds.url = this.normalizeLivekitUrl(creds.url);
     return creds;
+  }
+
+  async releaseBotChannel(channelId: string, role?: 'music' | 'voice_bridge'): Promise<void> {
+    await this.request<{ ok?: boolean }>(
+      'POST',
+      `/api/spaces/bot/${encodeURIComponent(channelId)}/release`,
+      role ? { role } : {},
+    );
+  }
+
+  async heartbeatBotChannel(channelId: string, role: 'music' | 'voice_bridge' = 'voice_bridge'): Promise<void> {
+    await this.request<{ ok?: boolean }>(
+      'POST',
+      `/api/spaces/bot/${encodeURIComponent(channelId)}/heartbeat`,
+      { role },
+    );
   }
 }

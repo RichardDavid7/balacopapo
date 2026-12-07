@@ -91,6 +91,38 @@ export function ChannelSidebar() {
     return () => ro.disconnect();
   }, [floatingPanelEl, setFloatingPanelHeight]);
 
+  const activeSpace = currentSpaceId ? spaces.find((s) => s.id === currentSpaceId) : undefined;
+  const hasActiveSpace = Boolean(activeSpace);
+  const activeSpaceOrigin = (activeSpace as { _instanceOrigin?: string } | undefined)?._instanceOrigin ?? '';
+  const activeSpaceVoiceChannelIdsKey = useMemo(() => {
+    if (!currentSpaceId) return '';
+    return channels
+      .filter((c) => c.spaceId === currentSpaceId && c.type === 'voice')
+      .map((c) => c.id)
+      .sort()
+      .join(',');
+  }, [channels, currentSpaceId]);
+
+  useEffect(() => {
+    if (!currentSpaceId || !hasActiveSpace) return;
+    let cancelled = false;
+    const client = getApiForOrigin(activeSpaceOrigin);
+    client.music?.listBySpace?.(currentSpaceId)
+      ?.then((res) => {
+        if (!cancelled && res?.states) {
+          const spaceVoiceChannelIds = useSpaceStore
+            .getState()
+            .channels.filter((c) => c.spaceId === currentSpaceId && c.type === 'voice')
+            .map((c) => c.id);
+          useMusicStore.getState().setSpaceStates(res.states, spaceVoiceChannelIds);
+        }
+      })
+      ?.catch(() => { /* Older server without space music listing */ });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSpaceId, hasActiveSpace, activeSpaceOrigin, activeSpaceVoiceChannelIdsKey]);
+
   const handleMicToggle = async () => {
     if (isSpaceMuted || isSpaceDeafened || isPermissionMuted) return;
     const wasDeafened = useVoiceStore.getState().isDeafened;
