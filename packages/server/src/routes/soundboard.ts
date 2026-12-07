@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -155,12 +155,149 @@ function canManageScope(userId: string, scopeType: SoundboardScopeType, scopeId:
   return false;
 }
 
-function resolveExtension(mimeType: string, originalFileName: string): string | null {
-  const normalizedMime = mimeType.toLowerCase().split(';')[0]!.trim();
-  if (MIME_TO_EXT[normalizedMime]) return MIME_TO_EXT[normalizedMime]!;
-  const ext = path.extname(originalFileName).toLowerCase().replace(/^\./, '');
-  if (EXT_TO_MIME[ext]) return ext;
+function resolveExtension(mimeType: unknown, originalFileName: unknown): string | null {
+  const safeMime = typeof mimeType === 'string' ? mimeType : '';
+  const safeName = typeof originalFileName === 'string' ? originalFileName : '';
+  const normalizedMime = safeMime.toLowerCase().split(';')[0]?.trim() ?? '';
+  if (normalizedMime && MIME_TO_EXT[normalizedMime]) return MIME_TO_EXT[normalizedMime]!;
+  const ext = safeName ? path.extname(safeName).toLowerCase().replace(/^\./, '') : '';
+  if (ext && EXT_TO_MIME[ext]) return ext;
   return null;
+}
+
+interface ParsedMultipartSoundboard {
+  fileBuffer: Buffer | null;
+  fileMime: string;
+  originalName: string;
+  name?: string;
+  emoji?: string;
+  folder?: string | null;
+  scopeType?: SoundboardScopeType;
+  scopeId?: string;
+  durationMs?: number;
+}
+
+const MULTIPART_LIMIT_CODES = new Set([
+  'FST_REQ_FILE_TOO_LARGE',
+  'FST_FILES_LIMIT',
+  'FST_PARTS_LIMIT',
+  'FST_FIELDS_LIMIT',
+]);
+
+const MULTIPART_VALIDATION_CODES = new Set([
+  'FST_INVALID_MULTIPART_CONTENT_TYPE',
+  'FST_INVALID_JSON_FIELD_ERROR',
+  'FST_PROTO_VIOLATION',
+  'FST_MP_PREMATURE_CLOSE',
+]);
+
+function handleMultipartError(err: unknown, request: FastifyRequest, reply: FastifyReply): null {
+  const errObj = err as { code?: unknown; statusCode?: unknown; message?: unknown } | null;
+  const code = typeof errObj?.code === 'string' ? errObj.code : '';
+  const statusCode = typeof errObj?.statusCode === 'number' ? errObj.statusCode : undefined;
+  const message = typeof errObj?.message === 'string' ? errObj.message : '';
+
+  if (MULTIPART_LIMIT_CODES.has(code) || statusCode === 413) {
+    sendError(reply, 413, 'validation_failed');
+    return null;
+  }
+
+  if (
+    MULTIPART_VALIDATION_CODES.has(code)
+    || statusCode === 400
+    || statusCode === 406
+    || /Unexpected end of multipart data|Multipart:|Malformed part|Part terminated early|Missing Content-Type/i.test(message)
+  ) {
+    sendError(reply, 400, 'validation_failed');
+    return null;
+  }
+
+  if (statusCode !== undefined && statusCode >= 500) {
+    request.log.error({ err }, 'soundboard multipart internal error');
+    sendError(reply, 500, 'internal_error');
+    return null;
+  }
+
+  sendError(reply, 400, 'validation_failed');
+  return null;
+}
+
+async function consumeMultipartSoundboard(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<ParsedMultipartSoundboard | null> {
+  const result: ParsedMultipartSoundboard = {
+    fileBuffer: null,
+    fileMime: '',
+    originalName: '',
+  };
+
+  try {
+    const parts = request.parts({ limits: { fileSize: MAX_SOUNDBOARD_BYTES, files: 1 } });
+    for await (const part of parts) {
+      if (part.type === 'file') {
+        if (result.fileBuffer !== null) {
+          if (!part.file.destroyed && typeof part.file.destroy === 'function') {
+            part.file.destroy();
+          }
+          sendError(reply, 413, 'validation_failed');
+          return null;
+        }
+
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let exceeded = false;
+
+        for await (const chunk of part.file) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > MAX_SOUNDBOARD_BYTES) {
+            exceeded = true;
+            chunks.length = 0;
+            if (!part.file.destroyed && typeof part.file.destroy === 'function') {
+              part.file.destroy();
+            }
+            break;
+          }
+          chunks.push(buf);
+        }
+
+        if (exceeded || part.file.truncated) {
+          if (!part.file.destroyed && typeof part.file.destroy === 'function') {
+            part.file.destroy();
+          }
+          sendError(reply, 413, 'validation_failed');
+          return null;
+        }
+
+        result.fileBuffer = Buffer.concat(chunks);
+        result.fileMime = typeof part.mimetype === 'string' ? part.mimetype : '';
+        result.originalName = typeof part.filename === 'string' ? part.filename : '';
+      } else {
+        const val = typeof part.value === 'string' ? part.value : '';
+        if (part.fieldname === 'name') {
+          result.name = val.trim();
+        } else if (part.fieldname === 'emoji' && val.trim()) {
+          result.emoji = val.trim().slice(0, MAX_SOUNDBOARD_EMOJI);
+        } else if (part.fieldname === 'folder') {
+          const trimmed = val.trim().slice(0, MAX_SOUNDBOARD_FOLDER);
+          result.folder = trimmed.length > 0 ? trimmed : null;
+        } else if (part.fieldname === 'scopeType' && (val === 'instance' || val === 'space')) {
+          result.scopeType = val;
+        } else if (part.fieldname === 'scopeId' && val.trim()) {
+          result.scopeId = val.trim();
+        } else if (part.fieldname === 'durationMs') {
+          const parsed = Number(val);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            result.durationMs = Math.round(parsed);
+          }
+        }
+      }
+    }
+    return result;
+  } catch (err) {
+    return handleMultipartError(err, request, reply);
+  }
 }
 
 export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
@@ -256,49 +393,23 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/soundboard', {
     preHandler: authenticate,
   }, async (request, reply) => {
-    const parts = request.parts({ limits: { fileSize: MAX_SOUNDBOARD_BYTES, files: 1 } });
-    let fileBuffer: Buffer | null = null;
-    let fileMime = '';
-    let originalName = '';
-    let name = '';
-    let emoji = '🔊';
-    let folder: string | null = null;
-    let scopeType: SoundboardScopeType = 'instance';
-    let scopeId = 'instance';
-    let durationMs = 0;
+    const parsed = await consumeMultipartSoundboard(request, reply);
+    if (!parsed) return;
 
-    for await (const part of parts) {
-      if (part.type === 'file') {
-        const chunks: Buffer[] = [];
-        let total = 0;
-        for await (const chunk of part.file) {
-          total += chunk.length;
-          if (total > MAX_SOUNDBOARD_BYTES) {
-            return sendError(reply, 413, 'validation_failed');
-          }
-          chunks.push(chunk);
-        }
-        fileBuffer = Buffer.concat(chunks);
-        fileMime = part.mimetype;
-        originalName = part.filename;
-      } else {
-        const val = typeof part.value === 'string' ? part.value : '';
-        if (part.fieldname === 'name') name = val.trim();
-        else if (part.fieldname === 'emoji' && val.trim()) emoji = val.trim().slice(0, MAX_SOUNDBOARD_EMOJI);
-        else if (part.fieldname === 'folder') {
-          const trimmed = val.trim().slice(0, MAX_SOUNDBOARD_FOLDER);
-          folder = trimmed.length > 0 ? trimmed : null;
-        }
-        else if (part.fieldname === 'scopeType' && (val === 'instance' || val === 'space')) scopeType = val;
-        else if (part.fieldname === 'scopeId' && val.trim()) scopeId = val.trim();
-        else if (part.fieldname === 'durationMs') {
-          const parsed = Number(val);
-          if (Number.isFinite(parsed) && parsed >= 0) durationMs = Math.round(parsed);
-        }
-      }
+    const { fileBuffer, fileMime, originalName } = parsed;
+    const name = parsed.name ?? '';
+    const emoji = parsed.emoji ?? '🔊';
+    const folder = parsed.folder ?? null;
+    const scopeType: SoundboardScopeType = parsed.scopeType ?? 'instance';
+    const scopeId = scopeType === 'instance' ? 'instance' : (parsed.scopeId ?? '');
+    const durationMs = parsed.durationMs ?? 0;
+
+    if (scopeType === 'space' && (!scopeId || scopeId === 'instance')) {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'scopeId',
+        reason: 'scopeId is required for space scope',
+      });
     }
-
-    if (scopeType === 'instance') scopeId = 'instance';
     if (!canManageScope(request.userId, scopeType, scopeId)) {
       return sendError(reply, 403, 'forbidden');
     }
@@ -315,50 +426,65 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const db = getDb();
-    const existing = db.select({ position: schema.soundboardSounds.position })
-      .from(schema.soundboardSounds)
-      .where(and(
-        eq(schema.soundboardSounds.scopeType, scopeType),
-        eq(schema.soundboardSounds.scopeId, scopeId),
-      ))
-      .all();
-
-    if (scopeType !== 'instance') {
-      const { soundboardEnabled, maxSoundsPerScope } = getSoundboardLimits();
-      if (!soundboardEnabled) {
-        return sendError(reply, 403, 'forbidden');
-      }
-      if (existing.length >= maxSoundsPerScope) {
-        return sendError(reply, 400, 'validation_failed');
-      }
-    }
-
     const id = generateSnowflake();
     const fileName = `${randomUUID()}.${ext}`;
     const dir = soundboardDir();
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, fileName), fileBuffer);
-    const nextPos = existing.length > 0 ? Math.max(...existing.map((r) => r.position)) + 1 : 0;
+    const destPath = path.join(dir, fileName);
+    let fileWritten = false;
 
-    const row: typeof schema.soundboardSounds.$inferInsert = {
-      id,
-      scopeType,
-      scopeId,
-      name,
-      emoji,
-      folder,
-      fileName,
-      mimeType: EXT_TO_MIME[ext] ?? 'audio/wav',
-      durationMs,
-      position: nextPos,
-      uploadedBy: request.userId,
-      createdAt: Date.now(),
-    };
-    db.insert(schema.soundboardSounds).values(row).run();
+    try {
+      const existing = db.select({ position: schema.soundboardSounds.position })
+        .from(schema.soundboardSounds)
+        .where(and(
+          eq(schema.soundboardSounds.scopeType, scopeType),
+          eq(schema.soundboardSounds.scopeId, scopeId),
+        ))
+        .all();
 
-    const created = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, id)).get();
-    if (!created) return sendError(reply, 500, 'internal_error');
-    return reply.code(201).send(rowToSound(created));
+      if (scopeType !== 'instance') {
+        const { soundboardEnabled, maxSoundsPerScope } = getSoundboardLimits();
+        if (!soundboardEnabled) {
+          return sendError(reply, 403, 'forbidden');
+        }
+        if (existing.length >= maxSoundsPerScope) {
+          return sendError(reply, 400, 'validation_failed');
+        }
+      }
+
+      await mkdir(dir, { recursive: true });
+      await writeFile(destPath, fileBuffer);
+      fileWritten = true;
+      const nextPos = existing.length > 0 ? Math.max(...existing.map((r) => r.position)) + 1 : 0;
+
+      const row: typeof schema.soundboardSounds.$inferInsert = {
+        id,
+        scopeType,
+        scopeId,
+        name,
+        emoji,
+        folder,
+        fileName,
+        mimeType: EXT_TO_MIME[ext] ?? 'audio/wav',
+        durationMs,
+        position: nextPos,
+        uploadedBy: request.userId,
+        createdAt: Date.now(),
+      };
+      db.insert(schema.soundboardSounds).values(row).run();
+
+      const created = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, id)).get();
+      if (!created) {
+        await unlink(destPath).catch(() => {});
+        return sendError(reply, 500, 'internal_error');
+      }
+      return reply.code(201).send(rowToSound(created));
+    } catch (err) {
+      if (fileWritten) {
+        await unlink(destPath).catch(() => {});
+      }
+      request.log.error({ err }, 'soundboard upload failed');
+      return sendError(reply, 500, 'internal_error');
+    }
   });
 
   // POST /api/soundboard/:id/promote — copy an existing space sound to the instance (without folder)
@@ -434,31 +560,31 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     const newFileName = `${randomUUID()}.${ext}`;
     const destPath = path.join(baseDir, newFileName);
 
-    await mkdir(baseDir, { recursive: true });
     try {
-      await copyFile(srcPath, destPath);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return sendError(reply, 404, 'not_found');
+      await mkdir(baseDir, { recursive: true });
+      try {
+        await copyFile(srcPath, destPath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          return sendError(reply, 404, 'not_found');
+        }
+        throw err;
       }
-      throw err;
-    }
 
-    const existingInstance = db
-      .select({ position: schema.soundboardSounds.position })
-      .from(schema.soundboardSounds)
-      .where(and(
-        eq(schema.soundboardSounds.scopeType, 'instance'),
-        eq(schema.soundboardSounds.scopeId, 'instance'),
-      ))
-      .all();
-    const nextPos = existingInstance.length > 0
-      ? Math.max(...existingInstance.map((r) => r.position)) + 1
-      : 0;
+      const existingInstance = db
+        .select({ position: schema.soundboardSounds.position })
+        .from(schema.soundboardSounds)
+        .where(and(
+          eq(schema.soundboardSounds.scopeType, 'instance'),
+          eq(schema.soundboardSounds.scopeId, 'instance'),
+        ))
+        .all();
+      const nextPos = existingInstance.length > 0
+        ? Math.max(...existingInstance.map((r) => r.position)) + 1
+        : 0;
 
-    const id = generateSnowflake();
-    const name = source.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound';
-    try {
+      const id = generateSnowflake();
+      const name = source.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound';
       db.insert(schema.soundboardSounds).values({
         id,
         scopeType: 'instance',
@@ -473,21 +599,22 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         uploadedBy: request.userId,
         createdAt: Date.now(),
       }).run();
+
+      const created = db
+        .select()
+        .from(schema.soundboardSounds)
+        .where(eq(schema.soundboardSounds.id, id))
+        .get();
+      if (!created) {
+        await unlink(destPath).catch(() => {});
+        return sendError(reply, 500, 'internal_error');
+      }
+      return reply.code(201).send(rowToSound(created));
     } catch (err) {
       await unlink(destPath).catch(() => {});
-      throw err;
-    }
-
-    const created = db
-      .select()
-      .from(schema.soundboardSounds)
-      .where(eq(schema.soundboardSounds.id, id))
-      .get();
-    if (!created) {
-      await unlink(destPath).catch(() => {});
+      request.log.error({ err }, 'soundboard promote failed');
       return sendError(reply, 500, 'internal_error');
     }
-    return reply.code(201).send(rowToSound(created));
   });
 
   // PATCH /api/soundboard/:id — edit name, emoji, and/or replace audio file (JSON or multipart)
@@ -506,58 +633,45 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
     const updates: Partial<typeof schema.soundboardSounds.$inferInsert> = {};
     let oldFileToRemove: string | null = null;
+    let fileBufferToWrite: Buffer | null = null;
+    let newDestPath: string | null = null;
 
     if (request.isMultipart()) {
-      const parts = request.parts({ limits: { fileSize: MAX_SOUNDBOARD_BYTES, files: 1 } });
-      let fileBuffer: Buffer | null = null;
-      let fileMime = '';
-      let originalName = '';
-      for await (const part of parts) {
-        if (part.type === 'file') {
-          const chunks: Buffer[] = [];
-          let total = 0;
-          for await (const chunk of part.file) {
-            total += chunk.length;
-            if (total > MAX_SOUNDBOARD_BYTES) return sendError(reply, 413, 'validation_failed');
-            chunks.push(chunk);
-          }
-          fileBuffer = Buffer.concat(chunks);
-          fileMime = part.mimetype;
-          originalName = part.filename;
-        } else {
-          const val = typeof part.value === 'string' ? part.value : '';
-          if (part.fieldname === 'name' && val.trim()) {
-            updates.name = val.trim().slice(0, MAX_SOUNDBOARD_NAME);
-          } else if (part.fieldname === 'emoji' && val.trim()) {
-            updates.emoji = val.trim().slice(0, MAX_SOUNDBOARD_EMOJI);
-          } else if (part.fieldname === 'folder') {
-            const trimmed = val.trim().slice(0, MAX_SOUNDBOARD_FOLDER);
-            updates.folder = trimmed.length > 0 ? trimmed : null;
-          } else if (part.fieldname === 'durationMs') {
-            const parsed = Number(val);
-            if (Number.isFinite(parsed) && parsed >= 0) updates.durationMs = Math.round(parsed);
-          }
-        }
+      const parsed = await consumeMultipartSoundboard(request, reply);
+      if (!parsed) return;
+
+      if (parsed.name) {
+        updates.name = parsed.name.slice(0, MAX_SOUNDBOARD_NAME);
       }
-      if (fileBuffer && fileBuffer.length > 0) {
-        const ext = resolveExtension(fileMime, originalName);
+      if (parsed.emoji !== undefined) {
+        updates.emoji = parsed.emoji;
+      }
+      if (parsed.folder !== undefined) {
+        updates.folder = parsed.folder;
+      }
+      if (parsed.durationMs !== undefined) {
+        updates.durationMs = parsed.durationMs;
+      }
+
+      if (parsed.fileBuffer && parsed.fileBuffer.length > 0) {
+        const ext = resolveExtension(parsed.fileMime, parsed.originalName);
         if (!ext) return sendError(reply, 400, 'validation_failed');
         const newFileName = `${randomUUID()}.${ext}`;
-        const dir = soundboardDir();
-        await mkdir(dir, { recursive: true });
-        await writeFile(path.join(dir, newFileName), fileBuffer);
+        newDestPath = path.join(soundboardDir(), newFileName);
+        fileBufferToWrite = parsed.fileBuffer;
         oldFileToRemove = existing.fileName;
         updates.fileName = newFileName;
         updates.mimeType = EXT_TO_MIME[ext] ?? 'audio/wav';
       }
     } else {
-      const body = request.body as { name?: string; emoji?: string; folder?: string | null } | null;
+      const body = request.body as { name?: unknown; emoji?: unknown; folder?: unknown } | null;
       if (body?.name !== undefined) {
+        if (typeof body.name !== 'string') return sendError(reply, 400, 'validation_failed');
         const trimmed = body.name.trim();
         if (!trimmed || trimmed.length > MAX_SOUNDBOARD_NAME) return sendError(reply, 400, 'validation_failed');
         updates.name = trimmed;
       }
-      if (body?.emoji !== undefined && body.emoji.trim()) {
+      if (body?.emoji !== undefined && typeof body.emoji === 'string' && body.emoji.trim()) {
         updates.emoji = body.emoji.trim().slice(0, MAX_SOUNDBOARD_EMOJI);
       }
       if (body?.folder !== undefined) {
@@ -570,13 +684,33 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send(rowToSound(existing));
     }
 
-    db.update(schema.soundboardSounds).set(updates).where(eq(schema.soundboardSounds.id, existing.id)).run();
-    if (oldFileToRemove) {
-      await unlink(path.join(soundboardDir(), oldFileToRemove)).catch(() => {});
+    let fileWritten = false;
+    try {
+      if (fileBufferToWrite && newDestPath) {
+        await mkdir(soundboardDir(), { recursive: true });
+        await writeFile(newDestPath, fileBufferToWrite);
+        fileWritten = true;
+      }
+
+      db.update(schema.soundboardSounds).set(updates).where(eq(schema.soundboardSounds.id, existing.id)).run();
+      const updated = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, existing.id)).get();
+      if (!updated) {
+        if (fileWritten && newDestPath) {
+          await unlink(newDestPath).catch(() => {});
+        }
+        return sendError(reply, 500, 'internal_error');
+      }
+      if (oldFileToRemove) {
+        await unlink(path.join(soundboardDir(), oldFileToRemove)).catch(() => {});
+      }
+      return reply.code(200).send(rowToSound(updated));
+    } catch (err) {
+      if (fileWritten && newDestPath) {
+        await unlink(newDestPath).catch(() => {});
+      }
+      request.log.error({ err }, 'soundboard update failed');
+      return sendError(reply, 500, 'internal_error');
     }
-    const updated = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, existing.id)).get();
-    if (!updated) return sendError(reply, 500, 'internal_error');
-    return reply.code(200).send(rowToSound(updated));
   });
 
   // PUT /api/soundboard/reorder — reorder sounds within a scope

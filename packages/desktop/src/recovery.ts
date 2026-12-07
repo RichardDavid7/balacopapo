@@ -3,7 +3,8 @@ import type { BrowserWindow, MenuItemConstructorOptions } from 'electron';
 import type { AppUpdater } from 'electron-updater';
 import path from 'path';
 import { loadInstanceUrl, clearInstanceUrl, getPickerPath } from './instanceUrl';
-import { RELEASES_URL } from './updateStatus';
+import { loadUpdateChannel } from './updateChannel';
+import { releasesUrlForChannel } from './updateStatus';
 import { getDesktopLanguage, translateDesktop, type DesktopLanguage } from './l10n';
 
 export type RecoveryReasonCode =
@@ -508,7 +509,7 @@ export function handleRecoveryAction(action: RecoveryAction): void {
       return;
     }
     case 'open-releases': {
-      shell.openExternal(RELEASES_URL);
+      shell.openExternal(releasesUrlForChannel(loadUpdateChannel()));
       return;
     }
     case 'quit': {

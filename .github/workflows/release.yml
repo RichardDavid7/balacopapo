@@ -52,32 +52,6 @@ jobs:
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag_name }}
-          name: "Balacopapo ${{ steps.meta.outputs.tag_name }}"
-          draft: false
-          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
-          generate_release_notes: true
-          body: |
-            ## Balacopapo ${{ steps.meta.outputs.tag_name }}
-
-            ### Servidor (Docker / GHCR)
-            ```bash
-            docker pull ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
-            ```
-            - **Docker (GHCR):** `:${{ steps.meta.outputs.version }}` e `:latest` (atualizada em releases estáveis)
-
-            ### Clientes anexados nesta Release
-            - **Windows:** instalador `.exe` (NSIS)
-            - **Linux:** `.AppImage` e `.deb`
-            - **Android:** `Balacopapo-${{ steps.meta.outputs.tag_name }}-android.apk` + `SHA256SUMS-android.txt` + `obtainium.json`
-
-            ### Atualizar Android pelo Obtainium
-            1. Importe o arquivo [`obtainium.json`](https://raw.githubusercontent.com/${{ github.repository }}/main/clients/android/obtainium.json) no Obtainium, **ou**
-            2. Adicione manualmente `https://github.com/${{ github.repository }}` com **Voltar para releases anteriores (Fallback)** e filtro de APK `Balacopapo-.*-android\.apk$`. Ative **Incluir pré-releases** apenas se desejar receber versões do canal **Alpha** (opcional).
-
   server-docker:
     needs: prepare-release
     runs-on: ubuntu-latest
@@ -158,7 +132,7 @@ jobs:
             eb_flags: '--linux --x64'
     runs-on: ${{ matrix.platform }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,23 +209,35 @@ jobs:
           node -e "const fs=require('fs'),j=JSON.parse(fs.readFileSync('package.json','utf8'));j.version='${{ needs.prepare-release.outputs.version }}';fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
           pnpm exec electron-builder ${{ matrix.eb_flags }} --publish never
 
-      - name: Attach Desktop Artifacts to GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Sync prerelease update channel manifests (alpha <-> latest)
+        if: needs.prepare-release.outputs.is_prerelease == 'true'
+        working-directory: packages/desktop/dist-electron
+        shell: bash
+        run: |
+          if [ -f latest.yml ] && [ ! -f alpha.yml ]; then cp latest.yml alpha.yml; fi
+          if [ -f alpha.yml ] && [ ! -f latest.yml ]; then cp alpha.yml latest.yml; fi
+          if [ -f latest-linux.yml ] && [ ! -f alpha-linux.yml ]; then cp latest-linux.yml alpha-linux.yml; fi
+          if [ -f alpha-linux.yml ] && [ ! -f latest-linux.yml ]; then cp alpha-linux.yml latest-linux.yml; fi
+          ls -lh
+
+      - name: Upload Desktop Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ needs.prepare-release.outputs.tag_name }}
-          files: |
+          name: desktop-${{ matrix.target_label }}
+          if-no-files-found: error
+          path: |
             packages/desktop/dist-electron/*.exe
             packages/desktop/dist-electron/*.blockmap
             packages/desktop/dist-electron/latest*.yml
+            packages/desktop/dist-electron/alpha*.yml
             packages/desktop/dist-electron/*.AppImage
             packages/desktop/dist-electron/*.deb
-          prerelease: ${{ needs.prepare-release.outputs.is_prerelease == 'true' }}
 
   android-client:
     needs: prepare-release
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         working-directory: clients/android
@@ -314,14 +300,66 @@ jobs:
           OUT_APK="dist/Balacopapo-${{ needs.prepare-release.outputs.tag_name }}-android.apk"
           cp "$SRC_APK" "$OUT_APK"
           (cd dist && sha256sum "$(basename "$OUT_APK")" > SHA256SUMS-android.txt)
+          cp obtainium.json dist/obtainium.json
           ls -lh dist/
 
-      - name: Attach Android APK to GitHub Release
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-client
+          if-no-files-found: error
+          path: |
+            clients/android/dist/*.apk
+            clients/android/dist/SHA256SUMS-android.txt
+            clients/android/dist/obtainium.json
+
+  publish-release:
+    needs: [prepare-release, server-docker, desktop-clients, android-client]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List Release Artifacts
+        run: ls -lh release-artifacts/
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag_name }}
-          files: |
-            clients/android/dist/*.apk
-            clients/android/dist/SHA256SUMS-android.txt
-            clients/android/obtainium.json
+          name: "Balacopapo ${{ needs.prepare-release.outputs.tag_name }}"
+          draft: false
           prerelease: ${{ needs.prepare-release.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.exe
+            release-artifacts/*.blockmap
+            release-artifacts/latest*.yml
+            release-artifacts/alpha*.yml
+            release-artifacts/*.AppImage
+            release-artifacts/*.deb
+            release-artifacts/*.apk
+            release-artifacts/SHA256SUMS-android.txt
+            release-artifacts/obtainium.json
+          body: |
+            ## Balacopapo ${{ needs.prepare-release.outputs.tag_name }}
+
+            ### Servidor (Docker / GHCR)
+            ```bash
+            docker pull ghcr.io/${{ github.repository }}:${{ needs.prepare-release.outputs.version }}
+            ```
+            - **Docker (GHCR):** `:${{ needs.prepare-release.outputs.version }}` e `:latest` (atualizada em releases estáveis)
+
+            ### Clientes anexados nesta Release
+            - **Windows:** instalador `.exe` (NSIS)
+            - **Linux:** `.AppImage` e `.deb`
+            - **Android:** `Balacopapo-${{ needs.prepare-release.outputs.tag_name }}-android.apk` + `SHA256SUMS-android.txt` + `obtainium.json`
+
+            ### Atualizar Android pelo Obtainium
+            1. Importe o arquivo [`obtainium.json`](https://raw.githubusercontent.com/${{ github.repository }}/main/clients/android/obtainium.json) no Obtainium, **ou**
+            2. Adicione manualmente `https://github.com/${{ github.repository }}` com **Voltar para releases anteriores (Fallback)** e filtro de APK `Balacopapo-.*-android\.apk$`. Ative **Incluir pré-releases** apenas se desejar receber versões do canal **Alpha** (opcional).

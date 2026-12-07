@@ -46,7 +46,7 @@ vi.mock('../../hooks/useLiveKit', () => ({
   }),
 }));
 
-import { importSoundToInstance, SoundboardPopover } from './SoundboardPopover';
+import { importSoundToInstance, sniffAudioMime, SoundboardPopover } from './SoundboardPopover';
 import { SoundboardManagerPanel } from './SoundboardManagerPanel';
 import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -496,6 +496,104 @@ describe('SoundboardPopover', () => {
       expect(uploadedFile).toBeInstanceOf(File);
       expect(uploadedFile.name).toBe('raw-clip.mp3');
       expect(uploadedFile.type).toBe('audio/mp3');
+    });
+
+    it('sniffs audio magic bytes in importSoundToInstance when URL has no extension and Content-Type is generic', async () => {
+      const cases: Array<{ label: string; bytes: Uint8Array; headerMime: string; expectedExt: string; expectedMime: string }> = [
+        {
+          label: 'WAV (RIFF..WAVE)',
+          bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6d, 0x74, 0x20]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'wav',
+          expectedMime: 'audio/wav',
+        },
+        {
+          label: 'MP3 (ID3)',
+          bytes: new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+          headerMime: 'text/plain',
+          expectedExt: 'mp3',
+          expectedMime: 'audio/mpeg',
+        },
+        {
+          label: 'MP3 (MPEG frame sync)',
+          bytes: new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'mp3',
+          expectedMime: 'audio/mpeg',
+        },
+        {
+          label: 'AAC (ADTS)',
+          bytes: new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0x00, 0x1f]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'aac',
+          expectedMime: 'audio/aac',
+        },
+        {
+          label: 'OGG (OggS)',
+          bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'ogg',
+          expectedMime: 'audio/ogg',
+        },
+        {
+          label: 'FLAC (fLaC)',
+          bytes: new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00]),
+          headerMime: 'text/plain',
+          expectedExt: 'flac',
+          expectedMime: 'audio/flac',
+        },
+        {
+          label: 'MP4/M4A (ftyp)',
+          bytes: new Uint8Array([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'm4a',
+          expectedMime: 'audio/mp4',
+        },
+        {
+          label: 'WebM (EBML)',
+          bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42]),
+          headerMime: 'application/octet-stream',
+          expectedExt: 'webm',
+          expectedMime: 'audio/webm',
+        },
+      ];
+
+      for (const testCase of cases) {
+        mocks.create.mockClear();
+        mocks.create.mockResolvedValueOnce(makeSound({
+          id: `sniffed-${testCase.expectedExt}`,
+          scopeType: 'instance',
+          scopeId: 'instance',
+          fileUrl: `/api/soundboard/files/sniffed.${testCase.expectedExt}`,
+        }));
+
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+          new Response(new Uint8Array(testCase.bytes), {
+            status: 200,
+            headers: { 'content-type': testCase.headerMime },
+          }),
+        ));
+
+        const noExtSound = makeSound({
+          id: `space-${testCase.expectedExt}`,
+          scopeType: 'space',
+          scopeId: 'space-1',
+          name: testCase.label,
+          emoji: '🎵',
+          fileUrl: '/api/soundboard/files/raw-clip',
+          durationMs: 750,
+        });
+
+        await importSoundToInstance(noExtSound, 'https://remote.example');
+        expect(mocks.create).toHaveBeenCalledTimes(1);
+        const sentFormData = mocks.create.mock.calls[0]![0];
+        const uploadedFile = sentFormData.get('file') as File;
+        expect(uploadedFile).toBeInstanceOf(File);
+        expect(uploadedFile.name).toBe(`raw-clip.${testCase.expectedExt}`);
+        expect(uploadedFile.type).toBe(testCase.expectedMime);
+      }
+
+      expect(sniffAudioMime(new Uint8Array([1, 2, 3, 4]).buffer)).toBeNull();
     });
 
     it('surfaces localized error toasts for 403, 404, 413, 400, and generic failures', async () => {

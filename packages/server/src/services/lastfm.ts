@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, scryptSync } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { LastFmNowPlayingResponse, LastFmNowPlayingTrack } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
@@ -15,6 +15,9 @@ export const LASTFM_API_KEY_RE = /^[a-fA-F0-9]{32}$/;
 export const LASTFM_API_SECRET_RE = /^[^\s\x00-\x1f]{16,128}$/;
 // Last.fm returns this generic gray star image when an album has no artwork.
 const LASTFM_PLACEHOLDER_HASH = '2a96cbd8b46e442fc41c2b86b821562f';
+const LASTFM_KEY_FINGERPRINT_SALT = 'balacopapo:lastfm-cache-key:v1';
+const MAX_KEY_FINGERPRINT_CACHE_SIZE = 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 interface CacheEntry {
   expiresAt: number;
@@ -27,6 +30,7 @@ interface CacheEntry {
 
 const recentTracksCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<CacheEntry>>();
+const keyFingerprintCache = new Map<string, string>();
 
 export function normalizeLastFmUsername(input: unknown): string | null {
   if (typeof input !== 'string') return null;
@@ -86,12 +90,32 @@ export function resolveEffectiveLastFmCredentials(
   };
 }
 
+/**
+ * Encodes a Last.fm API v2.0 signature base string (`sorted_key_value_pairs + api_secret`)
+ * into raw UTF-8 bytes for the protocol-mandated `api_sig = md5(...)` parameter
+ * (https://www.last.fm/api/authspec §8). This is external wire authentication
+ * required by Last.fm and is never used for credential or password storage.
+ */
+function encodeLastFmSignatureBytes(payload: string): Buffer {
+  const encoded = UTF8_ENCODER.encode(payload);
+  const out = Buffer.allocUnsafe(encoded.length);
+  for (let i = 0; i < encoded.length; i++) {
+    out[i] = encoded[i]!;
+  }
+  return out;
+}
+
+/**
+ * Computes a Last.fm API v2.0 `api_sig` request signature.
+ * MD5 is strictly required by the external Last.fm API wire protocol
+ * (https://www.last.fm/api/authspec §8) and is never used to store credentials.
+ */
 export function signLastFmParams(params: Record<string, string>, apiSecret: string): string {
   const sortedKeys = Object.keys(params)
     .filter((k) => k !== 'format' && k !== 'callback')
     .sort();
   const base = sortedKeys.map((k) => `${k}${params[k]}`).join('') + apiSecret;
-  return createHash('md5').update(base, 'utf8').digest('hex');
+  return createHash('md5').update(encodeLastFmSignatureBytes(base)).digest('hex');
 }
 
 export function maskLastFmApiKey(key: string | null): string | null {
@@ -100,8 +124,27 @@ export function maskLastFmApiKey(key: string | null): string | null {
   return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }
 
-function keyFingerprint(apiKey: string): string {
-  return createHash('sha256').update(apiKey, 'utf8').digest('hex').slice(0, 12);
+/**
+ * Derives a short, non-reversible cache-key disambiguator for an API key using scrypt
+ * with bounded in-memory memoization so repeated cache lookups remain O(1).
+ */
+function keyFingerprint(credential: string): string {
+  const cached = keyFingerprintCache.get(credential);
+  if (cached !== undefined) return cached;
+
+  const derived = scryptSync(credential, LASTFM_KEY_FINGERPRINT_SALT, 16, {
+    N: 16384,
+    r: 8,
+    p: 1,
+  })
+    .toString('hex')
+    .slice(0, 12);
+
+  if (keyFingerprintCache.size >= MAX_KEY_FINGERPRINT_CACHE_SIZE) {
+    keyFingerprintCache.clear();
+  }
+  keyFingerprintCache.set(credential, derived);
+  return derived;
 }
 
 function buildCacheKey(userId: string | undefined, username: string, apiKey: string): string {

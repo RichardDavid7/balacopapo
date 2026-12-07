@@ -15,8 +15,10 @@ import {
 } from '../../utils/audioClipEditor';
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { AudioManager } from '../../audio/AudioManager';
+import { describeCodedError } from '../../i18n/errors';
 
 const MAX_CLIP_SECONDS = 10;
+const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
 
 /**
  * Decode an audio file without opening a hardware AudioContext (avoids leaking
@@ -326,6 +328,11 @@ export function SoundboardEditorModal({
         normalize,
       );
 
+      if (blob.size > MAX_SOUNDBOARD_BYTES) {
+        setError(t('soundboard.importFailedTooLarge'));
+        return;
+      }
+
       const formData = new FormData();
       formData.append('name', trimmedName);
       formData.append('emoji', safeEmoji);
@@ -348,8 +355,7 @@ export function SoundboardEditorModal({
       onSaved(saved);
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : t('soundboard.saveFailed');
-      setError(msg);
+      setError(describeCodedError(err, t('soundboard.saveFailed')));
     } finally {
       setSaving(false);
     }

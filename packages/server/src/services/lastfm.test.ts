@@ -52,6 +52,29 @@ describe('Last.fm service helpers', () => {
     expect(sig).toBe(expected);
   });
 
+  it('preserves exact UTF-8 byte encoding in signLastFmParams for multi-byte characters', () => {
+    const mockKey = `a1${'0'.repeat(28)}1a`;
+    const mockSecret = `${'s'.repeat(16)}_café_🎵`;
+    const sig = signLastFmParams(
+      {
+        artist: 'Björk — 日本語',
+        method: 'track.updateNowPlaying',
+        api_key: mockKey,
+        track: 'Café 🎵',
+        format: 'json',
+      },
+      mockSecret,
+    );
+    const expectedBase =
+      `api_key${mockKey}`
+      + 'artistBjörk — 日本語'
+      + 'methodtrack.updateNowPlaying'
+      + 'trackCafé 🎵'
+      + mockSecret;
+    const expected = createHash('md5').update(expectedBase, 'utf8').digest('hex');
+    expect(sig).toBe(expected);
+  });
+
   it('parses an active now-playing track and ignores generic placeholder cover', () => {
     const parsed = parseLastFmRecentTracksPayload({
       recenttracks: {
@@ -195,5 +218,61 @@ describe('Last.fm service helpers', () => {
     expect(retriedA.isPlaying).toBe(true);
     expect(retriedA.errorCode).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('produces distinct scrypt fingerprints per API key and keeps memoization stable across calls', async () => {
+    const firstKey = `k1${'0'.repeat(28)}aa`;
+    const secondKey = `k2${'0'.repeat(28)}bb`;
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+      const paramKey = url.searchParams.get('api_key');
+      return new Response(
+        JSON.stringify({
+          recenttracks: {
+            track: [
+              {
+                name: paramKey === firstKey ? 'Track From First' : 'Track From Second',
+                artist: { '#text': 'Artist' },
+                '@attr': { nowplaying: 'true' },
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const firstRes = await getLastFmNowPlaying('same_listener', true, {
+      userId: 'same-user',
+      userApiKey: encryptSecret(firstKey),
+      fetchImpl: fetchMock,
+    });
+    expect(firstRes.track?.name).toBe('Track From First');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Distinct key for the same userId + username must not collide with firstKey's cache entry
+    const secondRes = await getLastFmNowPlaying('same_listener', true, {
+      userId: 'same-user',
+      userApiKey: encryptSecret(secondKey),
+      fetchImpl: fetchMock,
+    });
+    expect(secondRes.track?.name).toBe('Track From Second');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Repeating calls with the same keys hits the exact memoized fingerprint cache entries
+    const firstRepeat = await getLastFmNowPlaying('same_listener', true, {
+      userId: 'same-user',
+      userApiKey: encryptSecret(firstKey),
+      fetchImpl: fetchMock,
+    });
+    const secondRepeat = await getLastFmNowPlaying('same_listener', true, {
+      userId: 'same-user',
+      userApiKey: encryptSecret(secondKey),
+      fetchImpl: fetchMock,
+    });
+    expect(firstRepeat.track?.name).toBe('Track From First');
+    expect(secondRepeat.track?.name).toBe('Track From Second');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

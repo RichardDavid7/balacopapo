@@ -75,7 +75,12 @@ import {
   type CameraUvcApplyOptions,
 } from './cameraUvc';
 import { loadDismissedVersion, setDismissedVersion } from './updateDismissal';
-import { isUpdateChannel, loadUpdateChannel, saveUpdateChannel, type UpdateChannel } from './updateChannel';
+import {
+  applyUpdaterChannel,
+  isUpdateChannel,
+  loadUpdateChannel,
+  saveUpdateChannel,
+} from './updateChannel';
 import { purgeUpdaterCache } from './updaterCache';
 import {
   UpdateStatusStore,
@@ -1071,9 +1076,14 @@ function registerIpcHandlers(): void {
     if (store.get().capability === 'external') return;
     try {
       const autoUpdater = loadElectronUpdater();
-      applyUpdaterChannel(autoUpdater, persisted);
+      applyUpdaterChannel(autoUpdater, persisted, app.getVersion());
       store.setStatus({ phase: 'idle' });
-      autoUpdater.checkForUpdates().catch(() => {});
+      autoUpdater.checkForUpdates().catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        if (store.get().status.phase !== 'failed') {
+          store.setStatus({ phase: 'failed', version: null, message });
+        }
+      });
     } catch {
       // Auto-updater not available in dev builds
     }
@@ -1512,23 +1522,6 @@ function getUpdateStore(): UpdateStatusStore {
   return updateStore;
 }
 
-function applyUpdaterChannel(
-  autoUpdater: import('electron-updater').AppUpdater,
-  channel: UpdateChannel,
-): void {
-  autoUpdater.channel = 'latest';
-  autoUpdater.allowPrerelease = channel === 'alpha';
-  try {
-    autoUpdater.setFeedURL({
-      provider: 'github',
-      owner: 'RichardDavid7',
-      repo: 'balacopapo',
-    });
-  } catch {
-    // Keep packaged app-update.yml feed if custom feed override fails
-  }
-}
-
 /**
  * Fires the native update notification, if this snapshot warrants one.
  *
@@ -1585,8 +1578,7 @@ function initAutoUpdater(): void {
     // on a real machine, since it is stored twice) and the whole cycle repeats
     // on the next check. Turning the download off removes the wasted transfer,
     // the wasted disk, and the spurious install error all at once.
-    applyUpdaterChannel(autoUpdater, store.get().channel ?? loadUpdateChannel());
-    autoUpdater.allowDowngrade = false;
+    applyUpdaterChannel(autoUpdater, store.get().channel ?? loadUpdateChannel(), app.getVersion());
     autoUpdater.autoDownload = capability === 'auto';
     autoUpdater.autoInstallOnAppQuit = capability === 'auto';
     autoUpdater.autoRunAppAfterInstall = capability === 'auto';
