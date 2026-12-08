@@ -5,6 +5,7 @@ import {
   canManageRoleAt,
   type HierarchyStanding,
 } from '@backspace/shared/src/permissions.js';
+import { isActiveMemberRoleRow } from './permissions.js';
 
 // Server side of the role hierarchy (docs/systems/permissions.md, "Role
 // hierarchy"). The rule itself lives in @backspace/shared so the client gates
@@ -23,7 +24,12 @@ export function getHierarchyStanding(spaceId: string, userId: string): Hierarchy
     .from(schema.spaces).where(eq(schema.spaces.id, spaceId)).get();
   const user = db.select({ isAdmin: schema.users.isAdmin })
     .from(schema.users).where(eq(schema.users.id, userId)).get();
-  const positions = db.select({ id: schema.roles.id, position: schema.roles.position })
+  const now = Date.now();
+  const positions = db.select({
+    id: schema.roles.id,
+    position: schema.roles.position,
+    expiresAt: schema.memberRoles.expiresAt,
+  })
     .from(schema.memberRoles)
     .innerJoin(schema.roles, eq(schema.memberRoles.roleId, schema.roles.id))
     .where(and(
@@ -35,6 +41,7 @@ export function getHierarchyStanding(spaceId: string, userId: string): Hierarchy
 
   let topPosition = 0;
   for (const row of positions) {
+    if (!isActiveMemberRoleRow(row, now)) continue;
     const position = row.position ?? 0;
     if (row.id !== spaceId && position > topPosition) topPosition = position;
   }

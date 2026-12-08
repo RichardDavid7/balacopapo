@@ -95,7 +95,10 @@
       "named_other": "{{names}} schreiben",
       "several": "Mehrere Personen schreiben"
     },
-    "moreActions": "Weitere Aktionen"
+    "moreActions": "Weitere Aktionen",
+    "slowmodeCountdown": "Langsamer Modus: warte {{duration}}",
+    "slowmodeBypass": "Langsamer Modus ({{duration}}) — ausgenommen",
+    "slowmodeEnabled": "Langsamer Modus aktiv: {{duration}} zwischen Nachrichten"
   },
   "menu": {
     "saveImage": "Bild speichern",
@@ -248,7 +251,9 @@
       "6h": "6 Stunden",
       "24h": "24 Stunden",
       "3d": "3 Tage",
-      "7d": "7 Tage"
+      "7d": "7 Tage",
+      "15d": "15 Tage",
+      "30d": "1 Monat"
     },
     "anonymousLabel": "Anonyme Abstimmung",
     "anonymousHint": "Verbergen, wer für welche Option gestimmt hat",
@@ -265,6 +270,9 @@
     "votersCount": "{{n}} Teilnehmende",
     "closePoll": "Umfrage beenden",
     "unlimitedChoices": "Unbegrenzte Auswahl",
-    "maxSelectionsHint": "0 = unbegrenzt (max. {{max}})"
+    "maxSelectionsHint": "0 = unbegrenzt (max. {{max}})",
+    "hideResultsLabel": "Stimmen erst nach Ende der Umfrage anzeigen",
+    "hideResultsHint": "Verbirgt Stimmenzahlen und Prozentsätze bis zum Ende der Abstimmung",
+    "resultsHiddenUntilClosed": "Stimmen bis zum Ende der Umfrage verborgen"
   }
 }

@@ -379,6 +379,13 @@
       "when": 1796782400000,
       "tag": "0053_user_show_activity_details",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1796868800000,
+      "tag": "0054_polls_temproles_slowmode",
+      "breakpoints": true
     }
   ]
 }

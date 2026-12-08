@@ -3,7 +3,8 @@ import { eq, and, inArray } from 'drizzle-orm';
 import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { generateSnowflake } from '../utils/snowflake.js';
-import { isMember, hasPermission, getChannelSpaceId, PermissionBits, computePermissions } from '../utils/permissions.js';
+import { isMember, hasPermission, getChannelSpaceId, PermissionBits, computePermissions, computeSpaceChannelVisibility } from '../utils/permissions.js';
+import { MAX_SLOWMODE_SECONDS } from '../utils/slowmode.js';
 import {
   permissionsToString,
   stringToPermissions,
@@ -53,6 +54,7 @@ function rowToChannel(row: typeof schema.channels.$inferSelect): Channel {
     allowMusicMode: row.allowMusicMode === null || row.allowMusicMode === undefined ? null : row.allowMusicMode === 1,
     allowStereoAudio: row.allowStereoAudio === null || row.allowStereoAudio === undefined ? null : row.allowStereoAudio === 1,
     retainFiles: row.retainFiles === 1,
+    slowmodeSeconds: row.slowmodeSeconds ?? 0,
     createdAt: row.createdAt,
   };
 }
@@ -140,6 +142,7 @@ function broadcastChannelVisibility(spaceId: string, channelIds: readonly string
     .where(inArray(schema.channelOverrides.channelId, channels.map((ch) => ch.id)))
     .all();
   const privateIds = idsHiddenFromEveryone(overrides, (o) => o.channelId, () => spaceId);
+  const visibilityByChannel = computeSpaceChannelVisibility(spaceId, channels.map((ch) => ch.id));
 
   for (const [userId, spaceIds] of connectionManager.getUserSpaceEntries()) {
     if (!spaceIds.has(spaceId)) continue;
@@ -149,9 +152,16 @@ function broadcastChannelVisibility(spaceId: string, channelIds: readonly string
       const perms = computePermissions(userId, spaceId, channel.id);
       if ((perms & PermissionBits.VIEW_CHANNEL) !== 0n) {
         if (channel.type === 'voice') seesVoiceChannel = true;
+        const vis = visibilityByChannel.get(channel.id);
         connectionManager.sendToUser(userId, {
           type: 'channel_updated',
-          channel: { ...rowToChannel(channel), isPrivate: privateIds.has(channel.id), myPermissions: permissionsToString(perms) },
+          channel: {
+            ...rowToChannel(channel),
+            isPrivate: privateIds.has(channel.id),
+            myPermissions: permissionsToString(perms),
+            visibleMemberIds: vis?.visibleMemberIds ?? null,
+            everyoneCanView: vis?.everyoneCanView ?? true,
+          },
           spaceId,
         }, perms);
       } else {
@@ -311,7 +321,15 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     // Sort by position
     visibleChannels.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 
-    return reply.code(200).send(visibleChannels.map(rowToChannel));
+    const visibilityByChannel = computeSpaceChannelVisibility(id, visibleChannels.map((ch) => ch.id));
+    return reply.code(200).send(visibleChannels.map((ch) => {
+      const vis = visibilityByChannel.get(ch.id);
+      return {
+        ...rowToChannel(ch),
+        visibleMemberIds: vis?.visibleMemberIds ?? null,
+        everyoneCanView: vis?.everyoneCanView ?? true,
+      };
+    }));
   });
 
   // POST /api/spaces/:id/channels - Create a channel (admin+)
@@ -392,7 +410,12 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 500, 'internal_error');
     }
 
-    const channelData = rowToChannel(channel);
+    const vis = computeSpaceChannelVisibility(id, [channelId]).get(channelId);
+    const channelData: Channel = {
+      ...rowToChannel(channel),
+      visibleMemberIds: vis?.visibleMemberIds ?? null,
+      everyoneCanView: vis?.everyoneCanView ?? true,
+    };
     recordSpaceAuditLog({
       spaceId: id,
       actorId: request.userId,
@@ -435,7 +458,7 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     preHandler: authenticate,
   }, async (request, reply) => {
     const { id } = request.params;
-    const { name, topic, position, categoryId, audioBitrateKbps, maxAudioBitrateKbps, allowMusicMode, allowStereoAudio, retainFiles } = request.body;
+    const { name, topic, position, categoryId, audioBitrateKbps, maxAudioBitrateKbps, allowMusicMode, allowStereoAudio, retainFiles, slowmodeSeconds } = request.body;
     const db = getDb();
 
     const channel = db.select().from(schema.channels).where(eq(schema.channels.id, id)).get();
@@ -564,6 +587,21 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       updates.retainFiles = retainFiles ? 1 : 0;
     }
 
+    if (slowmodeSeconds !== undefined) {
+      if (channel.type !== 'text') {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      if (
+        typeof slowmodeSeconds !== 'number'
+        || !Number.isInteger(slowmodeSeconds)
+        || slowmodeSeconds < 0
+        || slowmodeSeconds > MAX_SLOWMODE_SECONDS
+      ) {
+        return sendError(reply, 400, 'validation_failed');
+      }
+      updates.slowmodeSeconds = slowmodeSeconds;
+    }
+
     // Keep channel default bitrate <= channel max bitrate when both are set
     const effectiveChanMax = (updates.maxAudioBitrateKbps !== undefined
       ? updates.maxAudioBitrateKbps
@@ -586,7 +624,12 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 500, 'internal_error');
     }
 
-    const channelData = rowToChannel(updated);
+    const vis = computeSpaceChannelVisibility(spaceId, [id]).get(id);
+    const channelData: Channel = {
+      ...rowToChannel(updated),
+      visibleMemberIds: vis?.visibleMemberIds ?? null,
+      everyoneCanView: vis?.everyoneCanView ?? true,
+    };
     recordSpaceAuditLog({
       spaceId,
       actorId: request.userId,
@@ -596,8 +639,18 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       targetId: id,
       targetLabel: channelData.name,
       metadata: {
-        before: { name: channel.name, topic: channel.topic ?? null, categoryId: channel.categoryId ?? null },
-        after: { name: channelData.name, topic: channelData.topic ?? null, categoryId: channelData.categoryId ?? null },
+        before: {
+          name: channel.name,
+          topic: channel.topic ?? null,
+          categoryId: channel.categoryId ?? null,
+          slowmodeSeconds: channel.slowmodeSeconds ?? 0,
+        },
+        after: {
+          name: channelData.name,
+          topic: channelData.topic ?? null,
+          categoryId: channelData.categoryId ?? null,
+          slowmodeSeconds: channelData.slowmodeSeconds ?? 0,
+        },
       },
     });
 
@@ -1506,6 +1559,7 @@ function broadcastChannelLayout(spaceId: string, movedChannelIds: readonly strin
     () => spaceId,
   );
   const moved = new Set(movedChannelIds);
+  const visibilityByChannel = computeSpaceChannelVisibility(spaceId, allChannels.map((ch) => ch.id));
 
   const categoryData = allCategories.map(c => ({
     ...rowToCategory(c),
@@ -1521,10 +1575,13 @@ function broadcastChannelLayout(spaceId: string, movedChannelIds: readonly strin
       const perms = computePermissions(userId, spaceId, ch.id);
       if ((perms & PermissionBits.VIEW_CHANNEL) !== 0n) {
         if (ch.type === 'voice' && moved.has(ch.id)) seesMovedVoiceChannel = true;
+        const vis = visibilityByChannel.get(ch.id);
         visibleChannels.push({
           ...rowToChannel(ch),
           isPrivate: channelPrivateIds.has(ch.id),
           myPermissions: permissionsToString(perms),
+          visibleMemberIds: vis?.visibleMemberIds ?? null,
+          everyoneCanView: vis?.everyoneCanView ?? true,
         });
       }
     }

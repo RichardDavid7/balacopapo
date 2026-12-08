@@ -6,7 +6,7 @@ import { getDb, getRawDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { markDirectoryDirty } from '../directory/state.js';
 import { generateSnowflake } from '../utils/snowflake.js';
-import { isMember, isSpaceOwner, isBanned, hasPermission, computePermissions, PermissionBits } from '../utils/permissions.js';
+import { isMember, isSpaceOwner, isBanned, hasPermission, computePermissions, PermissionBits, isActiveMemberRoleRow, computeSpaceChannelVisibility } from '../utils/permissions.js';
 import { DEFAULT_EVERYONE_PERMISSIONS, ALL_PERMISSIONS, permissionsToString, stringToPermissions, parsePermissionString, roleBitsChangeRefusal, idsHiddenFromEveryone, rolePermissionsVersion, type HeldBitsRefusal } from '@backspace/shared/src/permissions.js';
 import crypto from 'crypto';
 import { connectionManager } from '../ws/handler.js';
@@ -79,6 +79,7 @@ function rowToChannel(row: typeof schema.channels.$inferSelect): Channel {
     maxAudioBitrateKbps: row.maxAudioBitrateKbps ?? null,
     allowMusicMode: row.allowMusicMode === null || row.allowMusicMode === undefined ? null : row.allowMusicMode === 1,
     allowStereoAudio: row.allowStereoAudio === null || row.allowStereoAudio === undefined ? null : row.allowStereoAudio === 1,
+    slowmodeSeconds: row.slowmodeSeconds ?? 0,
     createdAt: row.createdAt,
   };
 }
@@ -450,21 +451,40 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
 
     const userMap = new Map(users.map(u => [u.id, u]));
 
+    const now = Date.now();
     const memberRoleRows = db.select()
       .from(schema.memberRoles)
       .where(eq(schema.memberRoles.spaceId, id))
+      .all()
+      .filter(mr => isActiveMemberRoleRow(mr, now));
+
+    const voiceRestrictionRows = db.select({
+      userId: schema.voiceRestrictions.userId,
+      restrictionType: schema.voiceRestrictions.restrictionType,
+    })
+      .from(schema.voiceRestrictions)
+      .where(eq(schema.voiceRestrictions.spaceId, id))
       .all();
+    const spaceMutedUsers = new Set<string>();
+    const spaceDeafenedUsers = new Set<string>();
+    for (const vr of voiceRestrictionRows) {
+      if (vr.restrictionType === 'mute') spaceMutedUsers.add(vr.userId);
+      else if (vr.restrictionType === 'deafen') spaceDeafenedUsers.add(vr.userId);
+    }
 
     const members: MemberWithUser[] = memberRows
       .map(m => {
         const user = userMap.get(m.userId);
         if (!user) return null;
 
-        const assignedRoleIds = new Set(memberRoleRows
-          .filter(mr => mr.userId === m.userId)
-          .map(mr => mr.roleId));
+        const userRoleRows = memberRoleRows.filter(mr => mr.userId === m.userId);
+        const assignedRoleIds = new Set(userRoleRows.map(mr => mr.roleId));
+        const roleExpirations: Record<string, number> = {};
+        for (const mr of userRoleRows) {
+          if (mr.expiresAt != null) roleExpirations[mr.roleId] = mr.expiresAt;
+        }
 
-        return {
+        const memberPayload: MemberWithUser = {
           spaceId: m.spaceId,
           userId: m.userId,
           nickname: m.nickname,
@@ -472,6 +492,16 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
           user: sanitizeUser(user),
           roles: memberRolesView(roles, assignedRoleIds),
         };
+        if (Object.keys(roleExpirations).length > 0) {
+          memberPayload.roleExpirations = roleExpirations;
+        }
+        if (spaceMutedUsers.has(m.userId)) {
+          memberPayload.spaceMuted = true;
+        }
+        if (spaceDeafenedUsers.has(m.userId)) {
+          memberPayload.spaceDeafened = true;
+        }
+        return memberPayload;
       })
       .filter((m): m is MemberWithUser => m !== null);
 
@@ -527,6 +557,15 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
           isPrivate: privateChannelIds.has(ch.id),
           myPermissions: permissionsToString(perms),
         });
+      }
+    }
+
+    const visibilityByChannel = computeSpaceChannelVisibility(id, visibleChannels.map(c => c.id));
+    for (const ch of visibleChannels) {
+      const vis = visibilityByChannel.get(ch.id);
+      if (vis) {
+        ch.visibleMemberIds = vis.visibleMemberIds;
+        ch.everyoneCanView = vis.everyoneCanView;
       }
     }
 
@@ -1016,21 +1055,40 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       .orderBy(schema.roles.position)
       .all();
 
+    const now = Date.now();
     const memberRoleRows = db.select()
       .from(schema.memberRoles)
       .where(eq(schema.memberRoles.spaceId, id))
+      .all()
+      .filter(mr => isActiveMemberRoleRow(mr, now));
+
+    const voiceRestrictionRows = db.select({
+      userId: schema.voiceRestrictions.userId,
+      restrictionType: schema.voiceRestrictions.restrictionType,
+    })
+      .from(schema.voiceRestrictions)
+      .where(eq(schema.voiceRestrictions.spaceId, id))
       .all();
+    const spaceMutedUsers = new Set<string>();
+    const spaceDeafenedUsers = new Set<string>();
+    for (const vr of voiceRestrictionRows) {
+      if (vr.restrictionType === 'mute') spaceMutedUsers.add(vr.userId);
+      else if (vr.restrictionType === 'deafen') spaceDeafenedUsers.add(vr.userId);
+    }
 
     const members: MemberWithUser[] = memberRows
       .map(m => {
         const user = userMap.get(m.userId);
         if (!user) return null;
 
-        const assignedRoleIds = new Set(memberRoleRows
-          .filter(mr => mr.userId === m.userId)
-          .map(mr => mr.roleId));
+        const userRoleRows = memberRoleRows.filter(mr => mr.userId === m.userId);
+        const assignedRoleIds = new Set(userRoleRows.map(mr => mr.roleId));
+        const roleExpirations: Record<string, number> = {};
+        for (const mr of userRoleRows) {
+          if (mr.expiresAt != null) roleExpirations[mr.roleId] = mr.expiresAt;
+        }
 
-        return {
+        const memberPayload: MemberWithUser = {
           spaceId: m.spaceId,
           userId: m.userId,
           nickname: m.nickname,
@@ -1038,6 +1096,16 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
           user: sanitizeUser(user),
           roles: memberRolesView(roles, assignedRoleIds),
         };
+        if (Object.keys(roleExpirations).length > 0) {
+          memberPayload.roleExpirations = roleExpirations;
+        }
+        if (spaceMutedUsers.has(m.userId)) {
+          memberPayload.spaceMuted = true;
+        }
+        if (spaceDeafenedUsers.has(m.userId)) {
+          memberPayload.spaceDeafened = true;
+        }
+        return memberPayload;
       })
       .filter((m): m is MemberWithUser => m !== null);
 

@@ -478,7 +478,8 @@
     "importFailedInvalid": "导入的音频文件或元数据无效。",
     "importFailedReason": "无法将音效导入到实例：{{reason}}",
     "muteFolder": "静音 {{folder}} 中的所有音效",
-    "unmuteFolder": "取消静音 {{folder}} 中的所有音效"
+    "unmuteFolder": "取消静音 {{folder}} 中的所有音效",
+    "rawUploadFallbackHint": "此格式不支持波形预览 — 音频将由实例自动导入并转换（最长 10 秒）。"
   },
   "p2p": {
     "openMeshTitle": "打开 P2P 网格延迟地图",

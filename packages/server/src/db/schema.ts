@@ -128,6 +128,7 @@ export const channels = sqliteTable('channels', {
   allowMusicMode: integer('allow_music_mode'),
   allowStereoAudio: integer('allow_stereo_audio'),
   retainFiles: integer('retain_files').notNull().default(0),
+  slowmodeSeconds: integer('slowmode_seconds').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 }, (table) => ({
   spaceIdx: index('idx_channels_space_id').on(table.spaceId),
@@ -326,9 +327,11 @@ export const memberRoles = sqliteTable('member_roles', {
   spaceId: text('space_id').notNull().references(() => spaces.id, { onDelete: 'cascade' }),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   roleId: text('role_id').notNull().references(() => roles.id, { onDelete: 'cascade' }),
+  expiresAt: integer('expires_at'),
 }, (table) => ({
   pk: primaryKey({ columns: [table.spaceId, table.userId, table.roleId] }),
   userSpaceIdx: index('idx_member_roles_user_id_space_id').on(table.userId, table.spaceId),
+  expiresIdx: index('idx_member_roles_expires_at').on(table.expiresAt).where(sql`expires_at IS NOT NULL`),
 }));
 
 export const channelOverrides = sqliteTable('channel_overrides', {
@@ -951,6 +954,7 @@ export const polls = sqliteTable('polls', {
   creatorId: text('creator_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   question: text('question').notNull(),
   isAnonymous: integer('is_anonymous').notNull().default(0),
+  hideResultsUntilClosed: integer('hide_results_until_closed').notNull().default(0),
   maxSelections: integer('max_selections').notNull().default(1),
   closesAt: integer('closes_at'),
   closedAt: integer('closed_at'),

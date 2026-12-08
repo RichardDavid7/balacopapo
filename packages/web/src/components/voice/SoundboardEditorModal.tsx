@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { SoundboardScopeType, SoundboardSound } from '@backspace/shared';
+import { HttpError } from '../../api/client';
 import { getApiForOrigin } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
@@ -10,6 +11,7 @@ import { Toggle } from '../ui/Toggle';
 import {
   computeNormalizeGain,
   computeWaveformPeaks,
+  DEFAULT_MAX_WAV_BYTES,
   softLimitSample,
   trimAndNormalizeToWav,
 } from '../../utils/audioClipEditor';
@@ -19,19 +21,38 @@ import { describeCodedError } from '../../i18n/errors';
 
 const MAX_CLIP_SECONDS = 10;
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
+const SUPPORTED_RAW_AUDIO_EXTS = new Set(['wav', 'mp3', 'ogg', 'opus', 'webm', 'm4a', 'aac', 'flac']);
+const SUPPORTED_COMPRESSED_AUDIO_EXTS = new Set(['mp3', 'ogg', 'opus', 'm4a', 'aac', 'webm']);
+
+function getFileAudioExtension(file: File): string {
+  const match = file.name.match(/\.([a-zA-Z0-9]+)$/);
+  return match?.[1]?.toLowerCase() ?? '';
+}
+
+function isSupportedAudioFile(file: File): boolean {
+  const ext = getFileAudioExtension(file);
+  if (ext && SUPPORTED_RAW_AUDIO_EXTS.has(ext)) return true;
+  const mime = file.type.toLowerCase().split(';')[0]?.trim() ?? '';
+  return mime.startsWith('audio/') || mime === 'application/ogg' || mime === 'video/webm' || mime === 'video/mp4';
+}
 
 /**
  * Decode an audio file without opening a hardware AudioContext (avoids leaking
  * PipeWire/PulseAudio handles on Linux and iOS Safari gesture restrictions).
+ * Clones the ArrayBuffer before decoding so a fallback to AudioContext still has an undetached buffer.
  */
 async function decodeAudioArrayBuffer(ab: ArrayBuffer): Promise<AudioBuffer> {
   if (typeof OfflineAudioContext !== 'undefined') {
-    const offline = new OfflineAudioContext(1, 1, 48000);
-    return offline.decodeAudioData(ab);
+    try {
+      const offline = new OfflineAudioContext(1, 1, 48000);
+      return await offline.decodeAudioData(ab.slice(0));
+    } catch (err) {
+      if (typeof AudioContext === 'undefined') throw err;
+    }
   }
   const ctx = new AudioContext();
   try {
-    return await ctx.decodeAudioData(ab);
+    return await ctx.decodeAudioData(ab.slice(0));
   } finally {
     await ctx.close().catch(() => {});
   }
@@ -71,6 +92,7 @@ export function SoundboardEditorModal({
   const [folder, setFolder] = useState('');
   const [normalize, setNormalize] = useState(true);
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [rawAudioFile, setRawAudioFile] = useState<File | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(0);
   const [audioDirty, setAudioDirty] = useState(false);
@@ -104,6 +126,7 @@ export function SoundboardEditorModal({
     setError(null);
     setSaving(false);
     setAudioDirty(false);
+    setRawAudioFile(null);
     setEmojiPickerOpen(false);
 
     if (initialSound) {
@@ -172,12 +195,17 @@ export function SoundboardEditorModal({
     if (!file) return;
     stopPreview();
     setError(null);
+    if (file.size > MAX_SOUNDBOARD_BYTES) {
+      setError(t('soundboard.importFailedTooLarge'));
+      return;
+    }
     setLoadingAudio(true);
     try {
       const arrayBuffer = await file.arrayBuffer();
       const decoded = await decodeAudioArrayBuffer(arrayBuffer);
 
       setAudioBuffer(decoded);
+      setRawAudioFile(file);
       setStartSec(0);
       setEndSec(Math.min(decoded.duration, MAX_CLIP_SECONDS));
       setAudioDirty(true);
@@ -186,7 +214,20 @@ export function SoundboardEditorModal({
         setName(baseName);
       }
     } catch {
-      setError(t('soundboard.decodeFailed'));
+      if (isSupportedAudioFile(file) && file.size <= MAX_SOUNDBOARD_BYTES) {
+        setAudioBuffer(null);
+        setRawAudioFile(file);
+        setStartSec(0);
+        setEndSec(0);
+        setAudioDirty(true);
+        if (!name.trim()) {
+          const baseName = file.name.replace(/\.[^/.]+$/, '').slice(0, 32);
+          setName(baseName);
+        }
+      } else {
+        setRawAudioFile(null);
+        setError(t('soundboard.decodeFailed'));
+      }
     } finally {
       setLoadingAudio(false);
     }
@@ -290,7 +331,7 @@ export function SoundboardEditorModal({
       setError(t('soundboard.nameRequired'));
       return;
     }
-    if (!initialSound && !audioBuffer) {
+    if (!initialSound && !audioBuffer && !rawAudioFile) {
       setError(t('soundboard.audioRequired'));
       return;
     }
@@ -315,22 +356,57 @@ export function SoundboardEditorModal({
         return;
       }
 
-      if (!audioBuffer) {
+      if (!audioBuffer && !rawAudioFile) {
         setError(t('soundboard.audioRequired'));
         setSaving(false);
         return;
       }
 
-      const { blob, durationMs } = trimAndNormalizeToWav(
-        audioBuffer,
-        startSec,
-        endSec,
-        normalize,
-      );
+      let uploadFile: Blob;
+      let uploadFileName: string;
+      let durationMs: number;
 
-      if (blob.size > MAX_SOUNDBOARD_BYTES) {
-        setError(t('soundboard.importFailedTooLarge'));
-        return;
+      if (!audioBuffer && rawAudioFile) {
+        if (rawAudioFile.size > MAX_SOUNDBOARD_BYTES) {
+          setError(t('soundboard.importFailedTooLarge'));
+          return;
+        }
+        uploadFile = rawAudioFile;
+        uploadFileName = rawAudioFile.name;
+        durationMs = 0;
+      } else {
+        const buf = audioBuffer!;
+        const rawExt = rawAudioFile ? getFileAudioExtension(rawAudioFile) : '';
+        const canUploadRawDirect =
+          !initialSound
+          && rawAudioFile !== null
+          && !normalize
+          && startSec <= 0.01
+          && endSec >= buf.duration - 0.05
+          && buf.duration <= MAX_CLIP_SECONDS
+          && rawAudioFile.size <= DEFAULT_MAX_WAV_BYTES
+          && SUPPORTED_COMPRESSED_AUDIO_EXTS.has(rawExt);
+
+        if (canUploadRawDirect && rawAudioFile) {
+          uploadFile = rawAudioFile;
+          uploadFileName = rawAudioFile.name;
+          durationMs = Math.round(buf.duration * 1000);
+        } else {
+          const encoded = trimAndNormalizeToWav(
+            buf,
+            startSec,
+            endSec,
+            normalize,
+            { maxBytes: DEFAULT_MAX_WAV_BYTES },
+          );
+          if (encoded.blob.size > MAX_SOUNDBOARD_BYTES) {
+            setError(t('soundboard.importFailedTooLarge'));
+            return;
+          }
+          uploadFile = encoded.blob;
+          uploadFileName = 'clip.wav';
+          durationMs = encoded.durationMs;
+        }
       }
 
       const formData = new FormData();
@@ -342,7 +418,7 @@ export function SoundboardEditorModal({
         formData.append('scopeType', scopeType);
         if (scopeId) formData.append('scopeId', scopeId);
       }
-      formData.append('file', blob, 'clip.wav');
+      formData.append('file', uploadFile, uploadFileName);
 
       const saved = initialSound
         ? await client.soundboard.update(initialSound.id, formData)
@@ -355,7 +431,11 @@ export function SoundboardEditorModal({
       onSaved(saved);
       onClose();
     } catch (err) {
-      setError(describeCodedError(err, t('soundboard.saveFailed')));
+      if (err instanceof HttpError && err.status === 413) {
+        setError(t('soundboard.importFailedTooLarge'));
+      } else {
+        setError(describeCodedError(err, t('soundboard.saveFailed')));
+      }
     } finally {
       setSaving(false);
     }
@@ -497,7 +577,11 @@ export function SoundboardEditorModal({
             type="file"
             accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.aac,.flac,.opus"
             className="hidden"
-            onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              e.target.value = '';
+              void handleFileChange(file);
+            }}
           />
           <button
             type="button"
@@ -508,7 +592,7 @@ export function SoundboardEditorModal({
               <path strokeLinecap="round" strokeLinejoin="round" d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
             </svg>
             <span>
-              {audioBuffer ? t('soundboard.replaceAudio') : t('soundboard.chooseAudio')}
+              {audioBuffer || rawAudioFile ? t('soundboard.replaceAudio') : t('soundboard.chooseAudio')}
             </span>
           </button>
         </div>
@@ -517,6 +601,18 @@ export function SoundboardEditorModal({
         {loadingAudio && (
           <div className="py-6 text-center text-xs text-txt-tertiary">
             {t('soundboard.loadingAudio')}
+          </div>
+        )}
+
+        {!audioBuffer && rawAudioFile && !loadingAudio && (
+          <div className="p-3 rounded-lg bg-accent-sky/10 border border-accent-sky/25 text-xs text-txt-secondary space-y-1">
+            <div className="font-medium text-txt-primary truncate">{rawAudioFile.name}</div>
+            <div>
+              {t(
+                'soundboard.rawUploadFallbackHint',
+                'Waveform preview unavailable for this format — audio will be imported and converted by the server (max 10s).',
+              )}
+            </div>
           </div>
         )}
 

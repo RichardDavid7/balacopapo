@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeNormalizeGain,
   computeWaveformPeaks,
+  DEFAULT_MAX_WAV_BYTES,
   findPeakAmplitude,
   softLimitSample,
   trimAndNormalizeToWav,
@@ -15,6 +16,18 @@ function makeFakeBuffer(samples: number[], sampleRate = 8000): AudioBuffer {
     duration: data.length / sampleRate,
     numberOfChannels: 1,
     getChannelData: () => data,
+    copyFromChannel: () => {},
+    copyToChannel: () => {},
+  } as unknown as AudioBuffer;
+}
+
+function makeStereoBuffer(left: Float32Array, right: Float32Array, sampleRate = 48000): AudioBuffer {
+  return {
+    sampleRate,
+    length: left.length,
+    duration: left.length / sampleRate,
+    numberOfChannels: 2,
+    getChannelData: (ch: number) => (ch === 0 ? left : right),
     copyFromChannel: () => {},
     copyToChannel: () => {},
   } as unknown as AudioBuffer;
@@ -81,5 +94,60 @@ describe('audioClipEditor', () => {
     // Soft limiter caps extreme peaks strictly below 0.891 (-1 dBFS)
     expect(Math.abs(softLimitSample(5.0))).toBeLessThanOrEqual(0.891);
     expect(Math.abs(softLimitSample(-5.0))).toBeLessThanOrEqual(0.891);
+  });
+
+  it('downmixes stereo to mono when mono fits within maxBytes without resampling', async () => {
+    // 6s at 48 kHz stereo = 1,152,044 bytes (> 900 KB), mono = 576,044 bytes (<= 900 KB)
+    const sampleRate = 48_000;
+    const length = sampleRate * 6;
+    const left = new Float32Array(length).fill(0.4);
+    const right = new Float32Array(length).fill(0.2);
+    const buf = makeStereoBuffer(left, right, sampleRate);
+
+    const { blob, durationMs } = trimAndNormalizeToWav(buf, 0, 6, false);
+    expect(durationMs).toBe(6000);
+    expect(blob.size).toBeLessThanOrEqual(DEFAULT_MAX_WAV_BYTES);
+
+    const ab = await blob.arrayBuffer();
+    const view = new DataView(ab);
+    expect(view.getUint16(22, true)).toBe(1); // downmixed to mono
+    expect(view.getUint32(24, true)).toBe(sampleRate); // kept original 48 kHz
+    // Average of 0.4 and 0.2 is 0.3 (~9830 in 16-bit PCM)
+    expect(view.getInt16(44, true)).toBeGreaterThan(9500);
+    expect(view.getInt16(44, true)).toBeLessThan(10200);
+  });
+
+  it('downmixes and resamples a 10s 48kHz stereo clip (1.92 MB) to <= 900 KB', async () => {
+    const sampleRate = 48_000;
+    const length = sampleRate * 10;
+    const left = new Float32Array(length);
+    const right = new Float32Array(length);
+    for (let i = 0; i < length; i++) {
+      left[i] = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.5;
+      right[i] = left[i]!;
+    }
+    const buf = makeStereoBuffer(left, right, sampleRate);
+
+    const { blob, durationMs } = trimAndNormalizeToWav(buf, 0, 10, false);
+    expect(durationMs).toBe(10_000);
+    expect(blob.size).toBeLessThanOrEqual(DEFAULT_MAX_WAV_BYTES);
+
+    const ab = await blob.arrayBuffer();
+    const view = new DataView(ab);
+    expect(String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3))).toBe('RIFF');
+    expect(String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11))).toBe('WAVE');
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    const outRate = view.getUint32(24, true);
+    expect(outRate).toBeLessThan(sampleRate);
+    expect(outRate).toBeGreaterThanOrEqual(16_000);
+  });
+
+  it('respects a custom maxBytes option', async () => {
+    const sampleRate = 48_000;
+    const length = sampleRate * 2; // 2s stereo = 384 KB
+    const buf = makeStereoBuffer(new Float32Array(length).fill(0.1), new Float32Array(length).fill(0.1), sampleRate);
+
+    const { blob } = trimAndNormalizeToWav(buf, 0, 2, false, { maxBytes: 100 * 1024 });
+    expect(blob.size).toBeLessThanOrEqual(100 * 1024);
   });
 });

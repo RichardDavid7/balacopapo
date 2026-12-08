@@ -17,7 +17,10 @@ import { ChannelTopicEditor } from './ChannelTopicEditor';
 import { VoiceAudioSettingsCard, type VoiceAudioSettingsPatch } from './VoiceAudioSettingsCard';
 import { LOCK_ICON } from '../ui/LockNote';
 import { Toggle } from '../ui/Toggle';
+import { useFormatters } from '../../i18n/formatters';
 import { CHANNEL_NAME_MAX_LENGTH, normalizeChannelName } from '@backspace/shared/src/constants';
+
+const SLOWMODE_PRESETS = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600] as const;
 
 // ─── Permission Definitions for Channel Overrides ──────────────────────────────
 
@@ -63,6 +66,7 @@ function OverviewTab({
   channelAllowMusicMode,
   channelAllowStereoAudio,
   channelRetainFiles,
+  channelSlowmodeSeconds,
   spaceAllowsFileRetention,
   parentAudioPolicy,
   isPrivate,
@@ -73,6 +77,7 @@ function OverviewTab({
   canManageRoles,
   onTogglePrivate,
   onToggleRetainFiles,
+  onSaveSlowmode,
   onDeleteChannel,
   onRename,
   onSaveTopic,
@@ -87,6 +92,7 @@ function OverviewTab({
   channelAllowMusicMode: boolean | null;
   channelAllowStereoAudio: boolean | null;
   channelRetainFiles: boolean;
+  channelSlowmodeSeconds: number;
   spaceAllowsFileRetention: boolean;
   parentAudioPolicy: ResolvedAudioPolicy;
   isPrivate: boolean;
@@ -97,12 +103,35 @@ function OverviewTab({
   canManageRoles: boolean;
   onTogglePrivate: () => void;
   onToggleRetainFiles: (retainFiles: boolean) => Promise<void>;
+  onSaveSlowmode: (slowmodeSeconds: number) => Promise<void>;
   onDeleteChannel: () => void;
   onRename: (name: string) => Promise<void>;
   onSaveTopic: (topic: string | null) => Promise<void>;
   onSaveAudioSettings: (patch: VoiceAudioSettingsPatch) => Promise<void>;
 }) {
   const { t } = useTranslation(['spaces', 'common']);
+  const { formatNumber } = useFormatters();
+  const formatSlowmodePreset = (seconds: number): string => {
+    if (seconds <= 0) return t('spaces:channel.settings.slowmode.off', 'Off');
+    if (seconds < 60) {
+      return t('spaces:channel.settings.slowmode.seconds', {
+        formatted: formatNumber(seconds),
+        defaultValue: '{{formatted}}s',
+      });
+    }
+    if (seconds < 3600) {
+      const minutes = Math.round(seconds / 60);
+      return t('spaces:channel.settings.slowmode.minutes', {
+        formatted: formatNumber(minutes),
+        defaultValue: '{{formatted}}m',
+      });
+    }
+    const hours = Math.round(seconds / 3600);
+    return t('spaces:channel.settings.slowmode.hours', {
+      formatted: formatNumber(hours),
+      defaultValue: '{{formatted}}h',
+    });
+  };
   return (
     <div className="space-y-4">
       <div>
@@ -129,6 +158,33 @@ function OverviewTab({
           they offer to edit one, the same as the create dialog. */}
       {channelType === 'text' && (
         <ChannelTopicEditor key={channelId} topic={channelTopic} canEdit={canManageChannels} onSave={onSaveTopic} />
+      )}
+
+      {/* Text channels: per-channel slowmode cooldown */}
+      {channelType === 'text' && canManageChannels && (
+        <div className="p-3 rounded-lg bg-surface-elevated border border-border-soft flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <label htmlFor={`slowmode-select-${channelId}`} className="block text-sm font-medium text-txt-primary">
+              {t('spaces:channel.settings.slowmode.title', 'Slowmode')}
+            </label>
+            <div className="text-xs text-txt-tertiary mt-0.5">
+              {t('spaces:channel.settings.slowmode.description', 'Minimum interval between messages per member in this channel.')}
+            </div>
+          </div>
+          <select
+            id={`slowmode-select-${channelId}`}
+            value={channelSlowmodeSeconds}
+            onChange={(e) => { void onSaveSlowmode(Number(e.target.value)); }}
+            aria-label={t('spaces:channel.settings.slowmode.title', 'Slowmode')}
+            className="px-2.5 py-1.5 rounded-md bg-surface-base border border-border-soft text-sm text-txt-primary flex-shrink-0 focus:outline-none focus:border-accent-primary"
+          >
+            {SLOWMODE_PRESETS.map((sec) => (
+              <option key={sec} value={sec}>
+                {formatSlowmodePreset(sec)}
+              </option>
+            ))}
+          </select>
+        </div>
       )}
 
       {/* Text channels: per-channel file retention (only when instance authorized the group) */}
@@ -305,6 +361,15 @@ export function ChannelSettingsModal() {
     }
   };
 
+  const handleSaveSlowmode = async (slowmodeSeconds: number): Promise<void> => {
+    setError('');
+    try {
+      await useSpaceStore.getState().updateChannel(channelId, { slowmodeSeconds });
+    } catch (err) {
+      setError(describeError(err));
+    }
+  };
+
   const parentCategory = channel.categoryId
     ? categories.find((c) => c.id === channel.categoryId)
     : undefined;
@@ -360,6 +425,7 @@ export function ChannelSettingsModal() {
                   channelAllowMusicMode={channel.allowMusicMode ?? null}
                   channelAllowStereoAudio={channel.allowStereoAudio ?? null}
                   channelRetainFiles={Boolean(channel.retainFiles)}
+                  channelSlowmodeSeconds={channel.slowmodeSeconds ?? 0}
                   spaceAllowsFileRetention={Boolean(space?.allowFileRetention)}
                   parentAudioPolicy={parentAudioPolicy}
                   isPrivate={isPrivate}
@@ -370,6 +436,7 @@ export function ChannelSettingsModal() {
                   canManageRoles={canManageRoles}
                   onTogglePrivate={handleToggle}
                   onToggleRetainFiles={handleToggleRetainFiles}
+                  onSaveSlowmode={handleSaveSlowmode}
                   onDeleteChannel={() => setShowDeleteConfirm(true)}
                   onRename={handleRenameChannel}
                   onSaveTopic={handleSaveTopic}
@@ -402,6 +469,7 @@ export function ChannelSettingsModal() {
             channelAllowMusicMode={channel.allowMusicMode ?? null}
             channelAllowStereoAudio={channel.allowStereoAudio ?? null}
             channelRetainFiles={Boolean(channel.retainFiles)}
+            channelSlowmodeSeconds={channel.slowmodeSeconds ?? 0}
             spaceAllowsFileRetention={Boolean(space?.allowFileRetention)}
             parentAudioPolicy={parentAudioPolicy}
             isPrivate={isPrivate}
@@ -412,6 +480,7 @@ export function ChannelSettingsModal() {
             canManageRoles={canManageRoles}
             onTogglePrivate={handleToggle}
             onToggleRetainFiles={handleToggleRetainFiles}
+            onSaveSlowmode={handleSaveSlowmode}
             onDeleteChannel={() => setShowDeleteConfirm(true)}
             onRename={handleRenameChannel}
             onSaveTopic={handleSaveTopic}

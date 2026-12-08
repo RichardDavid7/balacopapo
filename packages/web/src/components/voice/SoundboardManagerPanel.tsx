@@ -8,7 +8,11 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { Toggle } from '../ui/Toggle';
 import { SoundboardEditorModal } from './SoundboardEditorModal';
-import { formatSoundboardImportError, importSoundToInstance } from './SoundboardPopover';
+import {
+  formatSoundboardImportError,
+  importSoundToInstance,
+  isLocalSoundboardOrigin,
+} from './SoundboardPopover';
 
 interface SoundboardManagerPanelProps {
   scopeType: SoundboardScopeType;
@@ -285,7 +289,7 @@ export function SoundboardManagerPanel({
     setImportingIds((prev) => new Set(prev).add(sound.id));
     try {
       const promoted = await importSoundToInstance(sound, origin);
-      if (origin === '') {
+      if (isLocalSoundboardOrigin(origin)) {
         setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
       }
       addToast(t('soundboard.importedToInstance', { name: promoted.name }), 'success');

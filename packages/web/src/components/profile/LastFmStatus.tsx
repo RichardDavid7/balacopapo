@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LastFmNowPlayingResponse } from '@backspace/shared';
 import { useAuthStore } from '../../stores/authStore';
-import { getApiForOrigin } from '../../utils/crossStoreResolvers';
+import {
+  fetchLastFmNowPlayingCached,
+  invalidateLastFmClientCache,
+} from '../../utils/lastfmClientCache';
 import { sanitizeHttpUrl } from '../../utils/safeExternalUrl';
 
 interface LastFmStatusProps {
@@ -31,6 +34,7 @@ export function LastFmStatus({
       : '';
   const [data, setData] = useState<LastFmNowPlayingResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const prevCredVersionRef = useRef(selfCredVersion);
 
   useEffect(() => {
     if (!username || !showNowPlaying) {
@@ -38,12 +42,16 @@ export function LastFmStatus({
       return;
     }
     let cancelled = false;
-    const client = getApiForOrigin(origin);
+    const credChanged = prevCredVersionRef.current !== selfCredVersion;
+    prevCredVersionRef.current = selfCredVersion;
+    if (credChanged) {
+      invalidateLastFmClientCache(origin, userId);
+    }
 
-    const load = async () => {
+    const load = async (force = false) => {
       setLoading(true);
       try {
-        const res = await client.lastfm.getNowPlaying(userId);
+        const res = await fetchLastFmNowPlayingCached(origin, userId, { force });
         if (!cancelled) setData(res);
       } catch {
         // Older instance or network hiccup — keep profile link visible gracefully
@@ -52,11 +60,27 @@ export function LastFmStatus({
       }
     };
 
-    void load();
-    const timer = setInterval(() => { void load(); }, REFRESH_INTERVAL_MS);
+    void load(credChanged);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void load();
+    }, REFRESH_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void load();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [userId, username, showNowPlaying, origin, selfCredVersion]);
 

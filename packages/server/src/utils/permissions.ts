@@ -10,6 +10,17 @@ import {
 // Re-export for convenience
 export { PermissionBits, ALL_PERMISSIONS, permissionsToString, stringToPermissions };
 
+/**
+ * Whether a `member_roles` row is active at `now`.
+ * A row without `expiresAt` never expires; otherwise it is active while `expiresAt > now`.
+ */
+export function isActiveMemberRoleRow(
+  row: { expiresAt?: number | null },
+  now = Date.now(),
+): boolean {
+  return row.expiresAt == null || row.expiresAt > now;
+}
+
 // ─── Core Resolution Engine ─────────────────────────────────────────────────
 
 /**
@@ -49,13 +60,15 @@ export function computePermissions(userId: string, spaceId: string, channelId?: 
     .get();
   let base = everyoneRole ? stringToPermissions(everyoneRole.permissions) : 0n;
 
-  // Get user's assigned roles via member_roles
+  // Get user's active (non-expired) assigned roles via member_roles
+  const now = Date.now();
   const memberRoleRows = db.select().from(schema.memberRoles)
     .where(and(
       eq(schema.memberRoles.spaceId, spaceId),
       eq(schema.memberRoles.userId, userId),
     ))
-    .all();
+    .all()
+    .filter(mr => isActiveMemberRoleRow(mr, now));
 
   const assignedRoleIds = memberRoleRows.map(mr => mr.roleId);
 
@@ -274,6 +287,7 @@ export function computeChannelPermissionsBatch(
     return result;
   }
 
+  const now = Date.now();
   const adminSet = new Set<string>();
   const memberSet = new Set<string>();
   const roleIdsByUser = new Map<string, string[]>();
@@ -295,11 +309,16 @@ export function computeChannelPermissionsBatch(
       .all();
     for (const m of mRows) memberSet.add(m.userId);
 
-    const mrRows = db.select({ userId: schema.memberRoles.userId, roleId: schema.memberRoles.roleId })
+    const mrRows = db.select({
+      userId: schema.memberRoles.userId,
+      roleId: schema.memberRoles.roleId,
+      expiresAt: schema.memberRoles.expiresAt,
+    })
       .from(schema.memberRoles)
       .where(and(eq(schema.memberRoles.spaceId, spaceId), inArray(schema.memberRoles.userId, slice)))
       .all();
     for (const mr of mrRows) {
+      if (!isActiveMemberRoleRow(mr, now)) continue;
       let arr = roleIdsByUser.get(mr.userId);
       if (!arr) {
         arr = [];
@@ -420,6 +439,278 @@ export function computeChannelPermissionsBatch(
     if (chmo) base = (base & ~chmo.deny) | chmo.allow;
 
     result.set(uid, base);
+  }
+
+  return result;
+}
+
+export interface SpaceChannelVisibility {
+  visibleMemberIds: string[] | null;
+  everyoneCanView: boolean;
+}
+
+interface ParsedOverrideGroup {
+  hasAny: boolean;
+  everyone?: { allow: bigint; deny: bigint };
+  roles: Map<string, { allow: bigint; deny: bigint }>;
+  members: Map<string, { allow: bigint; deny: bigint }>;
+}
+
+function getOrCreateOverrideGroup(
+  map: Map<string, ParsedOverrideGroup>,
+  key: string,
+): ParsedOverrideGroup {
+  let group = map.get(key);
+  if (!group) {
+    group = {
+      hasAny: false,
+      roles: new Map(),
+      members: new Map(),
+    };
+    map.set(key, group);
+  }
+  return group;
+}
+
+function grantsViewChannel(perms: bigint): boolean {
+  return (perms & PermissionBits.ADMINISTRATOR) !== 0n
+    || (perms & PermissionBits.VIEW_CHANNEL) === PermissionBits.VIEW_CHANNEL;
+}
+
+/**
+ * Batch-compute effective VIEW_CHANNEL visibility for channels in a space.
+ * Loads space, members+admin flags, roles, active member_roles, channels,
+ * category overrides, and channel overrides in bounded batch queries.
+ */
+export function computeSpaceChannelVisibility(
+  spaceId: string,
+  channelIds?: readonly string[],
+): Map<string, SpaceChannelVisibility> {
+  const result = new Map<string, SpaceChannelVisibility>();
+  if (channelIds !== undefined && channelIds.length === 0) return result;
+
+  const db = getDb();
+  const space = db.select({ ownerId: schema.spaces.ownerId })
+    .from(schema.spaces)
+    .where(eq(schema.spaces.id, spaceId))
+    .get();
+  if (!space) return result;
+
+  const CHUNK = 500;
+  let targetChannels: Array<{ id: string; categoryId: string | null }>;
+  if (channelIds === undefined) {
+    targetChannels = db.select({
+      id: schema.channels.id,
+      categoryId: schema.channels.categoryId,
+    })
+      .from(schema.channels)
+      .where(eq(schema.channels.spaceId, spaceId))
+      .all();
+  } else {
+    const uniqueIds = [...new Set(channelIds)];
+    targetChannels = [];
+    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+      const slice = uniqueIds.slice(i, i + CHUNK);
+      const rows = db.select({
+        id: schema.channels.id,
+        categoryId: schema.channels.categoryId,
+      })
+        .from(schema.channels)
+        .where(and(eq(schema.channels.spaceId, spaceId), inArray(schema.channels.id, slice)))
+        .all();
+      targetChannels.push(...rows);
+    }
+  }
+
+  if (targetChannels.length === 0) return result;
+
+  const memberRows = db.select({
+    userId: schema.spaceMembers.userId,
+    isAdmin: schema.users.isAdmin,
+  })
+    .from(schema.spaceMembers)
+    .leftJoin(schema.users, eq(schema.spaceMembers.userId, schema.users.id))
+    .where(eq(schema.spaceMembers.spaceId, spaceId))
+    .all();
+
+  const allRoles = db.select()
+    .from(schema.roles)
+    .where(eq(schema.roles.spaceId, spaceId))
+    .all();
+  const roleById = new Map(allRoles.map((r) => [r.id, r]));
+  const everyoneRole = roleById.get(spaceId);
+  const everyoneBase = everyoneRole ? stringToPermissions(everyoneRole.permissions) : 0n;
+  const everyoneHasAdmin = (everyoneBase & PermissionBits.ADMINISTRATOR) !== 0n;
+
+  const now = Date.now();
+  const mrRows = db.select({
+    userId: schema.memberRoles.userId,
+    roleId: schema.memberRoles.roleId,
+    expiresAt: schema.memberRoles.expiresAt,
+  })
+    .from(schema.memberRoles)
+    .where(eq(schema.memberRoles.spaceId, spaceId))
+    .all();
+
+  const roleIdsByUser = new Map<string, string[]>();
+  for (const mr of mrRows) {
+    if (!isActiveMemberRoleRow(mr, now)) continue;
+    let arr = roleIdsByUser.get(mr.userId);
+    if (!arr) {
+      arr = [];
+      roleIdsByUser.set(mr.userId, arr);
+    }
+    arr.push(mr.roleId);
+  }
+
+  const evaluatedMembers = memberRows.map((m) => {
+    if (space.ownerId === m.userId || m.isAdmin === 1) {
+      return { userId: m.userId, isAllPerms: true, base: ALL_PERMISSIONS, assignedIds: [] as string[] };
+    }
+    let base = everyoneBase;
+    const assignedIds = roleIdsByUser.get(m.userId) ?? [];
+    if (assignedIds.length > 0) {
+      const assignedRoles = assignedIds
+        .map((rid) => roleById.get(rid))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r))
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+      for (const role of assignedRoles) {
+        const deny = stringToPermissions(role.denyPermissions);
+        const allow = stringToPermissions(role.permissions);
+        base = (base & ~deny) | allow;
+      }
+    }
+    if ((base & PermissionBits.ADMINISTRATOR) !== 0n) {
+      return { userId: m.userId, isAllPerms: true, base: ALL_PERMISSIONS, assignedIds };
+    }
+    return { userId: m.userId, isAllPerms: false, base, assignedIds };
+  });
+
+  const categoryIds = [...new Set(
+    targetChannels.map((c) => c.categoryId).filter((id): id is string => Boolean(id)),
+  )];
+  const catOverridesByCat = new Map<string, ParsedOverrideGroup>();
+  for (let i = 0; i < categoryIds.length; i += CHUNK) {
+    const slice = categoryIds.slice(i, i + CHUNK);
+    const rows = db.select()
+      .from(schema.categoryOverrides)
+      .where(inArray(schema.categoryOverrides.categoryId, slice))
+      .all();
+    for (const o of rows) {
+      const group = getOrCreateOverrideGroup(catOverridesByCat, o.categoryId);
+      group.hasAny = true;
+      const parsed = { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) };
+      if (o.targetType === 'role') {
+        if (o.targetId === spaceId) group.everyone = parsed;
+        group.roles.set(o.targetId, parsed);
+      } else if (o.targetType === 'member') {
+        group.members.set(o.targetId, parsed);
+      }
+    }
+  }
+
+  const targetChannelIds = targetChannels.map((c) => c.id);
+  const chanOverridesByChan = new Map<string, ParsedOverrideGroup>();
+  for (let i = 0; i < targetChannelIds.length; i += CHUNK) {
+    const slice = targetChannelIds.slice(i, i + CHUNK);
+    const rows = db.select()
+      .from(schema.channelOverrides)
+      .where(inArray(schema.channelOverrides.channelId, slice))
+      .all();
+    for (const o of rows) {
+      const group = getOrCreateOverrideGroup(chanOverridesByChan, o.channelId);
+      group.hasAny = true;
+      const parsed = { allow: stringToPermissions(o.allow), deny: stringToPermissions(o.deny) };
+      if (o.targetType === 'role') {
+        if (o.targetId === spaceId) group.everyone = parsed;
+        group.roles.set(o.targetId, parsed);
+      } else if (o.targetType === 'member') {
+        group.members.set(o.targetId, parsed);
+      }
+    }
+  }
+
+  for (const ch of targetChannels) {
+    const catSet = ch.categoryId ? catOverridesByCat.get(ch.categoryId) : undefined;
+    const chanSet = chanOverridesByChan.get(ch.id);
+    const hasOverrides = Boolean(catSet?.hasAny || chanSet?.hasAny);
+
+    // Hypothetical regular member with zero assigned roles and no member overrides.
+    let everyoneCanView: boolean;
+    if (everyoneHasAdmin) {
+      everyoneCanView = true;
+    } else {
+      let everyonePerms = everyoneBase;
+      if (hasOverrides) {
+        if (catSet?.everyone) {
+          everyonePerms = (everyonePerms & ~catSet.everyone.deny) | catSet.everyone.allow;
+        }
+        if (chanSet?.everyone) {
+          everyonePerms = (everyonePerms & ~chanSet.everyone.deny) | chanSet.everyone.allow;
+        }
+      }
+      everyoneCanView = grantsViewChannel(everyonePerms);
+    }
+
+    const allowedMemberUserIds: string[] = [];
+    for (const m of evaluatedMembers) {
+      if (m.isAllPerms) {
+        allowedMemberUserIds.push(m.userId);
+        continue;
+      }
+
+      let perms = m.base;
+      if (hasOverrides) {
+        if (catSet?.everyone) {
+          perms = (perms & ~catSet.everyone.deny) | catSet.everyone.allow;
+        }
+        if (chanSet?.everyone) {
+          perms = (perms & ~chanSet.everyone.deny) | chanSet.everyone.allow;
+        }
+
+        if (m.assignedIds.length > 0) {
+          if (catSet && catSet.roles.size > 0) {
+            let catCombinedAllow = 0n;
+            let catCombinedDeny = 0n;
+            for (const rid of m.assignedIds) {
+              const co = catSet.roles.get(rid);
+              if (co) {
+                catCombinedAllow |= co.allow;
+                catCombinedDeny |= co.deny;
+              }
+            }
+            perms = (perms & ~catCombinedDeny) | catCombinedAllow;
+          }
+          if (chanSet && chanSet.roles.size > 0) {
+            let chanCombinedAllow = 0n;
+            let chanCombinedDeny = 0n;
+            for (const rid of m.assignedIds) {
+              const cho = chanSet.roles.get(rid);
+              if (cho) {
+                chanCombinedAllow |= cho.allow;
+                chanCombinedDeny |= cho.deny;
+              }
+            }
+            perms = (perms & ~chanCombinedDeny) | chanCombinedAllow;
+          }
+        }
+
+        const cmo = catSet?.members.get(m.userId);
+        if (cmo) perms = (perms & ~cmo.deny) | cmo.allow;
+        const chmo = chanSet?.members.get(m.userId);
+        if (chmo) perms = (perms & ~chmo.deny) | chmo.allow;
+      }
+
+      if (grantsViewChannel(perms)) {
+        allowedMemberUserIds.push(m.userId);
+      }
+    }
+
+    if (everyoneCanView && allowedMemberUserIds.length === evaluatedMembers.length) {
+      result.set(ch.id, { visibleMemberIds: null, everyoneCanView: true });
+    } else {
+      result.set(ch.id, { visibleMemberIds: allowedMemberUserIds, everyoneCanView });
+    }
   }
 
   return result;

@@ -482,7 +482,8 @@
     "importFailedInvalid": "Arquivo de som ou metadados inválidos para importação.",
     "importFailedReason": "Não foi possível importar o som para a instância: {{reason}}",
     "muteFolder": "Silenciar todos os sons de {{folder}}",
-    "unmuteFolder": "Reativar todos os sons de {{folder}}"
+    "unmuteFolder": "Reativar todos os sons de {{folder}}",
+    "rawUploadFallbackHint": "Prévia da forma de onda indisponível para este formato — o áudio será importado e convertido automaticamente pela instância (máx. 10s)."
   },
   "p2p": {
     "openMeshTitle": "Abrir mapa da malha P2P",

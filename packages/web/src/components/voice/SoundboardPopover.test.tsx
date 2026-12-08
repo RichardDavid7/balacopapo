@@ -46,7 +46,12 @@ vi.mock('../../hooks/useLiveKit', () => ({
   }),
 }));
 
-import { importSoundToInstance, sniffAudioMime, SoundboardPopover } from './SoundboardPopover';
+import {
+  importSoundToInstance,
+  isLocalSoundboardOrigin,
+  sniffAudioMime,
+  SoundboardPopover,
+} from './SoundboardPopover';
 import { SoundboardManagerPanel } from './SoundboardManagerPanel';
 import { useAuthStore } from '../../stores/authStore';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -661,6 +666,73 @@ describe('SoundboardPopover', () => {
         expect(mocks.promote).toHaveBeenCalledTimes(1);
       });
       expect(useUIStore.getState().toasts.some((t) => t.message === 'Copied "Applause" to instance sounds.' && t.type === 'success')).toBe(true);
+    });
+
+    it('treats window.location.origin as local origin and routes import through promote()', async () => {
+      expect(isLocalSoundboardOrigin('')).toBe(true);
+      expect(isLocalSoundboardOrigin(window.location.origin)).toBe(true);
+      expect(isLocalSoundboardOrigin('https://remote.example')).toBe(false);
+
+      const promoted = makeSound({
+        id: 'inst-local-origin',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Applause',
+        emoji: '👏',
+        folder: null,
+      });
+      mocks.promote.mockResolvedValueOnce(promoted);
+
+      const result = await importSoundToInstance(SPACE_UNGROUPED, window.location.origin);
+      expect(result.id).toBe('inst-local-origin');
+      expect(mocks.promote).toHaveBeenCalledWith(SPACE_UNGROUPED.id);
+      expect(mocks.create).not.toHaveBeenCalled();
+    });
+
+    it('shrinks oversized (>900 KB) remote audio imports via OfflineAudioContext before uploading', async () => {
+      const oversizedBytes = new Uint8Array(1_200_000).fill(0x11);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+        new Response(oversizedBytes, { status: 200, headers: { 'content-type': 'audio/wav' } }),
+      ));
+
+      const sampleRate = 48_000;
+      const length = sampleRate * 10;
+      const fakeDecoded = {
+        sampleRate,
+        length,
+        duration: 10,
+        numberOfChannels: 2,
+        getChannelData: () => new Float32Array(length).fill(0.2),
+      } as unknown as AudioBuffer;
+
+      vi.stubGlobal('OfflineAudioContext', class {
+        decodeAudioData = vi.fn().mockResolvedValue(fakeDecoded);
+      });
+
+      mocks.create.mockResolvedValueOnce(makeSound({
+        id: 'inst-shrunk',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Big Clip',
+        fileUrl: '/api/soundboard/files/shrunk.wav',
+      }));
+
+      const bigSound = makeSound({
+        id: 'remote-big',
+        scopeType: 'space',
+        scopeId: 'space-1',
+        name: 'Big Clip',
+        fileUrl: '/api/soundboard/files/big.wav',
+        durationMs: 10_000,
+      });
+
+      await importSoundToInstance(bigSound, 'https://remote.example');
+      expect(mocks.create).toHaveBeenCalledTimes(1);
+      const sentFormData = mocks.create.mock.calls[0]![0];
+      const uploadedFile = sentFormData.get('file') as File;
+      expect(uploadedFile).toBeInstanceOf(File);
+      expect(uploadedFile.size).toBeLessThanOrEqual(900 * 1024);
+      expect(uploadedFile.name).toBe('big.wav');
     });
   });
 

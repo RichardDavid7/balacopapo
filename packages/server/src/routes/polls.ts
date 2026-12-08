@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { CreatePollRequest, PollSummary, PollVoterSummary } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
@@ -56,6 +56,13 @@ function resolveChannelAccess(
   return null;
 }
 
+let lastPollRevision = 0;
+
+function nextPollRevision(): number {
+  lastPollRevision = Math.max(Date.now(), lastPollRevision + 1);
+  return lastPollRevision;
+}
+
 function buildPollSummary(pollId: string, viewerUserId?: string): PollSummary | null {
   const db = getDb();
   const poll = db.select().from(schema.polls).where(eq(schema.polls.id, pollId)).get();
@@ -74,9 +81,14 @@ function buildPollSummary(pollId: string, viewerUserId?: string): PollSummary | 
     .where(eq(schema.pollVotes.pollId, pollId))
     .all();
 
+  const now = Date.now();
   const isAnonymous = poll.isAnonymous === 1;
+  const hideResultsUntilClosed = poll.hideResultsUntilClosed === 1;
+  const isClosed = poll.closedAt !== null || (poll.closesAt !== null && poll.closesAt <= now);
+  const resultsHidden = hideResultsUntilClosed && !isClosed;
+
   const userIdsToLoad = new Set<string>([poll.creatorId]);
-  if (!isAnonymous) {
+  if (!isAnonymous && !resultsHidden) {
     for (const v of votes) userIdsToLoad.add(v.userId);
   }
 
@@ -118,8 +130,6 @@ function buildPollSummary(pollId: string, viewerUserId?: string): PollSummary | 
     }
   }
 
-  const now = Date.now();
-  const isClosed = poll.closedAt !== null || (poll.closesAt !== null && poll.closesAt <= now);
   const creator = userMap.get(poll.creatorId);
 
   return {
@@ -131,12 +141,15 @@ function buildPollSummary(pollId: string, viewerUserId?: string): PollSummary | 
     creatorName: creator ? (creator.displayName ?? creator.username) : null,
     question: poll.question,
     isAnonymous,
+    hideResultsUntilClosed,
+    resultsHidden,
+    revision: nextPollRevision(),
     maxSelections: poll.maxSelections,
     closesAt: poll.closesAt ?? null,
     closedAt: poll.closedAt ?? null,
     isClosed,
     createdAt: poll.createdAt,
-    totalVotes: votes.length,
+    totalVotes: resultsHidden ? 0 : votes.length,
     totalVoters: uniqueVoters.size,
     ...(viewerUserId ? { myOptionIds } : {}),
     options: options.map((opt) => {
@@ -145,31 +158,63 @@ function buildPollSummary(pollId: string, viewerUserId?: string): PollSummary | 
         id: opt.id,
         label: opt.label,
         position: opt.position,
-        voteCount: voterIds.length,
-        voters: isAnonymous
-          ? []
-          : voterIds
-              .map((uid) => userMap.get(uid))
-              .filter((u): u is PollVoterSummary => Boolean(u)),
+        voteCount: resultsHidden ? 0 : voterIds.length,
+        voters:
+          resultsHidden || isAnonymous
+            ? []
+            : voterIds
+                .map((uid) => userMap.get(uid))
+                .filter((u): u is PollVoterSummary => Boolean(u)),
       };
     }),
   };
 }
 
-function broadcastPollUpdated(poll: PollSummary): void {
-  const sharedPayload: PollSummary = { ...poll };
-  delete sharedPayload.myOptionIds;
+function broadcastPollUpdated(summary: PollSummary): void {
+  const db = getDb();
+  const allVotes = db
+    .select({
+      userId: schema.pollVotes.userId,
+      optionId: schema.pollVotes.optionId,
+    })
+    .from(schema.pollVotes)
+    .where(eq(schema.pollVotes.pollId, summary.id))
+    .all();
 
-  if (poll.spaceId) {
-    connectionManager.sendToChannel(poll.spaceId, poll.channelId, {
-      type: 'poll_updated',
-      poll: sharedPayload,
-    });
+  const votesByUser = new Map<string, string[]>();
+  for (const v of allVotes) {
+    const list = votesByUser.get(v.userId) ?? [];
+    list.push(v.optionId);
+    votesByUser.set(v.userId, list);
+  }
+
+  if (summary.spaceId) {
+    for (const [uid, spaceIds] of connectionManager.getUserSpaceEntries()) {
+      if (!spaceIds.has(summary.spaceId)) continue;
+      if (!hasPermission(uid, summary.spaceId, PermissionBits.VIEW_CHANNEL, summary.channelId)) continue;
+      connectionManager.sendToUser(uid, {
+        type: 'poll_updated',
+        poll: {
+          ...summary,
+          myOptionIds: votesByUser.get(uid) ?? [],
+        },
+      });
+    }
   } else {
-    connectionManager.sendToDmMembers(poll.channelId, {
-      type: 'poll_updated',
-      poll: sharedPayload,
-    });
+    const dmMembers = db
+      .select({ userId: schema.dmMembers.userId })
+      .from(schema.dmMembers)
+      .where(eq(schema.dmMembers.dmChannelId, summary.channelId))
+      .all();
+    for (const m of dmMembers) {
+      connectionManager.sendToUser(m.userId, {
+        type: 'poll_updated',
+        poll: {
+          ...summary,
+          myOptionIds: votesByUser.get(m.userId) ?? [],
+        },
+      });
+    }
   }
 }
 
@@ -201,7 +246,48 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 403, 'forbidden');
       }
 
+      const db = getDb();
+
+      // Enforce channel slowmode on Space channels (moderators bypass)
+      if (access.kind === 'space') {
+        const chRow = db
+          .select({ slowmodeSeconds: schema.channels.slowmodeSeconds })
+          .from(schema.channels)
+          .where(eq(schema.channels.id, channelId))
+          .get();
+        const slowmodeSeconds = chRow?.slowmodeSeconds ?? 0;
+        if (slowmodeSeconds > 0) {
+          const canBypassSlowmode =
+            hasPermission(userId, access.spaceId, PermissionBits.MANAGE_MESSAGES, channelId)
+            || hasPermission(userId, access.spaceId, PermissionBits.MANAGE_CHANNELS, channelId);
+          if (!canBypassSlowmode) {
+            const lastMsg = db
+              .select({ createdAt: schema.messages.createdAt })
+              .from(schema.messages)
+              .where(
+                and(
+                  eq(schema.messages.channelId, channelId),
+                  eq(schema.messages.userId, userId),
+                  eq(schema.messages.type, 'user'),
+                ),
+              )
+              .orderBy(sql`CAST(${schema.messages.id} AS INTEGER) DESC`)
+              .limit(1)
+              .get();
+            if (lastMsg) {
+              const remainingMs = slowmodeSeconds * 1000 - (Date.now() - lastMsg.createdAt);
+              if (remainingMs > 0) {
+                const secs = Math.max(1, Math.ceil(remainingMs / 1000));
+                reply.header('Retry-After', String(secs));
+                return sendError(reply, 429, 'slowmode_active', { seconds: secs });
+              }
+            }
+          }
+        }
+      }
+
       const isAnonymous = body.isAnonymous === true;
+      const hideResultsUntilClosed = body.hideResultsUntilClosed === true;
       const rawMax = typeof body.maxSelections === 'number' && Number.isFinite(body.maxSelections)
         ? Math.floor(body.maxSelections)
         : 1;
@@ -210,11 +296,10 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
 
       let closesAt: number | null = null;
       if (typeof body.durationHours === 'number' && Number.isFinite(body.durationHours) && body.durationHours > 0) {
-        const clampedHours = Math.min(720, Math.max(1, Math.floor(body.durationHours)));
+        const clampedHours = Math.min(8760, Math.max(1, Math.floor(body.durationHours)));
         closesAt = Date.now() + clampedHours * 3600 * 1000;
       }
 
-      const db = getDb();
       const pollId = crypto.randomUUID();
       const now = Date.now();
 
@@ -226,6 +311,7 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
           creatorId: userId,
           question,
           isAnonymous: isAnonymous ? 1 : 0,
+          hideResultsUntilClosed: hideResultsUntilClosed ? 1 : 0,
           maxSelections,
           closesAt,
           createdAt: now,
@@ -321,21 +407,24 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      // Replace user's votes atomically
-      db.delete(schema.pollVotes)
-        .where(and(eq(schema.pollVotes.pollId, poll.id), eq(schema.pollVotes.userId, userId)))
-        .run();
-
-      for (const optId of requestedIds) {
-        db.insert(schema.pollVotes)
-          .values({
-            pollId: poll.id,
-            optionId: optId,
-            userId,
-            createdAt: now,
-          })
+      // Replace user's votes atomically in a transaction so concurrent requests never collide
+      db.transaction((tx) => {
+        tx.delete(schema.pollVotes)
+          .where(and(eq(schema.pollVotes.pollId, poll.id), eq(schema.pollVotes.userId, userId)))
           .run();
-      }
+
+        for (const optId of requestedIds) {
+          tx.insert(schema.pollVotes)
+            .values({
+              pollId: poll.id,
+              optionId: optId,
+              userId,
+              createdAt: now,
+            })
+            .onConflictDoNothing()
+            .run();
+        }
+      });
 
       const summary = buildPollSummary(poll.id, userId);
       if (!summary) {

@@ -273,6 +273,12 @@ export interface Member {
 export interface MemberWithUser extends Member {
   user: User;
   roles: Role[];
+  /** Expiration timestamps (epoch ms) keyed by roleId for temporary role assignments. */
+  roleExpirations?: Record<string, number>;
+  /** Server-side space voice mute state persisted on the member. */
+  spaceMuted?: boolean;
+  /** Server-side space voice deafen state persisted on the member. */
+  spaceDeafened?: boolean;
 }
 
 // ─── Role Types ─────────────────────────────────────────────────────────────
@@ -346,6 +352,12 @@ export interface Channel {
   isPrivate?: boolean;
   /** When true (and space has allowFileRetention), attachments in this channel are protected from auto-cleanup. */
   retainFiles?: boolean;
+  /** Per-channel slowmode cooldown in seconds (0 = disabled). */
+  slowmodeSeconds?: number;
+  /** User IDs of members who can view this channel, or null when everyone in the space can view it. */
+  visibleMemberIds?: string[] | null;
+  /** Whether a hypothetical regular member with no roles or member overrides can view this channel. */
+  everyoneCanView?: boolean;
   createdAt: number;
   lastMessageId?: string | null;
   myPermissions?: string; // Computed per-user BigInt decimal string
@@ -990,6 +1002,8 @@ export interface UpdateChannelRequest {
   allowStereoAudio?: boolean | null;
   /** Text channels: protect attachments from auto-cleanup when space has allowFileRetention. */
   retainFiles?: boolean;
+  /** Text channels: per-channel slowmode cooldown in seconds (0 = disabled). */
+  slowmodeSeconds?: number;
 }
 
 export interface UpdateCategoryRequest {
@@ -1056,8 +1070,14 @@ export interface UpdateUserRequest {
 
 export interface UpdateMemberRequest {
   roleIds?: string[];
+  /** Optional per-role expiration timestamps in epoch ms (`null` clears expiration / makes permanent). */
+  roleExpirations?: Record<string, number | null>;
   /** Space-local name; null explicitly restores the account display name. */
   nickname?: string | null;
+  /** Optional space-wide voice mute moderation toggle. */
+  spaceMuted?: boolean;
+  /** Optional space-wide voice deafen moderation toggle. */
+  spaceDeafened?: boolean;
 }
 
 export interface CreateMessageRequest {
@@ -2688,6 +2708,9 @@ export interface PollSummary {
   creatorName: string | null;
   question: string;
   isAnonymous: boolean;
+  hideResultsUntilClosed?: boolean;
+  resultsHidden?: boolean;
+  revision?: number;
   maxSelections: number;
   closesAt: number | null;
   closedAt: number | null;
@@ -2705,6 +2728,7 @@ export interface CreatePollRequest {
   question: string;
   options: string[];
   isAnonymous?: boolean;
+  hideResultsUntilClosed?: boolean;
   maxSelections?: number;
   /** Optional duration in hours (null = no automatic expiration). */
   durationHours?: number | null;
@@ -2735,6 +2759,7 @@ export type AuditLogAction =
   | 'role_update'
   | 'role_delete'
   | 'member_roles_update'
+  | 'member_temp_role_expired'
   | 'member_kick'
   | 'member_ban'
   | 'member_unban'

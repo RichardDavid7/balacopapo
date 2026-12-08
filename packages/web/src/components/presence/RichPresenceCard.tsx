@@ -3,12 +3,12 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Activity, ActivityType, User } from '@backspace/shared';
 import { stripActivitiesDetails, stripActivityDetails } from '@backspace/shared/src/activities.js';
-import { api } from '../../api/client';
 import { useAuthStore, useSelfIdentity } from '../../stores/authStore';
 import { activitiesFor, useActivityStore } from '../../stores/activityStore';
 import { useManualPresenceStore } from '../../stores/manualPresenceStore';
 import { resolveAssetUrl } from '../../utils/assetUrls';
 import { isMine } from '../../utils/identity';
+import { fetchLastFmNowPlayingCached } from '../../utils/lastfmClientCache';
 
 const LASTFM_POLL_MS = 30_000;
 
@@ -72,7 +72,7 @@ export function useRichPresenceSync(): void {
     let cancelled = false;
     const poll = async () => {
       try {
-        const res = await api.lastfm.getNowPlaying(user.id);
+        const res = await fetchLastFmNowPlayingCached('', user.id);
         if (cancelled) return;
         if (res.isPlaying && res.track) {
           setLastfmActivity({
@@ -94,10 +94,26 @@ export function useRichPresenceSync(): void {
     };
 
     void poll();
-    const timer = setInterval(() => { void poll(); }, LASTFM_POLL_MS);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void poll();
+    }, LASTFM_POLL_MS);
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void poll();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [user?.id, user?.lastfmUsername, user?.lastfmShowNowPlaying, setLastfmActivity]);
 

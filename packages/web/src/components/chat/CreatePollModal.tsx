@@ -13,12 +13,14 @@ interface CreatePollModalProps {
 }
 
 const DURATION_OPTIONS = [
-  { value: 0, key: 'none' },
-  { value: 1, key: '1h' },
-  { value: 6, key: '6h' },
-  { value: 24, key: '24h' },
-  { value: 72, key: '3d' },
-  { value: 168, key: '7d' },
+  { value: 0, key: 'none', fallback: 'No limit' },
+  { value: 1, key: '1h', fallback: '1 hour' },
+  { value: 6, key: '6h', fallback: '6 hours' },
+  { value: 24, key: '24h', fallback: '24 hours' },
+  { value: 72, key: '3d', fallback: '3 days' },
+  { value: 168, key: '7d', fallback: '7 days' },
+  { value: 360, key: '15d', fallback: '15 days' },
+  { value: 720, key: '30d', fallback: '1 month' },
 ] as const;
 
 export function CreatePollModal({ open, channelId, onClose }: CreatePollModalProps) {
@@ -29,6 +31,7 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState<string[]>(['', '']);
   const [isAnonymous, setIsAnonymous] = useState(false);
+  const [hideResultsUntilClosed, setHideResultsUntilClosed] = useState(false);
   const [maxSelectionsInput, setMaxSelectionsInput] = useState('1');
   const [durationHours, setDurationHours] = useState<number>(24);
   const [submitting, setSubmitting] = useState(false);
@@ -61,6 +64,7 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
     setQuestion('');
     setOptions(['', '']);
     setIsAnonymous(false);
+    setHideResultsUntilClosed(false);
     setMaxSelectionsInput('1');
     setDurationHours(24);
     onClose();
@@ -78,6 +82,7 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
         question: question.trim(),
         options: nonEmptyOptions,
         isAnonymous,
+        hideResultsUntilClosed,
         maxSelections: effectiveMax,
         durationHours: durationHours > 0 ? durationHours : null,
       });
@@ -217,7 +222,7 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
             >
               {DURATION_OPTIONS.map((d) => (
                 <option key={d.value} value={d.value}>
-                  {t(`chat:polls.durations.${d.key}`)}
+                  {t(`chat:polls.durations.${d.key}`, d.fallback)}
                 </option>
               ))}
             </select>
@@ -233,6 +238,22 @@ export function CreatePollModal({ open, channelId, onClose }: CreatePollModalPro
             enabled={isAnonymous}
             onChange={setIsAnonymous}
             ariaLabel={t('chat:polls.anonymousLabel')}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2.5">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-txt-primary">
+              {t('chat:polls.hideResultsLabel', 'Show votes only after poll ends')}
+            </div>
+            <div className="text-[11px] text-txt-tertiary">
+              {t('chat:polls.hideResultsHint', 'Hides counts and percentages until voting closes')}
+            </div>
+          </div>
+          <Toggle
+            enabled={hideResultsUntilClosed}
+            onChange={setHideResultsUntilClosed}
+            ariaLabel={t('chat:polls.hideResultsLabel', 'Show votes only after poll ends')}
           />
         </div>
 

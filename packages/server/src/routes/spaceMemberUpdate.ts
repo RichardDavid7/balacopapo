@@ -6,12 +6,15 @@ import { canActOnMember, canManageRoleAt, roleBitsChangeRefusal, stringToPermiss
 import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
-import { hasPermission, computePermissions, PermissionBits } from '../utils/permissions.js';
+import { hasPermission, computePermissions, PermissionBits, isActiveMemberRoleRow } from '../utils/permissions.js';
 import { sanitizeUser } from '../utils/sanitize.js';
 import { getHierarchyStanding } from '../utils/roleHierarchy.js';
 import { memberRolesView } from '../utils/permissionDataView.js';
 import { connectionManager } from '../ws/handler.js';
 import { checkVoicePermissions } from '../ws/events.js';
+import { recordSpaceAuditLog } from '../utils/auditLog.js';
+
+const MAX_TEMP_ROLE_DURATION_MS = 366 * 86_400_000;
 
 /**
  * Held-bits rule for handing out a role (permissions.md, "Held-bits rule"):
@@ -30,75 +33,171 @@ interface MemberUpdateContext {
   reply: FastifyReply;
 }
 
-function validateRoleUpdate(context: MemberUpdateContext, roleIds: unknown): roleIds is string[] {
+interface ValidatedRoleWrite {
+  roleIds: string[];
+  roleExpirations: Map<string, number | null>;
+}
+
+function parseRoleExpirations(
+  raw: unknown,
+  now: number,
+): Record<string, number | null> | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const parsed: Record<string, number | null> = {};
+  for (const [roleId, value] of Object.entries(raw)) {
+    if (typeof roleId !== 'string' || roleId.length === 0) {
+      return null;
+    }
+    if (value === null) {
+      parsed[roleId] = null;
+      continue;
+    }
+    if (
+      typeof value !== 'number'
+      || !Number.isFinite(value)
+      || !Number.isInteger(value)
+      || value <= now
+      || value > now + MAX_TEMP_ROLE_DURATION_MS
+    ) {
+      return null;
+    }
+    parsed[roleId] = value;
+  }
+  return parsed;
+}
+
+function validateRoleUpdate(
+  context: MemberUpdateContext,
+  roleIds: unknown,
+  rawRoleExpirations: unknown,
+  now: number,
+): ValidatedRoleWrite | null {
   const { spaceId, actorId, targetId, ownerId, reply } = context;
+
+  let parsedExpirations: Record<string, number | null> | undefined;
+  if (rawRoleExpirations !== undefined) {
+    const validated = parseRoleExpirations(rawRoleExpirations, now);
+    if (!validated) {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    parsedExpirations = validated;
+  }
+
   if (!hasPermission(actorId, spaceId, PermissionBits.MANAGE_ROLES)) {
     sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_ROLES' });
-    return false;
+    return null;
   }
   if (targetId === actorId) {
     sendError(reply, 400, 'cannot_change_own_roles');
-    return false;
+    return null;
   }
   if (targetId === ownerId) {
     sendError(reply, 403, 'space_owner_only');
-    return false;
+    return null;
   }
-  if (!Array.isArray(roleIds) || roleIds.some((id) => typeof id !== 'string') || new Set(roleIds).size !== roleIds.length) {
-    sendError(reply, 400, 'role_ids_invalid');
-    return false;
-  }
+
   const db = getDb();
+  const currentActiveRows = db.select({
+    roleId: schema.memberRoles.roleId,
+    expiresAt: schema.memberRoles.expiresAt,
+  })
+    .from(schema.memberRoles)
+    .where(and(eq(schema.memberRoles.spaceId, spaceId), eq(schema.memberRoles.userId, targetId)))
+    .all()
+    .filter(r => isActiveMemberRoleRow(r, now));
+
+  const currentRoleIds = new Set(currentActiveRows.map(r => r.roleId));
+  const currentExpirations = new Map<string, number | null>(
+    currentActiveRows.map(r => [r.roleId, r.expiresAt ?? null]),
+  );
+
+  let effectiveRoleIds: string[];
+  if (roleIds !== undefined) {
+    if (!Array.isArray(roleIds) || roleIds.some((id) => typeof id !== 'string') || new Set(roleIds).size !== roleIds.length) {
+      sendError(reply, 400, 'role_ids_invalid');
+      return null;
+    }
+    effectiveRoleIds = roleIds;
+  } else {
+    // roleExpirations alone: union of current active roleIds + keys of roleExpirations
+    effectiveRoleIds = [...new Set([...currentRoleIds, ...Object.keys(parsedExpirations ?? {})])];
+  }
+
   const spaceRoles = db.select().from(schema.roles).where(eq(schema.roles.spaceId, spaceId)).all();
   const spaceRolePositions = new Map(spaceRoles.map(r => [r.id, r.position ?? 0]));
-  for (const roleId of roleIds) {
+
+  const allMentionedRoleIds = new Set<string>([
+    ...effectiveRoleIds,
+    ...Object.keys(parsedExpirations ?? {}),
+  ]);
+  for (const roleId of allMentionedRoleIds) {
     if (!spaceRolePositions.has(roleId)) {
       sendError(reply, 400, 'role_not_in_space', { roleId });
-      return false;
+      return null;
     }
     if (roleId === spaceId) {
       sendError(reply, 400, 'everyone_role_not_assignable');
-      return false;
+      return null;
     }
   }
 
   // Role hierarchy: the member must rank below the actor, and every role
-  // this request adds or removes must sit below the actor's top role.
+  // this request adds, removes, or updates expiration on must sit below the actor's top role.
   const actorStanding = getHierarchyStanding(spaceId, actorId);
   if (!canActOnMember(actorStanding, getHierarchyStanding(spaceId, targetId))) {
     sendError(reply, 403, 'role_hierarchy');
-    return false;
+    return null;
   }
-  const currentRoleIds = new Set(
-    db.select({ roleId: schema.memberRoles.roleId })
-      .from(schema.memberRoles)
-      .where(and(eq(schema.memberRoles.spaceId, spaceId), eq(schema.memberRoles.userId, targetId)))
-      .all()
-      .map(r => r.roleId),
-  );
-  const requestedRoleIds = new Set(roleIds);
-  const changedRoleIds = [
-    ...roleIds.filter(r => !currentRoleIds.has(r)),
+
+  const requestedRoleIds = new Set(effectiveRoleIds);
+  const changedRoleIds = new Set<string>([
+    ...effectiveRoleIds.filter(r => !currentRoleIds.has(r)),
     ...[...currentRoleIds].filter(r => !requestedRoleIds.has(r)),
-  ];
+  ]);
+
+  if (parsedExpirations) {
+    for (const [roleId, nextExp] of Object.entries(parsedExpirations)) {
+      if (currentRoleIds.has(roleId) && requestedRoleIds.has(roleId)) {
+        const prevExp = currentExpirations.get(roleId) ?? null;
+        if (prevExp !== nextExp) {
+          changedRoleIds.add(roleId);
+        }
+      }
+    }
+  }
+
   for (const roleId of changedRoleIds) {
     if (!canManageRoleAt(actorStanding, spaceRolePositions.get(roleId) ?? 0)) {
       sendError(reply, 403, 'role_hierarchy');
-      return false;
+      return null;
     }
   }
+
   // Held-bits rule: a role this request adds must carry only bits (allow or deny) the actor holds.
-  for (const roleId of roleIds.filter(r => !currentRoleIds.has(r))) {
+  for (const roleId of effectiveRoleIds.filter(r => !currentRoleIds.has(r))) {
     const roleRow = spaceRoles.find(r => r.id === roleId);
     const refusal =
       roleGrantRefusal(spaceId, actorId, roleRow?.permissions ?? null)
       ?? roleGrantRefusal(spaceId, actorId, roleRow?.denyPermissions ?? null);
     if (refusal) {
       sendError(reply, 403, refusal);
-      return false;
+      return null;
     }
   }
-  return true;
+
+  const nextExpirations = new Map<string, number | null>();
+  for (const roleId of effectiveRoleIds) {
+    if (parsedExpirations && Object.prototype.hasOwnProperty.call(parsedExpirations, roleId)) {
+      nextExpirations.set(roleId, parsedExpirations[roleId] ?? null);
+    } else {
+      nextExpirations.set(roleId, currentExpirations.get(roleId) ?? null);
+    }
+  }
+
+  return { roleIds: effectiveRoleIds, roleExpirations: nextExpirations };
 }
 
 /**
@@ -131,51 +230,161 @@ function validateNicknameUpdate(context: MemberUpdateContext, nickname: unknown)
   return stored;
 }
 
-/** What a valid PATCH writes: the role set and the nickname in its stored form, each only when sent. */
+function validateVoiceRestrictionUpdate(
+  context: MemberUpdateContext,
+  spaceMuted: unknown,
+  spaceDeafened: unknown,
+): { spaceMuted?: boolean; spaceDeafened?: boolean } | null {
+  const { spaceId, actorId, targetId, ownerId, reply } = context;
+  const out: { spaceMuted?: boolean; spaceDeafened?: boolean } = {};
+
+  if (spaceMuted !== undefined) {
+    if (typeof spaceMuted !== 'boolean') {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    if (!hasPermission(actorId, spaceId, PermissionBits.MUTE_MEMBERS)) {
+      sendError(reply, 403, 'missing_permission', { permission: 'MUTE_MEMBERS' });
+      return null;
+    }
+    out.spaceMuted = spaceMuted;
+  }
+
+  if (spaceDeafened !== undefined) {
+    if (typeof spaceDeafened !== 'boolean') {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    if (!hasPermission(actorId, spaceId, PermissionBits.DEAFEN_MEMBERS)) {
+      sendError(reply, 403, 'missing_permission', { permission: 'DEAFEN_MEMBERS' });
+      return null;
+    }
+    out.spaceDeafened = spaceDeafened;
+  }
+
+  if (targetId === actorId) {
+    sendError(reply, 400, 'cannot_target_self');
+    return null;
+  }
+  if (targetId === ownerId) {
+    sendError(reply, 403, 'space_owner_only');
+    return null;
+  }
+  if (!canActOnMember(getHierarchyStanding(spaceId, actorId), getHierarchyStanding(spaceId, targetId))) {
+    sendError(reply, 403, 'role_hierarchy');
+    return null;
+  }
+
+  return out;
+}
+
+/** What a valid PATCH writes: each field only when sent. */
 interface MemberWrite {
   roleIds?: string[];
+  roleExpirations?: Map<string, number | null>;
   nickname?: string | null;
+  spaceMuted?: boolean;
+  spaceDeafened?: boolean;
 }
 
 /**
  * Checks every field before anything is written, so a request that changes
- * roles and the nickname together never half succeeds. Answers the write, or
+ * multiple fields together never half succeeds. Answers the write, or
  * null after sending a refusal.
  */
 function validateMemberPatch(context: MemberUpdateContext, patch: UpdateMemberRequest): MemberWrite | null {
-  const { roleIds, nickname } = patch;
-  if (roleIds === undefined && nickname === undefined) {
+  const { roleIds, roleExpirations, nickname, spaceMuted, spaceDeafened } = patch;
+  if (
+    roleIds === undefined
+    && roleExpirations === undefined
+    && nickname === undefined
+    && spaceMuted === undefined
+    && spaceDeafened === undefined
+  ) {
     sendError(context.reply, 400, 'validation_failed');
     return null;
   }
+
   const write: MemberWrite = {};
-  if (roleIds !== undefined) {
-    if (!validateRoleUpdate(context, roleIds)) return null;
-    write.roleIds = roleIds;
+  const now = Date.now();
+
+  if (roleIds !== undefined || roleExpirations !== undefined) {
+    const validatedRoles = validateRoleUpdate(context, roleIds, roleExpirations, now);
+    if (!validatedRoles) return null;
+    write.roleIds = validatedRoles.roleIds;
+    write.roleExpirations = validatedRoles.roleExpirations;
   }
+
   if (nickname !== undefined) {
     const stored = validateNicknameUpdate(context, nickname);
     if (stored === undefined) return null;
     write.nickname = stored;
   }
+
+  if (spaceMuted !== undefined || spaceDeafened !== undefined) {
+    const validatedVoice = validateVoiceRestrictionUpdate(context, spaceMuted, spaceDeafened);
+    if (!validatedVoice) return null;
+    if (validatedVoice.spaceMuted !== undefined) write.spaceMuted = validatedVoice.spaceMuted;
+    if (validatedVoice.spaceDeafened !== undefined) write.spaceDeafened = validatedVoice.spaceDeafened;
+  }
+
   return write;
 }
 
-function persistMemberUpdate(target: { spaceId: string; userId: string }, write: MemberWrite): void {
-  const { spaceId: id, userId: uid } = target;
-  const { roleIds, nickname } = write;
+function persistMemberUpdate(
+  target: { spaceId: string; userId: string; actorId: string },
+  write: MemberWrite,
+): void {
+  const { spaceId: id, userId: uid, actorId } = target;
+  const { roleIds, roleExpirations, nickname, spaceMuted, spaceDeafened } = write;
   const db = getDb();
+  const now = Date.now();
   db.transaction((tx) => {
     if (roleIds !== undefined) {
       tx.delete(schema.memberRoles)
         .where(and(eq(schema.memberRoles.spaceId, id), eq(schema.memberRoles.userId, uid))).run();
       for (const roleId of roleIds) {
-        tx.insert(schema.memberRoles).values({ spaceId: id, userId: uid, roleId }).run();
+        const expiresAt = roleExpirations?.get(roleId) ?? null;
+        tx.insert(schema.memberRoles).values({ spaceId: id, userId: uid, roleId, expiresAt }).run();
       }
     }
     if (nickname !== undefined) {
       tx.update(schema.spaceMembers).set({ nickname })
         .where(and(eq(schema.spaceMembers.spaceId, id), eq(schema.spaceMembers.userId, uid))).run();
+    }
+    if (spaceMuted !== undefined) {
+      if (spaceMuted) {
+        tx.insert(schema.voiceRestrictions).values({
+          spaceId: id,
+          userId: uid,
+          restrictionType: 'mute',
+          moderatorId: actorId,
+          createdAt: now,
+        }).onConflictDoNothing().run();
+      } else {
+        tx.delete(schema.voiceRestrictions).where(and(
+          eq(schema.voiceRestrictions.spaceId, id),
+          eq(schema.voiceRestrictions.userId, uid),
+          eq(schema.voiceRestrictions.restrictionType, 'mute'),
+        )).run();
+      }
+    }
+    if (spaceDeafened !== undefined) {
+      if (spaceDeafened) {
+        tx.insert(schema.voiceRestrictions).values({
+          spaceId: id,
+          userId: uid,
+          restrictionType: 'deafen',
+          moderatorId: actorId,
+          createdAt: now,
+        }).onConflictDoNothing().run();
+      } else {
+        tx.delete(schema.voiceRestrictions).where(and(
+          eq(schema.voiceRestrictions.spaceId, id),
+          eq(schema.voiceRestrictions.userId, uid),
+          eq(schema.voiceRestrictions.restrictionType, 'deafen'),
+        )).run();
+      }
     }
   });
 }
@@ -202,12 +411,81 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
       .where(and(eq(schema.spaceMembers.spaceId, id), eq(schema.spaceMembers.userId, uid))).get();
     if (!member) return sendError(reply, 404, 'member_not_found');
 
-    persistMemberUpdate({ spaceId: id, userId: uid }, write);
+    persistMemberUpdate({ spaceId: id, userId: uid, actorId: request.userId }, write);
+
+    const targetUser = db.select({ username: schema.users.username, displayName: schema.users.displayName })
+      .from(schema.users)
+      .where(eq(schema.users.id, uid))
+      .get();
+    const targetLabel = targetUser ? (targetUser.displayName ?? targetUser.username) : uid;
 
     if (write.roleIds !== undefined) {
+      const activeExpirations: Record<string, number> = {};
+      if (write.roleExpirations) {
+        for (const [rId, exp] of write.roleExpirations.entries()) {
+          if (exp != null) activeExpirations[rId] = exp;
+        }
+      }
+      recordSpaceAuditLog({
+        spaceId: id,
+        actorId: request.userId,
+        category: 'member',
+        action: 'member_roles_update',
+        targetType: 'user',
+        targetId: uid,
+        targetLabel,
+        metadata: {
+          roleIds: write.roleIds,
+          ...(Object.keys(activeExpirations).length > 0 ? { roleExpirations: activeExpirations } : {}),
+        },
+      });
       // Recompute the target's permissions in addition to refreshing everyone's member display.
       connectionManager.announceSpaceAccessChange(id, [uid]);
       checkVoicePermissions(id);
+    }
+
+    if (write.spaceMuted !== undefined) {
+      connectionManager.setSpaceMuted(id, uid, write.spaceMuted);
+      const channelId = connectionManager.getUserRoom(uid)?.roomId ?? '';
+      recordSpaceAuditLog({
+        spaceId: id,
+        actorId: request.userId,
+        category: 'voice',
+        action: 'voice_space_mute',
+        targetType: 'user',
+        targetId: uid,
+        targetLabel,
+        metadata: { muted: write.spaceMuted, channelId: channelId || null },
+      });
+      connectionManager.sendToSpace(id, {
+        type: 'voice_space_muted',
+        userId: uid,
+        channelId,
+        spaceId: id,
+        muted: write.spaceMuted,
+      });
+    }
+
+    if (write.spaceDeafened !== undefined) {
+      connectionManager.setSpaceDeafened(id, uid, write.spaceDeafened);
+      const channelId = connectionManager.getUserRoom(uid)?.roomId ?? '';
+      recordSpaceAuditLog({
+        spaceId: id,
+        actorId: request.userId,
+        category: 'voice',
+        action: 'voice_space_deafen',
+        targetType: 'user',
+        targetId: uid,
+        targetLabel,
+        metadata: { deafened: write.spaceDeafened, channelId: channelId || null },
+      });
+      connectionManager.sendToSpace(id, {
+        type: 'voice_space_deafened',
+        userId: uid,
+        channelId,
+        spaceId: id,
+        deafened: write.spaceDeafened,
+      });
     }
 
     return publishUpdatedMember(id, uid, reply);
@@ -216,6 +494,7 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
 
 function publishUpdatedMember(id: string, uid: string, reply: FastifyReply) {
   const db = getDb();
+  const now = Date.now();
   // Build response with populated roles
   const updatedMember = db.select()
     .from(schema.spaceMembers)
@@ -240,14 +519,30 @@ function publishUpdatedMember(id: string, uid: string, reply: FastifyReply) {
       eq(schema.memberRoles.spaceId, id),
       eq(schema.memberRoles.userId, uid),
     ))
-    .all();
+    .all()
+    .filter(r => isActiveMemberRoleRow(r, now));
 
   const updatedRoleIds = updatedRoleRows.map(r => r.roleId);
+  const roleExpirations: Record<string, number> = {};
+  for (const r of updatedRoleRows) {
+    if (r.expiresAt != null) roleExpirations[r.roleId] = r.expiresAt;
+  }
+
   const allRoles = db.select()
     .from(schema.roles)
     .where(eq(schema.roles.spaceId, id))
     .orderBy(schema.roles.position)
     .all();
+
+  const restrictions = db.select({ restrictionType: schema.voiceRestrictions.restrictionType })
+    .from(schema.voiceRestrictions)
+    .where(and(
+      eq(schema.voiceRestrictions.spaceId, id),
+      eq(schema.voiceRestrictions.userId, uid),
+    ))
+    .all();
+  const spaceMuted = restrictions.some(r => r.restrictionType === 'mute');
+  const spaceDeafened = restrictions.some(r => r.restrictionType === 'deafen');
 
   const result: MemberWithUser = {
     spaceId: updatedMember.spaceId,
@@ -256,9 +551,13 @@ function publishUpdatedMember(id: string, uid: string, reply: FastifyReply) {
     joinedAt: updatedMember.joinedAt,
     user: sanitizeUser(user),
     roles: memberRolesView(allRoles, new Set(updatedRoleIds)),
+    spaceMuted,
+    spaceDeafened,
   };
+  if (Object.keys(roleExpirations).length > 0) {
+    result.roleExpirations = roleExpirations;
+  }
 
   connectionManager.sendToSpace(id, { type: 'member_updated', spaceId: id, member: result });
   return reply.code(200).send(result);
 }
-

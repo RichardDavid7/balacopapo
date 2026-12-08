@@ -480,7 +480,8 @@
     "importFailedInvalid": "Invalid sound file or metadata for import.",
     "importFailedReason": "Could not import sound to instance: {{reason}}",
     "muteFolder": "Mute all sounds in {{folder}}",
-    "unmuteFolder": "Unmute all sounds in {{folder}}"
+    "unmuteFolder": "Unmute all sounds in {{folder}}",
+    "rawUploadFallbackHint": "Waveform preview unavailable for this format — audio will be imported and converted by the instance (max 10s)."
   },
   "p2p": {
     "openMeshTitle": "Open P2P mesh latency map",

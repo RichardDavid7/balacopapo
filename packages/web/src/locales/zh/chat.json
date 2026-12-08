@@ -92,7 +92,10 @@
       "named_other": "{{names}} 正在输入",
       "several": "多人正在输入"
     },
-    "moreActions": "更多操作"
+    "moreActions": "更多操作",
+    "slowmodeCountdown": "慢速模式：请等待 {{duration}}",
+    "slowmodeBypass": "慢速模式（{{duration}}）— 免限制",
+    "slowmodeEnabled": "已启用慢速模式：消息间隔 {{duration}}"
   },
   "menu": {
     "saveImage": "保存图片",
@@ -240,7 +243,9 @@
       "6h": "6 小时",
       "24h": "24 小时",
       "3d": "3 天",
-      "7d": "7 天"
+      "7d": "7 天",
+      "15d": "15 天",
+      "30d": "1 个月"
     },
     "anonymousLabel": "匿名投票",
     "anonymousHint": "隐藏每个选项的投票人",
@@ -257,6 +262,9 @@
     "votersCount": "{{n}} 人参与",
     "closePoll": "结束投票",
     "unlimitedChoices": "不限选项数量",
-    "maxSelectionsHint": "0 = 不限（最多 {{max}} 项）"
+    "maxSelectionsHint": "0 = 不限（最多 {{max}} 项）",
+    "hideResultsLabel": "仅在投票结束后显示结果",
+    "hideResultsHint": "在投票截止前隐藏票数和百分比",
+    "resultsHiddenUntilClosed": "投票结束前结果已隐藏"
   }
 }

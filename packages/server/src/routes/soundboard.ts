@@ -189,14 +189,22 @@ export function isRealUncompressedAudio(buf: Buffer, ext: string): boolean {
 }
 
 /**
- * Transparently transcode genuine WAV/FLAC soundboard clips to 96 kbps VBR Ogg/Opus
- * when ffmpeg is available and the transcoded output is strictly smaller.
+ * Transparently transcode soundboard clips to 96 kbps VBR Ogg/Opus (clamped to 10s)
+ * when ffmpeg is available and the upload is uncompressed, a large compressed container,
+ * or lacks a valid <=10s duration (e.g. raw client upload fallback).
  */
-async function tryTranscodeSoundboardToOpus(
+export async function tryTranscodeSoundboardToOpus(
   buf: Buffer,
   ext: string,
+  durationMs = 0,
 ): Promise<{ buffer: Buffer; ext: string }> {
-  if (!isRealUncompressedAudio(buf, ext) || !(await checkFfmpeg())) {
+  const isUncompressed = isRealUncompressedAudio(buf, ext);
+  const isLargeCompressed =
+    (ext === 'm4a' || ext === 'aac' || ext === 'webm' || ext === 'mp3')
+    && buf.length > 256 * 1024;
+  const needsDurationClampOrProbe = durationMs <= 0 || durationMs > 10_500;
+
+  if ((!isUncompressed && !isLargeCompressed && !needsDurationClampOrProbe) || !(await checkFfmpeg())) {
     return { buffer: buf, ext };
   }
 
@@ -209,6 +217,7 @@ async function tryTranscodeSoundboardToOpus(
       '-v', 'error',
       '-y',
       '-i', inTmp,
+      '-t', '10',
       '-vn',
       '-c:a', 'libopus',
       '-b:a', '96k',
@@ -216,7 +225,10 @@ async function tryTranscodeSoundboardToOpus(
       outTmp,
     ], { timeout: 10_000 });
     const outBuf = await readFile(outTmp);
-    if (outBuf.length > 0 && outBuf.length < buf.length) {
+    if (
+      outBuf.length > 0
+      && (isUncompressed || ext !== 'ogg' || isLargeCompressed || needsDurationClampOrProbe || outBuf.length < buf.length)
+    ) {
       return { buffer: outBuf, ext: 'ogg' };
     }
     return { buffer: buf, ext };
@@ -513,7 +525,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      const finalAudio = await tryTranscodeSoundboardToOpus(fileBuffer, ext);
+      const finalAudio = await tryTranscodeSoundboardToOpus(fileBuffer, ext, durationMs);
       const fileName = `${randomUUID()}.${finalAudio.ext}`;
       destPath = path.join(dir, fileName);
 
@@ -722,7 +734,11 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.fileBuffer && parsed.fileBuffer.length > 0) {
         const ext = resolveExtension(parsed.fileMime, parsed.originalName);
         if (!ext) return sendError(reply, 400, 'validation_failed');
-        const finalAudio = await tryTranscodeSoundboardToOpus(parsed.fileBuffer, ext);
+        const finalAudio = await tryTranscodeSoundboardToOpus(
+          parsed.fileBuffer,
+          ext,
+          parsed.durationMs ?? existing.durationMs ?? 0,
+        );
         const newFileName = `${randomUUID()}.${finalAudio.ext}`;
         newDestPath = path.join(soundboardDir(), newFileName);
         fileBufferToWrite = finalAudio.buffer;

@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import type { MemberWithUser, Activity } from '@backspace/shared';
 import { useFormatters } from '../../i18n/formatters';
 import { useSpaceStore } from '../../stores/spaceStore';
+import { useChatStore } from '../../stores/chatStore';
+import { useVoiceStore } from '../../stores/voiceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useActivityStore, activitiesFor } from '../../stores/activityStore';
 import { Avatar } from '../ui/Avatar';
@@ -16,6 +18,7 @@ import { useSpaceOrigin } from '../../hooks/useSpaceOrigin';
 import { useCanonicalUserView } from '../../utils/userViewLookup';
 import { useDelayedLoading } from '../../hooks/useDelayedLoading';
 import { groupMembers, memberNameColor, type MemberGroupKind } from '../../utils/memberGroups';
+import { filterMembersForActiveChannel } from '../../utils/channelMemberVisibility';
 
 /** Keyboard focus ring for a member row (the rows are focusable controls). */
 const ROW_FOCUS_CLASS = 'outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/60';
@@ -106,9 +109,12 @@ export function MemberSidebar() {
   const { t } = useTranslation(['spaces', 'common']);
   const { formatNumber } = useFormatters();
   const members = useSpaceStore((s) => s.members);
+  const channels = useSpaceStore((s) => s.channels);
   const spaces = useSpaceStore((s) => s.spaces);
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
   const loadingSpaceId = useSpaceStore((s) => s.loadingSpaceId);
+  const currentChannelId = useChatStore((s) => s.currentChannelId);
+  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const memberListOpen = useUIStore((s) => s.memberListOpen);
   const openUserProfile = useUIStore((s) => s.openUserProfile);
   const userActivities = useActivityStore((s) => s.userActivities);
@@ -118,7 +124,16 @@ export function MemberSidebar() {
   const memberMenu = useMemberContextMenu(space);
   const spaceOrigin = space?._instanceOrigin ?? '';
 
-  const { groups: roleGroups, offline: offlineMembers } = useMemo(() => groupMembers(members, ownerId), [members, ownerId]);
+  const activeChannel = channels.find((c) => c.id === currentChannelId)
+    ?? channels.find((c) => c.id === currentVoiceChannelId);
+  const filteredMembers = useMemo(
+    () => filterMembersForActiveChannel(members, activeChannel, ownerId),
+    [members, activeChannel, ownerId],
+  );
+  const { groups: roleGroups, offline: offlineMembers } = useMemo(
+    () => groupMembers(filteredMembers, ownerId),
+    [filteredMembers, ownerId],
+  );
 
   const isLoadingSpace = !!loadingSpaceId && loadingSpaceId === currentSpaceId;
   const showMemberSkeleton = useDelayedLoading(isLoadingSpace);

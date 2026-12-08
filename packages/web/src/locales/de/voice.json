@@ -480,7 +480,8 @@
     "importFailedInvalid": "Ungültige Sounddatei oder Metadaten für den Import.",
     "importFailedReason": "Sound konnte nicht in die Instanz importiert werden: {{reason}}",
     "muteFolder": "Alle Sounds in {{folder}} stummschalten",
-    "unmuteFolder": "Stummschaltung für {{folder}} aufheben"
+    "unmuteFolder": "Stummschaltung für {{folder}} aufheben",
+    "rawUploadFallbackHint": "Wellenformvorschau für dieses Format nicht verfügbar — das Audio wird importiert und von der Instanz konvertiert (max. 10 s)."
   },
   "p2p": {
     "openMeshTitle": "P2P-Mesh-Latenzkarte öffnen",

@@ -4,6 +4,7 @@ import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { generateSnowflake } from '../utils/snowflake.js';
 import { hasPermission, getChannelSpaceId, PermissionBits } from '../utils/permissions.js';
+import { checkChannelSlowmode } from '../utils/slowmode.js';
 import { connectionManager } from '../ws/handler.js';
 import {
   MAX_MESSAGE_LENGTH,
@@ -366,6 +367,12 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     // A reply may only target a message in the channel it is posted into.
     if (replyToId && !isReplyTargetInChannel(id, replyToId)) {
       return sendError(reply, 400, 'reply_target_invalid');
+    }
+
+    const slowmodeCheck = checkChannelSlowmode(request.userId, spaceId, id);
+    if (!slowmodeCheck.allowed) {
+      reply.header('Retry-After', String(slowmodeCheck.retryAfterSeconds));
+      return sendError(reply, 429, 'slowmode_active', { seconds: slowmodeCheck.retryAfterSeconds });
     }
 
     const db = getDb();

@@ -98,6 +98,14 @@
       "retainFiles": {
         "title": "保留频道文件",
         "description": "保护此文字频道中上传的文件免受实例自动媒体清理（适合教程和指南）。"
+      },
+      "slowmode": {
+        "title": "慢速模式",
+        "description": "成员在此频道发送消息的最小间隔时间。",
+        "off": "关闭",
+        "seconds": "{{formatted}} 秒",
+        "minutes": "{{formatted}} 分钟",
+        "hours": "{{formatted}} 小时"
       }
     },
     "delete": {
@@ -406,7 +414,29 @@
       "kickFailed": "踢出成员失败",
       "banFailed": "封禁成员失败",
       "rolesAboveYou": "与您的最高身份组同级或更高的身份组已锁定。",
-      "rolesUnheld": "无法授予拥有您没有的权限的身份组。"
+      "rolesUnheld": "无法授予拥有您没有的权限的身份组。",
+      "voiceMutedBadge": "已静音",
+      "voiceDeafenedBadge": "已拒听",
+      "muteMember": "组内静音",
+      "unmuteMember": "取消组内静音",
+      "deafenMember": "组内拒听",
+      "undeafenMember": "取消组内拒听",
+      "addRoleButton": "+ 角色",
+      "tempRole": {
+        "durationLabel": "时长",
+        "permanent": "永久",
+        "5m": "5分",
+        "15m": "15分",
+        "1h": "1时",
+        "6h": "6时",
+        "24h": "24时",
+        "3d": "3天",
+        "7d": "7天",
+        "15d": "15天",
+        "30d": "30天",
+        "assigned": "已分配",
+        "expiresAtTooltip": "到期时间：{{date}}"
+      }
     },
     "apiKeys": {
       "title": "API 与已连接应用",
@@ -491,7 +521,8 @@
         "member_ban": "封禁了成员",
         "member_unban": "解封了成员",
         "member_nickname_update": "修改了昵称",
-        "user_profile_update": "更新了个人资料"
+        "user_profile_update": "更新了个人资料",
+        "member_temp_role_expired": "临时角色已过期"
       }
     }
   },
@@ -738,7 +769,10 @@
     "menu": {
       "profile": "查看个人资料",
       "nickname": "修改空间昵称…",
-      "roles": "身份组"
+      "roles": "身份组",
+      "tempRole": "临时角色",
+      "spaceMute": "组内静音",
+      "spaceDeafen": "组内拒听"
     },
     "nickname": {
       "title": "修改空间昵称",
@@ -747,6 +781,17 @@
       "descriptionOther": "仅在当前空间生效，不会修改 {{name}} 的账号名称。留空则显示账号名称。",
       "reset": "恢复为账号名称",
       "shownAs": "在此空间的昵称：{{nickname}}"
+    },
+    "tempRole": {
+      "duration15m": "15 分钟",
+      "duration1h": "1 小时",
+      "duration6h": "6 小时",
+      "duration24h": "24 小时",
+      "duration3d": "3 天",
+      "duration7d": "7 天",
+      "duration15d": "15 天",
+      "duration30d": "30 天",
+      "permanent": "永久"
     }
   },
   "mobile": {

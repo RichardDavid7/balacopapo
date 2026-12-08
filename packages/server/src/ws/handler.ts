@@ -6,7 +6,7 @@ import { eq, and, or, inArray, desc, sql } from 'drizzle-orm';
 import { handleClientEvent } from './events.js';
 import { recordSocketAddress, socketAddressOf } from './socketAddress.js';
 import { isUserSourceOfActiveIpBan, recordUserClientIp } from '../utils/ipBans.js';
-import { computeChannelPermissionsBatch, computePermissions, PermissionBits, permissionsToString } from '../utils/permissions.js';
+import { computeChannelPermissionsBatch, computePermissions, computeSpaceChannelVisibility, PermissionBits, permissionsToString } from '../utils/permissions.js';
 import { idsHiddenFromEveryone } from '@backspace/shared/src/permissions.js';
 import type {
   User,
@@ -1820,32 +1820,43 @@ export function buildReadyPayload(userId: string): {
       const spacePerms = computePermissions(userId, spaceRow.id);
 
       // Filter channels by VIEW_CHANNEL and attach per-channel permissions
-      const visibleChannels: Channel[] = [];
+      const visibleChannelEntries: Array<{ ch: (typeof channels)[number]; chPerms: bigint }> = [];
       for (const ch of channels) {
         const chPerms = computePermissions(userId, spaceRow.id, ch.id);
         const hasView = (chPerms & PermissionBits.VIEW_CHANNEL) !== 0n || (chPerms & PermissionBits.ADMINISTRATOR) !== 0n;
         if (hasView) {
           visibleChannelIdSet.add(ch.id);
           if (canCountUnread(chPerms)) countableChannelIds.push(ch.id);
-          visibleChannels.push({
-            id: ch.id,
-            spaceId: ch.spaceId,
-            name: ch.name,
-            type: ch.type as Channel['type'],
-            topic: ch.topic,
-            position: ch.position ?? 0,
-            categoryId: ch.categoryId ?? null,
-            isPrivate: privateChannelIds.has(ch.id),
-            audioBitrateKbps: ch.audioBitrateKbps ?? null,
-            maxAudioBitrateKbps: ch.maxAudioBitrateKbps ?? null,
-            allowMusicMode: ch.allowMusicMode === null || ch.allowMusicMode === undefined ? null : ch.allowMusicMode === 1,
-            allowStereoAudio: ch.allowStereoAudio === null || ch.allowStereoAudio === undefined ? null : ch.allowStereoAudio === 1,
-            createdAt: ch.createdAt,
-            lastMessageId: lastMsgMap.get(ch.id) ?? null,
-            myPermissions: permissionsToString(chPerms),
-          });
+          visibleChannelEntries.push({ ch, chPerms });
         }
       }
+      const visibilityByChannel = visibleChannelEntries.length > 0
+        ? computeSpaceChannelVisibility(spaceRow.id, visibleChannelEntries.map((e) => e.ch.id))
+        : new Map();
+      const visibleChannels: Channel[] = visibleChannelEntries.map(({ ch, chPerms }) => {
+        const vis = visibilityByChannel.get(ch.id);
+        return {
+          id: ch.id,
+          spaceId: ch.spaceId,
+          name: ch.name,
+          type: ch.type as Channel['type'],
+          topic: ch.topic,
+          position: ch.position ?? 0,
+          categoryId: ch.categoryId ?? null,
+          isPrivate: privateChannelIds.has(ch.id),
+          audioBitrateKbps: ch.audioBitrateKbps ?? null,
+          maxAudioBitrateKbps: ch.maxAudioBitrateKbps ?? null,
+          allowMusicMode: ch.allowMusicMode === null || ch.allowMusicMode === undefined ? null : ch.allowMusicMode === 1,
+          allowStereoAudio: ch.allowStereoAudio === null || ch.allowStereoAudio === undefined ? null : ch.allowStereoAudio === 1,
+          retainFiles: ch.retainFiles === 1,
+          slowmodeSeconds: ch.slowmodeSeconds ?? 0,
+          visibleMemberIds: vis?.visibleMemberIds ?? null,
+          everyoneCanView: vis?.everyoneCanView ?? true,
+          createdAt: ch.createdAt,
+          lastMessageId: lastMsgMap.get(ch.id) ?? null,
+          myPermissions: permissionsToString(chPerms),
+        };
+      });
 
       spaces.push({
         id: spaceRow.id,

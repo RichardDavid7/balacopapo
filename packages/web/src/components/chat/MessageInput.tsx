@@ -30,6 +30,8 @@ import { useAuthStore } from '../../stores/authStore';
 import { selfIdentityOf } from '../../utils/identity';
 import { findLastOwnEditableMessage } from './messageEditing';
 import { describeError } from '../../i18n/errors';
+import { HttpError, RateLimitError } from '../../api/client';
+import { useFormatters } from '../../i18n/formatters';
 
 interface MessageInputProps {
   channelId: string;
@@ -48,12 +50,49 @@ interface MessageInputProps {
 // Default tus expiration window if a transfer doesn't yet have one (24h).
 const DEFAULT_TUS_TTL_MS = 24 * 60 * 60 * 1000;
 
+// Persist per-channel slowmode cooldown deadlines across channel switches.
+const slowmodeUntilByChannel = new Map<string, number>();
+
+function formatSlowmodeDuration(totalSeconds: number, formatNumber: (value: number) => string): string {
+  const sec = Math.max(0, Math.ceil(totalSeconds));
+  if (sec >= 3600) {
+    const hours = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    return mins > 0 ? `${formatNumber(hours)}h ${formatNumber(mins)}m` : `${formatNumber(hours)}h`;
+  }
+  if (sec >= 60) {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return rem > 0 ? `${formatNumber(mins)}m ${formatNumber(rem)}s` : `${formatNumber(mins)}m`;
+  }
+  return `${formatNumber(sec)}s`;
+}
+
+function extractSlowmodeRetrySeconds(err: unknown): number | null {
+  if (err instanceof RateLimitError) {
+    const bodyCode = typeof err.body === 'object' && err.body !== null
+      ? (err.body as { code?: unknown }).code
+      : undefined;
+    if (err.code === 'slowmode_active' || bodyCode === 'slowmode_active') {
+      const detailSec = err.details && typeof err.details.seconds === 'number' ? err.details.seconds : undefined;
+      const sec = detailSec ?? err.retryAfter;
+      return sec > 0 ? sec : 1;
+    }
+  }
+  if (err instanceof HttpError && err.code === 'slowmode_active') {
+    const sec = err.details && typeof err.details.seconds === 'number' ? err.details.seconds : 1;
+    return sec > 0 ? sec : 1;
+  }
+  return null;
+}
+
 function makeFileHandleKey(): string {
   return `up-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function MessageInput({ channelId, channelName, placeholder }: MessageInputProps) {
   const { t } = useTranslation(['chat', 'common', 'voice']);
+  const { formatNumber } = useFormatters();
   const p2pEnabled = useP2PStore((s) => s.enabled);
   const p2pFileInputRef = useRef<HTMLInputElement>(null);
   // Composer state lives in composerStore (per-channel, persisted)
@@ -132,11 +171,60 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
 
   // Permission gating: DM channels always allow sending; space channels check SEND_MESSAGES
   const channelPerms = useSpaceStore((s) => s.channelPermissions.get(channelId));
+  const channel = useSpaceStore((s) => s.channels.find((c) => c.id === channelId));
   // Undefined until the ready that lists the channel: nothing can be routed yet, so the composer stays locked.
   const isDm = useIsDmChannel(channelId);
   const canSendMessages = isDm === true || hasPermissionBit(channelPerms, PermissionBits.SEND_MESSAGES);
   const canAttachFiles = isDm === true || hasPermissionBit(channelPerms, PermissionBits.ATTACH_FILES);
   const canCreatePolls = isDm === true || hasPermissionBit(channelPerms, PermissionBits.CREATE_POLLS);
+  const slowmodeSeconds = !isDm ? (channel?.slowmodeSeconds ?? 0) : 0;
+  const canBypassSlowmode = !isDm && (
+    hasPermissionBit(channelPerms, PermissionBits.MANAGE_MESSAGES)
+    || hasPermissionBit(channelPerms, PermissionBits.MANAGE_CHANNELS)
+  );
+
+  const [cooldownUntil, setCooldownUntil] = useState<number>(() => slowmodeUntilByChannel.get(channelId) ?? 0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (slowmodeSeconds <= 0 || canBypassSlowmode) {
+      slowmodeUntilByChannel.delete(channelId);
+      setCooldownUntil(0);
+      return;
+    }
+    const stored = slowmodeUntilByChannel.get(channelId) ?? 0;
+    const now = Date.now();
+    setNowMs(now);
+    setCooldownUntil(stored > now ? stored : 0);
+  }, [channelId, slowmodeSeconds, canBypassSlowmode]);
+
+  const remainingCooldownSec = !canBypassSlowmode && slowmodeSeconds > 0 && cooldownUntil > nowMs
+    ? Math.max(0, Math.ceil((cooldownUntil - nowMs) / 1000))
+    : 0;
+
+  const isCooldownActive = remainingCooldownSec > 0;
+  useEffect(() => {
+    if (!isCooldownActive) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      const stored = slowmodeUntilByChannel.get(channelId) ?? 0;
+      if (stored <= now) {
+        slowmodeUntilByChannel.delete(channelId);
+        setCooldownUntil(0);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [channelId, isCooldownActive]);
+
+  const applySlowmodeCooldown = useCallback((seconds: number) => {
+    if (seconds <= 0) return;
+    const now = Date.now();
+    const until = now + seconds * 1000;
+    slowmodeUntilByChannel.set(channelId, until);
+    setNowMs(now);
+    setCooldownUntil(until);
+  }, [channelId]);
 
   // Derive staged transfers from composerStore staged ids + transferStore map
   const stagedTransfers: Transfer[] = useMemo(() => {
@@ -328,6 +416,7 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
   }, []);
 
   const handleSubmit = async (): Promise<void> => {
+    if (remainingCooldownSec > 0) return;
     // Read the live draft: another Enter may arrive before React re-renders.
     const composer = useComposerStore.getState().get(channelId);
     const submittedDraft = composer.draftText;
@@ -362,7 +451,14 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
           textareaRef.current.focus();
         }
         await sending;
+        if (slowmodeSeconds > 0 && !canBypassSlowmode) {
+          applySlowmodeCooldown(slowmodeSeconds);
+        }
       } catch (err) {
+        const retrySec = extractSlowmodeRetrySeconds(err);
+        if (retrySec !== null) {
+          applySlowmodeCooldown(retrySec);
+        }
         // Keep both the failed text and anything typed while the request was pending.
         const currentDraft = useComposerStore.getState().get(channelId).draftText;
         setDraft(channelId, submittedDraft + (currentDraft ? '\n' + currentDraft : ''));
@@ -403,6 +499,9 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
     // and clear the draft + reply for this channel.
     clearComposer(channelId);
     chatSetReplyTo(channelId, null);
+    if (slowmodeSeconds > 0 && !canBypassSlowmode) {
+      applySlowmodeCooldown(slowmodeSeconds);
+    }
 
     // Reset textarea height + focus
     if (textareaRef.current) {
@@ -544,14 +643,25 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
 
   const handleGifSelect = useCallback(
     (url: string) => {
+      if (remainingCooldownSec > 0) return;
       // GIF picks bypass the staged-transfer pipeline — they're remote URLs,
       // not local files, and ship as plain content.
       setActivePopover(null);
-      void sendMessage(channelId, url).catch((error: unknown) => {
-        addToast(describeError(error), 'warning');
-      });
+      void sendMessage(channelId, url)
+        .then(() => {
+          if (slowmodeSeconds > 0 && !canBypassSlowmode) {
+            applySlowmodeCooldown(slowmodeSeconds);
+          }
+        })
+        .catch((error: unknown) => {
+          const retrySec = extractSlowmodeRetrySeconds(error);
+          if (retrySec !== null) {
+            applySlowmodeCooldown(retrySec);
+          }
+          addToast(describeError(error), 'warning');
+        });
     },
-    [channelId, sendMessage, addToast],
+    [channelId, sendMessage, addToast, remainingCooldownSec, slowmodeSeconds, canBypassSlowmode, applySlowmodeCooldown],
   );
 
   const togglePopover = useCallback((tab: InputPopoverTab) => {
@@ -739,9 +849,10 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
   // files) change between renders without necessarily resizing the element
   // or its parent, so the observers above may not fire. Re-measure after
   // each such render, before paint, without touching the observers.
+  const hasSlowmode = slowmodeSeconds > 0;
   useLayoutEffect(() => {
     if (composerEl) syncClearance(composerEl);
-  }, [composerEl, syncClearance, isMobile, keyboardOpen, textInputFocused, chatReplyTo, stagedTransfers.length]);
+  }, [composerEl, syncClearance, isMobile, keyboardOpen, textInputFocused, chatReplyTo, stagedTransfers.length, hasSlowmode]);
 
   // Combined ref: keep `popoverAnchorRef` populated (InputPopover anchor +
   // scroll-into-view targets) AND notify the
@@ -1041,7 +1152,7 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
           {canSend && (
             <button
               onClick={() => void handleSubmit()}
-              disabled={anyUnshippable}
+              disabled={anyUnshippable || remainingCooldownSec > 0}
               className="w-10 h-10 desktop:w-[34px] desktop:h-[34px] flex items-center justify-center rounded-[6px] bg-accent-primary hover:bg-accent-primary-hover text-white transition-all duration-150 flex-shrink-0 disabled:opacity-50"
               aria-label={t('chat:composer.sendMessage')}
               title={t('chat:composer.send')}
@@ -1052,6 +1163,45 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
             </button>
           )}
         </div>
+        {slowmodeSeconds > 0 && (
+          <div className="flex items-center gap-1.5 px-3 pb-1.5 pt-0.5 text-[11px] text-txt-tertiary select-none">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className={remainingCooldownSec > 0 ? 'text-accent-primary shrink-0' : 'shrink-0 opacity-75'}
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2" />
+            </svg>
+            {remainingCooldownSec > 0 ? (
+              <span className="text-accent-primary font-medium tabular-nums">
+                {t('chat:composer.slowmodeCountdown', {
+                  duration: formatSlowmodeDuration(remainingCooldownSec, formatNumber),
+                  defaultValue: 'Slowmode: wait {{duration}}',
+                })}
+              </span>
+            ) : canBypassSlowmode ? (
+              <span>
+                {t('chat:composer.slowmodeBypass', {
+                  duration: formatSlowmodeDuration(slowmodeSeconds, formatNumber),
+                  defaultValue: 'Slowmode ({{duration}}) — exempt',
+                })}
+              </span>
+            ) : (
+              <span>
+                {t('chat:composer.slowmodeEnabled', {
+                  duration: formatSlowmodeDuration(slowmodeSeconds, formatNumber),
+                  defaultValue: 'Slowmode enabled: {{duration}} between messages',
+                })}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
     </>

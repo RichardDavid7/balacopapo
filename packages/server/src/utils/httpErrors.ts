@@ -241,6 +241,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   message_delete_forbidden: 'You cannot delete this message',
   poke_target_no_access: 'That member cannot see this channel',
   paging_cursor_conflict: 'Use either before or after, not both',
+  slowmode_active: 'Slowmode is active in this channel. Wait {{seconds}}s before sending another message.',
   internal_error: 'Something went wrong on the server',
   // misc
   voice_disabled: 'Voice/video is not configured on this server',

@@ -120,27 +120,60 @@ export function softLimitSample(sample: number): number {
   return sample < 0 ? -limited : limited;
 }
 
+/** Default WAV size cap (900 KB) to stay safely under 1 MB reverse-proxy limits with multipart framing. */
+export const DEFAULT_MAX_WAV_BYTES = 900 * 1024;
+const MIN_RESAMPLE_RATE = 16_000;
+
+export interface TrimAndNormalizeOptions {
+  maxBytes?: number;
+}
+
 /**
  * Trims `buffer` to `[startSec, endSec]`, optionally applying loudness normalization
  * (-14 dBFS active RMS + soft peak ceiling at -1 dBFS), and encodes the result as a 16-bit PCM WAV Blob.
+ * Automatically downmixes stereo to mono and resamples cleanly if needed to fit within `options.maxBytes`.
  */
 export function trimAndNormalizeToWav(
   buffer: AudioBuffer,
   startSec: number,
   endSec: number,
   normalize: boolean,
+  options?: TrimAndNormalizeOptions,
 ): { blob: Blob; durationMs: number } {
   const sampleRate = buffer.sampleRate;
-  const numChannels = Math.min(2, Math.max(1, buffer.numberOfChannels));
+  const srcChannels = Math.min(2, Math.max(1, buffer.numberOfChannels));
   const totalSamples = buffer.length;
   const startSample = Math.max(0, Math.min(totalSamples - 1, Math.floor(startSec * sampleRate)));
   const endSample = Math.max(startSample + 1, Math.min(totalSamples, Math.ceil(endSec * sampleRate)));
   const frameCount = endSample - startSample;
+  const durationSec = frameCount / sampleRate;
 
   const gain = normalize ? computeNormalizeGain(buffer, startSample, endSample) : 1;
-
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_WAV_BYTES;
   const bytesPerSample = 2;
-  const dataByteLength = frameCount * numChannels * bytesPerSample;
+
+  let outChannels = srcChannels;
+  let outSampleRate = sampleRate;
+  let outFrameCount = frameCount;
+
+  if (44 + outFrameCount * outChannels * bytesPerSample > maxBytes) {
+    // Step 1: downmix stereo to mono
+    outChannels = 1;
+    if (44 + outFrameCount * outChannels * bytesPerSample > maxBytes) {
+      // Step 2: downsample cleanly with linear interpolation
+      const targetSampleRate = Math.min(
+        sampleRate,
+        Math.max(
+          MIN_RESAMPLE_RATE,
+          Math.floor((maxBytes - 44) / Math.max(0.1, durationSec * outChannels * bytesPerSample)),
+        ),
+      );
+      outSampleRate = targetSampleRate;
+      outFrameCount = Math.max(1, Math.floor(durationSec * outSampleRate));
+    }
+  }
+
+  const dataByteLength = outFrameCount * outChannels * bytesPerSample;
   const arrayBuffer = new ArrayBuffer(44 + dataByteLength);
   const view = new DataView(arrayBuffer);
 
@@ -156,24 +189,57 @@ export function trimAndNormalizeToWav(
   writeAscii(12, 'fmt ');
   view.setUint32(16, 16, true); // PCM chunk size
   view.setUint16(20, 1, true);  // PCM format
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
-  view.setUint16(32, numChannels * bytesPerSample, true);
+  view.setUint16(22, outChannels, true);
+  view.setUint32(24, outSampleRate, true);
+  view.setUint32(28, outSampleRate * outChannels * bytesPerSample, true);
+  view.setUint16(32, outChannels * bytesPerSample, true);
   view.setUint16(34, 16, true); // 16-bit
   writeAscii(36, 'data');
   view.setUint32(40, dataByteLength, true);
 
   const channels: Float32Array[] = [];
-  for (let ch = 0; ch < numChannels; ch++) {
+  for (let ch = 0; ch < srcChannels; ch++) {
     channels.push(buffer.getChannelData(ch));
   }
 
+  const readMonoAt = (frameOffset: number): number => {
+    const idx = startSample + frameOffset;
+    if (srcChannels >= 2) {
+      return ((channels[0]![idx] ?? 0) + (channels[1]![idx] ?? 0)) * 0.5;
+    }
+    return channels[0]![idx] ?? 0;
+  };
+
   let offset = 44;
-  for (let i = 0; i < frameCount; i++) {
-    const idx = startSample + i;
-    for (let ch = 0; ch < numChannels; ch++) {
-      const scaled = (channels[ch]![idx] ?? 0) * gain;
+  if (outSampleRate === sampleRate) {
+    for (let i = 0; i < outFrameCount; i++) {
+      if (outChannels === 1 && srcChannels >= 2) {
+        const scaled = readMonoAt(i) * gain;
+        const sample = normalize ? softLimitSample(scaled) : Math.max(-1, Math.min(1, scaled));
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+        offset += 2;
+      } else {
+        const idx = startSample + i;
+        for (let ch = 0; ch < outChannels; ch++) {
+          const scaled = (channels[ch]![idx] ?? 0) * gain;
+          const sample = normalize ? softLimitSample(scaled) : Math.max(-1, Math.min(1, scaled));
+          view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+          offset += 2;
+        }
+      }
+    }
+  } else {
+    const rateRatio = sampleRate / outSampleRate;
+    const maxSrcOffset = frameCount - 1;
+    for (let i = 0; i < outFrameCount; i++) {
+      const pos = i * rateRatio;
+      const i0 = Math.min(maxSrcOffset, Math.floor(pos));
+      const i1 = Math.min(maxSrcOffset, i0 + 1);
+      const frac = pos - i0;
+      const s0 = readMonoAt(i0);
+      const s1 = readMonoAt(i1);
+      const interpolated = s0 + (s1 - s0) * frac;
+      const scaled = interpolated * gain;
       const sample = normalize ? softLimitSample(scaled) : Math.max(-1, Math.min(1, scaled));
       view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
       offset += 2;
@@ -182,6 +248,6 @@ export function trimAndNormalizeToWav(
 
   return {
     blob: new Blob([arrayBuffer], { type: 'audio/wav' }),
-    durationMs: Math.round((frameCount / sampleRate) * 1000),
+    durationMs: Math.round(durationSec * 1000),
   };
 }

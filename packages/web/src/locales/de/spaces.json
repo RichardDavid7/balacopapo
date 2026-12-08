@@ -98,6 +98,14 @@
       "retainFiles": {
         "title": "Dateien in diesem Kanal behalten",
         "description": "Schützt Dateien in diesem Textkanal vor der automatischen Medienbereinigung der Instanz (ideal für Anleitungen)."
+      },
+      "slowmode": {
+        "title": "Langsamer Modus",
+        "description": "Mindestabstand zwischen Nachrichten pro Mitglied in diesem Kanal.",
+        "off": "Aus",
+        "seconds": "{{formatted}} s",
+        "minutes": "{{formatted}} Min.",
+        "hours": "{{formatted}} Std."
       }
     },
     "delete": {
@@ -409,7 +417,29 @@
       "kickFailed": "Mitglied konnte nicht entfernt werden",
       "banFailed": "Mitglied konnte nicht gesperrt werden",
       "rolesAboveYou": "Rollen auf oder über deiner höchsten Rolle sind gesperrt.",
-      "rolesUnheld": "Rollen mit Berechtigungen, die du nicht hast, kannst du nicht vergeben."
+      "rolesUnheld": "Rollen mit Berechtigungen, die du nicht hast, kannst du nicht vergeben.",
+      "voiceMutedBadge": "Stummgeschaltet",
+      "voiceDeafenedBadge": "Taub geschaltet",
+      "muteMember": "Im Space stummschalten",
+      "unmuteMember": "Stummschaltung aufheben",
+      "deafenMember": "Im Space taub schalten",
+      "undeafenMember": "Taubschaltung aufheben",
+      "addRoleButton": "+ Rolle",
+      "tempRole": {
+        "durationLabel": "Dauer",
+        "permanent": "Dauerhaft",
+        "5m": "5 Min.",
+        "15m": "15 Min.",
+        "1h": "1 Std.",
+        "6h": "6 Std.",
+        "24h": "24 Std.",
+        "3d": "3 T.",
+        "7d": "7 T.",
+        "15d": "15 T.",
+        "30d": "30 T.",
+        "assigned": "Zugewiesen",
+        "expiresAtTooltip": "Läuft ab am {{date}}"
+      }
     },
     "apiKeys": {
       "title": "API & Verbundene Apps",
@@ -494,7 +524,8 @@
         "member_ban": "Mitglied gesperrt",
         "member_unban": "Sperre aufgehoben",
         "member_nickname_update": "Spitzname geändert",
-        "user_profile_update": "Profil aktualisiert"
+        "user_profile_update": "Profil aktualisiert",
+        "member_temp_role_expired": "Temporäre Rolle abgelaufen"
       }
     }
   },
@@ -748,7 +779,10 @@
     "menu": {
       "profile": "Profil anzeigen",
       "nickname": "Space-Spitznamen ändern…",
-      "roles": "Rollen"
+      "roles": "Rollen",
+      "tempRole": "Temporäre Rolle",
+      "spaceMute": "Im Space stummschalten",
+      "spaceDeafen": "Im Space taub schalten"
     },
     "nickname": {
       "title": "Space-Spitznamen ändern",
@@ -757,6 +791,17 @@
       "descriptionOther": "Gilt nur in diesem Space. Der Kontoname von {{name}} bleibt gleich. Leer lassen, um den Kontonamen zu zeigen.",
       "reset": "Auf Kontonamen zurücksetzen",
       "shownAs": "Spitzname in diesem Space: {{nickname}}"
+    },
+    "tempRole": {
+      "duration15m": "15 Min.",
+      "duration1h": "1 Std.",
+      "duration6h": "6 Std.",
+      "duration24h": "24 Std.",
+      "duration3d": "3 T.",
+      "duration7d": "7 T.",
+      "duration15d": "15 T.",
+      "duration30d": "30 T.",
+      "permanent": "Dauerhaft"
     }
   },
   "mobile": {

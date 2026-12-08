@@ -95,7 +95,10 @@
       "named_other": "{{names}} are typing",
       "several": "Several people are typing"
     },
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "slowmodeCountdown": "Slowmode: wait {{duration}}",
+    "slowmodeBypass": "Slowmode ({{duration}}) — exempt",
+    "slowmodeEnabled": "Slowmode enabled: {{duration}} between messages"
   },
   "menu": {
     "saveImage": "Save Image",
@@ -248,7 +251,9 @@
       "6h": "6 hours",
       "24h": "24 hours",
       "3d": "3 days",
-      "7d": "7 days"
+      "7d": "7 days",
+      "15d": "15 days",
+      "30d": "1 month"
     },
     "anonymousLabel": "Anonymous voting",
     "anonymousHint": "Hide who voted for each option",
@@ -265,6 +270,9 @@
     "votersCount": "{{n}} participants",
     "closePoll": "Close poll",
     "unlimitedChoices": "Unlimited choices",
-    "maxSelectionsHint": "0 = unlimited (max {{max}})"
+    "maxSelectionsHint": "0 = unlimited (max {{max}})",
+    "hideResultsLabel": "Show votes only after poll ends",
+    "hideResultsHint": "Hides counts and percentages until voting closes",
+    "resultsHiddenUntilClosed": "Votes hidden until poll ends"
   }
 }

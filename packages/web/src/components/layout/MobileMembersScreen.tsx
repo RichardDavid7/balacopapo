@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import type { MemberWithUser, Activity } from '@backspace/shared';
 import { useFormatters } from '../../i18n/formatters';
 import { useSpaceStore } from '../../stores/spaceStore';
+import { useChatStore } from '../../stores/chatStore';
+import { useVoiceStore } from '../../stores/voiceStore';
 import { useActivityStore, activitiesFor } from '../../stores/activityStore';
 import { useUIStore } from '../../stores/uiStore';
 import { Avatar } from '../ui/Avatar';
@@ -15,6 +17,7 @@ import { MobileScreenHeader } from './MobileScreenHeader';
 import { OwnerTitleHeading } from './OwnerTitleHeading';
 import { useDelayedLoading } from '../../hooks/useDelayedLoading';
 import { groupMembers, memberNameColor, type MemberGroupKind } from '../../utils/memberGroups';
+import { filterMembersForActiveChannel } from '../../utils/channelMemberVisibility';
 
 function MobileMemberRow({
   member,
@@ -84,9 +87,12 @@ export function MobileMembersScreen({ params }: MobileMembersScreenProps) {
   const { t } = useTranslation(['spaces', 'common']);
   const { formatNumber } = useFormatters();
   const members = useSpaceStore((s) => s.members);
+  const channels = useSpaceStore((s) => s.channels);
   const spaces = useSpaceStore((s) => s.spaces);
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
   const loadingSpaceId = useSpaceStore((s) => s.loadingSpaceId);
+  const currentChannelId = useChatStore((s) => s.currentChannelId);
+  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const userActivities = useActivityStore((s) => s.userActivities);
   const pushMobileScreen = useUIStore((s) => s.pushMobileScreen);
 
@@ -100,9 +106,19 @@ export function MobileMembersScreen({ params }: MobileMembersScreenProps) {
   const isLoadingSpace = !!loadingSpaceId && loadingSpaceId === spaceId;
   const showMemberSkeleton = useDelayedLoading(isLoadingSpace);
 
-  const { groups: roleGroups, offline: offlineMembers } = useMemo(() => groupMembers(members, ownerId), [members, ownerId]);
+  const activeChannelId = params?.channelId || currentChannelId;
+  const activeChannel = channels.find((c) => c.id === activeChannelId)
+    ?? channels.find((c) => c.id === currentVoiceChannelId);
+  const filteredMembers = useMemo(
+    () => filterMembersForActiveChannel(members, activeChannel, ownerId),
+    [members, activeChannel, ownerId],
+  );
+  const { groups: roleGroups, offline: offlineMembers } = useMemo(
+    () => groupMembers(filteredMembers, ownerId),
+    [filteredMembers, ownerId],
+  );
 
-  const totalCount = members.length;
+  const totalCount = filteredMembers.length;
 
   const getMemberColor = (member: MemberWithUser): React.CSSProperties | undefined => {
     const color = memberNameColor(member, ownerId);

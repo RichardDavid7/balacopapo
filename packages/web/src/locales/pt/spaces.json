@@ -98,6 +98,14 @@
       "retainFiles": {
         "title": "Manter arquivos deste canal",
         "description": "Protege arquivos enviados neste canal de texto contra a limpeza automática de mídia da instância (ideal para tutoriais e guias)."
+      },
+      "slowmode": {
+        "title": "Modo lento",
+        "description": "Intervalo mínimo entre mensagens por membro neste canal.",
+        "off": "Desativado",
+        "seconds": "{{formatted}} seg",
+        "minutes": "{{formatted}} min",
+        "hours": "{{formatted}} h"
       }
     },
     "delete": {
@@ -412,7 +420,29 @@
       "kickFailed": "Falha ao expulsar o membro",
       "banFailed": "Falha ao banir o membro",
       "rolesAboveYou": "Cargos iguais ou superiores ao seu cargo mais alto ficam bloqueados.",
-      "rolesUnheld": "Cargos com permissões que você não tem não podem ser concedidos."
+      "rolesUnheld": "Cargos com permissões que você não tem não podem ser concedidos.",
+      "voiceMutedBadge": "Silenciado",
+      "voiceDeafenedBadge": "Ensurdecido",
+      "muteMember": "Silenciar no grupo",
+      "unmuteMember": "Remover silenciamento do grupo",
+      "deafenMember": "Ensurdecer no grupo",
+      "undeafenMember": "Remover ensurdecimento do grupo",
+      "addRoleButton": "+ Cargo",
+      "tempRole": {
+        "durationLabel": "Duração",
+        "permanent": "Permanente",
+        "5m": "5 min",
+        "15m": "15 min",
+        "1h": "1 h",
+        "6h": "6 h",
+        "24h": "24 h",
+        "3d": "3 d",
+        "7d": "7 d",
+        "15d": "15 d",
+        "30d": "30 d",
+        "assigned": "Atribuído",
+        "expiresAtTooltip": "Expira em {{date}}"
+      }
     },
     "apiKeys": {
       "title": "API e Apps Conectados",
@@ -497,7 +527,8 @@
         "member_ban": "Baniu membro",
         "member_unban": "Desbaniu membro",
         "member_nickname_update": "Alterou apelido",
-        "user_profile_update": "Alterou perfil"
+        "user_profile_update": "Alterou perfil",
+        "member_temp_role_expired": "Cargo temporário expirado"
       }
     }
   },
@@ -758,7 +789,10 @@
     "menu": {
       "profile": "Ver perfil",
       "nickname": "Alterar apelido no grupo…",
-      "roles": "Cargos"
+      "roles": "Cargos",
+      "tempRole": "Cargo temporário",
+      "spaceMute": "Silenciar no grupo",
+      "spaceDeafen": "Ensurdecer no grupo"
     },
     "nickname": {
       "title": "Alterar apelido no grupo",
@@ -767,6 +801,17 @@
       "descriptionOther": "Vale apenas neste grupo. O nome da conta de {{name}} não muda. Deixe em branco para mostrar o nome da conta.",
       "reset": "Restaurar nome da conta",
       "shownAs": "Apelido neste grupo: {{nickname}}"
+    },
+    "tempRole": {
+      "duration15m": "15 minutos",
+      "duration1h": "1 hora",
+      "duration6h": "6 horas",
+      "duration24h": "24 horas",
+      "duration3d": "3 dias",
+      "duration7d": "7 dias",
+      "duration15d": "15 dias",
+      "duration30d": "30 dias",
+      "permanent": "Permanente"
     }
   },
   "mobile": {

@@ -31,6 +31,7 @@ import { useDiscoverStore } from '../stores/discoverStore';
 import { useFederationStore } from '../stores/federationStore';
 import { notePendingOriginReady } from '../stores/pendingMessageRehydrate';
 import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
+import { usePollStore } from '../stores/pollStore';
 import { detectClientKind } from '../platform/clientKind';
 import { ConnectionState as LiveKitConnectionState } from 'livekit-client';
 
@@ -1527,9 +1528,7 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       break;
 
     case 'poll_updated':
-      void import('../stores/pollStore').then(({ usePollStore }) => {
-        usePollStore.getState().applyServerUpdate(event.poll);
-      });
+      usePollStore.getState().applyServerUpdate(event.poll, origin);
       break;
 
     case 'error': {

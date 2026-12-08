@@ -13,6 +13,7 @@ import { describeCodedError } from '../../i18n/errors';
 import { voiceSessionOrigin } from '../../utils/dmCall';
 import { encodeSoundboardPlay } from '../../utils/soundboardProtocol';
 import { cacheSoundboardCatalog } from '../../utils/soundboardPlay';
+import { DEFAULT_MAX_WAV_BYTES, trimAndNormalizeToWav } from '../../utils/audioClipEditor';
 
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
 const MAX_SOUNDBOARD_NAME = 40;
@@ -98,11 +99,15 @@ function resolveImportFileName(fileUrl: string, blobType: string): string {
   return ext ? `${stem || 'import'}.${ext}` : (rawSegment || 'import');
 }
 
+export function isLocalSoundboardOrigin(origin: string): boolean {
+  return !origin || (typeof window !== 'undefined' && origin === window.location.origin);
+}
+
 export async function importSoundToInstance(
   sound: SoundboardSound,
   origin: string,
 ): Promise<SoundboardSound> {
-  if (origin === '') {
+  if (isLocalSoundboardOrigin(origin)) {
     return api.soundboard.promote(sound.id);
   }
 
@@ -173,18 +178,45 @@ export async function importSoundToInstance(
     || cleanHeaderMime
     || 'application/octet-stream'
   );
-  const fileName = resolveImportFileName(sound.fileUrl, effectiveMime);
+  let uploadBytes: ArrayBuffer = bytes;
+  let uploadMime = effectiveMime;
+  let uploadFileName = resolveImportFileName(sound.fileUrl, effectiveMime);
+  let uploadDurationMs = Math.max(0, Math.round(sound.durationMs ?? 0));
+
+  if (bytes.byteLength > DEFAULT_MAX_WAV_BYTES && typeof OfflineAudioContext !== 'undefined') {
+    try {
+      const offline = new OfflineAudioContext(1, 1, 48000);
+      const decoded = await offline.decodeAudioData(bytes.slice(0));
+      const { blob, durationMs } = trimAndNormalizeToWav(
+        decoded,
+        0,
+        Math.min(decoded.duration, 10),
+        false,
+        { maxBytes: DEFAULT_MAX_WAV_BYTES },
+      );
+      if (blob.size > 0 && blob.size < bytes.byteLength) {
+        uploadBytes = await blob.arrayBuffer();
+        uploadMime = 'audio/wav';
+        const stem = uploadFileName.replace(/\.[^.]+$/, '') || 'import';
+        uploadFileName = `${stem}.wav`;
+        uploadDurationMs = durationMs;
+      }
+    } catch {
+      // Fall back to original bytes if client decode is unavailable or fails
+    }
+  }
+
   const formData = new FormData();
   formData.append('name', sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound');
   formData.append('emoji', sound.emoji || '🔊');
-  formData.append('durationMs', String(Math.max(0, Math.round(sound.durationMs ?? 0))));
+  formData.append('durationMs', String(uploadDurationMs));
   formData.append('scopeType', 'instance');
   // Construct a same-realm File/Blob so FormData.append never rejects cross-realm
   // Node/Undici Blob instances (e.g., Node 22 + jsdom) and preserves the filename.
   if (typeof File !== 'undefined') {
-    formData.append('file', new File([bytes], fileName, { type: effectiveMime }));
+    formData.append('file', new File([uploadBytes], uploadFileName, { type: uploadMime }));
   } else {
-    formData.append('file', new Blob([bytes], { type: effectiveMime }), fileName);
+    formData.append('file', new Blob([uploadBytes], { type: uploadMime }), uploadFileName);
   }
 
   return api.soundboard.create(formData);
@@ -241,7 +273,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const finishSoundboardClip = useVoiceStore((s) => s.finishSoundboardClip);
   const channelToSpaceMap = useSpaceStore((s) => s.channelToSpaceMap);
 
-  const origin = voiceSessionOrigin(useVoiceStore.getState());
+  const origin = voiceSessionOrigin({ currentVoiceChannelId, activeDmCall });
   const spaceId = !activeDmCall && currentVoiceChannelId
     ? (channelToSpaceMap.get(currentVoiceChannelId) ?? null)
     : null;
@@ -299,7 +331,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const isHomeAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
   const canImportToInstance = Boolean(spaceId)
     && scopeSounds.length > 0
-    && (origin === '' ? (canManageInstance || isHomeAdmin) : isHomeAdmin);
+    && (isLocalSoundboardOrigin(origin) ? (canManageInstance || isHomeAdmin) : isHomeAdmin);
 
   useEffect(() => {
     if (!isOpen) {
@@ -464,7 +496,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
     setImportingIds((prev) => new Set(prev).add(sound.id));
     try {
       const promoted = await importSoundToInstance(sound, origin);
-      if (origin === '') {
+      if (isLocalSoundboardOrigin(origin)) {
         setInstanceSounds((prev) => (prev.some((s) => s.id === promoted.id) ? prev : [...prev, promoted]));
         await fetchSounds(true);
       }

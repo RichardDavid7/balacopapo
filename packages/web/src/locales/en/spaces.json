@@ -98,6 +98,14 @@
       "retainFiles": {
         "title": "Retain Channel Files",
         "description": "Protect files uploaded in this text channel from automatic instance media cleanup (ideal for tutorials and guides)."
+      },
+      "slowmode": {
+        "title": "Slowmode",
+        "description": "Minimum interval between messages per member in this channel.",
+        "off": "Off",
+        "seconds": "{{formatted}}s",
+        "minutes": "{{formatted}}m",
+        "hours": "{{formatted}}h"
       }
     },
     "delete": {
@@ -409,7 +417,29 @@
       "kickFailed": "Failed to kick member",
       "banFailed": "Failed to ban member",
       "rolesAboveYou": "Roles at or above your highest role are locked.",
-      "rolesUnheld": "Roles with permissions you do not have cannot be given."
+      "rolesUnheld": "Roles with permissions you do not have cannot be given.",
+      "voiceMutedBadge": "Muted",
+      "voiceDeafenedBadge": "Deafened",
+      "muteMember": "Server mute",
+      "unmuteMember": "Remove server mute",
+      "deafenMember": "Server deafen",
+      "undeafenMember": "Remove server deafen",
+      "addRoleButton": "+ Role",
+      "tempRole": {
+        "durationLabel": "Duration",
+        "permanent": "Permanent",
+        "5m": "5m",
+        "15m": "15m",
+        "1h": "1h",
+        "6h": "6h",
+        "24h": "24h",
+        "3d": "3d",
+        "7d": "7d",
+        "15d": "15d",
+        "30d": "30d",
+        "assigned": "Assigned",
+        "expiresAtTooltip": "Expires {{date}}"
+      }
     },
     "apiKeys": {
       "title": "API & Connected Apps",
@@ -494,7 +524,8 @@
         "member_ban": "Banned member",
         "member_unban": "Unbanned member",
         "member_nickname_update": "Changed nickname",
-        "user_profile_update": "Updated profile"
+        "user_profile_update": "Updated profile",
+        "member_temp_role_expired": "Temporary role expired"
       }
     }
   },
@@ -748,7 +779,10 @@
     "menu": {
       "profile": "View profile",
       "nickname": "Change space nickname…",
-      "roles": "Roles"
+      "roles": "Roles",
+      "tempRole": "Temporary role",
+      "spaceMute": "Server mute",
+      "spaceDeafen": "Server deafen"
     },
     "nickname": {
       "title": "Change space nickname",
@@ -757,6 +791,17 @@
       "descriptionOther": "Only applies in this space. The account name of {{name}} stays the same. Leave it empty to show the account name.",
       "reset": "Reset to account name",
       "shownAs": "Nickname in this space: {{nickname}}"
+    },
+    "tempRole": {
+      "duration15m": "15 min",
+      "duration1h": "1 h",
+      "duration6h": "6 h",
+      "duration24h": "24 h",
+      "duration3d": "3 d",
+      "duration7d": "7 d",
+      "duration15d": "15 d",
+      "duration30d": "30 d",
+      "permanent": "Permanent"
     }
   },
   "mobile": {

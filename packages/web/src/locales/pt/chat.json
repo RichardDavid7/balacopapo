@@ -98,7 +98,10 @@
       "named_other": "{{names}} estão digitando",
       "several": "Várias pessoas estão digitando"
     },
-    "moreActions": "Mais ações"
+    "moreActions": "Mais ações",
+    "slowmodeCountdown": "Modo lento: aguarde {{duration}}",
+    "slowmodeBypass": "Modo lento ({{duration}}) — isento",
+    "slowmodeEnabled": "Modo lento ativado: {{duration}} entre mensagens"
   },
   "menu": {
     "saveImage": "Salvar imagem",
@@ -256,7 +259,9 @@
       "6h": "6 horas",
       "24h": "24 horas",
       "3d": "3 dias",
-      "7d": "7 dias"
+      "7d": "7 dias",
+      "15d": "15 dias",
+      "30d": "1 mês"
     },
     "anonymousLabel": "Votação anônima",
     "anonymousHint": "Ocultar quem votou em cada opção",
@@ -273,6 +278,9 @@
     "votersCount": "{{n}} participantes",
     "closePoll": "Encerrar enquete",
     "unlimitedChoices": "Múltipla escolha (sem limite)",
-    "maxSelectionsHint": "0 = sem limite (máx. {{max}})"
+    "maxSelectionsHint": "0 = sem limite (máx. {{max}})",
+    "hideResultsLabel": "Mostrar votos apenas ao encerrar",
+    "hideResultsHint": "Oculta contagens e porcentagens até o fim da votação",
+    "resultsHiddenUntilClosed": "Votos ocultos até o encerramento"
   }
 }

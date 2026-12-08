@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { usePollStore } from '../../stores/pollStore';
+import { usePollStore, pollKey } from '../../stores/pollStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { getChannelOrigin } from '../../stores/spaceStore';
@@ -22,23 +22,43 @@ interface PollCardProps {
 export function PollCard({ pollId, channelId }: PollCardProps) {
   const { t } = useTranslation(['chat', 'common']);
   const f = useFormatters();
-  const poll = usePollStore((s) => s.polls.get(pollId));
+  const origin = getChannelOrigin(channelId);
+  const key = pollKey(origin, pollId);
+  const poll = usePollStore((s) => s.polls.get(key));
+  const myVotesKnown = usePollStore((s) => s.myVotesKnown.has(key));
   const fetchPoll = usePollStore((s) => s.fetchPoll);
-  const vote = usePollStore((s) => s.vote);
+  const toggleVoteOption = usePollStore((s) => s.toggleVoteOption);
   const closePoll = usePollStore((s) => s.closePoll);
   const currentUser = useAuthStore((s) => s.user);
   const addToast = useUIStore((s) => s.addToast);
 
-  const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [expandedVotersOpt, setExpandedVotersOpt] = useState<string | null>(null);
 
-  const origin = getChannelOrigin(channelId);
-
   useEffect(() => {
-    if (!poll) {
+    if (!poll || !myVotesKnown) {
       void fetchPoll(pollId, origin);
     }
-  }, [poll, pollId, origin, fetchPoll]);
+  }, [poll, myVotesKnown, pollId, origin, fetchPoll]);
+
+  const pollIsClosed = poll?.isClosed ?? false;
+  const pollClosesAt = poll?.closesAt ?? null;
+
+  useEffect(() => {
+    if (!poll || pollIsClosed || pollClosesAt === null) return;
+    const rawDelay = pollClosesAt - Date.now() + 200;
+    let delay: number | null = null;
+    if (rawDelay >= 250 && rawDelay <= 86_400_000) {
+      delay = rawDelay;
+    } else if (rawDelay > -5000 && rawDelay < 250) {
+      delay = 250;
+    }
+    if (delay === null || delay < 250 || delay > 86_400_000) return;
+    const timer = window.setTimeout(() => {
+      void fetchPoll(pollId, origin);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [poll, pollIsClosed, pollClosesAt, pollId, origin, fetchPoll]);
 
   if (!poll) {
     return (
@@ -49,42 +69,30 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
   }
 
   const myIds = new Set(poll.myOptionIds ?? []);
+  const resultsHidden = Boolean(poll.resultsHidden);
   const canClose = !poll.isClosed && currentUser && (currentUser.id === poll.creatorId || currentUser.isAdmin);
 
   const handleToggleOption = async (optionId: string) => {
-    if (poll.isClosed || busy) return;
-    const next = new Set(myIds);
-    if (next.has(optionId)) {
-      next.delete(optionId);
-    } else if (poll.maxSelections === 1) {
-      next.clear();
-      next.add(optionId);
-    } else {
-      if (poll.maxSelections > 0 && next.size >= poll.maxSelections) {
-        addToast(t('chat:polls.maxReached', { n: poll.maxSelections }), 'warning');
-        return;
+    if (poll.isClosed || closing) return;
+    const res = await toggleVoteOption(poll.id, optionId, origin);
+    if (!res.ok) {
+      if (res.reason === 'max_reached' && res.maxSelections) {
+        addToast(t('chat:polls.maxReached', { n: res.maxSelections }), 'warning');
+      } else if (res.reason === 'failed') {
+        addToast(t('chat:polls.voteFailed'), 'warning');
       }
-      next.add(optionId);
-    }
-    setBusy(true);
-    try {
-      await vote(poll.id, Array.from(next), origin);
-    } catch {
-      addToast(t('chat:polls.voteFailed'), 'warning');
-    } finally {
-      setBusy(false);
     }
   };
 
   const handleClose = async () => {
-    if (!canClose || busy) return;
-    setBusy(true);
+    if (!canClose || closing) return;
+    setClosing(true);
     try {
       await closePoll(poll.id, origin);
     } catch {
       addToast(t('chat:polls.closeFailed'), 'warning');
     } finally {
-      setBusy(false);
+      setClosing(false);
     }
   };
 
@@ -114,6 +122,11 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
               {t('chat:polls.anonymousBadge')}
             </span>
           )}
+          {resultsHidden && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-medium">
+              {t('chat:polls.resultsHiddenUntilClosed', 'Votes hidden until poll ends')}
+            </span>
+          )}
           {poll.closesAt && !poll.isClosed && (
             <span>
               {t('chat:polls.endsAt', { time: f.formatDateTime(poll.closesAt) })}
@@ -125,13 +138,13 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
       <div className="space-y-1.5">
         {poll.options.map((opt) => {
           const selected = myIds.has(opt.id);
-          const pct = poll.totalVotes > 0 ? Math.round((opt.voteCount / poll.totalVotes) * 100) : 0;
-          const showVoters = !poll.isAnonymous && expandedVotersOpt === opt.id && opt.voters.length > 0;
+          const pct = !resultsHidden && poll.totalVotes > 0 ? Math.round((opt.voteCount / poll.totalVotes) * 100) : 0;
+          const showVoters = !resultsHidden && !poll.isAnonymous && expandedVotersOpt === opt.id && opt.voters.length > 0;
           return (
             <div key={opt.id} className="space-y-1">
               <button
                 type="button"
-                disabled={poll.isClosed || busy}
+                disabled={poll.isClosed || closing}
                 onClick={() => { void handleToggleOption(opt.id); }}
                 className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left transition-colors ${
                   selected
@@ -139,12 +152,14 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
                     : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]'
                 } ${poll.isClosed ? 'cursor-default' : 'cursor-pointer'}`}
               >
-                <div
-                  className={`absolute inset-y-0 left-0 transition-all duration-300 ${
-                    selected ? 'bg-accent-primary/25' : 'bg-white/[0.06]'
-                  }`}
-                  style={{ width: `${pct}%` }}
-                />
+                {!resultsHidden && (
+                  <div
+                    className={`absolute inset-y-0 left-0 transition-all duration-300 ${
+                      selected ? 'bg-accent-primary/25' : 'bg-white/[0.06]'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                )}
                 <div className="relative flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
@@ -162,14 +177,16 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
                     </span>
                     <span className="text-xs font-medium text-txt-primary break-words">{opt.label}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums text-txt-secondary">
-                    <span>{opt.voteCount}</span>
-                    <span className="text-txt-tertiary">{f.formatPercent(pct)}</span>
-                  </div>
+                  {!resultsHidden && (
+                    <div className="flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums text-txt-secondary">
+                      <span>{opt.voteCount}</span>
+                      <span className="text-txt-tertiary">{f.formatPercent(pct)}</span>
+                    </div>
+                  )}
                 </div>
               </button>
 
-              {!poll.isAnonymous && opt.voters.length > 0 && (
+              {!resultsHidden && !poll.isAnonymous && opt.voters.length > 0 && (
                 <div className="flex items-center gap-1.5 px-1">
                   <button
                     type="button"
@@ -210,7 +227,7 @@ export function PollCard({ pollId, channelId }: PollCardProps) {
         {canClose && (
           <button
             type="button"
-            disabled={busy}
+            disabled={closing}
             onClick={() => { void handleClose(); }}
             className="text-txt-danger hover:underline font-medium"
           >

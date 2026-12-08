@@ -7,6 +7,7 @@ import { generateSnowflake } from '../utils/snowflake.js';
 import { connectionManager, getVoiceRoomElapsedSeconds } from './handler.js';
 import type { VoiceRoom, DmRoomMeta, SpaceRoomMeta, FederatedCallEntry } from './handler.js';
 import { isMember, getChannelSpaceId, isDmMember, isDeadOneOnOne, hasPermission, computePermissions, PermissionBits } from '../utils/permissions.js';
+import { checkChannelSlowmode } from '../utils/slowmode.js';
 import { broadcastDmMessage, getDmMessageWithUser, reopenForClosedMembers } from '../routes/dm.js';
 import { fetchReplyToMessages, isReplyTargetInChannel, storedMassMentionFields } from '../routes/messages.js';
 import { MAX_MESSAGE_LENGTH, isChosenUserStatus, type MessageWithUser, type Attachment, type DmMessageWithUser, type Embed, type ClientEvent, type ServerEvent, type DmCallUndeliverableFailure, type DmCallUndeliverableReason } from '@backspace/shared';
@@ -291,6 +292,18 @@ function handleMessageCreate(event: Record<string, unknown>, userId: string): vo
   // A reply may only target a message in the channel it is posted into.
   if (replyToId && !isReplyTargetInChannel(channelId, replyToId)) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Invalid reply target' });
+    return;
+  }
+
+  const slowmodeCheck = checkChannelSlowmode(userId, spaceId, channelId);
+  if (!slowmodeCheck.allowed) {
+    const details = { seconds: slowmodeCheck.retryAfterSeconds };
+    connectionManager.sendToUser(userId, {
+      type: 'error',
+      code: 'slowmode_active',
+      details,
+      message: errorText('slowmode_active', details),
+    });
     return;
   }
 
