@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, type ReactNode } from 'react';
+import { Fragment, useState, useEffect, useTransition, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '../ui/Modal';
 import { Avatar } from '../ui/Avatar';
@@ -19,6 +19,8 @@ import {
   InstancePanel,
   KeybindsPanel,
   SettingsPanelSuspense,
+  preloadUserSettingsPanels,
+  preloadUserSettingsTab,
 } from './lazySettingsPanels';
 import { isElectron } from '../../platform/platform';
 import { useInstanceUpdateBadge } from '../../hooks/useInstanceUpdateBadge';
@@ -104,11 +106,14 @@ export function SidebarSubLinks() {
 function SettingsScrollContainer({ children }: { children: React.ReactNode }) {
   const ctx = useSettingsSectionsContext();
   return (
-    <div ref={ctx?.scrollContainerRef} className="flex-1 min-w-0 overflow-y-auto scrollbar-thin py-6">
+    <div ref={ctx?.scrollContainerRef} className="flex-1 min-w-0 overflow-y-auto scrollbar-thin py-6 [contain:content]">
       {children}
     </div>
   );
 }
+
+let cachedInstanceInfo: InstanceInfoResponse | null = null;
+const desktopVersionCache = new WeakMap<object, string>();
 
 export function UserSettingsModal() {
   const { t } = useTranslation(['settings', 'common']);
@@ -122,27 +127,65 @@ export function UserSettingsModal() {
   const updateBadge = useInstanceUpdateBadge();
 
   const [tab, setTab] = useState<UserSettingsTab>('account');
+  const [pendingTab, setPendingTab] = useState<UserSettingsTab | null>(null);
+  const [isPending, startTransition] = useTransition();
   const [mobileView, setMobileView] = useState<'tabs' | 'content'>('tabs');
   // AGPL § 13: home-instance source offer. Fetched from the public info endpoint
   // so the source link reflects the version this instance is actually running.
-  const [instanceInfo, setInstanceInfo] = useState<InstanceInfoResponse | null>(null);
-  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
+  const [instanceInfo, setInstanceInfo] = useState<InstanceInfoResponse | null>(() => cachedInstanceInfo);
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(() =>
+    window.backspace ? (desktopVersionCache.get(window.backspace) ?? null) : null,
+  );
 
   const isOpen = activeModal === 'userSettings';
 
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
-    api.instance.info()
-      .then((info) => { if (!cancelled) setInstanceInfo(info); })
-      .catch(() => { /* Non-critical — link falls back to hidden if unreachable. */ });
-    if (typeof window.backspace?.getVersion === 'function') {
-      window.backspace.getVersion()
-        .then((v) => { if (!cancelled && typeof v === 'string' && v.trim()) setDesktopVersion(v.trim()); })
-        .catch(() => {});
+    if (!cachedInstanceInfo) {
+      api.instance.info()
+        .then((info) => {
+          cachedInstanceInfo = info;
+          if (!cancelled) setInstanceInfo(info);
+        })
+        .catch(() => { /* Non-critical — link falls back to hidden if unreachable. */ });
     }
-    return () => { cancelled = true; };
-  }, [isOpen]);
+    const bridge = window.backspace;
+    if (bridge && typeof bridge.getVersion === 'function') {
+      const cachedVer = desktopVersionCache.get(bridge);
+      if (cachedVer) {
+        setDesktopVersion(cachedVer);
+      } else {
+        bridge.getVersion()
+          .then((v) => {
+            if (typeof v === 'string' && v.trim()) {
+              const trimmed = v.trim();
+              desktopVersionCache.set(bridge, trimmed);
+              if (!cancelled) setDesktopVersion(trimmed);
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      setDesktopVersion(null);
+    }
+
+    // Warm sibling settings chunks during idle time so switching tabs feels instant.
+    const warm = () => {
+      if (!cancelled) preloadUserSettingsPanels(isAdmin === true, isElectron());
+    };
+    const rIC = typeof window !== 'undefined' ? window.requestIdleCallback : undefined;
+    const idleId = typeof rIC === 'function' ? rIC(warm, { timeout: 600 }) : null;
+    const timerId = idleId === null ? window.setTimeout(warm, 120) : null;
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isOpen, isAdmin]);
 
   const versionBlock = (
     <div className="px-3 pt-2.5 pb-0.5 text-[11px] leading-snug text-txt-tertiary space-y-0.5 select-text">
@@ -180,14 +223,20 @@ export function UserSettingsModal() {
     closeModal();
   };
 
+  const activeTabHighlight = isPending && pendingTab ? pendingTab : tab;
+
   const tabClass = (target: UserSettingsTab) =>
     `w-full min-w-0 truncate text-left px-3 py-2 rounded-md text-sm transition-colors ${
-      tab === target ? 'bg-interactive-selected text-txt-primary font-medium' : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
+      activeTabHighlight === target ? 'bg-interactive-selected text-txt-primary font-medium' : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
     }`;
 
   const handleTabClick = (target: UserSettingsTab) => {
-    setTab(target);
-    if (isMobile) setMobileView('content');
+    preloadUserSettingsTab(target, isElectron());
+    setPendingTab(target);
+    startTransition(() => {
+      setTab(target);
+      if (isMobile) setMobileView('content');
+    });
   };
 
   const renderNav = (layout: 'desktop' | 'mobile'): ReactNode =>
@@ -200,8 +249,10 @@ export function UserSettingsModal() {
             <Fragment key={entry.id}>
               <button
                 onClick={() => handleTabClick(entry.id)}
+                onMouseEnter={() => preloadUserSettingsTab(entry.id, isElectron())}
+                onFocus={() => preloadUserSettingsTab(entry.id, isElectron())}
                 className={`${tabClass(entry.id)} flex items-center gap-1.5`}
-                aria-current={tab === entry.id ? 'page' : undefined}
+                aria-current={activeTabHighlight === entry.id ? 'page' : undefined}
               >
                 <span className="flex-1 min-w-0 truncate">{t(entry.label)}</span>
                 {updateBadge && <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-accent-amber" />}
@@ -212,8 +263,10 @@ export function UserSettingsModal() {
             <button
               key={entry.id}
               onClick={() => handleTabClick(entry.id)}
+              onMouseEnter={() => preloadUserSettingsTab(entry.id, isElectron())}
+              onFocus={() => preloadUserSettingsTab(entry.id, isElectron())}
               className={tabClass(entry.id)}
-              aria-current={tab === entry.id ? 'page' : undefined}
+              aria-current={activeTabHighlight === entry.id ? 'page' : undefined}
             >
               {t(entry.label)}
             </button>
@@ -243,7 +296,7 @@ export function UserSettingsModal() {
         {/* Desktop Sidebar */}
         <div className="hidden desktop:flex w-52 flex-shrink-0 flex-col p-4 gap-3">
           {/* User card */}
-          <div className="glass-bubble rounded-lg p-3 flex items-center gap-3">
+          <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-3 flex items-center gap-3">
             <Avatar
               src={user?.avatar}
               name={user?.displayName || user?.username || ''}
@@ -258,7 +311,7 @@ export function UserSettingsModal() {
           </div>
 
           {/* Nav list */}
-          <div className="glass-bubble rounded-lg p-2 flex-1 flex flex-col">
+          <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-2 flex-1 flex flex-col">
             {renderNav('desktop')}
 
             <div className="flex-1" />
@@ -285,7 +338,7 @@ export function UserSettingsModal() {
         {isMobile && mobileView === 'tabs' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {/* Mobile user card */}
-            <div className="glass-bubble rounded-lg p-3 flex items-center gap-3">
+            <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-3 flex items-center gap-3">
               <Avatar
                 src={user?.avatar}
                 name={user?.displayName || user?.username || ''}
@@ -299,7 +352,7 @@ export function UserSettingsModal() {
               </div>
             </div>
 
-            <div className="glass-bubble rounded-lg p-2 space-y-0.5">
+            <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-2 space-y-0.5">
               {renderNav('mobile')}
 
               <div className="border-t border-white/[0.04] my-2 mx-2" />

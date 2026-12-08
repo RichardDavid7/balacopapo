@@ -247,6 +247,30 @@ export class RateLimitError extends HttpError {
   }
 }
 
+export interface SoundboardJsonCreateInput {
+  name: string;
+  emoji?: string;
+  folder?: string | null;
+  scopeType?: SoundboardScopeType;
+  scopeId?: string | null;
+  durationMs?: number;
+  attachmentId?: string;
+  audioBase64?: string;
+  fileMime?: string;
+  originalName?: string;
+}
+
+export interface SoundboardJsonUpdateInput {
+  name?: string;
+  emoji?: string;
+  folder?: string | null;
+  durationMs?: number;
+  attachmentId?: string;
+  audioBase64?: string;
+  fileMime?: string;
+  originalName?: string;
+}
+
 export class BackspaceApiClient {
   readonly auth: {
     register: (data: RegisterRequest) => Promise<AuthResponse>;
@@ -521,8 +545,8 @@ export class BackspaceApiClient {
 
   readonly soundboard: {
     list: (params?: { spaceId?: string; includeHidden?: boolean }) => Promise<SoundboardListResponse>;
-    create: (formData: FormData) => Promise<SoundboardSound>;
-    update: (id: string, data: FormData | { name?: string; emoji?: string; folder?: string | null }) => Promise<SoundboardSound>;
+    create: (data: FormData | SoundboardJsonCreateInput) => Promise<SoundboardSound>;
+    update: (id: string, data: FormData | SoundboardJsonUpdateInput) => Promise<SoundboardSound>;
     promote: (id: string) => Promise<SoundboardSound>;
     reorder: (scopeType: SoundboardScopeType, scopeId: string | null, orderedIds: string[]) => Promise<{ success: boolean }>;
     renameFolder: (scopeType: SoundboardScopeType, scopeId: string | null, oldName: string, newName: string) => Promise<{ sounds: SoundboardSound[] }>;
@@ -724,12 +748,15 @@ export class BackspaceApiClient {
         const suffix = qs.toString() ? `?${qs.toString()}` : '';
         return request<SoundboardListResponse>('GET', `/soundboard${suffix}`);
       },
-      create: (formData) => requestFormData<SoundboardSound>('POST', '/soundboard', formData),
+      create: (data) =>
+        data instanceof FormData
+          ? requestFormData<SoundboardSound>('POST', '/soundboard', data)
+          : request<SoundboardSound>('POST', '/soundboard', data),
       update: (id, data) =>
         data instanceof FormData
           ? requestFormData<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data)
           : request<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data),
-      promote: (id) => request<SoundboardSound>('POST', `/soundboard/${encodeURIComponent(id)}/promote`, {}),
+      promote: (id) => request<SoundboardSound>('POST', `/soundboard/${encodeURIComponent(id)}/promote`),
       reorder: (scopeType, scopeId, orderedIds) =>
         request<{ success: boolean }>('PUT', '/soundboard/reorder', { scopeType, scopeId, orderedIds }),
       renameFolder: (scopeType, scopeId, oldName, newName) =>

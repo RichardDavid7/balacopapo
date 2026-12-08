@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { SoundboardListResponse, SoundboardSound, User } from '@backspace/shared';
-import { HttpError } from '../../api/client';
+import { HttpError, type SoundboardJsonCreateInput } from '../../api/client';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn<(params?: { spaceId?: string; includeHidden?: boolean }) => Promise<SoundboardListResponse>>(),
-  create: vi.fn<(formData: FormData) => Promise<SoundboardSound>>(),
+  create: vi.fn<(data: FormData | SoundboardJsonCreateInput) => Promise<SoundboardSound>>(),
   promote: vi.fn<(id: string) => Promise<SoundboardSound>>(),
   playSoundUrl: vi.fn(),
   setSoundboardVolume: vi.fn(),
@@ -496,7 +496,7 @@ describe('SoundboardPopover', () => {
       const res = await importSoundToInstance(noExtSound, 'https://remote.example');
       expect(res.id).toBe('home-inst-cross-realm');
       expect(mocks.create).toHaveBeenCalledTimes(1);
-      const sentFormData = mocks.create.mock.calls[0]![0];
+      const sentFormData = mocks.create.mock.calls[0]![0] as FormData;
       const uploadedFile = sentFormData.get('file') as File;
       expect(uploadedFile).toBeInstanceOf(File);
       expect(uploadedFile.name).toBe('raw-clip.mp3');
@@ -591,7 +591,7 @@ describe('SoundboardPopover', () => {
 
         await importSoundToInstance(noExtSound, 'https://remote.example');
         expect(mocks.create).toHaveBeenCalledTimes(1);
-        const sentFormData = mocks.create.mock.calls[0]![0];
+        const sentFormData = mocks.create.mock.calls[0]![0] as FormData;
         const uploadedFile = sentFormData.get('file') as File;
         expect(uploadedFile).toBeInstanceOf(File);
         expect(uploadedFile.name).toBe(`raw-clip.${testCase.expectedExt}`);
@@ -728,7 +728,7 @@ describe('SoundboardPopover', () => {
 
       await importSoundToInstance(bigSound, 'https://remote.example');
       expect(mocks.create).toHaveBeenCalledTimes(1);
-      const sentFormData = mocks.create.mock.calls[0]![0];
+      const sentFormData = mocks.create.mock.calls[0]![0] as FormData;
       const uploadedFile = sentFormData.get('file') as File;
       expect(uploadedFile).toBeInstanceOf(File);
       expect(uploadedFile.size).toBeLessThanOrEqual(900 * 1024);

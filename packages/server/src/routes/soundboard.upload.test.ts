@@ -609,6 +609,158 @@ describe('Soundboard upload & multipart hardening (R2)', () => {
     });
     expect(listSoundboardFiles().sort()).toEqual([origFile, 'space-src.wav'].sort());
   });
+
+  it('commits a staged TUS attachmentId via JSON (201), cleans up staging file/row, and blocks foreign or linked attachments (403)', async () => {
+    currentUserId = 'admin';
+    const wavBuf = Buffer.alloc(44);
+    wavBuf.write('RIFF', 0, 'ascii');
+    wavBuf.writeUInt32LE(36, 4);
+    wavBuf.write('WAVE', 8, 'ascii');
+
+    // 1. Valid unlinked TUS attachment owned by requester -> 201 + staging deleted
+    const stagedFile = 'staged-tus-ok.wav';
+    const stagedPath = path.join(TEMP_UPLOAD_DIR, stagedFile);
+    fs.writeFileSync(stagedPath, wavBuf);
+    testDb.insert(schema.attachments).values({
+      id: 'att-sb-ok',
+      messageId: null,
+      dmMessageId: null,
+      uploaderId: 'admin',
+      filename: stagedFile,
+      originalName: 'boom.wav',
+      mimetype: 'audio/wav',
+      size: wavBuf.length,
+      createdAt: now,
+    }).run();
+
+    const okRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        attachmentId: 'att-sb-ok',
+        name: 'Staged Boom',
+        emoji: '💥',
+        scopeType: 'instance',
+        durationMs: 1200,
+      }),
+    });
+    expect(okRes.statusCode).toBe(201);
+    expect(okRes.json()).toMatchObject({
+      name: 'Staged Boom',
+      scopeType: 'instance',
+      durationMs: 1200,
+    });
+    expect(fs.existsSync(stagedPath)).toBe(false);
+    expect(sqlite.prepare('SELECT id FROM attachments WHERE id = ?').get('att-sb-ok')).toBeUndefined();
+
+    // 2. Attachment owned by another user -> 403 forbidden
+    const foreignFile = 'staged-tus-foreign.wav';
+    fs.writeFileSync(path.join(TEMP_UPLOAD_DIR, foreignFile), wavBuf);
+    testDb.insert(schema.attachments).values({
+      id: 'att-sb-foreign',
+      messageId: null,
+      dmMessageId: null,
+      uploaderId: 'member',
+      filename: foreignFile,
+      originalName: 'other.wav',
+      mimetype: 'audio/wav',
+      size: wavBuf.length,
+      createdAt: now,
+    }).run();
+
+    const foreignRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        attachmentId: 'att-sb-foreign',
+        name: 'Stolen',
+        scopeType: 'instance',
+      }),
+    });
+    expect(foreignRes.statusCode).toBe(403);
+    expect(fs.existsSync(path.join(TEMP_UPLOAD_DIR, foreignFile))).toBe(true);
+
+    // 3. Attachment already linked to a chat message -> 403 forbidden
+    testDb.insert(schema.channels).values({
+      id: 'ch-sb-link',
+      spaceId: SPACE_ID,
+      name: 'general',
+      type: 'text',
+      position: 0,
+      createdAt: now,
+    }).run();
+    testDb.insert(schema.messages).values({
+      id: 'msg-sb-link',
+      channelId: 'ch-sb-link',
+      userId: 'admin',
+      content: 'hi',
+      createdAt: now,
+    }).run();
+    const linkedFile = 'staged-tus-linked.wav';
+    fs.writeFileSync(path.join(TEMP_UPLOAD_DIR, linkedFile), wavBuf);
+    testDb.insert(schema.attachments).values({
+      id: 'att-sb-linked',
+      messageId: 'msg-sb-link',
+      dmMessageId: null,
+      uploaderId: 'admin',
+      filename: linkedFile,
+      originalName: 'linked.wav',
+      mimetype: 'audio/wav',
+      size: wavBuf.length,
+      createdAt: now,
+    }).run();
+
+    const linkedRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        attachmentId: 'att-sb-linked',
+        name: 'Already Linked',
+        scopeType: 'instance',
+      }),
+    });
+    expect(linkedRes.statusCode).toBe(403);
+    expect(fs.existsSync(path.join(TEMP_UPLOAD_DIR, linkedFile))).toBe(true);
+  });
+
+  it('accepts JSON audioBase64 upload (201) with magic-byte sniffing and makes promote idempotent for instance sounds', async () => {
+    currentUserId = 'admin';
+    const wavBuf = Buffer.alloc(44);
+    wavBuf.write('RIFF', 0, 'ascii');
+    wavBuf.writeUInt32LE(36, 4);
+    wavBuf.write('WAVE', 8, 'ascii');
+
+    const b64Res = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        audioBase64: wavBuf.toString('base64'),
+        name: 'Base64 Horn',
+        emoji: '📯',
+        scopeType: 'instance',
+        durationMs: 900,
+      }),
+    });
+    expect(b64Res.statusCode).toBe(201);
+    const created = b64Res.json() as { id: string; scopeType: string; name: string };
+    expect(created).toMatchObject({ scopeType: 'instance', name: 'Base64 Horn' });
+
+    // Promoting an already-instance sound succeeds idempotently (200)
+    const promoteAgain = await app.inject({
+      method: 'POST',
+      url: `/api/soundboard/${created.id}/promote`,
+    });
+    expect(promoteAgain.statusCode).toBe(200);
+    expect(promoteAgain.json()).toMatchObject({
+      id: created.id,
+      scopeType: 'instance',
+      name: 'Base64 Horn',
+    });
+  });
 });
 
 describe('isRealUncompressedAudio', () => {

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
 import { config } from '../config.js';
 import { setWorkerId } from '../utils/snowflake.js';
-import { BOT_LEASE_TTL_MS, resetMusicSessionsForTests } from '../utils/musicState.js';
+import { BOT_LEASE_TTL_MS, applyBotStateReport, drainBotCommands, resetMusicSessionsForTests } from '../utils/musicState.js';
 import {
   DEFAULT_EVERYONE_PERMISSIONS,
   PermissionBits,
@@ -816,5 +816,134 @@ describe('music routes — multi-bot isolation, space music listing, 409 lock & 
     out = await fetchTok();
     expect(out.body.stereo).toBe(false);
     expect(out.meta.stereo).toBe(false);
+  });
+
+  it('tracks played history (newest-first, deduped, capped at 50) across skip, jump, stop, bot transitions, and supports history_clear', async () => {
+    currentUserId = 'dj';
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/h1', title: 'Track 1' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/h2', title: 'Track 2' },
+    });
+    const q3 = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/queue`,
+      payload: { url: 'https://youtu.be/h3', title: 'Track 3' },
+    });
+    const t3Id = (q3.json() as { queue: Array<{ id: string }> }).queue[1]!.id;
+
+    // 1. Skip moves Track 1 into history
+    const afterSkip = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'skip' },
+    });
+    expect(afterSkip.statusCode).toBe(200);
+    expect((afterSkip.json() as { history?: Array<{ title: string }> }).history?.map((t) => t.title)).toEqual(['Track 1']);
+
+    // 2. queue_jump records Track 2 before jumping to Track 3
+    const afterJump = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'queue_jump', value: t3Id },
+    });
+    expect(afterJump.statusCode).toBe(200);
+    expect((afterJump.json() as { history?: Array<{ title: string }> }).history?.map((t) => t.title)).toEqual([
+      'Track 2',
+      'Track 1',
+    ]);
+
+    // 3. Natural bot transition (drain pending commands first, then applyBotStateReport) records Track 3 once and dedupes heartbeats
+    drainBotCommands(VOICE_CHANNEL_ID);
+    const nextBotTrack = {
+      id: 'bot-next-4',
+      url: 'https://youtu.be/h4',
+      title: 'Track 4',
+      artist: null,
+      durationSec: 120,
+      source: 'youtube' as const,
+      requestedByUserId: 'dj',
+      requestedByName: 'dj',
+      addedAt: now,
+    };
+    const afterBot1 = applyBotStateReport(VOICE_CHANNEL_ID, {
+      status: 'playing',
+      currentTrack: nextBotTrack,
+      queue: [],
+    }, 4);
+    expect(afterBot1.history?.map((t) => t.title)).toEqual(['Track 3', 'Track 2', 'Track 1']);
+
+    // Repeated heartbeat with same currentTrack does not duplicate history
+    const afterBot2 = applyBotStateReport(VOICE_CHANNEL_ID, {
+      status: 'playing',
+      currentTrack: nextBotTrack,
+      queue: [],
+    }, 4);
+    expect(afterBot2.history?.map((t) => t.title)).toEqual(['Track 3', 'Track 2', 'Track 1']);
+
+    // 4. Stop records Track 4 into history
+    const afterStop = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'stop' },
+    });
+    expect(afterStop.statusCode).toBe(200);
+    expect((afterStop.json() as { history?: Array<{ title: string }> }).history?.map((t) => t.title)).toEqual([
+      'Track 4',
+      'Track 3',
+      'Track 2',
+      'Track 1',
+    ]);
+
+    // 5. History cap at 50 entries (drain the stop command before bot heartbeats)
+    drainBotCommands(VOICE_CHANNEL_ID);
+    for (let i = 5; i <= 58; i++) {
+      applyBotStateReport(VOICE_CHANNEL_ID, {
+        status: 'playing',
+        currentTrack: {
+          id: `cap-${i}`,
+          url: `https://youtu.be/cap-${i}`,
+          title: `Cap ${i}`,
+          artist: null,
+          durationSec: 60,
+          source: 'youtube',
+          requestedByUserId: 'dj',
+          requestedByName: 'dj',
+          addedAt: now + i,
+        },
+        queue: [],
+      }, 4);
+    }
+    const cappedState = applyBotStateReport(VOICE_CHANNEL_ID, {
+      status: 'idle',
+      currentTrack: null,
+      queue: [],
+    }, 4);
+    expect(cappedState.history).toHaveLength(50);
+    expect(cappedState.history?.[0]?.title).toBe('Cap 58');
+
+    // 6. Regular member cannot clear history; DJ can clear via history_clear
+    currentUserId = 'member';
+    const forbiddenClear = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'history_clear' },
+    });
+    expect(forbiddenClear.statusCode).toBe(403);
+
+    currentUserId = 'dj';
+    const cleared = await app.inject({
+      method: 'POST',
+      url: `/api/channels/${VOICE_CHANNEL_ID}/music/control`,
+      payload: { action: 'history_clear' },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect((cleared.json() as { history?: unknown[] }).history).toEqual([]);
   });
 });

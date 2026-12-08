@@ -27,18 +27,35 @@ export class PanelLoadError extends Error {
   }
 }
 
+export type PreloadableLazy<P extends object> = LazyExoticComponent<ComponentType<P>> & {
+  preload: () => Promise<void>;
+};
+
 /**
  * `React.lazy` for a named export. A rejected import is rethrown as a
- * {@link PanelLoadError}.
+ * {@link PanelLoadError}. Exposes `.preload()` so settings modals can warm
+ * sibling chunks in the background and on tab hover/focus.
  */
 export function lazyPanel<M, P extends object>(
   load: () => Promise<M>,
   pick: (module: M) => ComponentType<P>,
-): LazyExoticComponent<ComponentType<P>> {
-  return lazy(() => load().then(
-    (module) => ({ default: pick(module) }),
-    (error: unknown) => { throw new PanelLoadError(error); },
-  ));
+): PreloadableLazy<P> {
+  let pending: Promise<{ default: ComponentType<P> }> | null = null;
+  const loadModule = () => {
+    if (!pending) {
+      pending = load().then(
+        (module) => ({ default: pick(module) }),
+        (error: unknown) => {
+          pending = null;
+          throw new PanelLoadError(error);
+        },
+      );
+    }
+    return pending;
+  };
+  const Panel = lazy(loadModule) as PreloadableLazy<P>;
+  Panel.preload = () => loadModule().then(() => undefined, () => undefined);
+  return Panel;
 }
 
 export const AccountPanel = lazyPanel(() => import('./settingsPanels/AccountPanel'), (m) => m.AccountPanel);
@@ -66,6 +83,52 @@ export const OverviewPanel = lazyPanel(() => import('./spaceSettingsPanels/Overv
 export const MembersPanel = lazyPanel(() => import('./spaceSettingsPanels/MembersPanel'), (m) => m.MembersPanel);
 export const RolesPanel = lazyPanel(() => import('./spaceSettingsPanels/RolesPanel'), (m) => m.RolesPanel);
 export const BansPanel = lazyPanel(() => import('./spaceSettingsPanels/BansPanel'), (m) => m.BansPanel);
+
+export function preloadUserSettingsTab(tab: string, isElectronHost: boolean): void {
+  switch (tab) {
+    case 'account': void AccountPanel.preload(); break;
+    case 'appearance': void AppearancePanel.preload(); break;
+    case 'voice': void VoicePanel.preload(); break;
+    case 'privacy': void PrivacyPanel.preload(); break;
+    case 'connections': void ConnectionsPanel.preload(); break;
+    case 'instances': void InstancesPanel.preload(); break;
+    case 'keybinds': void KeybindsPanel.preload(); break;
+    case 'desktop':
+      if (isElectronHost) void DesktopPanel.preload();
+      else void DesktopDownloadPanel.preload();
+      break;
+    case 'instance': void InstancePanel.preload(); break;
+  }
+}
+
+export function preloadUserSettingsPanels(isAdmin: boolean, isElectronHost: boolean): void {
+  void AccountPanel.preload();
+  void ConnectionsPanel.preload();
+  void AppearancePanel.preload();
+  void VoicePanel.preload();
+  void PrivacyPanel.preload();
+  void InstancesPanel.preload();
+  void KeybindsPanel.preload();
+  if (isElectronHost) void DesktopPanel.preload();
+  else void DesktopDownloadPanel.preload();
+  if (isAdmin) void InstancePanel.preload();
+}
+
+export function preloadSpaceSettingsTab(tab: string): void {
+  switch (tab) {
+    case 'overview': void OverviewPanel.preload(); break;
+    case 'members': void MembersPanel.preload(); break;
+    case 'roles': void RolesPanel.preload(); break;
+    case 'bans': void BansPanel.preload(); break;
+  }
+}
+
+export function preloadSpaceSettingsPanels(): void {
+  void OverviewPanel.preload();
+  void MembersPanel.preload();
+  void RolesPanel.preload();
+  void BansPanel.preload();
+}
 
 /**
  * Holds the panel's place while its chunk loads. The block has a fixed height

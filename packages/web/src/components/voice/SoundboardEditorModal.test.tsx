@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SoundboardSound } from '@backspace/shared';
-import { HttpError } from '../../api/client';
+import { HttpError, type SoundboardJsonCreateInput } from '../../api/client';
 
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn<(formData: FormData) => Promise<SoundboardSound>>(),
+  create: vi.fn<(data: FormData | SoundboardJsonCreateInput) => Promise<SoundboardSound>>(),
   update: vi.fn<(id: string, data: unknown) => Promise<SoundboardSound>>(),
   trimOverride: null as null | ((...args: unknown[]) => { blob: Blob; durationMs: number }),
 }));
@@ -53,6 +53,7 @@ vi.mock('../../audio/AudioManager', () => ({
 
 import { SoundboardEditorModal } from './SoundboardEditorModal';
 import { useUIStore } from '../../stores/uiStore';
+import { useTransferStore } from '../../stores/transferStore';
 
 function makeAudioBuffer(durationSec = 1, sampleRate = 48000, channels = 1): AudioBuffer {
   const length = Math.max(1, Math.round(durationSec * sampleRate));
@@ -238,5 +239,72 @@ describe('SoundboardEditorModal (R2 upload & error handling)', () => {
     });
     expect(screen.getByText('Could not save sound.')).toBeInTheDocument();
     expect(screen.queryByText(/Internal Server Error/i)).not.toBeInTheDocument();
+  });
+
+  it('uploads audio via chunked TUS and commits lightweight JSON attachmentId when authenticated', async () => {
+    const user = userEvent.setup({ delay: null });
+    localStorage.setItem('backspace_token', 'tok-soundboard-test');
+    const savedSound = makeSound({ id: 'snd-tus-1', name: 'airhorn' });
+    mocks.create.mockResolvedValueOnce(savedSound);
+
+    const startUploadSpy = vi.spyOn(useTransferStore.getState(), 'startUpload').mockImplementation(async () => {
+      const nextMap = new Map(useTransferStore.getState().transfers);
+      nextMap.set('tr-sb-1', {
+        id: 'tr-sb-1',
+        type: 'upload',
+        state: 'completed',
+        file: { name: 'airhorn.wav', size: 64, mimetype: 'audio/wav' },
+        progress: { loaded: 64, total: 64 },
+        tray: false,
+        attachmentId: 'att-sb-123',
+        attachmentFilename: 'airhorn.wav',
+      });
+      useTransferStore.setState({ transfers: nextMap });
+      return 'tr-sb-1';
+    });
+
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+
+    try {
+      render(
+        <SoundboardEditorModal
+          isOpen
+          scopeType="instance"
+          scopeId={null}
+          origin=""
+          onClose={onClose}
+          onSaved={onSaved}
+        />,
+      );
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+      const clipFile = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], 'airhorn.wav', {
+        type: 'audio/wav',
+      });
+      await user.upload(fileInput, clipFile);
+      await screen.findByText('Trim clip (max 10s)');
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => {
+        expect(mocks.create).toHaveBeenCalledTimes(1);
+      });
+      expect(startUploadSpy).toHaveBeenCalledWith(
+        expect.any(File),
+        expect.objectContaining({ tray: false, chunkSize: 512 * 1024 }),
+      );
+      const createArg = mocks.create.mock.calls[0]![0];
+      expect(createArg).not.toBeInstanceOf(FormData);
+      expect(createArg).toMatchObject({
+        attachmentId: 'att-sb-123',
+        scopeType: 'instance',
+      });
+      expect(onSaved).toHaveBeenCalledWith(savedSound);
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem('backspace_token');
+      useTransferStore.setState({ transfers: new Map() });
+    }
   });
 });

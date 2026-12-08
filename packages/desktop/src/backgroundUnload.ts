@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-export const DEFAULT_BACKGROUND_UNLOAD_DELAY_MS = 15_000;
+export const DEFAULT_BACKGROUND_UNLOAD_DELAY_MS = 5 * 60_000;
 
 export function loadBackgroundUnloadEnabled(userDataPath: string): boolean {
   try {

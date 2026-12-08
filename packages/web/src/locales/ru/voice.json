@@ -564,7 +564,13 @@
     "queueEmptyHint": "Очередь пуста — введите название трека или вставьте ссылку выше.",
     "channelBotShort": "Муз. бот",
     "channelActiveIdleTitle": "{{botName}} подключён к этому каналу",
-    "channelActivePlayingTitle": "{{botName}} воспроизводит: {{track}}"
+    "channelActivePlayingTitle": "{{botName}} воспроизводит: {{track}}",
+    "queueTab": "Очередь ({{total}})",
+    "historyTab": "История ({{total}})",
+    "historyEmptyHint": "Треки ещё не воспроизводились.",
+    "clearHistory": "Очистить",
+    "requeueTrackTitle": "Добавить «{{title}}» в очередь",
+    "requeueNextTitle": "Поставить «{{title}}» следующим (Обход)"
   },
   "cameraPreview": {
     "title": "Предпросмотр камеры",

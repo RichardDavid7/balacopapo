@@ -48,6 +48,7 @@ interface ChannelMusicSession {
 
 const DEFAULT_VOTE_SKIP_PCT = 50;
 const MAX_QUEUE_LENGTH = 100;
+const MAX_HISTORY_LENGTH = 50;
 const MAX_PENDING_COMMANDS = 100;
 
 const sessions = new Map<string, ChannelMusicSession>();
@@ -86,11 +87,29 @@ function cloneMusicState(state: MusicPlayerState): MusicPlayerState {
   return {
     ...state,
     queue: [...state.queue],
+    history: (state.history ?? []).map((t) => ({ ...t })),
     skipVotes: [...state.skipVotes],
     pauseVotes: [...(state.pauseVotes ?? [])],
     stopVotes: [...(state.stopVotes ?? [])],
     playNextVotes,
   };
+}
+
+function recordTrackInHistory(
+  state: MusicPlayerState,
+  track: MusicTrack | null | undefined,
+  now = Date.now(),
+): void {
+  if (!track) return;
+  state.history ??= [];
+  if (state.history[0]?.id === track.id) {
+    state.history[0] = { ...track, playedAt: state.history[0].playedAt ?? now };
+    return;
+  }
+  state.history.unshift({ ...track, playedAt: now });
+  if (state.history.length > MAX_HISTORY_LENGTH) {
+    state.history.length = MAX_HISTORY_LENGTH;
+  }
 }
 
 function pruneExpiredBotLock(session: ChannelMusicSession, now = Date.now()): boolean {
@@ -130,6 +149,7 @@ function getOrCreateSession(channelId: string, listenerCount: number): ChannelMu
         volume: 80,
         loopMode: 'off',
         queue: [],
+        history: [],
         voteSkipThresholdPct: DEFAULT_VOTE_SKIP_PCT,
         skipVotes: [],
         pauseVotes: [],
@@ -190,6 +210,8 @@ function prunePlayNextVotes(state: MusicPlayerState): void {
 function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): void {
   const { state } = session;
   const previous = state.currentTrack;
+  const now = Date.now();
+  recordTrackInHistory(state, previous, now);
   state.skipVotes = [];
   state.pauseVotes = [];
   state.stopVotes = [];
@@ -203,7 +225,7 @@ function advanceTrack(session: ChannelMusicSession, issuedByUserId: string): voi
   state.currentTrack = next;
   state.status = next ? 'playing' : 'idle';
   prunePlayNextVotes(state);
-  state.updatedAt = Date.now();
+  state.updatedAt = now;
   pushCommand(session, 'skip', issuedByUserId, next ? { nextTrackId: next.id, url: next.url } : undefined);
 }
 
@@ -429,6 +451,7 @@ export function releaseBotSlot(
         volume: 80,
         loopMode: 'off',
         queue: [],
+        history: [],
         voteSkipThresholdPct: DEFAULT_VOTE_SKIP_PCT,
         skipVotes: [],
         pauseVotes: [],
@@ -648,6 +671,7 @@ export function toggleMusicVote(
       }
       state.updatedAt = Date.now();
     } else {
+      recordTrackInHistory(state, state.currentTrack);
       state.currentTrack = null;
       state.queue = [];
       state.skipVotes = [];
@@ -743,6 +767,7 @@ export function applyMusicControl(
       advanceTrack(session, issuedByUserId);
       return getMusicState(channelId, listenerCount);
     case 'stop':
+      recordTrackInHistory(state, state.currentTrack);
       state.currentTrack = null;
       state.queue = [];
       state.skipVotes = [];
@@ -819,6 +844,7 @@ export function applyMusicControl(
         if (idx >= 0) {
           const [track] = state.queue.splice(idx, 1);
           if (track) {
+            recordTrackInHistory(state, state.currentTrack);
             if (state.loopMode === 'queue' && state.currentTrack) {
               state.queue.push(state.currentTrack);
             }
@@ -859,6 +885,10 @@ export function applyMusicControl(
       prunePlayNextVotes(state);
       pushCommand(session, 'queue_clear', issuedByUserId);
       break;
+    case 'history_clear':
+      state.history = [];
+      pushCommand(session, 'history_clear', issuedByUserId);
+      break;
   }
 
   state.updatedAt = Date.now();
@@ -885,7 +915,8 @@ export function applyBotStateReport(
   const session = getOrCreateSession(channelId, listenerCount);
   pruneExpiredBotLock(session, now);
   const { state } = session;
-  const prevTrackId = state.currentTrack?.id ?? null;
+  const prevTrack = state.currentTrack;
+  const prevTrackId = prevTrack?.id ?? null;
   const hasPendingCommands = session.commands.length > 0;
 
   if (typeof patch.botConnected === 'boolean') state.botConnected = patch.botConnected;
@@ -977,8 +1008,11 @@ export function applyBotStateReport(
     state.positionSec = Math.max(0, Math.floor(patch.positionSec));
   }
 
-  // Clear track votes automatically whenever the current track changes.
+  // Record finished track in history and clear track votes automatically whenever the current track changes.
   if ((state.currentTrack?.id ?? null) !== prevTrackId) {
+    if (prevTrack) {
+      recordTrackInHistory(state, prevTrack, now);
+    }
     state.skipVotes = [];
     state.pauseVotes = [];
     state.stopVotes = [];

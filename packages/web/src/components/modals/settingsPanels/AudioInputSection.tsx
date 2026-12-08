@@ -98,14 +98,25 @@ export function AudioInputSection() {
     const analyser = am.getAnalyserNode();
     analyser.fftSize = 256;
     const data = new Uint8Array(analyser.frequencyBinCount);
-    const tick = () => {
+    let lastSampleAt = 0;
+    let lastQuantized = -1;
+    const tick = (now: number) => {
       if (stopped) return;
-      analyser.getByteFrequencyData(data);
-      const avg = data.reduce((a, b) => a + b, 0) / data.length;
-      setMicLevel(Math.min(avg / 128, 1));
+      if (now - lastSampleAt >= 50) {
+        lastSampleAt = now;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i]!;
+        const avg = sum / data.length;
+        const quantized = avg < 1.5 ? 0 : Math.round(Math.min(avg / 128, 1) * 40) / 40;
+        if (quantized !== lastQuantized) {
+          lastQuantized = quantized;
+          setMicLevel(quantized);
+        }
+      }
       animFrameRef.current = requestAnimationFrame(tick);
     };
-    tick();
+    animFrameRef.current = requestAnimationFrame(tick);
     return () => {
       stopped = true;
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);

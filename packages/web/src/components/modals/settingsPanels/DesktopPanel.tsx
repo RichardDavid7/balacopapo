@@ -16,6 +16,27 @@ interface OverlayDisplayOption {
   isPrimary: boolean;
 }
 
+interface DesktopHostCache {
+  sandboxed?: boolean;
+  autoLaunch?: { openAtLogin: boolean; startMinimized: boolean };
+  backgroundUnload?: boolean;
+  overlayDisplays?: OverlayDisplayOption[];
+}
+
+// Per-bridge cache so revisiting the Desktop settings tab renders immediately
+// without IPC waterfalls or layout shifts, while fresh test mocks stay isolated.
+const desktopHostCache = new WeakMap<object, DesktopHostCache>();
+
+function readDesktopCache(): DesktopHostCache | undefined {
+  return window.backspace ? desktopHostCache.get(window.backspace) : undefined;
+}
+
+function writeDesktopCache(patch: Partial<DesktopHostCache>): void {
+  const bridge = window.backspace;
+  if (!bridge) return;
+  desktopHostCache.set(bridge, { ...(desktopHostCache.get(bridge) ?? {}), ...patch });
+}
+
 interface PersistedOverlaySettings {
   enabled: boolean;
   compactMode: boolean;
@@ -95,22 +116,19 @@ function OverlaySettings() {
   const { t } = useTranslation('settings');
   const formatters = useFormatters();
   const [cfg, setCfg] = useState<PersistedOverlaySettings>(loadOverlaySettings);
-  const [displays, setDisplays] = useState<OverlayDisplayOption[]>([]);
+  const [displays, setDisplays] = useState<OverlayDisplayOption[]>(() => readDesktopCache()?.overlayDisplays ?? []);
   const streamPointerOverlayEnabled = useVoiceStore((s) => s.streamPointerOverlayEnabled);
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
   const lowPowerMode = useThemeStore((s) => s.lowPowerMode);
   const setLowPowerMode = useThemeStore((s) => s.setLowPowerMode);
 
   useEffect(() => {
-    window.backspace?.setOverlayConfig?.(cfg);
-  }, [cfg]);
-
-  useEffect(() => {
     let active = true;
     window.backspace?.getOverlayDisplays?.()
       .then((list) => {
-        if (active && Array.isArray(list)) {
-          setDisplays(list);
+        if (Array.isArray(list)) {
+          writeDesktopCache({ overlayDisplays: list });
+          if (active) setDisplays(list);
         }
       })
       .catch(() => {});
@@ -127,6 +145,7 @@ function OverlaySettings() {
       } catch {
         // ignore storage quota errors
       }
+      window.backspace?.setOverlayConfig?.(next);
       return next;
     });
   };
@@ -438,17 +457,24 @@ function OverlaySettings() {
 
 function AutoLaunchSettings() {
   const { t } = useTranslation('settings');
-  const [openAtLogin, setOpenAtLogin] = useState(false);
-  const [startMinimized, setStartMinimized] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const cached = readDesktopCache()?.autoLaunch;
+  const [openAtLogin, setOpenAtLogin] = useState(() => cached?.openAtLogin ?? false);
+  const [startMinimized, setStartMinimized] = useState(() => cached?.startMinimized ?? true);
+  const [loading, setLoading] = useState(() => cached === undefined);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let active = true;
     window.backspace?.getAutoLaunchSettings().then((settings) => {
+      writeDesktopCache({ autoLaunch: settings });
+      if (!active) return;
       setOpenAtLogin(settings.openAtLogin);
       setStartMinimized(settings.startMinimized);
       setLoading(false);
-    }).catch(() => setLoading(false));
+    }).catch(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
   const handleOpenAtLoginChange = async (enabled: boolean) => {
@@ -456,6 +482,7 @@ function AutoLaunchSettings() {
     setBusy(true);
     try {
       const result = await window.backspace!.setAutoLaunchSettings({ openAtLogin: enabled });
+      writeDesktopCache({ autoLaunch: result });
       setOpenAtLogin(result.openAtLogin);
       setStartMinimized(result.startMinimized);
     } catch (err) {
@@ -470,6 +497,7 @@ function AutoLaunchSettings() {
     setBusy(true);
     try {
       const result = await window.backspace!.setAutoLaunchSettings({ startMinimized: enabled });
+      writeDesktopCache({ autoLaunch: result });
       setOpenAtLogin(result.openAtLogin);
       setStartMinimized(result.startMinimized);
     } catch (err) {
@@ -700,20 +728,26 @@ function UpdateSettings() {
 
 function BackgroundUnloadSettings() {
   const { t } = useTranslation('settings');
-  const [enabled, setEnabled] = useState(false);
-  const [supported, setSupported] = useState(false);
+  const [enabled, setEnabled] = useState(() => readDesktopCache()?.backgroundUnload ?? false);
+  const [supported, setSupported] = useState(() => typeof window.backspace?.getBackgroundUnload === 'function');
 
   useEffect(() => {
     const get = window.backspace?.getBackgroundUnload;
     if (typeof get !== 'function') return;
+    let active = true;
     setSupported(true);
-    get().then(setEnabled).catch(() => {});
+    get().then((val) => {
+      writeDesktopCache({ backgroundUnload: val });
+      if (active) setEnabled(val);
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
 
   if (!supported) return null;
 
   const handleToggle = (next: boolean) => {
     setEnabled(next);
+    writeDesktopCache({ backgroundUnload: next });
     window.backspace?.setBackgroundUnload?.(next).catch(() => {});
   };
 
@@ -736,18 +770,32 @@ function BackgroundUnloadSettings() {
 export function DesktopPanel() {
   const { t } = useTranslation('settings');
   const initialize = useUpdateStore((s) => s.initialize);
-  const [sandboxed, setSandboxed] = useState<boolean | null>(null);
+  const [sandboxed, setSandboxed] = useState<boolean | null>(() => readDesktopCache()?.sandboxed ?? null);
 
   useEffect(() => initialize(), [initialize]);
   useEffect(() => {
+    const cached = readDesktopCache()?.sandboxed;
+    if (cached !== undefined) {
+      setSandboxed(cached);
+      return;
+    }
     const probe = window.backspace?.isSandboxed;
     if (!probe) {
       // Older desktop builds predate sandbox support and are ordinary native
       // packages, so preserving the existing controls is the compatible path.
+      writeDesktopCache({ sandboxed: false });
       setSandboxed(false);
       return;
     }
-    probe().then(setSandboxed).catch(() => setSandboxed(false));
+    let active = true;
+    probe().then((val) => {
+      writeDesktopCache({ sandboxed: val });
+      if (active) setSandboxed(val);
+    }).catch(() => {
+      writeDesktopCache({ sandboxed: false });
+      if (active) setSandboxed(false);
+    });
+    return () => { active = false; };
   }, []);
 
   return (

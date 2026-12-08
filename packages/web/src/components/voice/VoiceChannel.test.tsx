@@ -7,6 +7,7 @@ import { ChannelSidebar } from '../layout/ChannelSidebar';
 import { useAuthStore } from '../../stores/authStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useMusicStore } from '../../stores/musicStore';
 import { useContextMenuStore } from '../../stores/contextMenuStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useP2PStore } from '../../stores/p2pStore';
@@ -536,5 +537,62 @@ describe('ChannelSidebar categorized voice user drag-and-drop', () => {
       { type: 'voice_move', userId: '2', targetChannelId: 'voice-2' },
       '',
     );
+  });
+});
+
+describe('VoiceChannel music bot layout', () => {
+  afterEach(() => {
+    useMusicStore.setState({ byChannel: {} });
+  });
+
+  it('renders the music bot indicator below the channel header button so channel name and timer stay unobstructed', () => {
+    useMusicStore.setState({
+      byChannel: {
+        'voice-1': {
+          channelId: 'voice-1',
+          botConnected: true,
+          botName: 'DJ Bala',
+          status: 'playing',
+          volume: 80,
+          loopMode: 'off',
+          voteSkipThresholdPct: 50,
+          listenerCount: 2,
+          skipVotes: [],
+          pauseVotes: [],
+          stopVotes: [],
+          playNextVotes: {},
+          currentTrack: {
+            id: 't1',
+            url: 'https://youtu.be/samba',
+            title: 'Samba Hit',
+            artist: 'Banda',
+            durationSec: 200,
+            source: 'youtube',
+            requestedByUserId: '1',
+            requestedByName: 'Ada',
+            addedAt: 1000,
+          },
+          queue: [],
+          positionSec: 12,
+          updatedAt: 2000,
+        },
+      },
+    });
+
+    render(
+      <VoiceChannel
+        channelId="voice-1"
+        channelName="Sala Principal de Música"
+        onClick={() => {}}
+      />,
+    );
+
+    const channelButton = screen.getByRole('button', { name: /Sala Principal de Música/i });
+    const badge = screen.getByTestId('voice-channel-music-badge');
+
+    expect(badge).toBeInTheDocument();
+    expect(badge).toHaveTextContent('DJ Bala');
+    expect(badge).toHaveTextContent('Samba Hit');
+    expect(channelButton.contains(badge)).toBe(false);
   });
 });

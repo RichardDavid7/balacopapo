@@ -562,7 +562,13 @@
     "queueEmptyHint": "A fila está vazia — busque uma música ou cole uma URL acima.",
     "channelBotShort": "Bot de música",
     "channelActiveIdleTitle": "{{botName}} conectado neste canal",
-    "channelActivePlayingTitle": "{{botName}} tocando: {{track}}"
+    "channelActivePlayingTitle": "{{botName}} tocando: {{track}}",
+    "queueTab": "Fila ({{total}})",
+    "historyTab": "Histórico ({{total}})",
+    "historyEmptyHint": "Nenhuma faixa tocada ainda.",
+    "clearHistory": "Limpar",
+    "requeueTrackTitle": "Adicionar \"{{title}}\" à fila",
+    "requeueNextTitle": "Adicionar \"{{title}}\" como próxima (Bypass)"
   },
   "cameraPreview": {
     "title": "Prévia da Câmera",

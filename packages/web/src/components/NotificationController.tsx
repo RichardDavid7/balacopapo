@@ -75,11 +75,11 @@ export function NotificationController() {
 
   // Track window focus state
   useEffect(() => {
-    if (isElectron() && window.backspace) {
-      window.backspace.onWindowFocusChange((focused) => {
-        windowFocused.current = focused;
-      });
-    }
+    const unsubscribeFocus = isElectron() && window.backspace
+      ? window.backspace.onWindowFocusChange((focused) => {
+          windowFocused.current = focused;
+        })
+      : undefined;
 
     // Browser fallback focus tracking
     const onFocus = () => { windowFocused.current = true; };
@@ -96,6 +96,7 @@ export function NotificationController() {
     windowFocused.current = document.hasFocus();
 
     return () => {
+      if (typeof unsubscribeFocus === 'function') unsubscribeFocus();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);

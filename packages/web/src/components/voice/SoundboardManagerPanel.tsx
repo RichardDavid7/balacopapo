@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SoundboardScopeType, SoundboardSound, SpaceSoundboardSettings } from '@backspace/shared';
 import { useAuthStore } from '../../stores/authStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import { getApiForOrigin } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -48,7 +49,9 @@ export function SoundboardManagerPanel({
 }: SoundboardManagerPanelProps) {
   const { t } = useTranslation('voice');
   const addToast = useUIStore((s) => s.addToast);
-  const isHomeAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const authIsAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const settingsIsAdmin = useSettingsStore((s) => s.isAdmin);
+  const isHomeAdmin = authIsAdmin || settingsIsAdmin;
 
   const [sounds, setSounds] = useState<SoundboardSound[]>([]);
   const [instanceSounds, setInstanceSounds] = useState<SoundboardSound[]>([]);

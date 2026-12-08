@@ -18,6 +18,7 @@ import {
 import { EmojiPicker } from '../chat/EmojiPicker';
 import { AudioManager } from '../../audio/AudioManager';
 import { describeCodedError } from '../../i18n/errors';
+import { uploadSoundboardClip } from '../../utils/soundboardUpload';
 
 const MAX_CLIP_SECONDS = 10;
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
@@ -210,7 +211,7 @@ export function SoundboardEditorModal({
       setEndSec(Math.min(decoded.duration, MAX_CLIP_SECONDS));
       setAudioDirty(true);
       if (!name.trim()) {
-        const baseName = file.name.replace(/\.[^/.]+$/, '').slice(0, 32);
+        const baseName = file.name.replace(/\.[^/.]+$/, '').slice(0, 40);
         setName(baseName);
       }
     } catch {
@@ -221,7 +222,7 @@ export function SoundboardEditorModal({
         setEndSec(0);
         setAudioDirty(true);
         if (!name.trim()) {
-          const baseName = file.name.replace(/\.[^/.]+$/, '').slice(0, 32);
+          const baseName = file.name.replace(/\.[^/.]+$/, '').slice(0, 40);
           setName(baseName);
         }
       } else {
@@ -409,20 +410,20 @@ export function SoundboardEditorModal({
         }
       }
 
-      const formData = new FormData();
-      formData.append('name', trimmedName);
-      formData.append('emoji', safeEmoji);
-      formData.append('folder', normalizedFolder ?? '');
-      formData.append('durationMs', String(durationMs));
-      if (!initialSound) {
-        formData.append('scopeType', scopeType);
-        if (scopeId) formData.append('scopeId', scopeId);
-      }
-      formData.append('file', uploadFile, uploadFileName);
-
-      const saved = initialSound
-        ? await client.soundboard.update(initialSound.id, formData)
-        : await client.soundboard.create(formData);
+      const saved = await uploadSoundboardClip({
+        origin,
+        client,
+        file: uploadFile,
+        fileName: uploadFileName,
+        mimeType: uploadFile.type || undefined,
+        durationMs,
+        name: trimmedName,
+        emoji: safeEmoji,
+        folder: normalizedFolder,
+        scopeType,
+        scopeId,
+        soundId: initialSound?.id,
+      });
 
       addToast(
         initialSound ? t('soundboard.savedToast') : t('soundboard.uploadedToast'),
@@ -518,7 +519,7 @@ export function SoundboardEditorModal({
             <input
               type="text"
               value={name}
-              maxLength={32}
+              maxLength={40}
               placeholder={t('soundboard.namePlaceholder')}
               onChange={(e) => setName(e.target.value)}
               className="input-standard w-full h-10 px-3 text-sm"

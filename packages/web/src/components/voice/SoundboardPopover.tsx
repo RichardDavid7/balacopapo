@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import type { SoundboardScopeType, SoundboardSound } from '@backspace/shared';
 import { api, HttpError } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { getApiForOrigin, getMyUserIdForOrigin, useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -14,6 +15,7 @@ import { voiceSessionOrigin } from '../../utils/dmCall';
 import { encodeSoundboardPlay } from '../../utils/soundboardProtocol';
 import { cacheSoundboardCatalog } from '../../utils/soundboardPlay';
 import { DEFAULT_MAX_WAV_BYTES, trimAndNormalizeToWav } from '../../utils/audioClipEditor';
+import { uploadSoundboardClip } from '../../utils/soundboardUpload';
 
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024;
 const MAX_SOUNDBOARD_NAME = 40;
@@ -206,20 +208,22 @@ export async function importSoundToInstance(
     }
   }
 
-  const formData = new FormData();
-  formData.append('name', sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound');
-  formData.append('emoji', sound.emoji || '🔊');
-  formData.append('durationMs', String(uploadDurationMs));
-  formData.append('scopeType', 'instance');
-  // Construct a same-realm File/Blob so FormData.append never rejects cross-realm
-  // Node/Undici Blob instances (e.g., Node 22 + jsdom) and preserves the filename.
-  if (typeof File !== 'undefined') {
-    formData.append('file', new File([uploadBytes], uploadFileName, { type: uploadMime }));
-  } else {
-    formData.append('file', new Blob([uploadBytes], { type: uploadMime }), uploadFileName);
-  }
+  const uploadBlob = typeof File !== 'undefined'
+    ? new File([uploadBytes], uploadFileName, { type: uploadMime })
+    : new Blob([uploadBytes], { type: uploadMime });
 
-  return api.soundboard.create(formData);
+  return uploadSoundboardClip({
+    origin: '',
+    client: api,
+    file: uploadBlob,
+    fileName: uploadFileName,
+    mimeType: uploadMime,
+    durationMs: uploadDurationMs,
+    name: sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound',
+    emoji: sound.emoji || '🔊',
+    folder: null,
+    scopeType: 'instance',
+  });
 }
 
 export function formatSoundboardImportError(err: unknown, t: TFunction<'voice'>): string {
@@ -328,7 +332,9 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
     }
   }, [origin, spaceId, addToast, t]);
 
-  const isHomeAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const authIsAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const settingsIsAdmin = useSettingsStore((s) => s.isAdmin);
+  const isHomeAdmin = authIsAdmin || settingsIsAdmin;
   const canImportToInstance = Boolean(spaceId)
     && scopeSounds.length > 0
     && (isLocalSoundboardOrigin(origin) ? (canManageInstance || isHomeAdmin) : isHomeAdmin);

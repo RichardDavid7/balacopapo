@@ -92,6 +92,38 @@ const connections = new Map<string, ConnectionState>();
 // Track whether the home connection has been initialized via the React hook
 let homeInitialized = false;
 
+// Reactive home-connection listeners (replaces permanent 500ms polling interval)
+const homeConnectionListeners = new Set<(connected: boolean) => void>();
+
+function notifyHomeConnection(connected: boolean): void {
+  for (const listener of homeConnectionListeners) listener(connected);
+}
+
+/**
+ * Called on window restore / focus / online events so the UI recovers
+ * immediately instead of waiting on exponential backoff or a 40s stale timeout.
+ */
+function wakeAndVerifyConnections(): void {
+  const now = Date.now();
+  for (const [origin, conn] of connections) {
+    if (!conn.token) continue;
+    if (!conn.ws || conn.ws.readyState === WebSocket.CLOSED) {
+      if (conn.reconnectTimer) {
+        clearTimeout(conn.reconnectTimer);
+        conn.reconnectTimer = undefined;
+      }
+      conn.reconnectAttempts = 0;
+      connectToOrigin(origin, conn.token);
+    } else if (conn.ws.readyState === WebSocket.OPEN && now - conn.lastActivityAt > 15_000) {
+      try {
+        conn.ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        // Socket may be closing; onclose will handle reconnect
+      }
+    }
+  }
+}
+
 // ─── Heartbeat (Web Worker) ───────────────────────────────────────────────────
 
 let heartbeatWorkerBlobUrl: string | null = null;
@@ -1629,6 +1661,7 @@ function connectToOrigin(origin: string, token: string): void {
     conn.reconnectAttempts = 0;
     ws.send(JSON.stringify({ type: 'auth', token: conn.token, client: detectClientKind() }));
     startHeartbeat(conn);
+    if (origin === HOME_ORIGIN) notifyHomeConnection(true);
   };
 
   // Whether this socket has delivered its session's `ready` yet.
@@ -1654,6 +1687,7 @@ function connectToOrigin(origin: string, token: string): void {
   ws.onclose = () => {
     conn.ws = null;
     stopHeartbeat(conn);
+    if (origin === HOME_ORIGIN) notifyHomeConnection(false);
     // Mark remote instance as disconnected in instanceStore
     if (origin !== HOME_ORIGIN) {
       import('../stores/instanceStore').then(({ useInstanceStore }) => {
@@ -1690,6 +1724,7 @@ function disconnectFromOrigin(origin: string): void {
     conn.ws = null;
   }
   connections.delete(origin);
+  if (origin === HOME_ORIGIN) notifyHomeConnection(false);
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -1754,7 +1789,7 @@ export function wsSendAll(event: ClientEvent): void {
 export function useWebSocket() {
   const token = useAuthStore((s) => s.token);
   const prevToken = useRef(token);
-  const [isConnected, setIsConnected] = React.useState(false);
+  const [isConnected, setIsConnected] = React.useState(() => getHomeWsConnected());
 
   useEffect(() => {
     if (token && (!homeInitialized || token !== prevToken.current)) {
@@ -1768,12 +1803,23 @@ export function useWebSocket() {
   }, [token]);
 
   useEffect(() => {
-    const checkStatus = setInterval(() => {
-      const conn = connections.get(HOME_ORIGIN);
-      setIsConnected(!!conn?.ws && conn.ws.readyState === WebSocket.OPEN);
-    }, 500);
+    homeConnectionListeners.add(setIsConnected);
+    setIsConnected(getHomeWsConnected());
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') wakeAndVerifyConnections();
+    };
+    const onFocusOrOnline = () => wakeAndVerifyConnections();
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocusOrOnline);
+    window.addEventListener('online', onFocusOrOnline);
+
     return () => {
-      clearInterval(checkStatus);
+      homeConnectionListeners.delete(setIsConnected);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocusOrOnline);
+      window.removeEventListener('online', onFocusOrOnline);
       homeInitialized = false;
       disconnectFromOrigin(HOME_ORIGIN);
     };

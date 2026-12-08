@@ -1558,6 +1558,8 @@ export interface MusicTrack {
   requestedByUserId: string;
   requestedByName: string;
   addedAt: number;
+  /** Timestamp (ms) when this track finished playing and moved to history. */
+  playedAt?: number;
 }
 
 export interface MusicPlayerState {
@@ -1575,6 +1577,8 @@ export interface MusicPlayerState {
   volume: number;
   loopMode: MusicLoopMode;
   queue: MusicTrack[];
+  /** Recently played tracks in this channel (most recent first, capped at 50). */
+  history?: MusicTrack[];
   /** Percentage of voice channel listeners required for votes (10..100, default 50). */
   voteSkipThresholdPct: number;
   /** User IDs that voted to skip the current track. */
@@ -1610,7 +1614,8 @@ export type MusicBotCommandType =
   | 'queue_play_next'
   | 'queue_jump'
   | 'queue_shuffle'
-  | 'queue_clear';
+  | 'queue_clear'
+  | 'history_clear';
 
 export interface MusicBotCommand {
   id: string;
@@ -1645,7 +1650,8 @@ export type MusicControlAction =
   | 'queue_play_next'
   | 'queue_jump'
   | 'queue_shuffle'
-  | 'queue_clear';
+  | 'queue_clear'
+  | 'history_clear';
 
 export interface MusicControlRequest {
   action: MusicControlAction;

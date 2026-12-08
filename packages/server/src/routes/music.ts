@@ -50,6 +50,7 @@ const VALID_CONTROL_ACTIONS = new Set<MusicControlAction>([
   'queue_jump',
   'queue_shuffle',
   'queue_clear',
+  'history_clear',
 ]);
 
 function hasControlChars(value: string): boolean {

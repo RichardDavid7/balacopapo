@@ -19,7 +19,7 @@ import { authenticate } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
 import { hasPermission, PermissionBits } from '../utils/permissions.js';
 import { generateSnowflake } from '../utils/snowflake.js';
-import { checkFfmpeg } from '../utils/thumbnail.js';
+import { checkFfmpeg, probeMediaMeta } from '../utils/thumbnail.js';
 
 const execFileAsync = promisify(execFileCb);
 
@@ -161,14 +161,62 @@ function canManageScope(userId: string, scopeType: SoundboardScopeType, scopeId:
   return false;
 }
 
-function resolveExtension(mimeType: unknown, originalFileName: unknown): string | null {
+export function sniffAudioExtFromBuffer(buf: Buffer | null | undefined): string | null {
+  if (!buf || buf.length < 2) return null;
+  if (
+    buf.length >= 12
+    && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46
+    && buf[8] === 0x57 && buf[9] === 0x41 && buf[10] === 0x56 && buf[11] === 0x45
+  ) {
+    return 'wav';
+  }
+  if (buf.length >= 3 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    return 'mp3';
+  }
+  if (buf.length >= 4 && buf[0] === 0x4F && buf[1] === 0x67 && buf[2] === 0x67 && buf[3] === 0x53) {
+    return 'ogg';
+  }
+  if (buf.length >= 4 && buf[0] === 0x66 && buf[1] === 0x4C && buf[2] === 0x61 && buf[3] === 0x43) {
+    return 'flac';
+  }
+  if (buf.length >= 8 && buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) {
+    return 'm4a';
+  }
+  if (buf.length >= 4 && buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3) {
+    return 'webm';
+  }
+  if (buf[0] === 0xFF && (buf[1]! & 0xF6) === 0xF0) {
+    return 'aac';
+  }
+  if (buf[0] === 0xFF && (buf[1]! & 0xE0) === 0xE0 && (buf[1]! & 0x06) !== 0) {
+    return 'mp3';
+  }
+  return null;
+}
+
+function resolveExtension(mimeType: unknown, originalFileName: unknown, buf?: Buffer | null): string | null {
   const safeMime = typeof mimeType === 'string' ? mimeType : '';
   const safeName = typeof originalFileName === 'string' ? originalFileName : '';
   const normalizedMime = safeMime.toLowerCase().split(';')[0]?.trim() ?? '';
   if (normalizedMime && MIME_TO_EXT[normalizedMime]) return MIME_TO_EXT[normalizedMime]!;
   const ext = safeName ? path.extname(safeName).toLowerCase().replace(/^\./, '') : '';
   if (ext && EXT_TO_MIME[ext]) return ext;
-  return null;
+  return sniffAudioExtFromBuffer(buf);
+}
+
+async function resolveFinalDurationMs(filePath: string, mimeType: string, requestedDurationMs: number): Promise<number> {
+  if (requestedDurationMs > 0 && requestedDurationMs <= 10_500) {
+    return Math.min(10_000, Math.round(requestedDurationMs));
+  }
+  try {
+    const meta = await probeMediaMeta(filePath, mimeType);
+    if (meta?.duration && Number.isFinite(meta.duration) && meta.duration > 0) {
+      return Math.max(100, Math.min(10_000, Math.round(meta.duration * 1000)));
+    }
+  } catch {
+    // ffprobe optional
+  }
+  return requestedDurationMs > 0 ? Math.min(10_000, Math.round(requestedDurationMs)) : 0;
 }
 
 /**
@@ -240,6 +288,12 @@ export async function tryTranscodeSoundboardToOpus(
   }
 }
 
+interface StagingAttachmentCleanup {
+  id: string;
+  stagingPath: string;
+  thumbnailPath: string | null;
+}
+
 interface ParsedMultipartSoundboard {
   fileBuffer: Buffer | null;
   fileMime: string;
@@ -250,6 +304,155 @@ interface ParsedMultipartSoundboard {
   scopeType?: SoundboardScopeType;
   scopeId?: string;
   durationMs?: number;
+  cleanupAttachment?: StagingAttachmentCleanup;
+}
+
+async function cleanupStagingAttachment(cleanup: StagingAttachmentCleanup | undefined): Promise<void> {
+  if (!cleanup) return;
+  try {
+    getDb().delete(schema.attachments).where(eq(schema.attachments.id, cleanup.id)).run();
+  } catch {
+    // Best-effort cleanup; unlinked-attachment janitor will reap if needed.
+  }
+  await unlink(cleanup.stagingPath).catch(() => {});
+  if (cleanup.thumbnailPath) {
+    await unlink(cleanup.thumbnailPath).catch(() => {});
+  }
+}
+
+async function parseJsonSoundboardUpload(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<ParsedMultipartSoundboard | null> {
+  const body = (request.body ?? null) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendError(reply, 400, 'validation_failed');
+    return null;
+  }
+
+  const result: ParsedMultipartSoundboard = {
+    fileBuffer: null,
+    fileMime: '',
+    originalName: '',
+  };
+
+  if (typeof body.name === 'string') {
+    result.name = body.name.trim();
+  }
+  if (typeof body.emoji === 'string' && body.emoji.trim()) {
+    result.emoji = body.emoji.trim().slice(0, MAX_SOUNDBOARD_EMOJI);
+  }
+  if (body.folder !== undefined) {
+    const trimmed = typeof body.folder === 'string' ? body.folder.trim().slice(0, MAX_SOUNDBOARD_FOLDER) : '';
+    result.folder = trimmed.length > 0 ? trimmed : null;
+  }
+  if (body.scopeType === 'instance' || body.scopeType === 'space') {
+    result.scopeType = body.scopeType;
+  }
+  if (typeof body.scopeId === 'string' && body.scopeId.trim()) {
+    result.scopeId = body.scopeId.trim();
+  }
+  if (typeof body.durationMs === 'number' && Number.isFinite(body.durationMs) && body.durationMs >= 0) {
+    result.durationMs = Math.round(body.durationMs);
+  }
+
+  const rawAttachmentId = typeof body.attachmentId === 'string' ? body.attachmentId.trim() : '';
+  const rawAudioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+
+  if (rawAttachmentId) {
+    const db = getDb();
+    const attachment = db
+      .select()
+      .from(schema.attachments)
+      .where(eq(schema.attachments.id, rawAttachmentId))
+      .get();
+    if (!attachment) {
+      sendError(reply, 404, 'not_found');
+      return null;
+    }
+    if (
+      attachment.uploaderId !== request.userId
+      || attachment.messageId !== null
+      || attachment.dmMessageId !== null
+    ) {
+      sendError(reply, 403, 'forbidden');
+      return null;
+    }
+
+    const uploadsRoot = path.resolve(config.uploadDir);
+    const safeFileName = path.basename(attachment.filename);
+    if (!safeFileName || safeFileName === '.' || safeFileName === '..') {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    const stagingPath = path.resolve(uploadsRoot, safeFileName);
+    if (!stagingPath.startsWith(uploadsRoot + path.sep)) {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = await readFile(stagingPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        sendError(reply, 404, 'not_found');
+        return null;
+      }
+      throw err;
+    }
+
+    if (fileBuffer.length > MAX_SOUNDBOARD_BYTES) {
+      sendError(reply, 413, 'validation_failed');
+      return null;
+    }
+
+    let thumbnailPath: string | null = null;
+    if (attachment.thumbnailFilename) {
+      const safeThumb = path.basename(attachment.thumbnailFilename);
+      const resolvedThumb = path.resolve(uploadsRoot, safeThumb);
+      if (resolvedThumb.startsWith(uploadsRoot + path.sep)) {
+        thumbnailPath = resolvedThumb;
+      }
+    }
+
+    result.fileBuffer = fileBuffer;
+    result.fileMime = typeof body.fileMime === 'string' && body.fileMime.trim()
+      ? body.fileMime.trim()
+      : (attachment.mimetype ?? '');
+    result.originalName = typeof body.originalName === 'string' && body.originalName.trim()
+      ? body.originalName.trim()
+      : (attachment.originalName || attachment.filename);
+    result.cleanupAttachment = {
+      id: attachment.id,
+      stagingPath,
+      thumbnailPath,
+    };
+    return result;
+  }
+
+  if (rawAudioBase64) {
+    const cleanB64 = rawAudioBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    if (!cleanB64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleanB64)) {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    const decoded = Buffer.from(cleanB64, 'base64');
+    if (decoded.length === 0) {
+      sendError(reply, 400, 'validation_failed');
+      return null;
+    }
+    if (decoded.length > MAX_SOUNDBOARD_BYTES) {
+      sendError(reply, 413, 'validation_failed');
+      return null;
+    }
+    result.fileBuffer = decoded;
+    result.fileMime = typeof body.fileMime === 'string' ? body.fileMime.trim() : '';
+    result.originalName = typeof body.originalName === 'string' ? body.originalName.trim() : '';
+    return result;
+  }
+
+  return result;
 }
 
 const MULTIPART_LIMIT_CODES = new Set([
@@ -464,20 +667,23 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  // POST /api/soundboard — multipart upload (file + name + emoji + scopeType + scopeId + durationMs)
+  // POST /api/soundboard — accepts multipart upload OR JSON ({ attachmentId } / { audioBase64 })
   app.post('/api/soundboard', {
     preHandler: authenticate,
+    bodyLimit: 8 * 1024 * 1024,
   }, async (request, reply) => {
-    const parsed = await consumeMultipartSoundboard(request, reply);
+    const parsed = request.isMultipart()
+      ? await consumeMultipartSoundboard(request, reply)
+      : await parseJsonSoundboardUpload(request, reply);
     if (!parsed) return;
 
-    const { fileBuffer, fileMime, originalName } = parsed;
+    const { fileBuffer, fileMime, originalName, cleanupAttachment } = parsed;
     const name = parsed.name ?? '';
     const emoji = parsed.emoji ?? '🔊';
     const folder = parsed.folder ?? null;
     const scopeType: SoundboardScopeType = parsed.scopeType ?? 'instance';
     const scopeId = scopeType === 'instance' ? 'instance' : (parsed.scopeId ?? '');
-    const durationMs = parsed.durationMs ?? 0;
+    const requestedDurationMs = parsed.durationMs ?? 0;
 
     if (scopeType === 'space' && (!scopeId || scopeId === 'instance')) {
       return sendError(reply, 400, 'validation_failed', {
@@ -495,7 +701,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 400, 'validation_failed');
     }
 
-    const ext = resolveExtension(fileMime, originalName);
+    const ext = resolveExtension(fileMime, originalName, fileBuffer);
     if (!ext) {
       return sendError(reply, 400, 'validation_failed');
     }
@@ -525,13 +731,15 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      const finalAudio = await tryTranscodeSoundboardToOpus(fileBuffer, ext, durationMs);
+      const finalAudio = await tryTranscodeSoundboardToOpus(fileBuffer, ext, requestedDurationMs);
       const fileName = `${randomUUID()}.${finalAudio.ext}`;
       destPath = path.join(dir, fileName);
 
       await mkdir(dir, { recursive: true });
       await writeFile(destPath, finalAudio.buffer);
       fileWritten = true;
+      const mimeType = EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav';
+      const durationMs = await resolveFinalDurationMs(destPath, mimeType, requestedDurationMs);
       const nextPos = existing.length > 0 ? Math.max(...existing.map((r) => r.position)) + 1 : 0;
 
       const row: typeof schema.soundboardSounds.$inferInsert = {
@@ -542,7 +750,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         emoji,
         folder,
         fileName,
-        mimeType: EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav',
+        mimeType,
         durationMs,
         position: nextPos,
         uploadedBy: request.userId,
@@ -555,6 +763,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         await unlink(destPath).catch(() => {});
         return sendError(reply, 500, 'internal_error');
       }
+      await cleanupStagingAttachment(cleanupAttachment);
       return reply.code(201).send(rowToSound(created));
     } catch (err) {
       if (fileWritten) {
@@ -590,6 +799,9 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       .get();
     if (!source) {
       return sendError(reply, 404, 'not_found');
+    }
+    if (source.scopeType === 'instance') {
+      return reply.code(200).send(rowToSound(source));
     }
     if (source.scopeType !== 'space') {
       return sendError(reply, 400, 'validation_failed', {
@@ -644,9 +856,23 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         await copyFile(srcPath, destPath);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          return sendError(reply, 404, 'not_found');
+          const uploadsRoot = path.resolve(config.uploadDir);
+          const fallbackSrc = path.resolve(uploadsRoot, baseName);
+          if (fallbackSrc.startsWith(uploadsRoot + path.sep)) {
+            try {
+              await copyFile(fallbackSrc, destPath);
+            } catch (fallbackErr) {
+              if ((fallbackErr as NodeJS.ErrnoException).code === 'ENOENT') {
+                return sendError(reply, 404, 'not_found');
+              }
+              throw fallbackErr;
+            }
+          } else {
+            return sendError(reply, 404, 'not_found');
+          }
+        } else {
+          throw err;
         }
-        throw err;
       }
 
       const existingInstance = db
@@ -698,6 +924,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
   // PATCH /api/soundboard/:id — edit name, emoji, and/or replace audio file (JSON or multipart)
   app.patch<{ Params: { id: string } }>('/api/soundboard/:id', {
     preHandler: authenticate,
+    bodyLimit: 8 * 1024 * 1024,
   }, async (request, reply) => {
     const db = getDb();
     const existing = db.select().from(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, request.params.id)).get();
@@ -713,10 +940,28 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     let oldFileToRemove: string | null = null;
     let fileBufferToWrite: Buffer | null = null;
     let newDestPath: string | null = null;
+    let newMimeType: string | null = null;
+    let requestedDurationForProbe: number | null = null;
+    let cleanupAttachment: StagingAttachmentCleanup | undefined;
 
-    if (request.isMultipart()) {
-      const parsed = await consumeMultipartSoundboard(request, reply);
+    const rawJsonBody = !request.isMultipart()
+      ? (request.body as Record<string, unknown> | null)
+      : null;
+    const hasJsonAudioPayload = Boolean(
+      rawJsonBody
+      && typeof rawJsonBody === 'object'
+      && (
+        (typeof rawJsonBody.attachmentId === 'string' && rawJsonBody.attachmentId.trim())
+        || (typeof rawJsonBody.audioBase64 === 'string' && rawJsonBody.audioBase64.trim())
+      ),
+    );
+
+    if (request.isMultipart() || hasJsonAudioPayload) {
+      const parsed = request.isMultipart()
+        ? await consumeMultipartSoundboard(request, reply)
+        : await parseJsonSoundboardUpload(request, reply);
       if (!parsed) return;
+      cleanupAttachment = parsed.cleanupAttachment;
 
       if (parsed.name) {
         updates.name = parsed.name.slice(0, MAX_SOUNDBOARD_NAME);
@@ -732,19 +977,22 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (parsed.fileBuffer && parsed.fileBuffer.length > 0) {
-        const ext = resolveExtension(parsed.fileMime, parsed.originalName);
+        const ext = resolveExtension(parsed.fileMime, parsed.originalName, parsed.fileBuffer);
         if (!ext) return sendError(reply, 400, 'validation_failed');
+        const effectiveRequestedDuration = parsed.durationMs ?? existing.durationMs ?? 0;
         const finalAudio = await tryTranscodeSoundboardToOpus(
           parsed.fileBuffer,
           ext,
-          parsed.durationMs ?? existing.durationMs ?? 0,
+          effectiveRequestedDuration,
         );
         const newFileName = `${randomUUID()}.${finalAudio.ext}`;
         newDestPath = path.join(soundboardDir(), newFileName);
         fileBufferToWrite = finalAudio.buffer;
         oldFileToRemove = existing.fileName;
+        newMimeType = EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav';
+        requestedDurationForProbe = effectiveRequestedDuration;
         updates.fileName = newFileName;
-        updates.mimeType = EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav';
+        updates.mimeType = newMimeType;
       }
     } else {
       const body = request.body as { name?: unknown; emoji?: unknown; folder?: unknown } | null;
@@ -773,6 +1021,9 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         await mkdir(soundboardDir(), { recursive: true });
         await writeFile(newDestPath, fileBufferToWrite);
         fileWritten = true;
+        if (newMimeType && requestedDurationForProbe !== null) {
+          updates.durationMs = await resolveFinalDurationMs(newDestPath, newMimeType, requestedDurationForProbe);
+        }
       }
 
       db.update(schema.soundboardSounds).set(updates).where(eq(schema.soundboardSounds.id, existing.id)).run();
@@ -786,6 +1037,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       if (oldFileToRemove) {
         await unlink(path.join(soundboardDir(), oldFileToRemove)).catch(() => {});
       }
+      await cleanupStagingAttachment(cleanupAttachment);
       return reply.code(200).send(rowToSound(updated));
     } catch (err) {
       if (fileWritten && newDestPath) {

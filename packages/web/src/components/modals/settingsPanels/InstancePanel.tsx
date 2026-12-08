@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useTransition } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSettingsStore } from '../../../stores/settingsStore';
 import { useSettingsSections } from '../../../hooks/useSettingsSections';
@@ -32,6 +32,8 @@ export function InstancePanel() {
   const telemetry = useSettingsStore((s) => s.telemetry);
 
   const [subTab, setSubTab] = useState<SubTab>('general');
+  const [pendingSubTab, setPendingSubTab] = useState<SubTab | null>(null);
+  const [isPending, startTransition] = useTransition();
   const [approvalCount, setApprovalCount] = useState(0);
   const [openReportCount, setOpenReportCount] = useState(0);
   const updateBadge = useInstanceUpdateBadge();
@@ -59,12 +61,21 @@ export function InstancePanel() {
     },
   ], [approvalCount, openReportCount, updateBadge, telemetry, t]);
 
-  const handleNavigate = useCallback((id: string) => {
-    setSubTab(id as SubTab);
+  const selectSubTab = useCallback((next: SubTab) => {
+    setPendingSubTab(next);
+    startTransition(() => {
+      setSubTab(next);
+    });
   }, []);
 
+  const handleNavigate = useCallback((id: string) => {
+    selectSubTab(id as SubTab);
+  }, [selectSubTab]);
+
+  const activeSubTab = isPending && pendingSubTab ? pendingSubTab : subTab;
+
   // Register sections for sidebar sub-links (tab mode — no scroll-spy)
-  useSettingsSections(sections, { onNavigate: handleNavigate, activeTab: subTab });
+  useSettingsSections(sections, { onNavigate: handleNavigate, activeTab: activeSubTab });
 
   useEffect(() => {
     fetchInstanceSettings();
@@ -81,8 +92,8 @@ export function InstancePanel() {
       {/* Mobile selector: single-tap jump across all 11 instance sections */}
       <div className="w-full desktop:hidden">
         <select
-          value={subTab}
-          onChange={(e) => setSubTab(e.target.value as SubTab)}
+          value={activeSubTab}
+          onChange={(e) => selectSubTab(e.target.value as SubTab)}
           aria-label={t('settings:instance.tabs.general')}
           className="w-full px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border-soft text-sm font-medium text-txt-primary focus:outline-none focus:border-accent-primary"
         >
@@ -99,15 +110,15 @@ export function InstancePanel() {
         {sections.map((s) =>
           s.invite === true ? (
             <div key={s.id} className="pt-2">
-              <HiButton onClick={() => setSubTab(s.id as SubTab)}>{s.label}</HiButton>
+              <HiButton onClick={() => selectSubTab(s.id as SubTab)}>{s.label}</HiButton>
             </div>
           ) : (
             <button
               key={s.id}
               type="button"
-              onClick={() => setSubTab(s.id as SubTab)}
+              onClick={() => selectSubTab(s.id as SubTab)}
               className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] text-left transition-colors ${
-                subTab === s.id
+                activeSubTab === s.id
                   ? 'bg-accent-primary/15 text-txt-primary font-semibold'
                   : 'text-txt-tertiary hover:text-txt-secondary hover:bg-white/[0.04]'
               }`}

@@ -560,7 +560,13 @@
     "queueEmptyHint": "Die Warteschlange ist leer — suche einen Song oder füge oben eine URL ein.",
     "channelBotShort": "Musik-Bot",
     "channelActiveIdleTitle": "{{botName}} in diesem Kanal verbunden",
-    "channelActivePlayingTitle": "{{botName}} spielt: {{track}}"
+    "channelActivePlayingTitle": "{{botName}} spielt: {{track}}",
+    "queueTab": "Warteschlange ({{total}})",
+    "historyTab": "Verlauf ({{total}})",
+    "historyEmptyHint": "Noch keine Titel abgespielt.",
+    "clearHistory": "Leeren",
+    "requeueTrackTitle": "„{{title}}“ zur Warteschlange hinzufügen",
+    "requeueNextTitle": "„{{title}}“ als Nächstes hinzufügen (Bypass)"
   },
   "cameraPreview": {
     "title": "Kameravorschau",

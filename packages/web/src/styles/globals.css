@@ -593,6 +593,8 @@
     -webkit-backdrop-filter: blur(20px) saturate(120%);
     backdrop-filter: blur(20px) saturate(120%);
     background: var(--glass-modal-bg);
+    transform: translateZ(0);
+    backface-visibility: hidden;
   }
 
   /* Reaction pill glass — lighter blur for small inline elements */

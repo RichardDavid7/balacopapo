@@ -118,7 +118,7 @@ interface BackspaceElectronAPI {
   setUpdateChannel?: (channel: DesktopUpdateChannel) => void;
 
   // Window focus (Task 2.2)
-  onWindowFocusChange: (callback: (focused: boolean) => void) => void;
+  onWindowFocusChange: (callback: (focused: boolean) => void) => (() => void) | void;
 
   // Deep linking (Task 2.3)
   onDeepLink: (callback: (url: string) => void) => void;

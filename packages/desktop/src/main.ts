@@ -1798,6 +1798,10 @@ app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','
 // (avoids random WebSocket & LiveKit voice call disconnects while gaming or minimized).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Prevent Windows DWM occlusion from discarding GPU compositor textures when
+// minimized or behind fullscreen games (keeps restoring the window snappy).
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 // Windows: AppUserModelId must match electron-builder's appId (com.balacopapo.desktop)
 // so taskbar/Start Menu icons & toast notifications never collide with Backspace

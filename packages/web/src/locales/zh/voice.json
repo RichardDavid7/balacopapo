@@ -558,7 +558,13 @@
     "queueEmptyHint": "队列为空 — 在上方搜索歌曲或粘贴链接即可添加。",
     "channelBotShort": "音乐机器人",
     "channelActiveIdleTitle": "{{botName}} 已连接至此频道",
-    "channelActivePlayingTitle": "{{botName}} 正在播放：{{track}}"
+    "channelActivePlayingTitle": "{{botName}} 正在播放：{{track}}",
+    "queueTab": "队列 ({{total}})",
+    "historyTab": "历史记录 ({{total}})",
+    "historyEmptyHint": "尚未播放过任何曲目。",
+    "clearHistory": "清空",
+    "requeueTrackTitle": "将“{{title}}”加入队列",
+    "requeueNextTitle": "将“{{title}}”设为下一首（管理员绕过）"
   },
   "cameraPreview": {
     "title": "摄像头预览",

@@ -205,6 +205,14 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
           </div>
           <div id="queueList" class="muted">A fila está vazia.</div>
         </div>
+
+        <div class="card">
+          <div class="row-between" style="margin-bottom:8px">
+            <b>Histórico recente (<span id="historyCount">0</span>)</b>
+            <button class="sec" id="btnClearHistory" style="padding:5px 10px;font-size:12px">Limpar histórico</button>
+          </div>
+          <div id="historyList" class="muted">Nenhuma faixa tocada recentemente.</div>
+        </div>
       </div>
     </section>
 
@@ -1938,6 +1946,51 @@ function renderStatus(s) {
     $('queueList').querySelectorAll('[data-remove]').forEach(btn => {
       btn.onclick = () => sendControl('queue_remove', btn.getAttribute('data-remove'));
     });
+
+    const hist = p.history || [];
+    $('historyCount').textContent = String(hist.length);
+    $('btnClearHistory').disabled = hist.length === 0;
+    $('historyList').innerHTML = hist.length ? hist.map((t, i) =>
+      '<div class="queue-item">' +
+        '<div class="queue-num">' + (i + 1) + '</div>' +
+        '<div class="queue-meta"><div class="queue-title">' + esc(t.title) + '</div>' +
+        '<div class="queue-sub">' + esc(t.artist || t.requestedByName || (t.source ? t.source.toUpperCase() : '')) + (t.durationSec ? ' · ' + fmt(t.durationSec) : '') + '</div></div>' +
+        '<div class="queue-actions">' +
+          '<button class="sec sm" title="Adicionar novamente à fila" data-requeue-idx="' + i + '">+ Fila</button>' +
+        '</div>' +
+      '</div>'
+    ).join('') : '<span class="muted">Nenhuma faixa tocada recentemente.</span>';
+
+    $('historyList').querySelectorAll('[data-requeue-idx]').forEach(btn => {
+      btn.onclick = async () => {
+        const idx = Number(btn.getAttribute('data-requeue-idx'));
+        const t = hist[idx];
+        const activeCh = activeChannelObj();
+        if (!t || !activeCh) return;
+        const rawUrl = String(t.url || '').trim();
+        const target = /^https?:\\/\\//i.test(rawUrl) || /^(navidrome|dlna):\\/\\//i.test(rawUrl)
+          ? rawUrl
+          : rawUrl.startsWith('ytsearch1:')
+            ? rawUrl.slice('ytsearch1:'.length).trim()
+            : (t.artist ? (t.artist + ' - ' + t.title) : t.title);
+        if (!target) return;
+        showBox('playerErr', '');
+        try {
+          await api('/api/channels/' + encodeURIComponent(activeCh.id) + '/enqueue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url: target,
+              title: t.title,
+              artist: t.artist || undefined,
+              durationSec: t.durationSec || undefined,
+              thumbnailUrl: t.thumbnailUrl || undefined,
+            }),
+          });
+          refresh();
+        } catch (e) { showBox('playerErr', e.message); }
+      };
+    });
   }
 
   const lb = $('logsBox');
@@ -1994,6 +2047,7 @@ $('btnSkip').onclick = () => sendControl('skip');
 $('btnStop').onclick = () => sendControl('stop');
 $('btnShuffleQueue').onclick = () => sendControl('queue_shuffle');
 $('btnClearQueue').onclick = () => sendControl('queue_clear');
+$('btnClearHistory').onclick = () => sendControl('history_clear');
 $('btnLoop').onclick = () => {
   const cur = activeChannelObj()?.player?.loopMode || 'off';
   const next = cur === 'off' ? 'track' : cur === 'track' ? 'queue' : 'off';

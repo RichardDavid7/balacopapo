@@ -6,10 +6,25 @@ import type { MusicLoopMode, MusicTrack } from '@backspace/shared';
  * (play/skip/stop...) e nos entrega via polling; aqui reproduzimos a mesma lógica
  * para que o bot avance sozinho quando uma faixa termina.
  */
+const MAX_HISTORY_LENGTH = 50;
+
 export class TrackQueue {
   current: MusicTrack | null = null;
   queue: MusicTrack[] = [];
+  history: MusicTrack[] = [];
   loopMode: MusicLoopMode = 'off';
+
+  private recordHistory(track: MusicTrack | null): void {
+    if (!track) return;
+    if (this.history[0]?.id === track.id) {
+      this.history[0] = { ...track, playedAt: this.history[0].playedAt ?? Date.now() };
+      return;
+    }
+    this.history.unshift({ ...track, playedAt: Date.now() });
+    if (this.history.length > MAX_HISTORY_LENGTH) {
+      this.history.length = MAX_HISTORY_LENGTH;
+    }
+  }
 
   /** Retorna true se a faixa começou a tocar imediatamente. */
   add(track: MusicTrack, playNext = false): boolean {
@@ -29,6 +44,7 @@ export class TrackQueue {
   /** Avança para a próxima faixa. `preferredId` vem do servidor (`nextTrackId`). */
   advance(preferredId?: string): MusicTrack | null {
     const previous = this.current;
+    this.recordHistory(previous);
     if (this.loopMode === 'queue' && previous) this.queue.push(previous);
 
     let next: MusicTrack | null = null;
@@ -105,7 +121,12 @@ export class TrackQueue {
     this.queue = [];
   }
 
+  clearHistory(): void {
+    this.history = [];
+  }
+
   stop(): void {
+    this.recordHistory(this.current);
     this.current = null;
     this.queue = [];
   }

@@ -72,7 +72,7 @@ interface TransferStoreActions {
   setAttachmentRef: (id: string, attachmentId: string, filename: string) => void;
   remove: (id: string) => void;
 
-  startUpload: (file: Blob, opts: { channelId?: string; tray?: boolean; origin?: string; fileHandleId?: string }) => Promise<string>;
+  startUpload: (file: Blob, opts: { channelId?: string; tray?: boolean; origin?: string; fileHandleId?: string; chunkSize?: number }) => Promise<string>;
   abortUpload: (id: string) => void;
   pauseUpload: (id: string) => void;
   resumeUpload: (id: string) => Promise<void>;
@@ -101,6 +101,7 @@ const liveUploads = new Map<string, Upload>();
 // (file picker, paste, or drag-drop on Firefox/Safari). Cross-reload resume still
 // requires a handle — that path uses idbHandles.
 const liveUploadFiles = new Map<string, Blob>();
+const liveUploadChunkSizes = new Map<string, number>();
 
 // Live download AbortControllers — keyed by transferId. Not serializable, never persisted.
 const liveDownloads = new Map<string, AbortController>();
@@ -222,6 +223,7 @@ export const useTransferStore = create<TransferStore>()(
 
       remove: (id) => {
         liveUploadFiles.delete(id);
+        liveUploadChunkSizes.delete(id);
         setInMemoryRef(id, false);
         set((s) => {
           if (!s.transfers.has(id)) return s;
@@ -259,7 +261,7 @@ export const useTransferStore = create<TransferStore>()(
             filename: fileLike.name,
             filetype: fileLike.mimetype,
           },
-          chunkSize: 5 * 1024 * 1024,
+          chunkSize: opts.chunkSize ?? 5 * 1024 * 1024,
           headers: { Authorization: `Bearer ${token}` },
           onProgress: (loaded: number) => {
             get().updateProgress(id, loaded);
@@ -288,6 +290,7 @@ export const useTransferStore = create<TransferStore>()(
             } finally {
               liveUploads.delete(id);
               liveUploadFiles.delete(id);
+              liveUploadChunkSizes.delete(id);
               setInMemoryRef(id, false);
             }
           },
@@ -303,6 +306,7 @@ export const useTransferStore = create<TransferStore>()(
         const upload = new Upload(file as File, tusOpts);
         liveUploads.set(id, upload);
         liveUploadFiles.set(id, file);
+        if (opts.chunkSize) liveUploadChunkSizes.set(id, opts.chunkSize);
         setInMemoryRef(id, true);
         upload.start();
         return id;
@@ -421,7 +425,7 @@ export const useTransferStore = create<TransferStore>()(
         const tusOpts: UploadOptions = {
           endpoint: tusEndpoint(t.origin),
           retryDelays: [0, 1000, 3000, 5000, 10_000],
-          chunkSize: 5 * 1024 * 1024,
+          chunkSize: liveUploadChunkSizes.get(id) ?? 5 * 1024 * 1024,
           headers: { Authorization: `Bearer ${token}` },
           ...(resumeUrl
             ? { uploadUrl: resumeUrl }
@@ -454,6 +458,7 @@ export const useTransferStore = create<TransferStore>()(
             } finally {
               liveUploads.delete(id);
               liveUploadFiles.delete(id);
+              liveUploadChunkSizes.delete(id);
               setInMemoryRef(id, false);
             }
           },

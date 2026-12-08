@@ -65,6 +65,7 @@ export class ChannelPlayer {
       durationSec: this.queue.current?.durationSec ?? null,
       queueLength: this.queue.queue.length,
       queue: this.queue.queue,
+      history: this.queue.history,
       volume: this.volume,
       loopMode: this.queue.loopMode,
       occupiedBy: this.occupiedBy,
@@ -181,6 +182,9 @@ export class ChannelPlayer {
         break;
       case 'queue_clear':
         this.queue.clear();
+        break;
+      case 'history_clear':
+        this.queue.clearHistory();
         break;
     }
     await this.report();

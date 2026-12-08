@@ -61,10 +61,37 @@ function buildLabels(devices: MediaDeviceInfo[], kindLabel: string): Map<string,
   return labels;
 }
 
+interface AudioDevicesCacheEntry {
+  permState: AudioDevicesPermState;
+  inputs: MediaDeviceInfo[];
+  outputs: MediaDeviceInfo[];
+}
+
+// WeakMap keyed by `navigator.mediaDevices` so repeated visits to Voice Settings
+// in the same session render cached devices synchronously without a "Checking
+// access..." flash, while fresh test mocks always start cleanly in `'unknown'`.
+const audioDevicesCache = new WeakMap<MediaDevices, AudioDevicesCacheEntry>();
+
+function readDevicesCache(): AudioDevicesCacheEntry | undefined {
+  return typeof navigator !== 'undefined' && navigator.mediaDevices
+    ? audioDevicesCache.get(navigator.mediaDevices)
+    : undefined;
+}
+
+function writeDevicesCache(patch: Partial<AudioDevicesCacheEntry>): void {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices) return;
+  const prev = audioDevicesCache.get(navigator.mediaDevices) ?? {
+    permState: 'unknown' as AudioDevicesPermState,
+    inputs: [],
+    outputs: [],
+  };
+  audioDevicesCache.set(navigator.mediaDevices, { ...prev, ...patch });
+}
+
 export function useAudioDevices(): UseAudioDevicesResult {
-  const [permState, setPermState] = useState<AudioDevicesPermState>('unknown');
-  const [inputs, setInputs] = useState<MediaDeviceInfo[]>([]);
-  const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [permState, setPermState] = useState<AudioDevicesPermState>(() => readDevicesCache()?.permState ?? 'unknown');
+  const [inputs, setInputs] = useState<MediaDeviceInfo[]>(() => readDevicesCache()?.inputs ?? []);
+  const [outputs, setOutputs] = useState<MediaDeviceInfo[]>(() => readDevicesCache()?.outputs ?? []);
   const mountedRef = useRef(true);
   const enumerateGenRef = useRef(0);
 
@@ -88,10 +115,12 @@ export function useAudioDevices(): UseAudioDevicesResult {
           outs.push(d);
         }
       }
+      writeDevicesCache({ inputs: ins, outputs: outs });
       setInputs(ins);
       setOutputs(outs);
     } catch {
       if (gen === enumerateGenRef.current && mountedRef.current) {
+        writeDevicesCache({ inputs: [], outputs: [] });
         setInputs([]);
         setOutputs([]);
       }
@@ -107,14 +136,17 @@ export function useAudioDevices(): UseAudioDevicesResult {
 
     const apply = (state: PermissionState) => {
       if (cancelled || !mountedRef.current) return;
-      if (state === 'granted') setPermState('granted');
-      else if (state === 'prompt') setPermState('prompt');
-      else setPermState('denied');
+      const next: AudioDevicesPermState = state === 'granted' ? 'granted' : state === 'prompt' ? 'prompt' : 'denied';
+      writeDevicesCache({ permState: next });
+      setPermState(next);
     };
 
     const run = async () => {
       if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
-        if (!cancelled && mountedRef.current) setPermState('prompt');
+        if (!cancelled && mountedRef.current) {
+          writeDevicesCache({ permState: 'prompt' });
+          setPermState('prompt');
+        }
         return;
       }
       try {
@@ -125,7 +157,10 @@ export function useAudioDevices(): UseAudioDevicesResult {
         onChange = () => apply(s.state);
         s.addEventListener('change', onChange);
       } catch {
-        if (!cancelled && mountedRef.current) setPermState('prompt');
+        if (!cancelled && mountedRef.current) {
+          writeDevicesCache({ permState: 'prompt' });
+          setPermState('prompt');
+        }
       }
     };
 
@@ -163,11 +198,13 @@ export function useAudioDevices(): UseAudioDevicesResult {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach(t => t.stop());
       if (mountedRef.current) {
+        writeDevicesCache({ permState: 'granted' });
         setPermState('granted');
         await enumerate();
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'NotAllowedError' && mountedRef.current) {
+        writeDevicesCache({ permState: 'denied' });
         setPermState('denied');
       }
       throw err;

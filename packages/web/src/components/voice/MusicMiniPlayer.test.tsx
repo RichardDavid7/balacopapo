@@ -422,4 +422,69 @@ describe('MusicMiniPlayer', () => {
     expect(useVoiceStore.getState().participantMutes.get('bot-music-k2-ch-music')).toBe(true);
     expect(useVoiceStore.getState().participantMutes.has('bot-music-k1-ch-music')).toBe(false);
   });
+
+  it('switches between Queue and History tabs, supports 1-click requeue, and lets managers play next or clear history', async () => {
+    const user = userEvent.setup({ delay: null });
+    const historyTracks = [
+      {
+        id: 'hist-1',
+        url: 'https://youtu.be/played-1',
+        title: 'Played Song One',
+        artist: 'Artist H1',
+        durationSec: 195,
+        source: 'youtube' as const,
+        requestedByUserId: 'user-other',
+        requestedByName: 'Alice',
+        addedAt: 500,
+        playedAt: 4000,
+      },
+    ];
+
+    // Regular listener: can view History and click "+" to requeue, but cannot see "#1" or clear
+    resetStores({
+      isAdmin: false,
+      stateOverrides: { history: historyTracks },
+    });
+    const { unmount } = render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+
+    expect(screen.getByTestId('music-queue-tab')).toHaveTextContent('Queue (2)');
+    expect(screen.getByTestId('music-history-tab')).toHaveTextContent('History (1)');
+
+    await user.click(screen.getByTestId('music-history-tab'));
+    const historyList = screen.getByTestId('music-history-list');
+    expect(historyList).toHaveTextContent('Played Song One');
+    expect(screen.queryByTestId('music-history-clear')).not.toBeInTheDocument();
+    expect(queryButton('Add "Played Song One" as next track (Bypass)')).not.toBeInTheDocument();
+
+    await user.click(getButton('Add "Played Song One" to queue'));
+    expect(mocks.enqueue).toHaveBeenCalledWith('ch-music', {
+      url: 'https://youtu.be/played-1',
+      title: 'Played Song One',
+    });
+    unmount();
+
+    // Manager (MANAGE_MUSIC): gets "#1" play-next and Clear history controls
+    mocks.enqueue.mockClear();
+    mocks.control.mockClear();
+    resetStores({
+      isAdmin: false,
+      channelPerms: String(PermissionBits.MANAGE_MUSIC),
+      stateOverrides: { history: historyTracks },
+    });
+    render(<MusicMiniPlayer channelId="ch-music" alwaysExpanded />);
+
+    await user.click(screen.getByTestId('music-history-tab'));
+    await user.click(getButton('Add "Played Song One" as next track (Bypass)'));
+    expect(mocks.enqueue).toHaveBeenCalledWith('ch-music', {
+      url: 'https://youtu.be/played-1',
+      title: 'Played Song One',
+      playNext: true,
+    });
+
+    await user.click(screen.getByTestId('music-history-clear'));
+    expect(mocks.control).toHaveBeenCalledWith('ch-music', {
+      action: 'history_clear',
+      value: undefined,
+    });
+  });
 });

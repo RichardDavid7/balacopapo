@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useTransition } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { describeError } from '../../i18n/errors';
@@ -11,7 +11,15 @@ import { Toggle } from '../ui/Toggle';
 import { api } from '../../api/client';
 import { getApiForOrigin } from '../../utils/crossStoreResolvers';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
-import { OverviewPanel, MembersPanel, RolesPanel, BansPanel, SettingsPanelSuspense } from './lazySettingsPanels';
+import {
+  OverviewPanel,
+  MembersPanel,
+  RolesPanel,
+  BansPanel,
+  SettingsPanelSuspense,
+  preloadSpaceSettingsPanels,
+  preloadSpaceSettingsTab,
+} from './lazySettingsPanels';
 import { SoundboardManagerPanel } from '../voice/SoundboardManagerPanel';
 import { SpaceApiKeysPanel } from './spaceSettingsPanels/SpaceApiKeysPanel';
 import { AuditLogPanel } from './spaceSettingsPanels/AuditLogPanel';
@@ -722,16 +730,43 @@ export function SpaceSettingsModal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, requestedTab]);
 
+  const [pendingTab, setPendingTab] = useState<SpaceSettingsTab | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const warm = () => {
+      if (!cancelled) preloadSpaceSettingsPanels();
+    };
+    const rIC = typeof window !== 'undefined' ? window.requestIdleCallback : undefined;
+    const idleId = typeof rIC === 'function' ? rIC(warm, { timeout: 600 }) : null;
+    const timerId = idleId === null ? window.setTimeout(warm, 120) : null;
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isOpen]);
+
   if (!space || !currentSpaceId) return null;
+
+  const activeTabHighlight = isPending && pendingTab ? pendingTab : tab;
 
   const tabClass = (target: typeof tab) =>
     `w-full text-left px-3 py-2 rounded-md text-sm transition-colors ${
-      tab === target ? 'bg-interactive-selected text-txt-primary font-medium' : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
+      activeTabHighlight === target ? 'bg-interactive-selected text-txt-primary font-medium' : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
     }`;
 
   const handleTabClick = (target: typeof tab) => {
-    setTab(target);
-    if (isMobile) setMobileView('content');
+    preloadSpaceSettingsTab(target);
+    setPendingTab(target);
+    startTransition(() => {
+      setTab(target);
+      if (isMobile) setMobileView('content');
+    });
   };
 
   return (
@@ -740,7 +775,7 @@ export function SpaceSettingsModal() {
         {/* Desktop Sidebar */}
         <div className="hidden desktop:flex w-52 flex-shrink-0 flex-col p-4 gap-3">
           {/* Space card */}
-          <div className="glass-bubble rounded-lg p-3 flex items-center gap-3">
+          <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-3 flex items-center gap-3">
             <Avatar
               src={space.icon}
               name={space.name}
@@ -755,9 +790,9 @@ export function SpaceSettingsModal() {
           </div>
 
           {/* Nav list */}
-          <div className="glass-bubble rounded-lg p-2 flex-1 flex flex-col">
+          <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-2 flex-1 flex flex-col">
             <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider px-3 py-1">{t('spaces:settings.nav.general')}</div>
-            <button onClick={() => handleTabClick('overview')} className={tabClass('overview')}>{t('spaces:settings.nav.tabs.overview')}</button>
+            <button onClick={() => handleTabClick('overview')} onMouseEnter={() => preloadSpaceSettingsTab('overview')} onFocus={() => preloadSpaceSettingsTab('overview')} className={tabClass('overview')}>{t('spaces:settings.nav.tabs.overview')}</button>
             {canManageSpace && (
               <button onClick={() => handleTabClick('discovery')} className={tabClass('discovery')}>{t('spaces:settings.nav.tabs.discovery')}</button>
             )}
@@ -767,7 +802,7 @@ export function SpaceSettingsModal() {
 
             <div className="border-t border-white/[0.04] my-2 mx-2" />
             <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider px-3 py-1">{t('spaces:settings.nav.management')}</div>
-            <button onClick={() => handleTabClick('members')} className={tabClass('members')}>{t('common:labels.members')}</button>
+            <button onClick={() => handleTabClick('members')} onMouseEnter={() => preloadSpaceSettingsTab('members')} onFocus={() => preloadSpaceSettingsTab('members')} className={tabClass('members')}>{t('common:labels.members')}</button>
             {showSoundboardTab && (
               <button onClick={() => handleTabClick('soundboard')} className={tabClass('soundboard')}>{t('voice:soundboard.title')}</button>
             )}
@@ -778,10 +813,10 @@ export function SpaceSettingsModal() {
               <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
             )}
             {canManageRoles && (
-              <button onClick={() => handleTabClick('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
+              <button onClick={() => handleTabClick('roles')} onMouseEnter={() => preloadSpaceSettingsTab('roles')} onFocus={() => preloadSpaceSettingsTab('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
             )}
             {canBanMembers && (
-              <button onClick={() => handleTabClick('bans')} className={tabClass('bans')}>{t('spaces:settings.nav.tabs.bans')}</button>
+              <button onClick={() => handleTabClick('bans')} onMouseEnter={() => preloadSpaceSettingsTab('bans')} onFocus={() => preloadSpaceSettingsTab('bans')} className={tabClass('bans')}>{t('spaces:settings.nav.tabs.bans')}</button>
             )}
           </div>
         </div>
@@ -790,7 +825,7 @@ export function SpaceSettingsModal() {
         {isMobile && mobileView === 'tabs' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {/* Mobile space card */}
-            <div className="glass-bubble rounded-lg p-3 flex items-center gap-3">
+            <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-3 flex items-center gap-3">
               <Avatar
                 src={space.icon}
                 name={space.name}
@@ -804,9 +839,9 @@ export function SpaceSettingsModal() {
               </div>
             </div>
 
-            <div className="glass-bubble rounded-lg p-2 space-y-0.5">
+            <div className="bg-white/[0.04] border border-white/[0.07] rounded-lg p-2 space-y-0.5">
               <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider px-3 py-1">{t('spaces:settings.nav.general')}</div>
-              <button onClick={() => handleTabClick('overview')} className={tabClass('overview')}>{t('spaces:settings.nav.tabs.overview')}</button>
+              <button onClick={() => handleTabClick('overview')} onMouseEnter={() => preloadSpaceSettingsTab('overview')} onFocus={() => preloadSpaceSettingsTab('overview')} className={tabClass('overview')}>{t('spaces:settings.nav.tabs.overview')}</button>
               {canManageSpace && (
                 <button onClick={() => handleTabClick('discovery')} className={tabClass('discovery')}>{t('spaces:settings.nav.tabs.discovery')}</button>
               )}
@@ -816,7 +851,7 @@ export function SpaceSettingsModal() {
 
               <div className="border-t border-white/[0.04] my-2 mx-2" />
               <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider px-3 py-1">{t('spaces:settings.nav.management')}</div>
-              <button onClick={() => handleTabClick('members')} className={tabClass('members')}>{t('common:labels.members')}</button>
+              <button onClick={() => handleTabClick('members')} onMouseEnter={() => preloadSpaceSettingsTab('members')} onFocus={() => preloadSpaceSettingsTab('members')} className={tabClass('members')}>{t('common:labels.members')}</button>
               {showSoundboardTab && (
                 <button onClick={() => handleTabClick('soundboard')} className={tabClass('soundboard')}>{t('voice:soundboard.title')}</button>
               )}
@@ -827,10 +862,10 @@ export function SpaceSettingsModal() {
                 <button onClick={() => handleTabClick('auditLog')} className={tabClass('auditLog')}>{t('spaces:settings.nav.tabs.auditLog')}</button>
               )}
               {canManageRoles && (
-                <button onClick={() => handleTabClick('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
+                <button onClick={() => handleTabClick('roles')} onMouseEnter={() => preloadSpaceSettingsTab('roles')} onFocus={() => preloadSpaceSettingsTab('roles')} className={tabClass('roles')}>{t('spaces:settings.nav.tabs.roles')}</button>
               )}
               {canBanMembers && (
-                <button onClick={() => handleTabClick('bans')} className={tabClass('bans')}>{t('spaces:settings.nav.tabs.bans')}</button>
+                <button onClick={() => handleTabClick('bans')} onMouseEnter={() => preloadSpaceSettingsTab('bans')} onFocus={() => preloadSpaceSettingsTab('bans')} className={tabClass('bans')}>{t('spaces:settings.nav.tabs.bans')}</button>
               )}
             </div>
           </div>
@@ -838,7 +873,7 @@ export function SpaceSettingsModal() {
 
         {/* Content area (desktop always, mobile only when viewing content) */}
         {(!isMobile || mobileView === 'content') && (
-          <div className="flex-1 min-w-0 overflow-y-auto scrollbar-thin py-6">
+          <div className="flex-1 min-w-0 overflow-y-auto scrollbar-thin py-6 [contain:content]">
             <div className="px-6 max-w-[640px] mx-auto">
               {/* Mobile back button */}
               {isMobile && (

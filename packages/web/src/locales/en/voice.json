@@ -560,7 +560,13 @@
     "queueEmptyHint": "Queue is empty — search a song or paste a URL above.",
     "channelBotShort": "Music bot",
     "channelActiveIdleTitle": "{{botName}} connected in this channel",
-    "channelActivePlayingTitle": "{{botName}} playing: {{track}}"
+    "channelActivePlayingTitle": "{{botName}} playing: {{track}}",
+    "queueTab": "Queue ({{total}})",
+    "historyTab": "History ({{total}})",
+    "historyEmptyHint": "No tracks played yet.",
+    "clearHistory": "Clear",
+    "requeueTrackTitle": "Add \"{{title}}\" to queue",
+    "requeueNextTitle": "Add \"{{title}}\" as next track (Bypass)"
   },
   "cameraPreview": {
     "title": "Camera Preview",
