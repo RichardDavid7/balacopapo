@@ -69,8 +69,10 @@ function seed(): void {
 }
 
 const toggle = (name: string): HTMLElement => {
-  const sw = screen.queryByRole('switch', { name });
-  if (sw) return sw;
+  if (document.querySelector('[role="switch"]') !== null) {
+    const sw = screen.queryByRole('switch', { name });
+    if (sw) return sw;
+  }
   return within(screen.getByRole('group', { name })).getByRole('button', { name: 'Allow' });
 };
 const expectChecked = (name: string, checked: boolean): void => {
@@ -101,15 +103,16 @@ afterEach(() => {
 
 describe('RolesPanel: concurrent edits (#365)', () => {
   it('sends the version of the permissions the edit started from', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     const update = vi.spyOn(api.roles, 'update').mockResolvedValue(HELPERS);
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
 
-    await userEvent.click(toggle('Attach Files'));
+    await actor.click(toggle('Attach Files'));
     // Someone else saves Helpers while the viewer's edit is open.
     setHelpers(PermissionBits.KICK_MEMBERS | PermissionBits.VIEW_CHANNEL);
-    await userEvent.click(saveButton()!);
+    await actor.click(saveButton()!);
 
     expect(update).toHaveBeenCalledTimes(1);
     const body = update.mock.calls[0]![2];
@@ -118,23 +121,25 @@ describe('RolesPanel: concurrent edits (#365)', () => {
   });
 
   it('sends no permissions and no version when only the name changed', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     const update = vi.spyOn(api.roles, 'update').mockResolvedValue({ ...HELPERS, name: 'Aides' });
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
 
     const name = screen.getByDisplayValue('Helpers');
-    await userEvent.clear(name);
-    await userEvent.type(name, 'Aides');
-    await userEvent.click(saveButton()!);
+    await actor.clear(name);
+    await actor.type(name, 'Aides');
+    await actor.click(saveButton()!);
 
     expect(update).toHaveBeenCalledWith(SPACE_ID, 'r-helper', { name: 'Aides' });
   });
 
   it('follows the role while the viewer has no edit of their own', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
     expectChecked('View Channels', false);
 
     setHelpers(PermissionBits.KICK_MEMBERS | PermissionBits.VIEW_CHANNEL);
@@ -144,6 +149,7 @@ describe('RolesPanel: concurrent edits (#365)', () => {
   });
 
   it('on a conflict says so and shows the permissions stored now', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     vi.spyOn(api.roles, 'update').mockRejectedValue(new HttpError(409, 'Conflict', undefined, 'role_permissions_conflict'));
     loadSpaceDetail.mockImplementation(async () => {
@@ -151,10 +157,10 @@ describe('RolesPanel: concurrent edits (#365)', () => {
       return undefined;
     });
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
 
-    await userEvent.click(toggle('Attach Files'));
-    await userEvent.click(saveButton()!);
+    await actor.click(toggle('Attach Files'));
+    await actor.click(saveButton()!);
 
     expect(await screen.findByText("Someone else changed this role's permissions. Review them and save again.")).toBeInTheDocument();
     expect(loadSpaceDetail).toHaveBeenCalledWith(SPACE_ID, { quiet: true });
@@ -167,28 +173,30 @@ describe('RolesPanel: concurrent edits (#365)', () => {
 
 describe('RolesPanel: a lower role a member ranked above the viewer also holds (#365)', () => {
   it('is editable: no rank note, and every held bit switches, including off', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     const update = vi.spyOn(api.roles, 'update').mockResolvedValue(role('r-helper', 'Helpers', 1, 0n));
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
 
     expect(screen.queryByText(/ranks at or above your highest role/)).toBeNull();
     expect(toggle('Kick Members')).toBeEnabled();
-    await userEvent.click(toggle('Kick Members'));
-    await userEvent.click(saveButton()!);
+    await actor.click(toggle('Kick Members'));
+    await actor.click(saveButton()!);
 
     expect(update).toHaveBeenCalledTimes(1);
     expect(stringToPermissions(update.mock.calls[0]![2].permissions)).toBe(0n);
   });
 
   it('can be deleted when the viewer holds its bits', async () => {
+    const actor = userEvent.setup({ delay: null });
     seed();
     const remove = vi.spyOn(api.roles, 'delete').mockResolvedValue({ success: true });
     render(<RolesPanel spaceId={SPACE_ID} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    await actor.click(screen.getByRole('button', { name: 'Helpers' }));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete Role' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm?' }));
+    await actor.click(screen.getByRole('button', { name: 'Delete Role' }));
+    await actor.click(screen.getByRole('button', { name: 'Confirm?' }));
 
     expect(remove).toHaveBeenCalledWith(SPACE_ID, 'r-helper');
   });
