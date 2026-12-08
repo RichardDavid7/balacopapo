@@ -155,12 +155,13 @@ describe('mergeActivities & Steam source detector', () => {
     expect(merged.map((a) => a.name)).toEqual(['osu!lazer', 'Factorio']);
   });
 
-  it('matches Steam installed game from executable path in detectActivitiesWithInfo', () => {
+  it('matches Steam installed game from executable path in detectActivitiesWithInfo (Windows and POSIX paths)', () => {
     const steamSource = createSteamSourceDetector(() => [
       { appId: 730, name: 'Counter-Strike 2', installDir: 'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive' },
+      { appId: 570, name: 'Dota 2', installDir: '/home/player/.local/share/Steam/steamapps/common/dota 2 beta' },
     ]);
 
-    const detected = detectActivitiesWithInfo(
+    const detectedWin = detectActivitiesWithInfo(
       [
         {
           pid: 1234,
@@ -173,10 +174,30 @@ describe('mergeActivities & Steam source detector', () => {
       [steamSource],
     );
 
-    expect(detected).toHaveLength(1);
-    expect(detected[0]?.matched).toEqual({
+    expect(detectedWin).toHaveLength(1);
+    expect(detectedWin[0]?.matched).toEqual({
       id: 'steam-730',
       name: 'Counter-Strike 2',
+      type: 'playing',
+    });
+
+    const detectedPosix = detectActivitiesWithInfo(
+      [
+        {
+          pid: 5678,
+          name: 'dota2',
+          cmdline: '/home/player/.local/share/Steam/steamapps/common/dota 2 beta/game/bin/linuxsteamrt64/dota2',
+          exe: '/home/player/.local/share/Steam/steamapps/common/dota 2 beta/game/bin/linuxsteamrt64/dota2',
+        },
+      ],
+      [],
+      [steamSource],
+    );
+
+    expect(detectedPosix).toHaveLength(1);
+    expect(detectedPosix[0]?.matched).toEqual({
+      id: 'steam-570',
+      name: 'Dota 2',
       type: 'playing',
     });
   });

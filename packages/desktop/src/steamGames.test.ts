@@ -84,6 +84,58 @@ describe('Steam VDF/ACF & library discovery', () => {
     expect(getSteamRoots(fakeHome, 'darwin')).toContain(fs.realpathSync(macRoot));
     expect(getSteamRoots(fakeHome, 'win32', [winRoot])).toContain(fs.realpathSync(winRoot));
   });
+
+  it('matches install directories across Windows, POSIX, and mixed path separators without prefix collisions', () => {
+    const games = [
+      {
+        appId: 730,
+        name: 'Counter-Strike 2',
+        installDir: 'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive',
+      },
+      {
+        appId: 70,
+        name: 'Half-Life',
+        installDir: '/home/player/.local/share/Steam/steamapps/common/Half-Life',
+      },
+      {
+        appId: 570,
+        name: 'Dota 2',
+        installDir: 'C:/Steam/steamapps/common/dota 2 beta/',
+      },
+    ];
+
+    // Windows backslash paths (must work on Linux/macOS CI too)
+    expect(
+      findSteamGameForProcess(
+        'C:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe',
+        games,
+      )?.appId,
+    ).toBe(730);
+
+    // POSIX paths
+    expect(
+      findSteamGameForProcess(
+        '/home/player/.local/share/Steam/steamapps/common/Half-Life/hl_linux',
+        games,
+      )?.appId,
+    ).toBe(70);
+
+    // Mixed forward/backslash paths (e.g. Windows Registry SteamPath + exe path)
+    expect(
+      findSteamGameForProcess(
+        'C:\\Steam\\steamapps\\common\\dota 2 beta\\game\\bin\\win64\\dota2.exe',
+        games,
+      )?.appId,
+    ).toBe(570);
+
+    // Must not collide on partial directory name prefixes
+    expect(
+      findSteamGameForProcess(
+        '/home/player/.local/share/Steam/steamapps/common/Half-Life 2/hl2_linux',
+        games,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe('Steam accountId & running app registry parsers', () => {

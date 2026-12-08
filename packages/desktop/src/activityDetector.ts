@@ -827,19 +827,34 @@ export function setManualBinding(value: unknown): void {
  * its helpers and crash reporters) are not unknown.
  */
 export function findUnknownWinePrograms(infos: ProcessInfo[], games: DetectedGame[]): RunningProgram[] {
+  const normalizeDir = (p: string): string => {
+    const slashed = p.replace(/\\/g, '/').toLowerCase();
+    return slashed.length > 1 ? slashed.replace(/\/+$/, '') : slashed;
+  };
   const claimedPids = new Set<number>();
   const claimedDirs: string[] = [];
   for (const { info } of games) {
     if (!info) continue;
     if (info.pid > 0) claimedPids.add(info.pid);
-    if (info.cwd) claimedDirs.push(info.cwd);
+    if (info.cwd) claimedDirs.push(normalizeDir(info.cwd));
   }
   const seen = new Map<string, RunningProgram>();
   for (const info of infos) {
     const program = info.winExes?.[0];
     if (!program || !/\.exe$/i.test(program)) continue;
     if (claimedPids.has(info.pid)) continue;
-    if (info.cwd && claimedDirs.some((dir) => info.cwd === dir || info.cwd!.startsWith(dir + '/') || dir.startsWith(info.cwd + '/'))) continue;
+    const normCwd = info.cwd ? normalizeDir(info.cwd) : null;
+    if (
+      normCwd &&
+      claimedDirs.some(
+        (dir) =>
+          normCwd === dir ||
+          normCwd.startsWith(dir === '/' ? '/' : `${dir}/`) ||
+          dir.startsWith(normCwd === '/' ? '/' : `${normCwd}/`),
+      )
+    ) {
+      continue;
+    }
     const key = program.toLowerCase();
     if (!seen.has(key)) seen.set(key, { label: program.replace(/\.exe$/i, ''), process: program });
   }

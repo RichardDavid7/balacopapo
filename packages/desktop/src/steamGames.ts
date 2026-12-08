@@ -465,16 +465,24 @@ export function loadSteamIndex(roots: string[] = getSteamRoots(), force = false)
 
 // ─── Matching ───────────────────────────────────────────────────────────────
 
+function normalizePathForPrefix(p: string): string {
+  const slashed = p.replace(/\\/g, '/').toLowerCase();
+  return slashed.length > 1 ? slashed.replace(/\/+$/, '') : slashed;
+}
+
 function isUnder(exe: string, dir: string): boolean {
-  const e = exe.toLowerCase();
-  const d = dir.toLowerCase();
-  if (d.length > 0 && (e === d || e.startsWith(d.endsWith(path.sep) ? d : d + path.sep))) {
+  const e = normalizePathForPrefix(exe);
+  const d = normalizePathForPrefix(dir);
+  if (d.length > 0 && (e === d || e.startsWith(d === '/' ? '/' : `${d}/`))) {
     return true;
   }
   try {
-    const realExe = fs.realpathSync(exe).toLowerCase();
-    const realDir = fs.realpathSync(dir).toLowerCase();
-    return realDir.length > 0 && (realExe === realDir || realExe.startsWith(realDir.endsWith(path.sep) ? realDir : realDir + path.sep));
+    const realExe = normalizePathForPrefix(fs.realpathSync(exe));
+    const realDir = normalizePathForPrefix(fs.realpathSync(dir));
+    return (
+      realDir.length > 0 &&
+      (realExe === realDir || realExe.startsWith(realDir === '/' ? '/' : `${realDir}/`))
+    );
   } catch {
     return false;
   }

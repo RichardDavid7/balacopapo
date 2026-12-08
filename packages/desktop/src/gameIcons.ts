@@ -120,10 +120,11 @@ const MAX_STEAM_CACHE_SCAN = 64;
 
 function steamRootsForHome(home: string): string[] {
   const roots = getSteamRoots(home);
-  if (process.platform === 'win32' && home !== os.homedir()) {
+  if (home !== os.homedir()) {
     for (const candidate of [
       home,
       path.join(home, 'Steam'),
+      path.join(home, 'Library', 'Application Support', 'Steam'),
       path.join(home, '.steam', 'steam'),
       path.join(home, '.local', 'share', 'Steam'),
     ]) {
