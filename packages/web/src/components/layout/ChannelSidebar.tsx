@@ -44,7 +44,7 @@ import { isMine, selfIdentityOf } from '../../utils/identity';
 import { getCanonicalUserView } from '../../utils/userViewLookup';
 import { friendshipMenuItems } from './memberMenu/memberSocialActions';
 
-export function ChannelSidebar() {
+export const ChannelSidebar = React.memo(function ChannelSidebar() {
   useRichPresenceSync();
   useAutoIdle();
   const { t } = useTranslation(['spaces', 'common', 'project']);
@@ -59,7 +59,6 @@ export function ChannelSidebar() {
   const unreadChannels = useChatStore((s) => s.unreadChannels);
   const openModal = useUIStore((s) => s.openModal);
   const user = useAuthStore((s) => s.user);
-  const members = useSpaceStore((s) => s.members);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const activeDmCall = useVoiceStore((s) => s.activeDmCall);
   const isMuted = useVoiceStore((s) => s.isMuted);
@@ -67,7 +66,9 @@ export function ChannelSidebar() {
   const toggleMic = useVoiceStore((s) => s.toggleMic);
   const toggleDeafen = useVoiceStore((s) => s.toggleDeafen);
   const spaceId = useSpaceStore((s) => currentVoiceChannelId ? s.channelToSpaceMap.get(currentVoiceChannelId) : null);
-  const myOriginId = useSpaceStore((s) => currentVoiceChannelId ? getMyUserIdForOrigin(getChannelOrigin(currentVoiceChannelId)) : s.members.find(m => m.userId === user?.id)?.userId ?? user?.id);
+  const myOriginId = currentVoiceChannelId
+    ? getMyUserIdForOrigin(getChannelOrigin(currentVoiceChannelId))
+    : user?.id;
   const spaceMutedUserIds = useVoiceStore((s) => s.spaceMutedUserIds);
   const spaceDeafenedUserIds = useVoiceStore((s) => s.spaceDeafenedUserIds);
   const permissionMutedUserIds = useVoiceStore((s) => s.permissionMutedUserIds);
@@ -249,10 +250,11 @@ export function ChannelSidebar() {
   const canMoveMember = useCallback(
     (userId: string, channelId: string) => {
       if (!hasPermissionBit(channelPermissions.get(channelId), PermissionBits.MOVE_MEMBERS)) return false;
-      const target = members.find((m) => m.userId === userId);
-      return !space || !target || viewerCanActOn(space, members, target);
+      const currentMembers = useSpaceStore.getState().members;
+      const target = currentMembers.find((m) => m.userId === userId);
+      return !space || !target || viewerCanActOn(space, currentMembers, target);
     },
-    [channelPermissions, members, space],
+    [channelPermissions, space],
   );
 
   const handleChannelDrop = useCallback((dragId: string, target: DropTarget) => {
@@ -1136,7 +1138,7 @@ export function ChannelSidebar() {
     />
     </>
   );
-}
+});
 
 function SidebarMusicDock({ channelId }: { channelId: string }) {
   const state = useMusicStore((s) => s.byChannel[channelId] ?? null);

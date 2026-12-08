@@ -1,9 +1,38 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { useUIStore } from '../../stores/uiStore';
 import { useDismissOnEscape } from '../../hooks/useDismissOnEscape';
+
+// Shared document-level Escape listener for tooltips waiting out their hover delay.
+// Keeps hovering across icons 100% free of React setState / re-renders until the
+// delay actually elapses, while preserving WCAG 1.4.13 Escape cancellation.
+const pendingTooltipCancels = new Set<() => void>();
+let pendingEscapeAttached = false;
+
+function handlePendingTooltipKeyDown(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return;
+  for (const cancel of Array.from(pendingTooltipCancels)) {
+    cancel();
+  }
+}
+
+function registerPendingCancel(cancel: () => void): void {
+  pendingTooltipCancels.add(cancel);
+  if (!pendingEscapeAttached && typeof document !== 'undefined') {
+    document.addEventListener('keydown', handlePendingTooltipKeyDown);
+    pendingEscapeAttached = true;
+  }
+}
+
+function unregisterPendingCancel(cancel: () => void): void {
+  pendingTooltipCancels.delete(cancel);
+  if (pendingTooltipCancels.size === 0 && pendingEscapeAttached && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', handlePendingTooltipKeyDown);
+    pendingEscapeAttached = false;
+  }
+}
 
 interface TooltipProps {
   content: string;
@@ -16,8 +45,7 @@ export function Tooltip({ content, children, position = 'right', delay = 200 }: 
   const isMobile = useUIStore((s) => s.isMobile);
 
   const [isVisible, setIsVisible] = useState(false);
-  // A show is scheduled but its delay has not run out yet.
-  const [isPending, setIsPending] = useState(false);
+  const visibleRef = useRef(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const anchorRef = useRef<HTMLDivElement>(null);
   const floatingRef = useRef<HTMLDivElement>(null);
@@ -29,30 +57,46 @@ export function Tooltip({ content, children, position = 'right', delay = 200 }: 
     enabled: isVisible,
   });
 
+  const cancelPendingRef = useRef<() => void>(() => {});
+  cancelPendingRef.current = () => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = undefined;
+    }
+    unregisterPendingCancel(cancelPending);
+  };
+  const cancelPending = useCallback(() => {
+    cancelPendingRef.current();
+  }, []);
+
   const show = () => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    setIsPending(true);
+    cancelPending();
+    registerPendingCancel(cancelPending);
     timeoutRef.current = setTimeout(() => {
-      setIsPending(false);
+      timeoutRef.current = undefined;
+      unregisterPendingCancel(cancelPending);
+      visibleRef.current = true;
       setIsVisible(true);
     }, delay);
   };
 
-  const hide = () => {
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    setIsPending(false);
-    setIsVisible(false);
-  };
+  const hide = useCallback(() => {
+    cancelPending();
+    if (visibleRef.current) {
+      visibleRef.current = false;
+      setIsVisible(false);
+    }
+  }, [cancelPending]);
 
-  // Escape closes it, or cancels one still waiting out its delay; it reopens
-  // only when the pointer leaves and comes back.
-  useDismissOnEscape(!isMobile && (isPending || isVisible), hide);
+  // Escape closes an open tooltip (pending tooltips are cancelled without re-rendering
+  // via the shared pendingTooltipCancels listener above).
+  useDismissOnEscape(!isMobile && isVisible, hide);
 
   useEffect(() => {
     return () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      cancelPending();
     };
-  }, []);
+  }, [cancelPending]);
 
   // No tooltips on touch devices: render the children unwrapped. This has to
   // sit below every hook call, because isMobile flips when the viewport

@@ -72,15 +72,20 @@ export function AppLayout() {
   // that ignores our volume/mute controls. Any <audio> without data-backspace is immediately killed.
   useEffect(() => {
     const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        mutation.addedNodes.forEach((node) => {
-          if (node instanceof HTMLAudioElement && !node.dataset.backspace) {
-            node.muted = true;
-            node.volume = 0;
-            node.pause();
-            node.srcObject = null;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i]!.addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const node = added[j]!;
+          if (node.nodeType === 1 && (node as Element).tagName === 'AUDIO') {
+            const audio = node as HTMLAudioElement;
+            if (!audio.dataset.backspace) {
+              audio.muted = true;
+              audio.volume = 0;
+              audio.pause();
+              audio.srcObject = null;
+            }
           }
-        });
+        }
       }
     });
     observer.observe(document.body, { childList: true, subtree: true });
@@ -288,7 +293,18 @@ export function AppLayout() {
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const isMobile = useUIStore((s) => s.isMobile);
   
-  const channels = useSpaceStore((s) => s.channels);
+  const firstSpaceChannelId = useSpaceStore((s) => {
+    if (!spaceId || spaceId === '@me') return null;
+    const first = s.channels[0];
+    if (!first) return null;
+    return s.channelToSpaceMap.get(first.id) === spaceId ? first.id : null;
+  });
+  const hasCurrentChannelInSpace = useSpaceStore((s) => {
+    if (!spaceId || spaceId === '@me' || !channelId) return true;
+    const first = s.channels[0];
+    if (!first || s.channelToSpaceMap.get(first.id) !== spaceId) return true;
+    return s.channels.some((c) => c.id === channelId);
+  });
 
   const {
     connect: connectVoice,
@@ -369,39 +385,30 @@ export function AppLayout() {
   // user past the sidebar straight into a chat screen, with no clean back path.
   useEffect(() => {
     if (useUIStore.getState().isMobile) return;
-    if (!spaceId || spaceId === '@me' || channelId) return;
-    if (channels.length === 0) return;
-
-    const firstChannel = channels[0];
-    if (!firstChannel) return;
+    if (!spaceId || spaceId === '@me' || channelId || !firstSpaceChannelId) return;
 
     // Guard: only redirect when channels belong to the target server.
     // `channels` is shared per-view state set by loadSpaceDetail (async).
     // Without this check, stale channels from a previously viewed server
     // would cause a wrong redirect during the fetch window.
-    const { channelToSpaceMap } = useSpaceStore.getState();
-    if (channelToSpaceMap.get(firstChannel.id) !== spaceId) return;
+    const { channels, channelToSpaceMap } = useSpaceStore.getState();
+    const firstChannel = channels[0];
+    if (!firstChannel || channelToSpaceMap.get(firstChannel.id) !== spaceId) return;
 
     const lastId = useUIStore.getState().lastChannelPerSpace[spaceId];
     const target = (lastId && channels.find((c) => c.id === lastId)) || firstChannel;
     if (target) {
       navigate(`/channels/${spaceId}/${target.id}`, { replace: true });
     }
-  }, [spaceId, channelId, channels, navigate]);
+  }, [spaceId, channelId, firstSpaceChannelId, navigate]);
 
   // Guard: redirect when URL channelId no longer exists (deleted, permission revoked, etc.)
   useEffect(() => {
-    if (!spaceId || spaceId === '@me' || !channelId) return;
-    if (channels.length === 0) return;
-
-    const { channelToSpaceMap } = useSpaceStore.getState();
-    const firstCh = channels[0];
-    if (!firstCh || channelToSpaceMap.get(firstCh.id) !== spaceId) return;
-
-    if (!channels.some(c => c.id === channelId)) {
+    if (!spaceId || spaceId === '@me' || !channelId || !firstSpaceChannelId) return;
+    if (!hasCurrentChannelInSpace) {
       navigate(`/channels/${spaceId}`, { replace: true });
     }
-  }, [spaceId, channelId, channels, navigate]);
+  }, [spaceId, channelId, firstSpaceChannelId, hasCurrentChannelInSpace, navigate]);
 
   if (!user || showBootSkeleton) {
     return (

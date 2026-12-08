@@ -146,18 +146,170 @@ function getImageEmbedSourceUrl(content: string | null, embeds: Embed[]): string
   return hasMatchingImageEmbed ? trimmed : null;
 }
 
+interface MessageHoverActionsProps {
+  hoverSubscriberRef: React.MutableRefObject<((hovered: boolean) => void) | null>;
+  canAddReactions: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  showReactionPicker: boolean;
+  forceOpen: boolean;
+  reactionPickerBtnRef: React.RefObject<HTMLButtonElement>;
+  onToggleReaction: (emoji: string) => void;
+  onToggleReactionPicker: () => void;
+  onReply: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}
+
+const MessageHoverActions = React.memo(function MessageHoverActions({
+  hoverSubscriberRef,
+  canAddReactions,
+  canEdit,
+  canDelete,
+  showReactionPicker,
+  forceOpen,
+  reactionPickerBtnRef,
+  onToggleReaction,
+  onToggleReactionPicker,
+  onReply,
+  onEdit,
+  onDelete,
+}: MessageHoverActionsProps) {
+  const { t } = useTranslation(['chat', 'common']);
+  const [hovered, setHovered] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const confirmDeleteTimeout = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => {
+    hoverSubscriberRef.current = (nextHovered: boolean) => {
+      setHovered(nextHovered);
+      if (!nextHovered) {
+        setConfirmingDelete((wasConfirming) => {
+          if (wasConfirming) {
+            clearTimeout(confirmDeleteTimeout.current);
+            confirmDeleteTimeout.current = setTimeout(() => setConfirmingDelete(false), 2000);
+          }
+          return wasConfirming;
+        });
+      }
+    };
+    return () => {
+      hoverSubscriberRef.current = null;
+      clearTimeout(confirmDeleteTimeout.current);
+    };
+  }, [hoverSubscriberRef]);
+
+  const startDeleteConfirm = () => {
+    setConfirmingDelete(true);
+    clearTimeout(confirmDeleteTimeout.current);
+    confirmDeleteTimeout.current = setTimeout(() => setConfirmingDelete(false), 3000);
+  };
+
+  const cancelDeleteConfirm = () => {
+    setConfirmingDelete(false);
+    clearTimeout(confirmDeleteTimeout.current);
+  };
+
+  if (!hovered && !forceOpen && !confirmingDelete) return null;
+
+  return (
+    <div className="absolute -top-[18px] right-4 flex items-center bg-surface-elevated border border-border-soft shadow-md rounded-[10px] overflow-hidden z-10 h-8">
+      {canAddReactions && (
+        <div className="flex items-center px-1 border-r border-white/[0.06] h-full">
+          {['👍', '❤️', '😂', '😮'].map((emoji) => (
+            <button
+              key={emoji}
+              onClick={() => onToggleReaction(emoji)}
+              className="p-1 hover:bg-interactive-hover rounded transition-colors text-[16px] leading-none"
+            >
+              {emoji}
+            </button>
+          ))}
+          <button
+            ref={reactionPickerBtnRef}
+            onClick={onToggleReactionPicker}
+            className={`p-1 hover:bg-interactive-hover rounded transition-colors text-[14px] leading-none ${
+              showReactionPicker ? 'text-accent-primary' : 'text-txt-tertiary hover:text-txt-secondary'
+            }`}
+            title={t('common:actions.addReaction')}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-13h-2v4H7v2h4v4h2v-4h4v-2h-4V7z" />
+            </svg>
+          </button>
+        </div>
+      )}
+      <button
+        onClick={onReply}
+        className="px-2 h-full text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors flex items-center justify-center"
+        title={t('common:actions.reply')}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M10 9V5L3 12L10 19V14.9C15 14.9 18.5 16.5 21 20C20 15 17 10 10 9Z" />
+        </svg>
+      </button>
+      {canEdit && (
+        <button
+          onClick={onEdit}
+          className="px-2 h-full text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors flex items-center justify-center"
+          title={t('common:actions.edit')}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
+          </svg>
+        </button>
+      )}
+      {canDelete && (
+        <button
+          onClick={() => {
+            if (confirmingDelete) {
+              cancelDeleteConfirm();
+              onDelete();
+            } else {
+              startDeleteConfirm();
+            }
+          }}
+          className={`px-2 h-full transition-colors duration-150 flex items-center justify-center relative w-9 ${
+            confirmingDelete
+              ? 'bg-green-500/20 text-green-400'
+              : 'text-txt-tertiary hover:text-txt-danger hover:bg-interactive-hover'
+          }`}
+          title={confirmingDelete ? t('chat:message.actions.confirmDelete') : t('common:actions.delete')}
+        >
+          {/* Trash icon */}
+          <svg
+            width="20" height="20" viewBox="0 0 24 24" fill="currentColor"
+            className={`absolute transition-all duration-150 ${
+              confirmingDelete ? 'scale-0 opacity-0' : 'scale-100 opacity-100'
+            }`}
+          >
+            <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+          </svg>
+          {/* Checkmark icon */}
+          <svg
+            width="20" height="20" viewBox="0 0 24 24" fill="currentColor"
+            className={`absolute transition-all duration-150 ${
+              confirmingDelete ? 'scale-100 opacity-100' : 'scale-0 opacity-0'
+            }`}
+          >
+            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+});
+
 export const Message = React.memo(function Message({ message, isCompact, isFirstInGroup, previousMessageId }: MessageProps) {
   const { t } = useTranslation(['chat', 'common']);
   const fmt = useFormatters();
   const [editContent, setEditContent] = useState(message.content ?? '');
-  const [isHovered, setIsHovered] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
   // The reaction picker, and what opened it: the "+" of the hover bar, or the
   // message menu ('row'). On desktop it hangs off that button or the message
   // row; on mobile it is a bottom sheet whatever opened it.
   const [reactionPicker, setReactionPicker] = useState<'button' | 'row' | null>(null);
   const showReactionPicker = reactionPicker !== null;
-  const confirmDeleteTimeout = useRef<ReturnType<typeof setTimeout>>();
+  const hoverSubscriberRef = useRef<((hovered: boolean) => void) | null>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const reactionPickerBtnRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -168,7 +320,6 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
   const isEditing = useChatStore((s) => !pending && s.editingMessageId === message.id);
   const setEditingMessage = useChatStore((s) => s.setEditingMessage);
   const deleteMessage = useChatStore((s) => s.deleteMessage);
-  const members = useSpaceStore((s) => s.members);
   const openUserProfile = useUIStore((s) => s.openUserProfile);
   const isMobile = useUIStore((s) => s.isMobile);
   const jumpToMessage = useMessageJump();
@@ -223,22 +374,21 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
     setEditContent(message.content ?? '');
     setEditingMessage(null);
   };
-  const channelPermissions = useSpaceStore((s) => s.channelPermissions);
-  const myChPerms = channelPermissions.get(message.channelId);
+  const myChPerms = useSpaceStore((s) => (message.channelId ? s.channelPermissions.get(message.channelId) : undefined));
   const isDmMessage = isPendingMessage(message)
     ? !!message.dmChannelId || !message.channelId
     : !!(message as MessageWithUser & { dmChannelId?: string }).dmChannelId || !message.channelId;
   const dmChannelId = isPendingMessage(message)
     ? message.dmChannelId
     : (message as MessageWithUser & { dmChannelId?: string }).dmChannelId;
-  const dmChannels = useSpaceStore((s) => s.dmChannels);
   // Read-only enforcement (client mirror of the server guard): a dead 1-on-1 DM
   // (partner tombstoned) accepts no reaction mutations. Existing reactions still
   // DISPLAY, but the add/toggle affordances are withdrawn since the server drops them.
-  const isDeadDmThread = !!dmChannelId && (() => {
-    const dm = dmChannels.find(d => d.id === dmChannelId);
+  const isDeadDmThread = useSpaceStore((s) => {
+    if (!dmChannelId) return false;
+    const dm = s.dmChannels.find((d) => d.id === dmChannelId);
     return dm ? isDeletedPartnerDm(dm, { self, origin: messageOrigin }) : false;
-  })();
+  });
   const canManageMessages = hasPermissionBit(myChPerms, PermissionBits.MANAGE_MESSAGES);
   const canSendMessages = isDmMessage || hasPermissionBit(myChPerms, PermissionBits.SEND_MESSAGES);
   const canDelete = isAuthor || canManageMessages;
@@ -283,22 +433,6 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
     if (group) group.push(r);
     else reactionGroups.set(r.emoji, [r]);
   }
-
-  // Auto-cancel delete confirmation after timeout
-  const startDeleteConfirm = useCallback(() => {
-    setConfirmingDelete(true);
-    clearTimeout(confirmDeleteTimeout.current);
-    confirmDeleteTimeout.current = setTimeout(() => setConfirmingDelete(false), 3000);
-  }, []);
-
-  const cancelDeleteConfirm = useCallback(() => {
-    setConfirmingDelete(false);
-    clearTimeout(confirmDeleteTimeout.current);
-  }, []);
-
-  useEffect(() => {
-    return () => clearTimeout(confirmDeleteTimeout.current);
-  }, []);
 
   const isGifOnly = isGifOnlyMessage(message.content);
   // A sticker draws its own image: no edit (its content is a token, not
@@ -429,23 +563,29 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
     : (_rawMsgUser ? _canonicalMsgUser : message.user);
   const displayOrigin = isAuthor && currentUser ? '' : messageOrigin;
 
-  const spaces = useSpaceStore((s) => s.spaces);
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
-  const ownerId = spaces.find(s => s.id === currentSpaceId)?.ownerId;
+  const ownerId = useSpaceStore((s) => (
+    s.currentSpaceId ? s.spaces.find((sp) => sp.id === s.currentSpaceId)?.ownerId : undefined
+  ));
+  const authorSpaceMember = useSpaceStore((s) => (
+    isDmMessage ? undefined : s.members.find((m) => m.userId === message.userId)
+  ));
+  const replyAuthorId = message.replyTo?.userId;
+  const replySpaceMember = useSpaceStore((s) => (
+    isDmMessage || !replyAuthorId ? undefined : s.members.find((m) => m.userId === replyAuthorId)
+  ));
 
   // The author's row in the space's roster: it gives the name colour and the
   // nickname. message.userId is the id on the space's instance, the id the
   // loaded member list carries. A DM has no roster.
-  const spaceMemberOf = (userId: string) => (isDmMessage ? undefined : members.find(m => m.userId === userId));
-  const displayName = spaceMemberName(spaceMemberOf(message.userId), displayIdentity);
+  const displayName = spaceMemberName(authorSpaceMember, displayIdentity);
 
-  const getMemberDisplayColor = (userId: string) => {
+  const getMemberDisplayColor = (userId: string, member: typeof authorSpaceMember) => {
     if (isDmMessage) return { color: '#d8d8de' };
-    const member = spaceMemberOf(userId);
     return { color: memberNameColor(member ?? { userId, roles: [] }, ownerId) ?? '#d8d8de' };
   };
 
-  const roleColor = getMemberDisplayColor(message.userId);
+  const roleColor = getMemberDisplayColor(message.userId, authorSpaceMember);
 
   // A space message's author is a member of the space it was posted in; the
   // profile opened from it shows their roles there. message.userId is the id
@@ -483,7 +623,7 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
     }
   };
 
-  const replyRoleColor = (msg: { userId: string }) => getMemberDisplayColor(msg.userId);
+  const replyRoleColor = (msg: { userId: string }) => getMemberDisplayColor(msg.userId, replySpaceMember);
 
   // Mention highlighting, by the rule the alert uses (`messageMentions`): a
   // `<@id>` token for my id on the channel's origin, not my home id (#332),
@@ -511,14 +651,8 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
           ? 'bg-accent-amber/10 border-l-2 border-l-accent-amber hover:bg-accent-amber/15'
           : 'hover:bg-[rgba(255,255,255,0.025)]'
       }`}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => {
-        setIsHovered(false);
-        if (confirmingDelete) {
-          clearTimeout(confirmDeleteTimeout.current);
-          confirmDeleteTimeout.current = setTimeout(() => setConfirmingDelete(false), 2000);
-        }
-      }}
+      onMouseEnter={() => hoverSubscriberRef.current?.(true)}
+      onMouseLeave={() => hoverSubscriberRef.current?.(false)}
     >
       {/* Reply header row aligned directly above the avatar and message body */}
       {message.replyTo && (() => {
@@ -526,7 +660,7 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
         const replyIdentity = isMine(replyTo.user, messageOrigin, self) && currentUser
           ? currentUser
           : (_rawReplyUser ? _canonicalReplyUser : replyTo.user);
-        const replyDisplayName = spaceMemberName(spaceMemberOf(replyTo.userId), replyIdentity);
+        const replyDisplayName = spaceMemberName(replySpaceMember, replyIdentity);
         const preview = (
           <>
             <Avatar src={replyIdentity.avatar} name={replyDisplayName} size={16} user={replyIdentity} />
@@ -801,92 +935,22 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
         />
       )}
 
-      {/* Action buttons on hover */}
-      {showInteractions && (isHovered || reactionPicker === 'button' || confirmingDelete) && !isEditing && (
-        <div className="absolute -top-[18px] right-4 flex items-center glass rounded-[10px] overflow-hidden z-10 h-8">
-          {canAddReactions && (
-            <div className="flex items-center px-1 border-r border-white/[0.06] h-full">
-              {['👍', '❤️', '😂', '😮'].map(emoji => (
-                <button
-                  key={emoji}
-                  onClick={() => toggleReaction(emoji)}
-                  className="p-1 hover:bg-interactive-hover rounded transition-colors text-[16px] leading-none"
-                >
-                  {emoji}
-                </button>
-              ))}
-              <button
-                ref={reactionPickerBtnRef}
-                onClick={() => setReactionPicker((v) => (v ? null : 'button'))}
-                className={`p-1 hover:bg-interactive-hover rounded transition-colors text-[14px] leading-none ${
-                  showReactionPicker ? 'text-accent-primary' : 'text-txt-tertiary hover:text-txt-secondary'
-                }`}
-                title={t('common:actions.addReaction')}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm1-13h-2v4H7v2h4v4h2v-4h4v-2h-4V7z" />
-                </svg>
-              </button>
-            </div>
-          )}
-          <button
-            onClick={startReply}
-            className="px-2 h-full text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-all flex items-center justify-center"
-            title={t('common:actions.reply')}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M10 9V5L3 12L10 19V14.9C15 14.9 18.5 16.5 21 20C20 15 17 10 10 9Z" />
-            </svg>
-          </button>
-          {canEdit && (
-            <button
-              onClick={startEditing}
-              className="px-2 h-full text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-all flex items-center justify-center"
-              title={t('common:actions.edit')}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
-              </svg>
-            </button>
-          )}
-          {canDelete && (
-            <button
-              onClick={() => {
-                if (confirmingDelete) {
-                  cancelDeleteConfirm();
-                  deleteMessage(message.id, channelKey);
-                } else {
-                  startDeleteConfirm();
-                }
-              }}
-              className={`px-2 h-full transition-all duration-150 flex items-center justify-center relative w-9 ${
-                confirmingDelete
-                  ? 'bg-green-500/20 text-green-400'
-                  : 'text-txt-tertiary hover:text-txt-danger hover:bg-interactive-hover'
-              }`}
-              title={confirmingDelete ? t('chat:message.actions.confirmDelete') : t('common:actions.delete')}
-            >
-              {/* Trash icon */}
-              <svg
-                width="20" height="20" viewBox="0 0 24 24" fill="currentColor"
-                className={`absolute transition-all duration-150 ${
-                  confirmingDelete ? 'scale-0 opacity-0' : 'scale-100 opacity-100'
-                }`}
-              >
-                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
-              </svg>
-              {/* Checkmark icon */}
-              <svg
-                width="20" height="20" viewBox="0 0 24 24" fill="currentColor"
-                className={`absolute transition-all duration-150 ${
-                  confirmingDelete ? 'scale-100 opacity-100' : 'scale-0 opacity-0'
-                }`}
-              >
-                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
-              </svg>
-            </button>
-          )}
-        </div>
+      {/* Action buttons on hover — isolated in a lightweight memoized child so hovering never re-renders the Message body */}
+      {showInteractions && !isEditing && (
+        <MessageHoverActions
+          hoverSubscriberRef={hoverSubscriberRef}
+          canAddReactions={canAddReactions}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          showReactionPicker={showReactionPicker}
+          forceOpen={reactionPicker === 'button'}
+          reactionPickerBtnRef={reactionPickerBtnRef}
+          onToggleReaction={toggleReaction}
+          onToggleReactionPicker={() => setReactionPicker((v) => (v ? null : 'button'))}
+          onReply={startReply}
+          onEdit={startEditing}
+          onDelete={() => deleteMessage(message.id, channelKey)}
+        />
       )}
     </div>
   );

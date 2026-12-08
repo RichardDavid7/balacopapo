@@ -598,7 +598,7 @@ function FolderSlot({
 
 // ─── SpaceSidebar (main component) ────────────────────────────────────────
 
-export function SpaceSidebar() {
+export const SpaceSidebar = React.memo(function SpaceSidebar() {
   const { t } = useTranslation(['spaces', 'common']);
   const spaces = useSpaceStore((s) => s.spaces);
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
@@ -1308,4 +1308,4 @@ export function SpaceSidebar() {
       })()}
     </nav>
   );
-}
+});

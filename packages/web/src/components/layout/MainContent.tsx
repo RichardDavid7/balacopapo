@@ -66,34 +66,43 @@ function voiceHeaderClassName(fullscreen: boolean, revealed: boolean): string {
   return `${base} ${overlay} ${visibility}`;
 }
 
-export function MainContent() {
+const ConnectedVoiceGrid = React.memo(function ConnectedVoiceGrid({
+  fullscreen,
+  chromeRevealed,
+}: {
+  fullscreen: boolean;
+  chromeRevealed: boolean;
+}) {
+  const participants = useVoiceStore((s) => s.participants);
+  return <VoiceGrid participants={participants} fullscreen={fullscreen} chromeRevealed={chromeRevealed} />;
+});
+
+export const MainContent = React.memo(function MainContent() {
   // 1. ALL HOOKS AT THE TOP
   const { t } = useTranslation(['spaces', 'social', 'common']);
-  const channels = useSpaceStore((s) => s.channels);
   const currentChannelId = useChatStore((s) => s.currentChannelId);
+  const channel = useSpaceStore((s) => (currentChannelId ? s.channels.find((c) => c.id === currentChannelId) : undefined));
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
   const voiceChatOpen = useUIStore((s) => s.voiceChatOpen);
   const voiceFullscreen = useUIStore((s) => s.voiceFullscreen);
   const setVoiceFullscreen = useUIStore((s) => s.setVoiceFullscreen);
-  const participants = useVoiceStore((s) => s.participants);
-  const watchingStreams = useVoiceStore((s) => s.watchingStreams);
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
-  const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
+  const controlledHostId = rcImmersiveMode && rcControllingHost ? rcControllingHost.hostUserId : null;
+  const p2pHostLive = useP2PScreenShareStore((s) => {
+    if (!controlledHostId) return false;
+    const inbound = s.inboundStreams[controlledHostId];
+    return Boolean(inbound?.state === 'connected' && inbound.videoTrack?.readyState === 'live');
+  });
+  const isImmersiveControl = useVoiceStore((s) => {
+    if (!controlledHostId || !s.watchingStreams.has(controlledHostId)) return false;
+    return s.participants.some((p) => {
+      if (p.isLocal || p.userId !== controlledHostId || !p.isScreenSharing) return false;
+      return p.screenTrack?.readyState === 'live' || p2pHostLive;
+    });
+  });
   const pointMode = useStreamPointerStore((s) => s.pointMode);
   const isPointingGesture = useStreamPointerStore((s) => s.isPointingGesture);
-  const isImmersiveControl = Boolean(
-    rcControllingHost
-    && rcImmersiveMode
-    && watchingStreams.has(rcControllingHost.hostUserId)
-    && participants.some((p) => {
-      if (p.isLocal || p.userId !== rcControllingHost.hostUserId || !p.isScreenSharing) return false;
-      const hasLiveSfu = p.screenTrack?.readyState === 'live';
-      const inbound = p2pInboundStreams[p.userId];
-      const hasLiveP2P = inbound?.state === 'connected' && inbound.videoTrack?.readyState === 'live';
-      return hasLiveSfu || hasLiveP2P;
-    }),
-  );
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const isLiveKitConnected = useVoiceStore((s) => s.isLiveKitConnected);
   const connectionError = useVoiceStore((s) => s.connectionError);
@@ -103,10 +112,15 @@ export function MainContent() {
   const isProjectHubPage = location.pathname === '/backspace';
   // The DM call's conversation as this client opens it (never the call's key).
   const { dmChannelId: dmCallChannel } = useActiveDmCall();
+  const activeCallParticipantCount = useVoiceStore((s) =>
+    (!!currentChannelId && (s.currentVoiceChannelId === currentChannelId || dmCallChannel === currentChannelId))
+      ? s.participants.length
+      : 0,
+  );
   const outgoingCall = useVoiceStore((s) => s.outgoingCall);
   const canStartCall = useVoiceStore(canStartDmCall);
   const dmCallRunning = useVoiceStore((s) => !!currentChannelId && isDmCallRunning(s, currentChannelId));
-  const dmChannels = useSpaceStore((s) => s.dmChannels);
+  const _dmChannel = useSpaceStore((s) => (currentChannelId ? s.dmChannels.find((dm) => dm.id === currentChannelId) : undefined));
   const openModal = useUIStore((s) => s.openModal);
   const socialFriends = useSocialStore((s) => s.friends);
   const socialRequests = useSocialStore((s) => s.requests);
@@ -131,7 +145,6 @@ export function MainContent() {
   // Resolve the DM header's "first other" member through the canonical view
   // cache. The hook must be called unconditionally at the component top, so we
   // pass a fallback when there is no current DM channel or 1-on-1 partner.
-  const _dmChannel = dmChannels.find(dm => dm.id === currentChannelId);
   const dmViewer = useDmViewer(_dmChannel?.id);
   const _rawFirstOther = _dmChannel?.members.filter(m => !isMine(m, dmViewer.origin, dmViewer.self))[0] ?? null;
   const _FALLBACK_USER = { id: '', username: '', createdAt: 0, isAdmin: false, replicatedInstances: [] } as unknown as User;
@@ -223,7 +236,6 @@ export function MainContent() {
   }, [voiceFullscreen, getFullscreenElement]);
 
   // 2. LOGIC AND EARLY RETURNS
-  const channel = channels.find(c => c.id === currentChannelId);
   const isVoiceChannel = channel?.type === 'voice';
 
   if (showDms || isExplorePage || isProjectHubPage || !currentSpaceId) {
@@ -237,7 +249,7 @@ export function MainContent() {
       );
     }
 
-    const dmChannel = dmChannels.find(dm => dm.id === currentChannelId);
+    const dmChannel = _dmChannel;
     const otherMembers = dmChannel?.members.filter(m => !isMine(m, dmViewer.origin, dmViewer.self)) ?? [];
     const isGroupDm = !!dmChannel?.ownerId;
     // Use the canonicalized view of the 1-on-1 partner (resolved above the
@@ -320,7 +332,7 @@ export function MainContent() {
                 ) : isLiveKitConnected ? (
                   <>
                     <span className="text-xs text-status-online font-medium ml-2">{t('spaces:main.voice.connected')}</span>
-                    <span className="text-xs text-txt-tertiary ml-1">{t('spaces:main.voice.inCall', { count: participants.length })}</span>
+                    <span className="text-xs text-txt-tertiary ml-1">{t('spaces:main.voice.inCall', { count: activeCallParticipantCount })}</span>
                   </>
                 ) : (
                   <span className="text-xs text-status-idle font-medium ml-2">{t('spaces:main.voice.connecting')}</span>
@@ -335,8 +347,7 @@ export function MainContent() {
 
           <div className="flex-1 flex overflow-hidden min-h-0">
             <div className={`flex-1 min-w-0 flex relative ${voiceFullscreen || isImmersiveControl ? 'p-0 bg-black' : 'pb-20'}`}>
-              <VoiceGrid
-                participants={participants}
+              <ConnectedVoiceGrid
                 fullscreen={voiceFullscreen}
                 chromeRevealed={chromeRevealed}
               />
@@ -629,7 +640,7 @@ export function MainContent() {
                 ) : isLiveKitConnected ? (
                   <>
                     <span className="text-xs text-status-online font-medium shrink-0">{t('spaces:main.voice.connected')}</span>
-                    <span className="text-xs text-txt-tertiary shrink-0">{t('spaces:main.voice.participants', { count: participants.length })}</span>
+                    <span className="text-xs text-txt-tertiary shrink-0">{t('spaces:main.voice.participants', { count: activeCallParticipantCount })}</span>
                   </>
                 ) : (
                   <span className="text-xs text-status-idle font-medium shrink-0">{t('spaces:main.voice.connecting')}</span>
@@ -651,8 +662,7 @@ export function MainContent() {
 
         <div className="flex-1 flex overflow-hidden min-h-0">
           <div className={`flex-1 min-w-0 flex relative ${voiceFullscreen || isImmersiveControl ? 'p-0 bg-black' : 'pb-20'}`}>
-            <VoiceGrid
-              participants={participants}
+            <ConnectedVoiceGrid
               fullscreen={voiceFullscreen}
               chromeRevealed={chromeRevealed}
             />
@@ -705,4 +715,4 @@ export function MainContent() {
       />
     </div>
   );
-}
+});

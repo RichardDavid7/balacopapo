@@ -367,8 +367,10 @@
     background-position: var(--wallpaper-pos-x, 50%) var(--wallpaper-pos-y, 50%);
     background-repeat: no-repeat;
     filter: blur(var(--wallpaper-blur, 0px));
-    transform: scale(var(--wallpaper-bleed-scale, 1));
+    transform: translateZ(0) scale(var(--wallpaper-bleed-scale, 1));
     transform-origin: center center;
+    will-change: transform;
+    backface-visibility: hidden;
   }
 
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) body::after {
@@ -597,10 +599,8 @@
     backface-visibility: hidden;
   }
 
-  /* Reaction pill glass — lighter blur for small inline elements */
+  /* Reaction pill — translucent tint without per-item backdrop-filter readback passes */
   .glass-pill {
-    -webkit-backdrop-filter: blur(12px) saturate(110%);
-    backdrop-filter: blur(12px) saturate(110%);
     background: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.03);
