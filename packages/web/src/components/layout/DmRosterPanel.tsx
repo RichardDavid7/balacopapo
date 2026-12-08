@@ -1,17 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { UNSAFE_NavigationContext } from 'react-router-dom';
 import type { User } from '@backspace/shared';
 import { useChatStore } from '../../stores/chatStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
-import { useSocialStore } from '../../stores/socialStore';
+import { useSocialStore, type TaggedFriendRequest } from '../../stores/socialStore';
 import { isMine, parseFederatedUsername, userKey } from '../../utils/identity';
+import { getFriendshipStatus } from '../../utils/friendshipStatus';
+import { friendRequestTarget } from '../../utils/friendRequestTarget';
+import { runMemberAction, sendMemberMessage } from './memberMenu/memberSocialActions';
 import { useDmViewer } from '../../hooks/useDmViewer';
 import { kickFromGroupDm, transferGroupDmOwnership } from '../../utils/groupDmOwnerActions';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DmMemberRow, type DmMemberRowAction } from './DmMemberRow';
 import { visualPixels } from '../../platform/interfaceScale';
 import { pointAnchor } from '../../hooks/useFloatingPosition';
+
+const EMPTY_REQUESTS: TaggedFriendRequest[] = [];
 
 /**
  * Right-side roster for group DMs. Mirrors `MemberSidebar`'s layout language
@@ -34,7 +40,12 @@ export function DmRosterPanel() {
   const showDms = useUIStore((s) => s.showDms);
 
   const friends = useSocialStore((s) => s.friends);
+  const requests = useSocialStore((s) => s.requests) ?? EMPTY_REQUESTS;
   const removeFriendStore = useSocialStore((s) => s.removeFriend);
+  const navCtx = useContext(UNSAFE_NavigationContext);
+  const navigate = useCallback((path: string) => {
+    navCtx?.navigator?.push(path);
+  }, [navCtx]);
 
   const dmChannel = useMemo(
     () => dmChannels.find((dm) => dm.id === currentChannelId) ?? null,
@@ -90,6 +101,15 @@ export function DmRosterPanel() {
     return friends.some((f) => userKey(f, f._instanceOrigin) === key);
   };
 
+  const friendshipOf = (m: User) =>
+    getFriendshipStatus({
+      viewedUser: m,
+      origin: viewer.origin,
+      self: viewer.self,
+      friends,
+      requests,
+    });
+
   const handleMenuAction = async (action: DmMemberRowAction, member: User) => {
     if (action === 'profile') {
       // Profile popout is anchored by DmMemberRow itself (matches the
@@ -99,12 +119,63 @@ export function DmRosterPanel() {
       openUserProfile(member, viewer.origin, pointAnchor(visualPixels(100), visualPixels(100)));
       return;
     }
+    if (action === 'send-message') {
+      await runMemberAction(() => sendMemberMessage(member, viewer.origin, navigate));
+      return;
+    }
     if (action === 'kick') {
       setPendingKick(member);
       return;
     }
     if (action === 'transfer') {
       setPendingTransfer(member);
+      return;
+    }
+    if (action === 'add-friend') {
+      await runMemberAction(() =>
+        useSocialStore.getState().sendFriendRequest(friendRequestTarget(member, viewer.origin)),
+      );
+      return;
+    }
+    if (action === 'cancel-friend') {
+      const status = friendshipOf(member);
+      if (status.state === 'outbound_pending') {
+        await runMemberAction(() =>
+          useSocialStore.getState().cancelFriendRequest(
+            status.request.id,
+            status.request._instanceOrigin,
+            status.request.user ?? undefined,
+          ),
+        );
+      }
+      return;
+    }
+    if (action === 'accept-friend') {
+      const status = friendshipOf(member);
+      if (status.state === 'inbound_pending') {
+        await runMemberAction(() =>
+          useSocialStore.getState().updateFriendRequest(
+            status.request.id,
+            status.request._instanceOrigin,
+            'accepted',
+            status.request.user ?? undefined,
+          ),
+        );
+      }
+      return;
+    }
+    if (action === 'decline-friend') {
+      const status = friendshipOf(member);
+      if (status.state === 'inbound_pending') {
+        await runMemberAction(() =>
+          useSocialStore.getState().updateFriendRequest(
+            status.request.id,
+            status.request._instanceOrigin,
+            'declined',
+            status.request.user ?? undefined,
+          ),
+        );
+      }
       return;
     }
     if (action === 'remove-friend') {
@@ -196,6 +267,7 @@ export function DmRosterPanel() {
               origin={viewer.origin}
               callerIsOwner={callerIsOwner}
               isFriend={isFriendOfCaller(ownerMember)}
+              friendshipStatus={friendshipOf(ownerMember).state}
               showKebab
               onMenuAction={handleMenuAction}
             />
@@ -216,6 +288,7 @@ export function DmRosterPanel() {
                 origin={viewer.origin}
                 callerIsOwner={callerIsOwner}
                 isFriend={isFriendOfCaller(m)}
+                friendshipStatus={friendshipOf(m).state}
                 showKebab
                 onMenuAction={handleMenuAction}
               />
@@ -237,6 +310,7 @@ export function DmRosterPanel() {
                 origin={viewer.origin}
                 callerIsOwner={callerIsOwner}
                 isFriend={isFriendOfCaller(m)}
+                friendshipStatus={friendshipOf(m).state}
                 showKebab
                 onMenuAction={handleMenuAction}
               />

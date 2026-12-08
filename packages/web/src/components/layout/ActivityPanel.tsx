@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import { useSocialStore, type TaggedFriend } from '../../stores/socialStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { useActivityStore, activitiesFor } from '../../stores/activityStore';
 import { Avatar } from '../ui/Avatar';
 import { ActivityCard, hasRichActivity, getActivityAccentClass } from '../ui/ActivityCard';
@@ -9,6 +11,7 @@ import type { Activity, User } from '@backspace/shared';
 import { getPrimaryActivity } from '@backspace/shared/src/activities.js';
 import { parseFederatedUsername, isFederationGlobeApplicable } from '../../utils/identity';
 import { useCanonicalUserView } from '../../utils/userViewLookup';
+import { friendshipMenuItems, runMemberAction, sendMemberMessage } from './memberMenu/memberSocialActions';
 
 function ActivityFriendRow({
   friend,
@@ -17,6 +20,7 @@ function ActivityFriendRow({
   isRichActivity,
   accentClass,
   onClickFriend,
+  onContextMenuFriend,
 }: {
   friend: TaggedFriend;
   isOffline: boolean;
@@ -24,6 +28,7 @@ function ActivityFriendRow({
   isRichActivity: boolean;
   accentClass: string;
   onClickFriend: (e: React.MouseEvent, friend: TaggedFriend) => void;
+  onContextMenuFriend: (e: React.MouseEvent, friend: TaggedFriend, canonical: User) => void;
 }) {
   const canonical = useCanonicalUserView(friend as unknown as User, friend._instanceOrigin);
   const { baseName } = parseFederatedUsername(canonical.username);
@@ -35,7 +40,9 @@ function ActivityFriendRow({
 
   return (
     <div
+      data-context-menu
       onClick={(e) => onClickFriend(e, friend)}
+      onContextMenu={(e) => onContextMenuFriend(e, friend, canonical)}
       className={rowClass}
     >
       <Avatar
@@ -65,7 +72,8 @@ function ActivityFriendRow({
 }
 
 export function ActivityPanel() {
-  const { t } = useTranslation(['social', 'common']);
+  const { t } = useTranslation(['spaces', 'social', 'common']);
+  const navigate = useNavigate();
   const friends = useSocialStore((s) => s.friends);
   const loadFriends = useSocialStore((s) => s.loadFriends);
   const memberListOpen = useUIStore((s) => s.memberListOpen);
@@ -127,6 +135,33 @@ export function ActivityPanel() {
     );
   };
 
+  const handleFriendContextMenu = (e: React.MouseEvent, friend: TaggedFriend, canonical: User) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = e.currentTarget.getBoundingClientRect();
+    const socialItems = friendshipMenuItems(canonical, friend._instanceOrigin, t);
+    const items: ContextMenuItem[] = [
+      {
+        key: 'profile',
+        type: 'action',
+        label: t('spaces:members.menu.profile'),
+        onClick: () => {
+          openUserProfile(canonical, friend._instanceOrigin, anchor, 'left');
+        },
+      },
+      {
+        key: 'send-message',
+        type: 'action',
+        label: t('social:profile.sendMessage'),
+        onClick: () => {
+          void runMemberAction(() => sendMemberMessage(canonical, friend._instanceOrigin, navigate));
+        },
+      },
+      ...(socialItems.length > 0 ? [{ key: 'friend-sep', type: 'separator' as const }, ...socialItems] : []),
+    ];
+    useContextMenuStore.getState().open({ x: e.clientX, y: e.clientY }, items);
+  };
+
   const renderFriend = (friend: TaggedFriend, isOffline = false) => {
     const activities = activitiesFor(userActivities, friend, friend._instanceOrigin);
     const isRichActivity = !isOffline && hasRichActivity(activities);
@@ -141,6 +176,7 @@ export function ActivityPanel() {
         isRichActivity={isRichActivity}
         accentClass={accentClass}
         onClickFriend={handleFriendClick}
+        onContextMenuFriend={handleFriendContextMenu}
       />
     );
   };

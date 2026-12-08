@@ -3,9 +3,12 @@ import path from 'path';
 import sharp from 'sharp';
 import { execFile as execFileCb } from 'child_process';
 import { promisify } from 'util';
+import { parseJxlDimensions } from './jxlHeader.js';
 
 const execFile = promisify(execFileCb);
 const FFMPEG_TIMEOUT = 10_000; // 10 seconds
+const JXL_FFMPEG_TIMEOUT = 15_000;
+const JXL_HEAD_READ_BYTES = 4096;
 
 let ffmpegAvailable: boolean | null = null;
 
@@ -45,11 +48,30 @@ const RESIZABLE_MIMETYPES = new Set([
   'image/webp',
   'image/gif',
   'image/avif',
+  'image/jxl',
   'image/tiff',
 ]);
 
 const THUMBNAIL_MAX_WIDTH = 800;
 const THUMBNAIL_QUALITY = 80;
+const JXL_PREVIEW_MAX_WIDTH = 1280;
+const JXL_PREVIEW_QUALITY = 84;
+const WEBP_THUMBNAIL_OPTIONS = {
+  quality: THUMBNAIL_QUALITY,
+  effort: 5,
+  smartSubsample: true,
+} as const;
+
+async function readHeadBytes(filepath: string, maxBytes: number): Promise<Buffer> {
+  const handle = await fs.promises.open(filepath, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 /**
  * Derive a deterministic thumbnail filename from the original.
@@ -78,6 +100,40 @@ export async function generateThumbnail(
 ): Promise<string | null> {
   if (!isResizableImage(mimetype)) return null;
 
+  if (mimetype === 'image/jxl') {
+    if (!(await checkFfmpeg())) return null;
+    try {
+      const { stdout } = await execFile('ffmpeg', [
+        '-v', 'error',
+        '-i', originalPath,
+        '-frames:v', '1',
+        '-f', 'image2pipe',
+        '-vcodec', 'png',
+        '-',
+      ], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: JXL_FFMPEG_TIMEOUT });
+
+      const pngBuf = stdout as unknown as Buffer;
+      if (!pngBuf || pngBuf.length === 0) return null;
+
+      const originalFilename = path.basename(originalPath);
+      const thumbName = thumbFilename(originalFilename);
+      const thumbPath = path.join(uploadDir, thumbName);
+
+      // Always generate a universal WebP preview for JXL even when width <= 800,
+      // because stock Electron/Chromium relies on _thumb.webp for inline & lightbox display.
+      await sharp(pngBuf)
+        .rotate()
+        .resize({ width: JXL_PREVIEW_MAX_WIDTH, withoutEnlargement: true })
+        .webp({ quality: JXL_PREVIEW_QUALITY, effort: 5, smartSubsample: true })
+        .toFile(thumbPath);
+
+      return thumbName;
+    } catch (err) {
+      console.error('JXL thumbnail generation failed (non-fatal):', err);
+      return null;
+    }
+  }
+
   try {
     const image = sharp(originalPath);
     const metadata = await image.metadata();
@@ -98,7 +154,7 @@ export async function generateThumbnail(
 
     await sharp(originalPath)
       .resize({ width: THUMBNAIL_MAX_WIDTH, withoutEnlargement: true })
-      .webp({ quality: THUMBNAIL_QUALITY })
+      .webp(WEBP_THUMBNAIL_OPTIONS)
       .toFile(thumbPath);
 
     return thumbName;
@@ -121,8 +177,47 @@ export async function checkFfmpeg(): Promise<boolean> {
   return ffmpegAvailable;
 }
 
-/** Extract width/height from an image file using sharp. Works for all formats including animated GIFs and small images. */
-export async function probeImageDimensions(filepath: string): Promise<{ width: number; height: number } | null> {
+/** Extract width/height from an image file using sharp (or ISO/IEC 18181-1 / ffprobe for JXL). */
+export async function probeImageDimensions(
+  filepath: string,
+  mimetype?: string,
+): Promise<{ width: number; height: number } | null> {
+  if (mimetype === 'image/jxl' || filepath.toLowerCase().endsWith('.jxl')) {
+    try {
+      const headBuf = await readHeadBytes(filepath, JXL_HEAD_READ_BYTES);
+      const parsed = parseJxlDimensions(headBuf);
+      if (parsed) return parsed;
+    } catch {
+      // Fall through to ffprobe fallback if available
+    }
+
+    if (await checkFfmpeg()) {
+      try {
+        const { stdout } = await execFile('ffprobe', [
+          '-v', 'error',
+          '-select_streams', 'v:0',
+          '-show_entries', 'stream=width,height',
+          '-of', 'json',
+          '-i', filepath,
+        ], { timeout: FFMPEG_TIMEOUT });
+        const data = JSON.parse(stdout);
+        const stream = data?.streams?.[0];
+        if (
+          typeof stream?.width === 'number'
+          && typeof stream?.height === 'number'
+          && stream.width > 0
+          && stream.height > 0
+        ) {
+          return { width: stream.width, height: stream.height };
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return null;
+  }
+
   try {
     const metadata = await sharp(filepath).metadata();
     if (metadata.width && metadata.height) {
@@ -245,7 +340,7 @@ export async function generateVideoThumbnail(
 
     await sharp(frameBuffer)
       .resize({ width: THUMBNAIL_MAX_WIDTH, withoutEnlargement: true })
-      .webp({ quality: THUMBNAIL_QUALITY })
+      .webp(WEBP_THUMBNAIL_OPTIONS)
       .toFile(thumbPath);
 
     return { thumbnailFilename: thumbName, width: originalWidth, height: originalHeight };

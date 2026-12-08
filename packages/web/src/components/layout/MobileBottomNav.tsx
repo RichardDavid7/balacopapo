@@ -115,7 +115,7 @@ export function MobileBottomNav() {
               <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-notification rounded-full" />
             )}
             {typeof tab.badge === 'number' && (
-              <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 bg-notification text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+              <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 bg-notification text-surface-base text-[10px] font-bold rounded-full flex items-center justify-center">
                 {tab.badge > 99 ? '99+' : tab.badge}
               </span>
             )}

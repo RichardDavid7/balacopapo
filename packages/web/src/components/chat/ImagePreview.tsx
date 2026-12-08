@@ -19,6 +19,7 @@ export function ImagePreview() {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [useFallbackPreview, setUseFallbackPreview] = useState(false);
 
   const dragRef = useRef<{
     pointerId: number;
@@ -51,6 +52,7 @@ export function ImagePreview() {
 
   useEffect(() => {
     resetZoom();
+    setUseFallbackPreview(false);
   }, [imageUrl, resetZoom]);
 
   useEffect(() => {
@@ -69,6 +71,12 @@ export function ImagePreview() {
   }, [imageUrl, closeImagePreview, resetZoom]);
 
   if (!imageUrl) return null;
+
+  const isJxlUrl = /\.jxl(?:[?#]|$)/i.test(imageUrl);
+  const jxlPreviewFallbackUrl = isJxlUrl
+    ? imageUrl.replace(/\.jxl(?=[?#]|$)/i, '_thumb.webp')
+    : null;
+  const displaySrc = useFallbackPreview && jxlPreviewFallbackUrl ? jxlPreviewFallbackUrl : imageUrl;
 
   // Fixed positioning escapes App's 32px title bar and 1px divider. Keep the
   // preview below that native-control area without changing browser layout.
@@ -226,7 +234,7 @@ export function ImagePreview() {
           className="p-1 text-white/70 hover:text-white transition-colors"
           onClick={(e) => {
             e.stopPropagation();
-            copyImageToClipboard(imageUrl);
+            copyImageToClipboard(displaySrc);
           }}
           aria-label={t('chat:preview.copy')}
           title={t('chat:preview.copy')}
@@ -251,7 +259,7 @@ export function ImagePreview() {
         </button>
       </div>
       <img
-        src={imageUrl}
+        src={displaySrc}
         alt={t('chat:preview.alt')}
         draggable={false}
         className={`max-w-[calc(90*var(--app-vw))] max-h-[calc(90*var(--app-vh))] object-contain rounded shadow-elevation-high select-none touch-none ${
@@ -260,6 +268,11 @@ export function ImagePreview() {
         style={{
           transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
           transition: isDragging ? 'none' : 'transform 120ms ease-out',
+        }}
+        onError={() => {
+          if (!useFallbackPreview && jxlPreviewFallbackUrl) {
+            setUseFallbackPreview(true);
+          }
         }}
         onClick={handleImageClick}
         onDoubleClick={handleImageDoubleClick}

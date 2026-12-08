@@ -65,7 +65,7 @@ it('supports dropping and pasting without forwarding files to the message compos
 it.each([
   ['empty', new File([], 'empty.png', { type: 'image/png' }), 'Choose a non-empty image up to 5 MB.'],
   ['oversize', new File([new Uint8Array(MAX_STICKER_BYTES + 1)], 'huge.png', { type: 'image/png' }), 'Choose a non-empty image up to 5 MB.'],
-  ['unsupported', new File(['svg'], 'vector.svg', { type: 'image/svg+xml' }), 'Only PNG, JPEG, WebP and GIF images are supported.'],
+  ['unsupported', new File(['svg'], 'vector.svg', { type: 'image/svg+xml' }), 'Only PNG, JPEG, WebP, GIF, AVIF and JPEG XL images are supported.'],
 ])('rejects %s files before upload', (_case, file, error) => {
   render(<StickerUploadForm onAdded={vi.fn()} onCancel={vi.fn()} capacity={200} />);
   choose(file);
@@ -192,4 +192,27 @@ it('refuses more images than one batch or the collection can take', () => {
   render(<StickerUploadForm onAdded={vi.fn()} onCancel={vi.fn()} capacity={2} />);
   dropFiles(['First', 'Second', 'Third']);
   expect(screen.getByRole('alert')).toHaveTextContent('Your collection has room for 2 more stickers.');
+});
+
+it('accepts AVIF and JPEG XL files including empty-MIME extension fallback', () => {
+  render(<StickerUploadForm onAdded={vi.fn()} onCancel={vi.fn()} capacity={200} />);
+  const input = screen.getByLabelText('Choose image', { selector: 'input' });
+  expect(input).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/jxl,.jxl,.avif');
+
+  choose(new File(['avif-bytes'], 'Crisp.avif', { type: 'image/avif' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toHaveValue('Crisp');
+
+  choose(new File(['jxl-bytes'], 'NextGen.jxl', { type: 'image/jxl' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toHaveValue('NextGen');
+
+  // Windows/Chromium often reports empty MIME type for .jxl and .avif files
+  choose(new File(['jxl-bytes'], 'WindowsClip.jxl', { type: '' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toHaveValue('WindowsClip');
+
+  choose(new File(['avif-bytes'], 'Fallback.avif', { type: '' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox')).toHaveValue('Fallback');
 });

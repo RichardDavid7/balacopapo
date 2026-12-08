@@ -5,6 +5,7 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildViewProfileMenuItem, buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
+import { friendshipMenuItems } from '../layout/memberMenu/memberSocialActions';
 import { openReportModal } from '../modals/ReportModal';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useVoiceParticipantMeta } from '../../hooks/useVoiceParticipantMeta';
@@ -20,6 +21,7 @@ interface VoiceUserProps {
 
 export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = true }: VoiceUserProps) {
   const { t } = useTranslation(['voice', 'common']);
+  const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const { participant } = tile;
@@ -101,6 +103,16 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
         : onViewProfile
           ? [buildViewProfileMenuItem(onViewProfile)]
           : [];
+
+      if (!isLocal && user && !user.isDeleted) {
+        const socialItems = friendshipMenuItems(user, userOrigin, tSocial);
+        if (socialItems.length > 0) {
+          if (items.length > 0) {
+            items.push({ key: 'social-sep', type: 'separator' });
+          }
+          items.push(...socialItems);
+        }
+      }
 
       if (!isLocal) {
         if (items.length > 0) {
@@ -194,7 +206,7 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
       if (items.length === 0) return;
       openContextMenu({ x: e.clientX, y: e.clientY }, items, targetKey);
     },
-    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t, user, userOrigin, spaceId, targetKey],
+    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t, tSocial, user, userOrigin, spaceId, targetKey],
   );
 
   return (

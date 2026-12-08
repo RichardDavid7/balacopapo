@@ -622,7 +622,7 @@ export function MobileSpacesScreen() {
             {channel.name}
           </span>
           {!isVoice && <ChannelMutedIndicator channelId={channel.id} className="text-txt-tertiary" />}
-          {isUnread && <span className="w-2 h-2 rounded-full bg-txt-primary shrink-0" />}
+          {isUnread && <span className="w-2 h-2 rounded-full bg-notification shrink-0" />}
         </button>
 
         {/* Inline voice users */}

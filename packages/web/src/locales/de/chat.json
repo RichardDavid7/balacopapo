@@ -179,7 +179,7 @@
   "stickers": {
     "title": "Meine Sticker",
     "upload": "Bild hochladen",
-    "limits": "PNG, JPEG, WebP oder GIF · maximal 5 MB",
+    "limits": "PNG, JPEG, WebP, GIF, AVIF oder JPEG XL · maximal 5 MB",
     "loading": "Wird geladen…",
     "empty": "Hier beginnt deine Stickersammlung",
     "remove": "Entfernen",
@@ -200,7 +200,7 @@
     "uploading": "Sticker wird hinzugefügt…",
     "singleImage": "Wähle jeweils ein Bild aus.",
     "invalidSize": "Wähle ein nicht leeres Bild bis 5 MB.",
-    "invalidType": "Nur PNG, JPEG, WebP und GIF werden unterstützt.",
+    "invalidType": "Nur PNG, JPEG, WebP, GIF, AVIF und JPEG XL werden unterstützt.",
     "invalidImage": "Dieses Bild kann nicht angezeigt werden. Wähle ein gültiges Bild.",
     "removeNamed": "{{name}} entfernen",
     "addMore": "Mehr hinzufügen",

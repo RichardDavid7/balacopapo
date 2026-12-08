@@ -20,9 +20,12 @@ import { ProfileAvatar } from '../ui/ProfileAvatar';
 import { AvatarStack } from '../ui/AvatarStack';
 import { useUIStore } from '../../stores/uiStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
-import { isMine, parseFederatedUsername, userKey } from '../../utils/identity';
+import { isMine, parseFederatedUsername } from '../../utils/identity';
 import { useDmViewer } from '../../hooks/useDmViewer';
-import { formatDmHeaderName } from '../../utils/dmFormatters';
+import { formatDmHeaderName, isDeletedPartnerDm } from '../../utils/dmFormatters';
+import { getFriendshipStatus } from '../../utils/friendshipStatus';
+import { friendRequestTarget } from '../../utils/friendRequestTarget';
+import { runMemberAction } from '../layout/memberMenu/memberSocialActions';
 import { useDelayedLoading } from '../../hooks/useDelayedLoading';
 import { describeError } from '../../i18n/errors';
 import type { MessageWithUser } from '@backspace/shared';
@@ -1311,15 +1314,30 @@ function UnreadDivider({ label, name, dateLabel }: { label: string; name: string
 }
 
 function WelcomeHeader({ channelId }: { channelId: string }) {
-  const { t } = useTranslation(['chat', 'common']);
+  const { t } = useTranslation(['chat', 'social', 'common']);
   const dmChannels = useSpaceStore((s) => s.dmChannels);
   const removeFriend = useSocialStore((s) => s.removeFriend);
+  const sendFriendRequest = useSocialStore((s) => s.sendFriendRequest);
+  const cancelFriendRequest = useSocialStore((s) => s.cancelFriendRequest);
+  const updateFriendRequest = useSocialStore((s) => s.updateFriendRequest);
   const friends = useSocialStore((s) => s.friends);
+  const requests = useSocialStore((s) => s.requests);
+  const [friendBusy, setFriendBusy] = useState(false);
   const openUserProfile = useUIStore((s) => s.openUserProfile);
   const openModal = useUIStore((s) => s.openModal);
   const isDm = useIsDmChannel(channelId);
   const navigate = useNavigate();
   const viewer = useDmViewer(isDm ? channelId : null);
+
+  const runFriendAction = async (action: () => Promise<unknown>) => {
+    if (friendBusy) return;
+    setFriendBusy(true);
+    try {
+      await runMemberAction(action);
+    } finally {
+      setFriendBusy(false);
+    }
+  };
 
   if (isDm) {
     const dm = dmChannels.find(d => d.id === channelId);
@@ -1407,11 +1425,16 @@ function WelcomeHeader({ channelId }: { channelId: string }) {
     const { baseName } = parseFederatedUsername(otherUser?.username ?? '');
     const displayName = otherUser?.displayName ?? (baseName || t('chat:list.welcome.dm.fallbackName'));
     const mentionName = otherUser?.displayName ?? baseName;
-    // The same person (`userKey`), whichever instance's row each list holds.
-    const friend = otherUser
-      ? friends.find(f => userKey(f, f._instanceOrigin) === userKey(otherUser, viewer.origin))
-      : undefined;
-    const isFriend = !!friend;
+    const partnerDeleted = isDeletedPartnerDm(dm, viewer);
+    const friendship = otherUser && !partnerDeleted
+      ? getFriendshipStatus({
+          viewedUser: otherUser,
+          origin: viewer.origin,
+          self: viewer.self,
+          friends,
+          requests,
+        })
+      : null;
 
     return (
       <div className="px-4 pt-8 pb-4">
@@ -1432,14 +1455,94 @@ function WelcomeHeader({ channelId }: { channelId: string }) {
             {t('chat:list.welcome.dm.federatedNotice')}
           </p>
         )}
-        {isFriend && otherUser && (
-          <div className="mt-4">
-            <button
-              onClick={() => friend && removeFriend(friend, friend._instanceOrigin)}
-              className="px-4 py-1.5 bg-surface-elevated hover:bg-surface-elevated text-[14px] font-medium text-txt-primary rounded-[3px] transition-colors"
-            >
-              {t('chat:list.welcome.dm.removeFriend')}
-            </button>
+        {friendship && otherUser && friendship.state !== 'self' && (
+          <div className="mt-4 flex items-center gap-2">
+            {friendship.state === 'none' && (
+              <button
+                type="button"
+                disabled={friendBusy}
+                onClick={() => {
+                  void runFriendAction(() => sendFriendRequest(friendRequestTarget(otherUser, viewer.origin)));
+                }}
+                className="px-4 py-1.5 bg-accent-mint/15 text-accent-mint hover:bg-accent-mint/25 border border-accent-mint/30 text-[14px] font-medium rounded-[3px] transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="8.5" cy="7" r="4" />
+                  <line x1="20" y1="8" x2="20" y2="14" />
+                  <line x1="23" y1="11" x2="17" y2="11" />
+                </svg>
+                <span>{t('social:profile.addFriend')}</span>
+              </button>
+            )}
+            {friendship.state === 'outbound_pending' && (
+              <button
+                type="button"
+                disabled={friendBusy}
+                onClick={() => {
+                  void runFriendAction(() =>
+                    cancelFriendRequest(
+                      friendship.request.id,
+                      friendship.request._instanceOrigin,
+                      friendship.request.user ?? undefined,
+                    ),
+                  );
+                }}
+                className="px-4 py-1.5 bg-surface-elevated hover:bg-interactive-hover text-[14px] font-medium text-txt-primary rounded-[3px] transition-colors disabled:opacity-50"
+              >
+                {t('social:request.cancel')}
+              </button>
+            )}
+            {friendship.state === 'inbound_pending' && (
+              <>
+                <button
+                  type="button"
+                  disabled={friendBusy}
+                  onClick={() => {
+                    void runFriendAction(() =>
+                      updateFriendRequest(
+                        friendship.request.id,
+                        friendship.request._instanceOrigin,
+                        'accepted',
+                        friendship.request.user ?? undefined,
+                      ),
+                    );
+                  }}
+                  className="px-4 py-1.5 bg-accent-mint/20 text-accent-mint hover:bg-accent-mint/30 border border-accent-mint/30 text-[14px] font-medium rounded-[3px] transition-colors disabled:opacity-50"
+                >
+                  {t('common:actions.accept')}
+                </button>
+                <button
+                  type="button"
+                  disabled={friendBusy}
+                  onClick={() => {
+                    void runFriendAction(() =>
+                      updateFriendRequest(
+                        friendship.request.id,
+                        friendship.request._instanceOrigin,
+                        'declined',
+                        friendship.request.user ?? undefined,
+                      ),
+                    );
+                  }}
+                  className="px-4 py-1.5 bg-surface-elevated hover:bg-interactive-hover text-[14px] font-medium text-txt-primary rounded-[3px] transition-colors disabled:opacity-50"
+                >
+                  {t('common:actions.decline')}
+                </button>
+              </>
+            )}
+            {friendship.state === 'friends' && (
+              <button
+                type="button"
+                disabled={friendBusy}
+                onClick={() => {
+                  void runFriendAction(() => removeFriend(friendship.friend, friendship.friend._instanceOrigin));
+                }}
+                className="px-4 py-1.5 bg-surface-elevated hover:bg-interactive-hover text-[14px] font-medium text-txt-primary rounded-[3px] transition-colors disabled:opacity-50"
+              >
+                {t('social:friend.remove')}
+              </button>
+            )}
           </div>
         )}
         <div className="mt-6 border-b border-interactive-muted" />

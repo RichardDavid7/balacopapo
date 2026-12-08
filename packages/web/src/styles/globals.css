@@ -103,7 +103,7 @@
     --glass-highlight: rgba(255, 255, 255, 0.05);
 
     /* ── Notification ── */
-    --notification: 253 164 175;
+    --notification: 56 189 248;
   }
 
   /* ── Custom Themes ── */
@@ -266,6 +266,7 @@
     --glass-modal-bg: rgba(255, 255, 255, 0.96);
     --glass-border: rgba(15, 23, 42, 0.10);
     --glass-highlight: rgba(255, 255, 255, 0.70);
+    --notification: 37 99 235;
   }
 
   :root[data-theme="light-lavender"] {
@@ -299,6 +300,7 @@
     --glass-modal-bg: rgba(252, 250, 255, 0.96);
     --glass-border: rgba(46, 24, 92, 0.10);
     --glass-highlight: rgba(255, 255, 255, 0.72);
+    --notification: 37 99 235;
   }
 
   :root[data-theme="light-paper"] {
@@ -332,6 +334,7 @@
     --glass-modal-bg: rgba(255, 253, 248, 0.96);
     --glass-border: rgba(48, 36, 20, 0.10);
     --glass-highlight: rgba(255, 255, 255, 0.72);
+    --notification: 37 99 235;
   }
 
   /* ── CPU & RAM Saver Mode ── */

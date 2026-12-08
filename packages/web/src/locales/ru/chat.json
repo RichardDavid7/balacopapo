@@ -187,7 +187,7 @@
   "stickers": {
     "title": "Мои стикеры",
     "upload": "Загрузить изображение",
-    "limits": "PNG, JPEG, WebP или GIF · до 5 МБ",
+    "limits": "PNG, JPEG, WebP, GIF, AVIF или JPEG XL · до 5 МБ",
     "loading": "Загрузка…",
     "empty": "Ваша коллекция стикеров начинается здесь",
     "remove": "Удалить",
@@ -208,7 +208,7 @@
     "uploading": "Добавление стикера…",
     "singleImage": "Выбирайте по одному изображению.",
     "invalidSize": "Выберите непустое изображение размером до 5 МБ.",
-    "invalidType": "Поддерживаются только PNG, JPEG, WebP и GIF.",
+    "invalidType": "Поддерживаются только PNG, JPEG, WebP, GIF, AVIF и JPEG XL.",
     "invalidImage": "Не удалось отобразить изображение. Выберите корректный файл.",
     "removeNamed": "Удалить {{name}}",
     "addMore": "Добавить еще",

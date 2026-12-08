@@ -7,6 +7,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useSelfIdInChannel } from '../../utils/channelUser';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
+import { friendshipMenuItems } from '../layout/memberMenu/memberSocialActions';
 import { openReportModal } from '../modals/ReportModal';
 import { VoiceUserRow } from './VoiceUserRow';
 import { useTranslation } from 'react-i18next';
@@ -79,6 +80,7 @@ interface VoiceChannelProps {
 /** Wrapper component for the volume slider so it can use hooks (useState). */
 export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channelName, topic, onClick, locked, canManage, onSettingsClick, headerDragProps, voiceUserHandlers, dropZone }: VoiceChannelProps) {
   const { t } = useTranslation(['voice', 'common']);
+  const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
   const isActive = useVoiceStore((s) => s.currentVoiceChannelId === channelId);
   const hasAnyUsers = isActive || serverVoiceUsers.length > 0;
@@ -159,6 +161,16 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
           : undefined,
       });
 
+      if (!isSelf && profileUser && !profileUser.isDeleted) {
+        const socialItems = friendshipMenuItems(profileUser, origin, tSocial);
+        if (socialItems.length > 0) {
+          if (items.length > 0) {
+            items.push({ key: 'social-sep', type: 'separator' });
+          }
+          items.push(...socialItems);
+        }
+      }
+
       if (!isSelf) {
         if (items.length > 0) {
           items.push({ key: 'mod-end-sep', type: 'separator' });
@@ -219,7 +231,7 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
       if (items.length === 0) return;
       openContextMenu({ x: e.clientX, y: e.clientY }, items, `voice-channel-user:${channelId}:${userId}`);
     },
-    [myIdHere, channelId, openContextMenu, t],
+    [myIdHere, channelId, openContextMenu, t, tSocial],
   );
 
   return (

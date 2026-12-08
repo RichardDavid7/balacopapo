@@ -76,6 +76,7 @@ function renderRow(props: Partial<Parameters<typeof DmMemberRow>[0]> = {}) {
         isSelf={props.isSelf ?? false}
         callerIsOwner={props.callerIsOwner ?? false}
         isFriend={props.isFriend ?? false}
+        friendshipStatus={props.friendshipStatus}
         showKebab={props.showKebab ?? false}
         alwaysShowKebab={props.alwaysShowKebab ?? false}
         onMenuAction={props.onMenuAction ?? onMenuAction}
@@ -98,7 +99,7 @@ function getMenuLabels(): string[] {
 }
 
 describe('DmMemberRow — menu visibility', () => {
-  it('owner caller, friend non-self → Profile + Transfer + Remove from Group + (sep) Remove Friend', () => {
+  it('owner caller, friend non-self → Profile + Send Message + Transfer + Remove from Group + (sep) Remove Friend', () => {
     const { container } = renderRow({
       callerIsOwner: true,
       isSelf: false,
@@ -108,6 +109,7 @@ describe('DmMemberRow — menu visibility', () => {
     const labels = getMenuLabels();
     expect(labels).toEqual([
       'View Profile',
+      'Send Message',
       'Transfer Ownership',
       'Remove from Group',
       'Remove Friend',
@@ -127,7 +129,7 @@ describe('DmMemberRow — menu visibility', () => {
     expect(getMenuLabels()).toEqual(['View Profile']);
   });
 
-  it('owner caller, non-friend non-self → Profile + Transfer + Remove from Group (no separator, no Remove Friend)', () => {
+  it('owner caller, non-friend non-self → Profile + Send Message + Transfer + Remove from Group + (sep) Add Friend', () => {
     const { container } = renderRow({
       callerIsOwner: true,
       isSelf: false,
@@ -136,33 +138,64 @@ describe('DmMemberRow — menu visibility', () => {
     openMenuByContextMenu(container.querySelector('[data-dm-member-row]')!);
     expect(getMenuLabels()).toEqual([
       'View Profile',
+      'Send Message',
       'Transfer Ownership',
       'Remove from Group',
+      'Add Friend',
     ]);
+    expect(getMenuLabels()).not.toContain('Remove Friend');
     const separators = document.querySelectorAll('div.fixed.z-\\[200\\] > div.h-px');
-    expect(separators.length).toBe(0);
+    expect(separators.length).toBe(1);
   });
 
-  it('non-owner caller, friend non-self → Profile + Remove Friend (no Transfer, no Kick, no separator)', () => {
+  it('non-owner caller, friend non-self → Profile + Send Message + (sep) Remove Friend', () => {
     const { container } = renderRow({
       callerIsOwner: false,
       isSelf: false,
       isFriend: true,
     });
     openMenuByContextMenu(container.querySelector('[data-dm-member-row]')!);
-    expect(getMenuLabels()).toEqual(['View Profile', 'Remove Friend']);
+    expect(getMenuLabels()).toEqual(['View Profile', 'Send Message', 'Remove Friend']);
     const separators = document.querySelectorAll('div.fixed.z-\\[200\\] > div.h-px');
-    expect(separators.length).toBe(0);
+    expect(separators.length).toBe(1);
   });
 
-  it('non-owner caller, non-friend non-self → Profile only', () => {
+  it('non-owner caller, non-friend non-self → Profile + Send Message + (sep) Add Friend', () => {
     const { container } = renderRow({
       callerIsOwner: false,
       isSelf: false,
       isFriend: false,
     });
     openMenuByContextMenu(container.querySelector('[data-dm-member-row]')!);
-    expect(getMenuLabels()).toEqual(['View Profile']);
+    expect(getMenuLabels()).toEqual(['View Profile', 'Send Message', 'Add Friend']);
+    expect(getMenuLabels()).not.toContain('Remove Friend');
+    const separators = document.querySelectorAll('div.fixed.z-\\[200\\] > div.h-px');
+    expect(separators.length).toBe(1);
+  });
+
+  it('shows Cancel Request for outbound_pending and Accept / Decline for inbound_pending', () => {
+    const outbound = renderRow({
+      callerIsOwner: false,
+      isSelf: false,
+      isFriend: false,
+      friendshipStatus: 'outbound_pending',
+    });
+    openMenuByContextMenu(outbound.container.querySelector('[data-dm-member-row]')!);
+    expect(getMenuLabels()).toEqual(['View Profile', 'Send Message', 'Cancel Request']);
+    outbound.unmount();
+
+    act(() => {
+      useContextMenuStore.getState().close();
+    });
+
+    const inbound = renderRow({
+      callerIsOwner: false,
+      isSelf: false,
+      isFriend: false,
+      friendshipStatus: 'inbound_pending',
+    });
+    openMenuByContextMenu(inbound.container.querySelector('[data-dm-member-row]')!);
+    expect(getMenuLabels()).toEqual(['View Profile', 'Send Message', 'Accept', 'Decline']);
   });
 });
 
@@ -239,10 +272,28 @@ describe('DmMemberRow — kebab', () => {
 
     expect(getMenuLabels()).toEqual([
       'View Profile',
+      'Send Message',
       'Transfer Ownership',
       'Remove from Group',
       'Remove Friend',
     ]);
+  });
+
+  it('renders a quick-action Add Friend button next to the kebab for non-friends and hides it for friends/self', async () => {
+    const user = userEvent.setup();
+    const nonFriend = renderRow({ showKebab: true, isFriend: false, isSelf: false });
+    const addBtn = nonFriend.container.querySelector<HTMLButtonElement>('[data-dm-member-add-friend]');
+    expect(addBtn).toBeTruthy();
+    await user.click(addBtn!);
+    expect(nonFriend.onMenuAction).toHaveBeenCalledWith('add-friend', expect.objectContaining({ id: nonFriend.member.id }));
+    nonFriend.unmount();
+
+    const friend = renderRow({ showKebab: true, isFriend: true, isSelf: false });
+    expect(friend.container.querySelector('[data-dm-member-add-friend]')).toBeFalsy();
+    friend.unmount();
+
+    const self = renderRow({ showKebab: true, isFriend: false, isSelf: true });
+    expect(self.container.querySelector('[data-dm-member-add-friend]')).toBeFalsy();
   });
 });
 

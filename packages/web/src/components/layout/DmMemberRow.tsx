@@ -12,7 +12,23 @@ import {
 } from '../../stores/contextMenuStore';
 import { useUIStore } from '../../stores/uiStore';
 
-export type DmMemberRowAction = 'profile' | 'transfer' | 'kick' | 'remove-friend';
+export type DmMemberRowAction =
+  | 'profile'
+  | 'send-message'
+  | 'kick'
+  | 'transfer'
+  | 'add-friend'
+  | 'cancel-friend'
+  | 'accept-friend'
+  | 'decline-friend'
+  | 'remove-friend';
+
+export type DmMemberFriendshipStatus =
+  | 'self'
+  | 'friends'
+  | 'outbound_pending'
+  | 'inbound_pending'
+  | 'none';
 
 export interface DmMemberRowProps {
   member: User;
@@ -26,6 +42,8 @@ export interface DmMemberRowProps {
   callerIsOwner: boolean;
   /** True when the viewer and this member are friends (controls Remove Friend visibility). */
   isFriend: boolean;
+  /** Detailed friendship state for 1-click social actions (defaults from isSelf / isFriend). */
+  friendshipStatus?: DmMemberFriendshipStatus;
   /** Whether to render the kebab "⋮" trigger button (right side of the row). */
   showKebab?: boolean;
   /**
@@ -77,6 +95,27 @@ function KebabIcon() {
   );
 }
 
+function UserPlusIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="8.5" cy="7" r="4" />
+      <line x1="20" y1="8" x2="20" y2="14" />
+      <line x1="23" y1="11" x2="17" y2="11" />
+    </svg>
+  );
+}
+
 // ── Component ────────────────────────────────────────────────────────────────
 
 export function DmMemberRow({
@@ -86,12 +125,13 @@ export function DmMemberRow({
   isSelf,
   callerIsOwner,
   isFriend,
+  friendshipStatus,
   showKebab = false,
   alwaysShowKebab = false,
   onMenuAction,
 }: DmMemberRowProps) {
   useEmojiShortcodeNames();
-  const { t } = useTranslation(['dm', 'common']);
+  const { t } = useTranslation(['dm', 'social', 'common']);
   const canonical = useCanonicalUserView(member, origin);
   const openContextMenu = useContextMenuStore((s) => s.open);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -100,6 +140,8 @@ export function DmMemberRow({
   const displayName = canonical.displayName ?? baseName;
   const isOffline = canonical.status === 'offline';
   const showGlobe = isFederationGlobeApplicable(canonical);
+  const effectiveFriendshipStatus: DmMemberFriendshipStatus =
+    friendshipStatus ?? (isSelf ? 'self' : isFriend ? 'friends' : 'none');
 
   const buildMenuItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = [];
@@ -123,9 +165,17 @@ export function DmMemberRow({
       },
     });
 
+    if (!isSelf) {
+      items.push({
+        key: 'send-message',
+        type: 'action',
+        label: t('social:profile.sendMessage'),
+        onClick: () => onMenuAction('send-message', canonical),
+      });
+    }
+
     const showTransfer = callerIsOwner && !isSelf;
     const showKick = callerIsOwner && !isSelf;
-    const showRemoveFriend = isFriend && !isSelf;
 
     if (showTransfer) {
       items.push({
@@ -146,18 +196,46 @@ export function DmMemberRow({
       });
     }
 
-    if ((showTransfer || showKick) && showRemoveFriend) {
-      items.push({ key: 'sep', type: 'separator' });
-    }
+    if (!isSelf && effectiveFriendshipStatus !== 'self') {
+      items.push({ key: 'friend-sep', type: 'separator' });
 
-    if (showRemoveFriend) {
-      items.push({
-        key: 'remove-friend',
-        type: 'action',
-        label: t('dm:memberRow.removeFriend'),
-        danger: true,
-        onClick: () => onMenuAction('remove-friend', canonical),
-      });
+      if (effectiveFriendshipStatus === 'none') {
+        items.push({
+          key: 'add-friend',
+          type: 'action',
+          label: t('social:profile.addFriend'),
+          icon: <UserPlusIcon />,
+          onClick: () => onMenuAction('add-friend', canonical),
+        });
+      } else if (effectiveFriendshipStatus === 'outbound_pending') {
+        items.push({
+          key: 'cancel-friend',
+          type: 'action',
+          label: t('social:request.cancel'),
+          onClick: () => onMenuAction('cancel-friend', canonical),
+        });
+      } else if (effectiveFriendshipStatus === 'inbound_pending') {
+        items.push({
+          key: 'accept-friend',
+          type: 'action',
+          label: t('common:actions.accept'),
+          onClick: () => onMenuAction('accept-friend', canonical),
+        });
+        items.push({
+          key: 'decline-friend',
+          type: 'action',
+          label: t('common:actions.decline'),
+          onClick: () => onMenuAction('decline-friend', canonical),
+        });
+      } else if (effectiveFriendshipStatus === 'friends') {
+        items.push({
+          key: 'remove-friend',
+          type: 'action',
+          label: t('dm:memberRow.removeFriend'),
+          danger: true,
+          onClick: () => onMenuAction('remove-friend', canonical),
+        });
+      }
     }
 
     return items;
@@ -234,6 +312,27 @@ export function DmMemberRow({
           </div>
         )}
       </div>
+
+      {showKebab && !isSelf && effectiveFriendshipStatus === 'none' && (
+        <button
+          type="button"
+          aria-label={t('social:profile.addFriend')}
+          title={t('social:profile.addFriend')}
+          data-dm-member-add-friend
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onMenuAction('add-friend', canonical);
+          }}
+          className={`flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-[4px] text-accent-mint/80 hover:text-accent-mint hover:bg-accent-mint/15 transition-opacity ${
+            alwaysShowKebab
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+          }`}
+        >
+          <UserPlusIcon size={14} />
+        </button>
+      )}
 
       {showKebab && (
         <button

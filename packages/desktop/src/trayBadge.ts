@@ -19,8 +19,8 @@ interface RgbColor {
   b: number;
 }
 
-/** Notification Coral-Red (#FF3B5C) — top-right unread/notification dot. */
-export const NOTIFICATION_DOT_RGB: RgbColor = { r: 255, g: 59, b: 92 };
+/** Notification Sky-Azure Blue (#38BDF8) — top-right unread/notification dot. */
+export const NOTIFICATION_DOT_RGB: RgbColor = { r: 56, g: 189, b: 248 };
 /** Vibrant Amber-Gold (#FBBF24) — bottom-right mic muted dot. */
 export const MUTED_DOT_RGB: RgbColor = { r: 251, g: 191, b: 36 };
 /** Deep Orange-Red (#F97316) — bottom-right deafened dot (paired with white minus bar). */
@@ -149,7 +149,7 @@ function drawAntiAliasedDot(
 /**
  * Composites up to two non-overlapping indicator dots onto a premultiplied BGRA
  * tray icon bitmap (`Electron.NativeImage.toBitmap()` format):
- *  - Top-Right: Coral-Red notification dot when `unreadCount > 0`.
+ *  - Top-Right: Sky-Azure Blue notification dot when `unreadCount > 0`.
  *  - Bottom-Right: Amber dot when `voiceState === 'muted'`, or Orange-Red dot
  *    with crisp white horizontal bar (`⊖`) when `voiceState === 'deafened'`.
  */

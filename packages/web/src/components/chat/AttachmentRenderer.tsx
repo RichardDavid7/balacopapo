@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Attachment } from '@backspace/shared';
 import { useUIStore } from '../../stores/uiStore';
@@ -168,6 +168,11 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
   const { formatBytes } = useFormatters();
   const openImagePreview = useUIStore((s) => s.openImagePreview);
   const startDownload = useTransferStore((s) => s.startDownload);
+  const [imageDecodeFailed, setImageDecodeFailed] = useState(false);
+
+  useEffect(() => {
+    setImageDecodeFailed(false);
+  }, [attachment.filename]);
 
   const attUrl = attUrlOf(attachment.filename);
 
@@ -178,6 +183,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
     : null;
 
   const { mimetype, originalName, size } = attachment;
+  const isJxl = mimetype === 'image/jxl' || originalName.toLowerCase().endsWith('.jxl');
 
   // Federation status — build tooltip text
   const federationTooltip = (() => {
@@ -233,7 +239,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
     </Tooltip>
   ) : null;
 
-  if (mimetype.startsWith('image/')) {
+  if ((mimetype.startsWith('image/') || isJxl) && !imageDecodeFailed) {
     const { width, height } = attachment;
     return (
       <div className="mt-1 max-w-fit">
@@ -241,14 +247,29 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
           className="relative rounded-lg overflow-hidden border border-white/[0.06]"
           style={width && height ? { aspectRatio: `${width}/${height}`, maxWidth: Math.min(width, 400), maxHeight: 300 } : undefined}
         >
-          <img
-            src={thumbUrl ?? attUrl}
-            data-sticker-source={attUrl}
-            alt={originalName}
-            className="w-full h-full max-w-[400px] max-h-[300px] object-contain cursor-pointer hover:brightness-95 transition-all"
-            onClick={() => openImagePreview(attUrl)}
-            loading="lazy"
-          />
+          {isJxl ? (
+            <picture>
+              <source srcSet={attUrl} type="image/jxl" />
+              <img
+                src={thumbUrl ?? attUrl}
+                data-sticker-source={thumbUrl ?? attUrl}
+                alt={originalName}
+                className="w-full h-full max-w-[400px] max-h-[300px] object-contain cursor-pointer hover:brightness-95 transition-all"
+                onClick={() => openImagePreview(attUrl)}
+                onError={() => setImageDecodeFailed(true)}
+                loading="lazy"
+              />
+            </picture>
+          ) : (
+            <img
+              src={thumbUrl ?? attUrl}
+              data-sticker-source={attUrl}
+              alt={originalName}
+              className="w-full h-full max-w-[400px] max-h-[300px] object-contain cursor-pointer hover:brightness-95 transition-all"
+              onClick={() => openImagePreview(attUrl)}
+              loading="lazy"
+            />
+          )}
         </div>
         {federationInlineBadge && <div className="mt-1">{federationInlineBadge}</div>}
       </div>

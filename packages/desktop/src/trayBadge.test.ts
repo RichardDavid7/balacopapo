@@ -22,14 +22,16 @@ describe('trayBadge (System Tray & Taskbar notification + mute/deafen dots)', ()
     expect(buildTaskbarOverlayPng({ unreadCount: 0, voiceState: 'none' })).toBeNull();
   });
 
-  it('draws a top-right Coral-Red notification dot and leaves bottom-right untouched when only unread', () => {
+  it('draws a top-right Sky-Azure Blue notification dot and leaves bottom-right untouched when only unread', () => {
     const base = Buffer.alloc(32 * 32 * 4, 0);
     const out = compositeBgraStatusDots(base, 32, 32, { unreadCount: 3, voiceState: 'none' });
 
     const topRight = readPixelBgra(out, 32, 25, 6);
+    expect(NOTIFICATION_DOT_RGB).toEqual({ r: 56, g: 189, b: 248 });
     expect(topRight.a).toBeGreaterThan(240);
-    expect(topRight.r).toBeGreaterThan(NOTIFICATION_DOT_RGB.r - 15);
-    expect(topRight.g).toBeLessThan(NOTIFICATION_DOT_RGB.g + 20);
+    expect(topRight.b).toBeGreaterThan(220);
+    expect(topRight.g).toBeGreaterThan(160);
+    expect(topRight.r).toBeLessThan(90);
 
     const bottomRight = readPixelBgra(out, 32, 25, 25);
     expect(bottomRight.a).toBe(0);
@@ -40,8 +42,9 @@ describe('trayBadge (System Tray & Taskbar notification + mute/deafen dots)', ()
     const out = compositeBgraStatusDots(base, 32, 32, { unreadCount: 2, voiceState: 'muted' });
 
     const topRight = readPixelBgra(out, 32, 25, 6);
-    expect(topRight.r).toBeGreaterThan(230);
-    expect(topRight.g).toBeLessThan(90);
+    expect(topRight.b).toBeGreaterThan(220);
+    expect(topRight.g).toBeGreaterThan(160);
+    expect(topRight.r).toBeLessThan(90);
 
     const bottomRight = readPixelBgra(out, 32, 25, 25);
     expect(bottomRight.a).toBeGreaterThan(240);

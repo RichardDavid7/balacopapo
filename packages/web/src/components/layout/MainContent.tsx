@@ -4,6 +4,10 @@ import { useLocation } from 'react-router-dom';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useSocialStore } from '../../stores/socialStore';
+import { getFriendshipStatus } from '../../utils/friendshipStatus';
+import { friendRequestTarget } from '../../utils/friendRequestTarget';
+import { runMemberAction } from './memberMenu/memberSocialActions';
 import { MessageList } from '../chat/MessageList';
 import { MessageInput } from '../chat/MessageInput';
 import { VoiceGrid } from '../voice/VoiceGrid';
@@ -63,7 +67,7 @@ function voiceHeaderClassName(fullscreen: boolean, revealed: boolean): string {
 
 export function MainContent() {
   // 1. ALL HOOKS AT THE TOP
-  const { t } = useTranslation(['spaces', 'common']);
+  const { t } = useTranslation(['spaces', 'social', 'common']);
   const channels = useSpaceStore((s) => s.channels);
   const currentChannelId = useChatStore((s) => s.currentChannelId);
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
@@ -101,6 +105,12 @@ export function MainContent() {
   const dmCallRunning = useVoiceStore((s) => !!currentChannelId && isDmCallRunning(s, currentChannelId));
   const dmChannels = useSpaceStore((s) => s.dmChannels);
   const openModal = useUIStore((s) => s.openModal);
+  const socialFriends = useSocialStore((s) => s.friends);
+  const socialRequests = useSocialStore((s) => s.requests);
+  const sendFriendRequest = useSocialStore((s) => s.sendFriendRequest);
+  const updateFriendRequest = useSocialStore((s) => s.updateFriendRequest);
+  const cancelFriendRequest = useSocialStore((s) => s.cancelFriendRequest);
+  const [friendActionBusy, setFriendActionBusy] = useState(false);
 
   const voiceContainerRef = useRef<HTMLDivElement>(null);
   // Fullscreen chrome is revealed by pointer movement and hidden once the
@@ -246,6 +256,26 @@ export function MainContent() {
         ? t('spaces:main.dm.composerPlaceholder', { target: `@${dmName}` })
         : undefined;
     const dmPartnerDeleted = dmChannel ? isDeletedPartnerDm(dmChannel, dmViewer) : false;
+
+    const dmFriendship = dmChannel && !isGroupDm && !dmPartnerDeleted && firstOther
+      ? getFriendshipStatus({
+          viewedUser: firstOther,
+          origin: dmViewer.origin,
+          self: dmViewer.self,
+          friends: socialFriends,
+          requests: socialRequests,
+        })
+      : null;
+
+    const runDmFriendAction = async (action: () => Promise<unknown>) => {
+      if (friendActionBusy) return;
+      setFriendActionBusy(true);
+      try {
+        await runMemberAction(action);
+      } finally {
+        setFriendActionBusy(false);
+      }
+    };
 
     const isInDmCall = !!currentChannelId && dmCallChannel === currentChannelId;
     const isCallingThisDm = outgoingCall?.dmChannelId === currentChannelId;
@@ -397,6 +427,64 @@ export function MainContent() {
             )}
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
+            {dmFriendship && firstOther && dmFriendship.state === 'none' && (
+              <button
+                type="button"
+                disabled={friendActionBusy}
+                onClick={() => {
+                  void runDmFriendAction(() => sendFriendRequest(friendRequestTarget(firstOther, dmViewer.origin)));
+                }}
+                className="h-7 px-2.5 mr-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1.5 bg-accent-mint/15 text-accent-mint hover:bg-accent-mint/25 transition-colors disabled:opacity-50"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="8.5" cy="7" r="4" />
+                  <line x1="20" y1="8" x2="20" y2="14" />
+                  <line x1="23" y1="11" x2="17" y2="11" />
+                </svg>
+                <span>{t('social:profile.addFriend')}</span>
+              </button>
+            )}
+            {dmFriendship && dmFriendship.state === 'inbound_pending' && (
+              <button
+                type="button"
+                disabled={friendActionBusy}
+                onClick={() => {
+                  void runDmFriendAction(() =>
+                    updateFriendRequest(
+                      dmFriendship.request.id,
+                      dmFriendship.request._instanceOrigin,
+                      'accepted',
+                      dmFriendship.request.user ?? undefined,
+                    ),
+                  );
+                }}
+                className="h-7 px-2.5 mr-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1 bg-accent-mint/20 text-accent-mint hover:bg-accent-mint/30 transition-colors disabled:opacity-50"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>{t('common:actions.accept')}</span>
+              </button>
+            )}
+            {dmFriendship && dmFriendship.state === 'outbound_pending' && (
+              <button
+                type="button"
+                disabled={friendActionBusy}
+                onClick={() => {
+                  void runDmFriendAction(() =>
+                    cancelFriendRequest(
+                      dmFriendship.request.id,
+                      dmFriendship.request._instanceOrigin,
+                      dmFriendship.request.user ?? undefined,
+                    ),
+                  );
+                }}
+                className="h-7 px-2.5 mr-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1 bg-interactive-hover text-txt-secondary hover:text-txt-primary hover:bg-interactive-active transition-colors disabled:opacity-50"
+              >
+                <span>{t('social:request.cancel')}</span>
+              </button>
+            )}
             {/* A 1-on-1 whose partner was deleted has nobody to ring, as on mobile. */}
             {!dmPartnerDeleted && (
               <>

@@ -175,7 +175,7 @@
   "stickers": {
     "title": "我的表情",
     "upload": "上传图片",
-    "limits": "PNG、JPEG、WebP 或 GIF · 单张最大 5 MB",
+    "limits": "PNG、JPEG、WebP、GIF、AVIF 或 JPEG XL · 单张最大 5 MB",
     "loading": "处理中…",
     "empty": "把喜欢的表情，收在这里",
     "remove": "移除",
@@ -196,7 +196,7 @@
     "uploading": "正在添加表情…",
     "singleImage": "每次请选择一张图片。",
     "invalidSize": "请选择不超过 5 MB 的非空图片。",
-    "invalidType": "仅支持 PNG、JPEG、WebP 和 GIF 图片。",
+    "invalidType": "仅支持 PNG、JPEG、WebP、GIF、AVIF 和 JPEG XL 图片。",
     "invalidImage": "无法预览这张图片，请选择有效的图片。",
     "removeNamed": "移除 {{name}}",
     "addMore": "添加更多",

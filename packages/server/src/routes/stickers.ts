@@ -1,9 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { and, count, desc, eq } from 'drizzle-orm';
 import sharp from 'sharp';
+import { execFile as execFileCb } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import {
   MAX_PERSONAL_STICKERS, MAX_STICKER_BYTES, MAX_STICKER_NAME_LENGTH, STICKER_ID_PATTERN, STICKER_PREFIX,
   STICKER_UPLOADS_PER_MINUTE, normalizeStickerName, type PersonalSticker,
@@ -14,6 +17,12 @@ import { getOurOrigin } from '../utils/federationAuth.js';
 import { stickerAssetPath as assetPath } from '../utils/stickerAssets.js';
 import { sendError } from '../utils/httpErrors.js';
 import { createFixedWindowLimit } from '../utils/fixedWindowLimit.js';
+import { isJxlBuffer } from '../utils/jxlHeader.js';
+import { checkFfmpeg } from '../utils/thumbnail.js';
+
+const execFileAsync = promisify(execFileCb);
+const ALLOWED_SHARP_FORMATS = new Set(['png', 'jpeg', 'webp', 'gif', 'heif']);
+const STICKER_WEBP_QUALITY = 80;
 
 const tokenFor = (id: string) => `${STICKER_PREFIX}${getOurOrigin()}/api/stickers/assets/${id}.webp`;
 const MAX_STICKER_MB = MAX_STICKER_BYTES / (1024 * 1024);
@@ -80,14 +89,41 @@ export async function encodeSticker(bytes: Buffer): Promise<Buffer> {
   if (!bytes.length || bytes.length > MAX_STICKER_BYTES) throw new StickerImageError();
   let encoded: Buffer;
   try {
-    const image = sharp(bytes, { animated: true, limitInputPixels: MAX_DECODED_PIXELS });
+    let sourceBytes = bytes;
+    if (isJxlBuffer(bytes)) {
+      if (!(await checkFfmpeg())) {
+        throw new StickerImageError();
+      }
+      const tmpPath = path.join(os.tmpdir(), `backspace-sticker-${randomUUID()}.jxl`);
+      try {
+        await writeFile(tmpPath, bytes);
+        const { stdout } = await execFileAsync('ffmpeg', [
+          '-v', 'error',
+          '-i', tmpPath,
+          '-frames:v', '1',
+          '-f', 'image2pipe',
+          '-vcodec', 'png',
+          '-',
+        ], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
+        const pngBuf = stdout as unknown as Buffer;
+        if (!pngBuf || pngBuf.length === 0) {
+          throw new StickerImageError();
+        }
+        sourceBytes = pngBuf;
+      } finally {
+        await unlink(tmpPath).catch(() => {});
+      }
+    }
+
+    const image = sharp(sourceBytes, { animated: true, limitInputPixels: MAX_DECODED_PIXELS });
     const metadata = await image.metadata();
-    if (!metadata.format || !['png', 'jpeg', 'webp', 'gif'].includes(metadata.format)) {
+    if (!metadata.format || !ALLOWED_SHARP_FORMATS.has(metadata.format)) {
       throw new StickerImageError();
     }
     encoded = await image.rotate()
       .resize(MAX_STICKER_DIMENSION, MAX_STICKER_DIMENSION, { fit: 'inside', withoutEnlargement: true })
-      .webp().toBuffer();
+      .webp({ quality: STICKER_WEBP_QUALITY, effort: 5, smartSubsample: true })
+      .toBuffer();
   } catch (error) {
     // Sharp's own messages name decoder internals; the caller only needs to know the image was refused.
     if (error instanceof StickerImageError) throw error;

@@ -610,3 +610,36 @@ describe('Soundboard upload & multipart hardening (R2)', () => {
     expect(listSoundboardFiles().sort()).toEqual([origFile, 'space-src.wav'].sort());
   });
 });
+
+describe('isRealUncompressedAudio', () => {
+  it('rejects synthetic short WAV payloads like RIFF_WAV_BYTES and accepts valid 44-byte RIFF WAVE headers', async () => {
+    const { isRealUncompressedAudio } = await import('./soundboard.js');
+
+    expect(isRealUncompressedAudio(Buffer.from('RIFF_WAV_BYTES'), 'wav')).toBe(false);
+    expect(isRealUncompressedAudio(Buffer.alloc(43), 'wav')).toBe(false);
+
+    const validWav = Buffer.alloc(44);
+    validWav.write('RIFF', 0, 'ascii');
+    validWav.writeUInt32LE(36, 4);
+    validWav.write('WAVE', 8, 'ascii');
+    expect(isRealUncompressedAudio(validWav, 'wav')).toBe(true);
+
+    // Wrong FourCC at offset 8 (e.g. RIFF AVI)
+    const nonWaveRiff = Buffer.alloc(44);
+    nonWaveRiff.write('RIFF', 0, 'ascii');
+    nonWaveRiff.write('AVI ', 8, 'ascii');
+    expect(isRealUncompressedAudio(nonWaveRiff, 'wav')).toBe(false);
+  });
+
+  it('accepts valid 42-byte fLaC headers and rejects non-uncompressed extensions', async () => {
+    const { isRealUncompressedAudio } = await import('./soundboard.js');
+
+    expect(isRealUncompressedAudio(Buffer.from('fLaC_SHORT'), 'flac')).toBe(false);
+
+    const validFlac = Buffer.alloc(42);
+    validFlac.write('fLaC', 0, 'ascii');
+    expect(isRealUncompressedAudio(validFlac, 'flac')).toBe(true);
+    expect(isRealUncompressedAudio(validFlac, 'ogg')).toBe(false);
+    expect(isRealUncompressedAudio(validFlac, 'mp3')).toBe(false);
+  });
+});

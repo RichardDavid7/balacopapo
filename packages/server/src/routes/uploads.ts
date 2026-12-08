@@ -9,7 +9,7 @@ import path from 'path';
 const EXT_MIMETYPES: Record<string, string> = {
   '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.png': 'image/png', '.gif': 'image/gif', '.svg': 'image/svg+xml',
-  '.avif': 'image/avif', '.tiff': 'image/tiff', '.bmp': 'image/bmp',
+  '.avif': 'image/avif', '.jxl': 'image/jxl', '.tiff': 'image/tiff', '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav',
@@ -39,9 +39,13 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const attachment = db.select().from(schema.attachments).where(eq(schema.attachments.filename, safeName)).get();
     const originalName = attachment?.originalName ?? safeName;
-    const mimetype = attachment?.mimetype
-      ?? EXT_MIMETYPES[path.extname(safeName).toLowerCase()]
-      ?? 'application/octet-stream';
+    const extMime = EXT_MIMETYPES[path.extname(safeName).toLowerCase()];
+    const mimetype = (
+      attachment?.mimetype
+      && !(attachment.mimetype === 'application/octet-stream' && extMime === 'image/jxl')
+    )
+      ? attachment.mimetype
+      : (extMime ?? 'application/octet-stream');
 
     // Set caching and security headers
     reply.header('Cache-Control', 'public, max-age=31536000, immutable');

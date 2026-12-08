@@ -83,7 +83,7 @@ function startRateLimitPruner(): void {
 const EXT_MIMETYPES: Record<string, string> = {
   '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.png': 'image/png', '.gif': 'image/gif', '.svg': 'image/svg+xml',
-  '.avif': 'image/avif', '.tiff': 'image/tiff', '.bmp': 'image/bmp',
+  '.avif': 'image/avif', '.jxl': 'image/jxl', '.tiff': 'image/tiff', '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav',
@@ -265,7 +265,7 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
       try {
         if (isResizableImage(mimetype)) {
           stagedThumbName = await generateThumbnail(srcPath, mimetype, config.uploadDir);
-          const dims = await probeImageDimensions(srcPath);
+          const dims = await probeImageDimensions(srcPath, mimetype);
           if (dims) {
             width = dims.width;
             height = dims.height;

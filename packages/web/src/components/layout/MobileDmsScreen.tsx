@@ -2,19 +2,21 @@ import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { useUIStore } from '../../stores/uiStore';
-import { useSpaceStore } from '../../stores/spaceStore';
+import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useSocialStore } from '../../stores/socialStore';
-import { useContextMenuStore } from '../../stores/contextMenuStore';
+import { useAuthStore } from '../../stores/authStore';
+import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { Avatar } from '../ui/Avatar';
 import { AvatarStack } from '../ui/AvatarStack';
 import { Mascot } from '../ui/Mascot';
 import { resolveAssetUrl } from '../../utils/assetUrls';
 import { useNavigate } from 'react-router-dom';
-import { parseFederatedUsername, isFederationGlobeApplicable, isMine, userDisplayName } from '../../utils/identity';
+import { parseFederatedUsername, isFederationGlobeApplicable, isMine, selfIdentityOf, userDisplayName } from '../../utils/identity';
 import { useDmViewer } from '../../hooks/useDmViewer';
-import { useCanonicalUserView } from '../../utils/userViewLookup';
+import { getCanonicalUserView, useCanonicalUserView } from '../../utils/userViewLookup';
 import { formatDmSidebarPreview, formatDmHeaderName } from '../../utils/dmFormatters';
+import { friendshipMenuItems } from './memberMenu/memberSocialActions';
 import type { DmChannel, User } from '@backspace/shared';
 import type { TaggedFriend } from '../../stores/socialStore';
 
@@ -178,13 +180,14 @@ function MobileDmRow({
           </p>
         )}
       </div>
-      {isUnread && <span className="w-2.5 h-2.5 rounded-full bg-accent-primary shrink-0" />}
+      {isUnread && <span className="w-2.5 h-2.5 rounded-full bg-notification shrink-0" />}
     </button>
   );
 }
 
 export function MobileDmsScreen() {
   const { t } = useTranslation(['dm', 'common']);
+  const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const pushMobileScreen = useUIStore((s) => s.pushMobileScreen);
   const openModal = useUIStore((s) => s.openModal);
 
@@ -218,27 +221,70 @@ export function MobileDmsScreen() {
   };
 
   const handleDmContextMenu = (e: React.MouseEvent, dmId: string, isGroup: boolean) => {
-    if (!isGroup) return;
     e.preventDefault();
     e.stopPropagation();
 
-    openContextMenu({ x: e.clientX, y: e.clientY }, [
-      {
-        key: 'leave-group',
-        type: 'action',
-        label: t('dm:list.leaveGroup'),
-        danger: true,
-        icon: <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" /></svg>,
-        onClick: () => {
-          const currentChId = useChatStore.getState().currentChannelId;
-          if (currentChId === dmId) {
-            navigate('/channels/@me');
-            setCurrentChannel(null);
-          }
-          useSpaceStore.getState().leaveDm(dmId);
+    if (isGroup) {
+      openContextMenu({ x: e.clientX, y: e.clientY }, [
+        {
+          key: 'leave-group',
+          type: 'action',
+          label: t('dm:list.leaveGroup'),
+          danger: true,
+          icon: <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" /></svg>,
+          onClick: () => {
+            const currentChId = useChatStore.getState().currentChannelId;
+            if (currentChId === dmId) {
+              navigate('/channels/@me');
+              setCurrentChannel(null);
+            }
+            useSpaceStore.getState().leaveDm(dmId);
+          },
         },
+      ]);
+      return;
+    }
+
+    const dm = useSpaceStore.getState().dmChannels.find((d) => d.id === dmId);
+    if (!dm) return;
+    const origin = getChannelOrigin(dm.id);
+    const auth = useAuthStore.getState();
+    const self = selfIdentityOf(auth.user, auth.myRowIds);
+    const rawOther = dm.members.find((m) => !isMine(m, origin, self)) ?? null;
+    const otherMember = rawOther ? getCanonicalUserView(rawOther, origin) : null;
+    const anchor = e.currentTarget.getBoundingClientRect();
+
+    const items: ContextMenuItem[] = [];
+    if (otherMember) {
+      items.push({
+        key: 'profile',
+        type: 'action',
+        label: tSocial('spaces:members.menu.profile'),
+        onClick: () => {
+          useUIStore.getState().openUserProfile(otherMember, origin, anchor, 'right');
+        },
+      });
+      if (!otherMember.isDeleted) {
+        items.push(...friendshipMenuItems(otherMember, origin, tSocial));
+      }
+      items.push({ key: 'dm-close-sep', type: 'separator' });
+    }
+
+    items.push({
+      key: 'close-dm',
+      type: 'action',
+      label: t('common:actions.close'),
+      onClick: () => {
+        const currentChId = useChatStore.getState().currentChannelId;
+        if (currentChId === dmId) {
+          navigate('/channels/@me');
+          setCurrentChannel(null);
+        }
+        void useSpaceStore.getState().leaveDm(dmId);
       },
-    ]);
+    });
+
+    openContextMenu({ x: e.clientX, y: e.clientY }, items);
   };
 
   const formatTimestamp = (ts: number): string => {

@@ -23,13 +23,31 @@ function stopsBatch(error: unknown): boolean {
   return error instanceof HttpError && (error.status === 429 || error.code === 'sticker_collection_full');
 }
 
+const ACCEPTED_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/jxl',
+]);
+
+function isAcceptedStickerFile(file: File): boolean {
+  if (ACCEPTED_MIME.has(file.type)) return true;
+  if (file.type === '' || file.type === 'application/octet-stream') {
+    const lower = file.name.toLowerCase();
+    return lower.endsWith('.jxl') || lower.endsWith('.avif');
+  }
+  return false;
+}
+
 /** Pre-validates each file before creating blob URLs to fail fast on invalid format or size. */
 function validateFiles(files: File[]): 'stickers.invalidSize' | 'stickers.invalidType' | null {
   for (const file of files) {
     if (!file.size || file.size > MAX_STICKER_BYTES) {
       return 'stickers.invalidSize';
     }
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+    if (!isAcceptedStickerFile(file)) {
       return 'stickers.invalidType';
     }
   }
@@ -223,7 +241,7 @@ export function StickerUploadForm({ onAdded, onCancel, capacity }: StickerUpload
           ref={inputRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/jxl,.jxl,.avif"
           className="hidden"
           disabled={busy}
           aria-label={t('stickers.chooseImage')}

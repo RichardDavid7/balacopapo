@@ -179,7 +179,7 @@
   "stickers": {
     "title": "My stickers",
     "upload": "Upload image",
-    "limits": "PNG, JPEG, WebP or GIF · up to 5 MB",
+    "limits": "PNG, JPEG, WebP, GIF, AVIF or JPEG XL · up to 5 MB",
     "loading": "Loading…",
     "empty": "Your sticker collection starts here",
     "remove": "Remove",
@@ -200,7 +200,7 @@
     "uploading": "Adding sticker…",
     "singleImage": "Choose one image at a time.",
     "invalidSize": "Choose a non-empty image up to 5 MB.",
-    "invalidType": "Only PNG, JPEG, WebP and GIF images are supported.",
+    "invalidType": "Only PNG, JPEG, WebP, GIF, AVIF and JPEG XL images are supported.",
     "invalidImage": "This image cannot be previewed. Choose a valid image.",
     "removeNamed": "Remove {{name}}",
     "addMore": "Add more",

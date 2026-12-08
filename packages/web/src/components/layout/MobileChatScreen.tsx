@@ -1,10 +1,14 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useActiveDmCall } from '../../hooks/useActiveDmCall';
 import { useUIStore } from '../../stores/uiStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useSpaceStore } from '../../stores/spaceStore';
+import { useSocialStore } from '../../stores/socialStore';
+import { getFriendshipStatus } from '../../utils/friendshipStatus';
+import { friendRequestTarget } from '../../utils/friendRequestTarget';
+import { runMemberAction } from './memberMenu/memberSocialActions';
 import { MessageList } from '../chat/MessageList';
 import { MessageInput } from '../chat/MessageInput';
 import { TransferIndicator } from './TransferIndicator';
@@ -23,7 +27,7 @@ interface MobileChatScreenProps {
 }
 
 export function MobileChatScreen({ params }: MobileChatScreenProps) {
-  const { t } = useTranslation(['mobile', 'spaces', 'dm', 'common']);
+  const { t } = useTranslation(['mobile', 'spaces', 'dm', 'social', 'common']);
   const outgoingCall = useVoiceStore((s) => s.outgoingCall);
   // The DM call's conversation as this client opens it (never the call's key).
   const { dmChannelId: dmCallChannel } = useActiveDmCall();
@@ -40,6 +44,12 @@ export function MobileChatScreen({ params }: MobileChatScreenProps) {
   const setCurrentChannel = useChatStore((s) => s.setCurrentChannel);
   const channels = useSpaceStore((s) => s.channels);
   const dmChannels = useSpaceStore((s) => s.dmChannels);
+  const socialFriends = useSocialStore((s) => s.friends);
+  const socialRequests = useSocialStore((s) => s.requests);
+  const sendFriendRequest = useSocialStore((s) => s.sendFriendRequest);
+  const updateFriendRequest = useSocialStore((s) => s.updateFriendRequest);
+  const cancelFriendRequest = useSocialStore((s) => s.cancelFriendRequest);
+  const [friendActionBusy, setFriendActionBusy] = useState(false);
 
   useEffect(() => {
     if (!channelId) return;
@@ -59,6 +69,24 @@ export function MobileChatScreen({ params }: MobileChatScreenProps) {
   const rawMainOther = !isGroup ? otherMembers[0] : undefined;
   const canonicalMainOther = useCanonicalUserView((rawMainOther as unknown as User) ?? FALLBACK_USER, viewer.origin);
   const dmPartnerDeleted = dm ? isDeletedPartnerDm(dm, viewer) : false;
+  const dmFriendship = dm && !isGroup && !dmPartnerDeleted && rawMainOther
+    ? getFriendshipStatus({
+        viewedUser: canonicalMainOther,
+        origin: viewer.origin,
+        self: viewer.self,
+        friends: socialFriends,
+        requests: socialRequests,
+      })
+    : null;
+  const runDmFriendAction = async (action: () => Promise<unknown>) => {
+    if (friendActionBusy) return;
+    setFriendActionBusy(true);
+    try {
+      await runMemberAction(action);
+    } finally {
+      setFriendActionBusy(false);
+    }
+  };
   // The header call button has five states, in this order of precedence:
   // in a call with this DM (opens the call screen), ringing this DM (cancels),
   // busy (disabled: `canStartDmCall` refuses while any DM call rings or runs,
@@ -129,6 +157,77 @@ export function MobileChatScreen({ params }: MobileChatScreenProps) {
           </h1>
         </div>
         <TransferIndicator />
+        {dmFriendship && rawMainOther && dmFriendship.state === 'none' && (
+          <button
+            type="button"
+            disabled={friendActionBusy}
+            onClick={() => {
+              void runDmFriendAction(() => sendFriendRequest(friendRequestTarget(canonicalMainOther, viewer.origin)));
+            }}
+            className="group w-11 h-11 -mx-1.5 shrink-0 flex items-center justify-center rounded-full disabled:opacity-50"
+            aria-label={t('social:profile.addFriend')}
+            title={t('social:profile.addFriend')}
+          >
+            <span className="w-8 h-8 rounded-full flex items-center justify-center transition-colors bg-accent-mint/15 text-accent-mint group-hover:bg-accent-mint/25">
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="8.5" cy="7" r="4" />
+                <line x1="20" y1="8" x2="20" y2="14" />
+                <line x1="23" y1="11" x2="17" y2="11" />
+              </svg>
+            </span>
+          </button>
+        )}
+        {dmFriendship && dmFriendship.state === 'inbound_pending' && (
+          <button
+            type="button"
+            disabled={friendActionBusy}
+            onClick={() => {
+              void runDmFriendAction(() =>
+                updateFriendRequest(
+                  dmFriendship.request.id,
+                  dmFriendship.request._instanceOrigin,
+                  'accepted',
+                  dmFriendship.request.user ?? undefined,
+                ),
+              );
+            }}
+            className="group w-11 h-11 -mx-1.5 shrink-0 flex items-center justify-center rounded-full disabled:opacity-50"
+            aria-label={t('common:actions.accept')}
+            title={t('common:actions.accept')}
+          >
+            <span className="w-8 h-8 rounded-full flex items-center justify-center transition-colors bg-accent-mint/20 text-accent-mint group-hover:bg-accent-mint/30">
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </span>
+          </button>
+        )}
+        {dmFriendship && dmFriendship.state === 'outbound_pending' && (
+          <button
+            type="button"
+            disabled={friendActionBusy}
+            onClick={() => {
+              void runDmFriendAction(() =>
+                cancelFriendRequest(
+                  dmFriendship.request.id,
+                  dmFriendship.request._instanceOrigin,
+                  dmFriendship.request.user ?? undefined,
+                ),
+              );
+            }}
+            className="group w-11 h-11 -mx-1.5 shrink-0 flex items-center justify-center rounded-full disabled:opacity-50"
+            aria-label={t('social:request.cancel')}
+            title={t('social:request.cancel')}
+          >
+            <span className="w-8 h-8 rounded-full flex items-center justify-center transition-colors bg-interactive-hover text-txt-secondary group-hover:text-txt-primary">
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </span>
+          </button>
+        )}
         {/* DM call button. The 44px button is the tap target; what is drawn is
             the inner 32px chip, so the header keeps one icon rhythm (-mx-1.5
             gives the extra tap area back to the gaps). Idle, join and busy are

@@ -114,7 +114,7 @@ function renderBrowserFavicon(): void {
       const r = 5.6;
       const inset = r + 0.8;
       if (hasUnread) {
-        drawCanvasDot(ctx, 32 - inset, inset, r, '#ff3b5c', false);
+        drawCanvasDot(ctx, 32 - inset, inset, r, '#38bdf8', false);
       }
       if (browserVoiceState === 'muted') {
         drawCanvasDot(ctx, 32 - inset, 32 - inset, r, '#fbbf24', false);

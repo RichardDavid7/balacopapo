@@ -11,8 +11,10 @@ vi.mock('../../stores/contextMenuStore', async importOriginal => ({
 vi.mock('../../stores/uiStore', () => ({ useUIStore: { getState: () => ({ addToast: mocks.toast }) } }));
 vi.mock('../../hooks/useWebSocket', () => ({ wsSend: mocks.send }));
 vi.mock('../../audio/AudioManager', () => ({ AudioManager: { getInstance: vi.fn() } }));
+import { useAuthStore } from '../../stores/authStore';
 import { useChannelPokeStore } from '../../stores/channelPokeStore';
 import { useComposerStore } from '../../stores/composerStore';
+import { useSocialStore, type TaggedFriend } from '../../stores/socialStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useAuthorMenu } from './useAuthorMenu';
 
@@ -27,6 +29,7 @@ function makeUser(id: string, username: string, displayName: string | null): Use
 }
 
 // Ids on the hosting instance: the ids its channels' messages carry.
+const viewer = makeUser('viewer-home', 'viewer', 'Viewer');
 const target = makeUser('target-host', 'target@home.example', 'Target');
 const stranger = makeUser('stranger-host', 'stranger', 'Stranger');
 const targetMember: MemberWithUser = { spaceId: 'space-1', userId: target.id, nickname: 'Tee', joinedAt: 1, user: target, roles: [] };
@@ -55,6 +58,8 @@ function action(key: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useAuthStore.setState({ user: viewer, myRowIds: new Map() });
+  useSocialStore.setState({ friends: [], requests: [] });
   useChannelPokeStore.getState().reset();
   useComposerStore.setState({ states: new Map() });
   useSpaceStore.setState({
@@ -66,24 +71,33 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useAuthStore.setState({ user: null, myRowIds: new Map() });
+  useSocialStore.setState({ friends: [], requests: [] });
   useSpaceStore.setState({ dmChannels: [], members: [], channelToSpaceMap: new Map(), channelOriginMap: new Map() });
 });
 
 describe('the author menu', () => {
-  it('offers Mention by the space nickname, and Poke after it where the host offers pokes', () => {
+  it('offers Mention by the space nickname, Poke, and Add Friend after a separator where the host offers pokes', () => {
     useChannelPokeStore.getState().setHost(HOST, true);
     const event = rightClick(space);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(event.stopPropagation).toHaveBeenCalled();
-    expect(openedItems().map((i) => i.key)).toEqual(['mention-author', 'poke-author']);
+    expect(openedItems().map((i) => i.key)).toEqual(['mention-author', 'poke-author', 'author-social-sep', 'add-friend']);
     expect(action('mention-author').label).toBe('@Tee');
   });
 
-  it('offers Mention alone in a DM, by account name', () => {
+  it('offers Mention and Add Friend in a DM, by account name', () => {
     useChannelPokeStore.getState().setHost(HOST, true);
     rightClick(inDm);
-    expect(openedItems().map((i) => i.key)).toEqual(['mention-author']);
+    expect(openedItems().map((i) => i.key)).toEqual(['mention-author', 'author-social-sep', 'add-friend']);
     expect(action('mention-author').label).toBe('@Target');
+  });
+
+  it('offers Remove Friend when the author is already in socialStore friends', () => {
+    const friendEntry = { ...target, _instanceOrigin: HOST } as unknown as TaggedFriend;
+    useSocialStore.setState({ friends: [friendEntry], requests: [] });
+    rightClick(space);
+    expect(openedItems().map((i) => i.key)).toEqual(['mention-author', 'author-social-sep', 'remove-friend']);
   });
 
   it("adds the author's id on the channel's origin to that channel's draft", () => {

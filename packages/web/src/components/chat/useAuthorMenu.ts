@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { useChannelPokeStore } from '../../stores/channelPokeStore';
 import { menuPositionFor, useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { useUIStore } from '../../stores/uiStore';
+import { getChannelOrigin } from '../../stores/spaceStore';
 import { wsSend } from '../../hooks/useWebSocket';
 import { resolveChannelUser } from '../../utils/channelUser';
 import { spaceMemberName } from '../../utils/identity';
+import { friendshipMenuItems } from '../layout/memberMenu/memberSocialActions';
 import { insertComposerMention } from './useComposerMention';
 
 interface Options {
@@ -45,7 +47,8 @@ interface Options {
  * row and opens the message menu.
  */
 export function useAuthorMenu({ channelId, authorId, origin, isDm, canSend, isAuthor }: Options) {
-  const { t } = useTranslation('chat');
+  const { t } = useTranslation(['chat', 'social', 'common']);
+  const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const pokeSupported = useChannelPokeStore(s => s.hosts[origin] === true);
   return (event: MouseEvent | KeyboardEvent) => {
     if (!canSend || !channelId || isAuthor) return;
@@ -66,6 +69,17 @@ export function useAuthorMenu({ channelId, authorId, origin, isDm, canSend, isAu
           }
         },
       });
+    }
+    const resolved = author ?? resolveChannelUser(channelId, authorId);
+    if (resolved && !resolved.user.isDeleted) {
+      const channelOrigin = getChannelOrigin(channelId);
+      const socialItems = friendshipMenuItems(resolved.user, channelOrigin, tSocial);
+      if (socialItems.length > 0) {
+        if (items.length > 0) {
+          items.push({ key: 'author-social-sep', type: 'separator' });
+        }
+        items.push(...socialItems);
+      }
     }
     if (items.length === 0) return;
     event.preventDefault();

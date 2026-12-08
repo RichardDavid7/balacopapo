@@ -1,9 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import multipart from '@fastify/multipart';
 import { and, asc, eq } from 'drizzle-orm';
+import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type {
   SoundboardScopeType,
   SoundboardSound,
@@ -16,6 +19,9 @@ import { authenticate } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
 import { hasPermission, PermissionBits } from '../utils/permissions.js';
 import { generateSnowflake } from '../utils/snowflake.js';
+import { checkFfmpeg } from '../utils/thumbnail.js';
+
+const execFileAsync = promisify(execFileCb);
 
 const MAX_SOUNDBOARD_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_SOUNDBOARD_NAME = 40;
@@ -163,6 +169,63 @@ function resolveExtension(mimeType: unknown, originalFileName: unknown): string 
   const ext = safeName ? path.extname(safeName).toLowerCase().replace(/^\./, '') : '';
   if (ext && EXT_TO_MIME[ext]) return ext;
   return null;
+}
+
+/**
+ * Verify whether an uploaded WAV or FLAC buffer has a genuine uncompressed container header
+ * (44-byte RIFF WAVE or 42-byte fLaC) before attempting ffmpeg Opus compression.
+ */
+export function isRealUncompressedAudio(buf: Buffer, ext: string): boolean {
+  if (ext === 'wav') {
+    return buf.length >= 44
+      && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+      && buf.subarray(8, 12).toString('ascii') === 'WAVE';
+  }
+  if (ext === 'flac') {
+    return buf.length >= 42
+      && buf.subarray(0, 4).toString('ascii') === 'fLaC';
+  }
+  return false;
+}
+
+/**
+ * Transparently transcode genuine WAV/FLAC soundboard clips to 96 kbps VBR Ogg/Opus
+ * when ffmpeg is available and the transcoded output is strictly smaller.
+ */
+async function tryTranscodeSoundboardToOpus(
+  buf: Buffer,
+  ext: string,
+): Promise<{ buffer: Buffer; ext: string }> {
+  if (!isRealUncompressedAudio(buf, ext) || !(await checkFfmpeg())) {
+    return { buffer: buf, ext };
+  }
+
+  const base = path.join(os.tmpdir(), `backspace-sb-${randomUUID()}`);
+  const inTmp = `${base}.${ext}`;
+  const outTmp = `${base}.ogg`;
+  try {
+    await writeFile(inTmp, buf);
+    await execFileAsync('ffmpeg', [
+      '-v', 'error',
+      '-y',
+      '-i', inTmp,
+      '-vn',
+      '-c:a', 'libopus',
+      '-b:a', '96k',
+      '-vbr', 'on',
+      outTmp,
+    ], { timeout: 10_000 });
+    const outBuf = await readFile(outTmp);
+    if (outBuf.length > 0 && outBuf.length < buf.length) {
+      return { buffer: outBuf, ext: 'ogg' };
+    }
+    return { buffer: buf, ext };
+  } catch {
+    return { buffer: buf, ext };
+  } finally {
+    await unlink(inTmp).catch(() => {});
+    await unlink(outTmp).catch(() => {});
+  }
 }
 
 interface ParsedMultipartSoundboard {
@@ -427,9 +490,8 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
     const db = getDb();
     const id = generateSnowflake();
-    const fileName = `${randomUUID()}.${ext}`;
     const dir = soundboardDir();
-    const destPath = path.join(dir, fileName);
+    let destPath = '';
     let fileWritten = false;
 
     try {
@@ -451,8 +513,12 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
+      const finalAudio = await tryTranscodeSoundboardToOpus(fileBuffer, ext);
+      const fileName = `${randomUUID()}.${finalAudio.ext}`;
+      destPath = path.join(dir, fileName);
+
       await mkdir(dir, { recursive: true });
-      await writeFile(destPath, fileBuffer);
+      await writeFile(destPath, finalAudio.buffer);
       fileWritten = true;
       const nextPos = existing.length > 0 ? Math.max(...existing.map((r) => r.position)) + 1 : 0;
 
@@ -464,7 +530,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         emoji,
         folder,
         fileName,
-        mimeType: EXT_TO_MIME[ext] ?? 'audio/wav',
+        mimeType: EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav',
         durationMs,
         position: nextPos,
         uploadedBy: request.userId,
@@ -656,12 +722,13 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.fileBuffer && parsed.fileBuffer.length > 0) {
         const ext = resolveExtension(parsed.fileMime, parsed.originalName);
         if (!ext) return sendError(reply, 400, 'validation_failed');
-        const newFileName = `${randomUUID()}.${ext}`;
+        const finalAudio = await tryTranscodeSoundboardToOpus(parsed.fileBuffer, ext);
+        const newFileName = `${randomUUID()}.${finalAudio.ext}`;
         newDestPath = path.join(soundboardDir(), newFileName);
-        fileBufferToWrite = parsed.fileBuffer;
+        fileBufferToWrite = finalAudio.buffer;
         oldFileToRemove = existing.fileName;
         updates.fileName = newFileName;
-        updates.mimeType = EXT_TO_MIME[ext] ?? 'audio/wav';
+        updates.mimeType = EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav';
       }
     } else {
       const body = request.body as { name?: unknown; emoji?: unknown; folder?: unknown } | null;
