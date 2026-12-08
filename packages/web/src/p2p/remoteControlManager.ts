@@ -1076,20 +1076,26 @@ class RemoteControlManager {
         const myUserId = getLocalUserId();
         if (myUserId && msg.controllerId !== myUserId) return;
         const outgoing = store.outgoingRequest;
-        const alreadyControlling = store.controllingHost?.hostUserId === senderUserId;
-        const isWatchingHost = useVoiceStore.getState().watchingStreams.has(senderUserId);
+        const prevControlling = store.controllingHost;
+        const alreadyControlling = prevControlling?.hostUserId === senderUserId;
+        const isNewGrant =
+          !prevControlling
+          || prevControlling.hostUserId !== senderUserId
+          || prevControlling.sessionToken !== msg.sessionToken;
+        const voiceState = useVoiceStore.getState();
+        const isWatchingHost = voiceState.watchingStreams.has(senderUserId);
         if (!alreadyControlling && (!outgoing || outgoing.hostUserId !== senderUserId) && !isWatchingHost) {
           return;
         }
 
         const grantedPerms = normalizeRemoteControlPermissions(
           msg.permissions,
-          outgoing?.requestedPermissions ?? store.controllingHost?.permissions ?? DEFAULT_REMOTE_CONTROL_PERMISSIONS,
+          outgoing?.requestedPermissions ?? prevControlling?.permissions ?? DEFAULT_REMOTE_CONTROL_PERMISSIONS,
         );
-        const hostName = outgoing?.hostName || store.controllingHost?.hostName || senderName;
+        const hostName = outgoing?.hostName || prevControlling?.hostName || senderName;
 
         // If keyboard permission was removed mid-session, release any viewer held keys
-        if (alreadyControlling && store.controllingHost?.permissions.keyboard && !grantedPerms.keyboard) {
+        if (alreadyControlling && prevControlling?.permissions.keyboard && !grantedPerms.keyboard) {
           this.releaseViewerHeldKeys();
         }
 
@@ -1098,10 +1104,21 @@ class RemoteControlManager {
           hostUserId: senderUserId,
           hostName,
           sessionToken: msg.sessionToken,
-          grantedAt: alreadyControlling ? store.controllingHost!.grantedAt : Date.now(),
+          grantedAt: alreadyControlling && !isNewGrant ? prevControlling!.grantedAt : Date.now(),
           permissions: grantedPerms,
         });
         this.syncViewerGamepadPoller();
+
+        if (isNewGrant) {
+          if (!voiceState.watchingStreams.has(senderUserId)) {
+            voiceState.watchStream(senderUserId);
+          }
+          const hostP = useVoiceStore.getState().participants.find((p) => p.userId === senderUserId);
+          if (hostP) {
+            useVoiceStore.getState().setFocusedParticipant(`${hostP.identity}:stream`);
+          }
+          useRemoteControlStore.getState().setImmersiveMode(true);
+        }
 
         if (!alreadyControlling) {
           notifyToast(

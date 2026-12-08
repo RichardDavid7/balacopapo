@@ -411,4 +411,98 @@ describe('RemoteControlManager (Phase 8B security & permissions)', () => {
       ry: 0,
     });
   });
+
+  it('activates immersiveMode, watches stream, and focuses host stream on new input:grant, preserves choice on same-token update, and resets on release/revoke', () => {
+    useVoiceStore.setState({
+      focusedParticipantId: null,
+      watchingStreams: new Set(),
+      participants: [
+        {
+          identity: 'host-user:LocalViewer',
+          userId: 'host-user',
+          username: 'LocalViewer',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          isLocal: true,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+        {
+          identity: 'streamer-1:Alice',
+          userId: 'streamer-1',
+          username: 'Alice',
+          homeUserId: null,
+          isMuted: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: true,
+          isLocal: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
+        },
+      ],
+    });
+
+    expect(remoteControlManager.requestControl('streamer-1', 'Alice')).toBe(true);
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+
+    // New grant enables immersive mode, watches host stream, and focuses `${identity}:stream`
+    remoteControlManager.handleIncomingControlMessage('streamer-1', 'Alice', {
+      type: 'input:grant',
+      controllerId: 'host-user',
+      sessionToken: 'sess-1',
+      permissions: { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
+    });
+
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(true);
+    expect(useVoiceStore.getState().watchingStreams.has('streamer-1')).toBe(true);
+    expect(useVoiceStore.getState().focusedParticipantId).toBe('streamer-1:Alice:stream');
+
+    // User exits immersive mode manually; a same-sessionToken permission update preserves immersiveMode: false
+    useRemoteControlStore.getState().setImmersiveMode(false);
+    remoteControlManager.handleIncomingControlMessage('streamer-1', 'Alice', {
+      type: 'input:grant',
+      controllerId: 'host-user',
+      sessionToken: 'sess-1',
+      permissions: { mouse: true, keyboard: false, gamepad: false, gamepadSlot: null },
+    });
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+    expect(useRemoteControlStore.getState().controllingHost?.permissions.keyboard).toBe(false);
+
+    // Re-entering immersive mode and calling releaseMyControl() resets immersiveMode to false
+    useRemoteControlStore.getState().setImmersiveMode(true);
+    remoteControlManager.releaseMyControl();
+    expect(useRemoteControlStore.getState().controllingHost).toBeNull();
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+
+    // New session grant + host input:revoke also resets immersiveMode to false
+    expect(remoteControlManager.requestControl('streamer-1', 'Alice')).toBe(true);
+    remoteControlManager.handleIncomingControlMessage('streamer-1', 'Alice', {
+      type: 'input:grant',
+      controllerId: 'host-user',
+      sessionToken: 'sess-2',
+      permissions: { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
+    });
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(true);
+
+    remoteControlManager.handleIncomingControlMessage('streamer-1', 'Alice', {
+      type: 'input:revoke',
+      reason: 'host_revoked',
+    });
+    expect(useRemoteControlStore.getState().controllingHost).toBeNull();
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+  });
 });

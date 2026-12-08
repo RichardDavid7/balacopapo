@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { VoiceUser } from './VoiceUser';
 import { StreamTile } from './StreamTile';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useRemoteControlStore } from '../../stores/remoteControlStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { deriveGridTiles } from '../../hooks/useLiveKit';
 import { useGridLayout } from '../../hooks/useGridLayout';
 import type { ParticipantInfo, GridTile } from '../../hooks/useLiveKit';
@@ -23,6 +25,9 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   const unwatchedCameras = useVoiceStore((s) => s.unwatchedCameras);
   const hideNonVideoParticipants = useVoiceStore((s) => s.hideNonVideoParticipants);
   const setHideNonVideoParticipants = useVoiceStore((s) => s.setHideNonVideoParticipants);
+  const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
+  const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
+  const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
   const [stripHidden, setStripHidden] = useState(fullscreen);
 
   const tiles = useMemo(() => deriveGridTiles(participants), [participants]);
@@ -60,11 +65,16 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
 
   // Unfocus if the focused stream tile no longer exists
   useEffect(() => {
+    const inboundStreams = useP2PScreenShareStore.getState().inboundStreams;
     const currentStreamKeys = new Set(
       tiles
         .filter(
           (t): t is GridTile & { kind: 'stream' } =>
-            t.kind === 'stream' && t.screenTrack?.readyState === 'live',
+            t.kind === 'stream'
+            && (
+              t.screenTrack?.readyState === 'live'
+              || inboundStreams[t.participant.userId]?.videoTrack?.readyState === 'live'
+            ),
         )
         .map((t) => t.key),
     );
@@ -76,7 +86,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
     ) {
       setFocusedParticipant(null);
     }
-  }, [tiles, focusedParticipantId, setFocusedParticipant]);
+  }, [tiles, p2pInboundStreams, focusedParticipantId, setFocusedParticipant]);
 
   // Clear focus if the focused participant is filtered out by hideNonVideoParticipants
   // so disabling the filter later does not unexpectedly jump back to an old focus target.
@@ -145,6 +155,21 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
     ? visibleTiles.find((t) => t.key === focusedParticipantId)
     : null;
 
+  const isImmersiveControl = Boolean(
+    rcControllingHost
+    && rcImmersiveMode
+    && watchingStreams.has(rcControllingHost.hostUserId)
+    && tiles.some((t) => {
+      if (t.kind !== 'stream' || t.participant.isLocal || t.participant.userId !== rcControllingHost.hostUserId) {
+        return false;
+      }
+      const hasLiveSfu = t.screenTrack?.readyState === 'live';
+      const inbound = p2pInboundStreams[t.participant.userId];
+      const hasLiveP2P = inbound?.state === 'connected' && inbound.videoTrack?.readyState === 'live';
+      return hasLiveSfu || hasLiveP2P;
+    }),
+  );
+
   // Render a single tile polymorphically
   const renderTile = (tile: GridTile, opts?: { large?: boolean; edgeToEdge?: boolean; chromeVisible?: boolean }) =>
     tile.kind === 'user' ? (
@@ -167,6 +192,9 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   // Focus mode: one large tile + bottom strip
   if (focusedTile) {
     const otherTiles = visibleTiles.filter((t) => t.key !== focusedParticipantId);
+    const isControllingFocusedStream =
+      focusedTile.kind === 'stream'
+      && rcControllingHost?.hostUserId === focusedTile.participant.userId;
     const fullscreenChromeFade = chromeRevealed
       ? 'opacity-100'
       : 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(any-pointer:coarse)]:opacity-100 [@media(any-pointer:coarse)]:pointer-events-auto';
@@ -196,35 +224,40 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
         {/* Main focused view */}
         <div
           data-testid="focused-tile-container"
-          className={`flex-1 min-h-0 cursor-pointer relative ${fullscreen ? 'p-0 bg-black' : 'p-2'}`}
-          onClick={() => setFocusedParticipant(null)}
-          title={fullscreen ? undefined : t('voice:grid.returnToGridHint')}
+          className={`flex-1 min-h-0 ${isControllingFocusedStream ? 'cursor-default' : 'cursor-pointer'} relative ${fullscreen || isImmersiveControl ? 'p-0 bg-black' : 'p-2'}`}
+          onClick={() => {
+            if (isControllingFocusedStream) return;
+            setFocusedParticipant(null);
+          }}
+          title={fullscreen || isControllingFocusedStream ? undefined : t('voice:grid.returnToGridHint')}
         >
           {renderTile(focusedTile, {
             large: true,
-            edgeToEdge: fullscreen,
-            chromeVisible: !fullscreen || chromeRevealed,
+            edgeToEdge: fullscreen || isImmersiveControl,
+            chromeVisible: isImmersiveControl ? false : (!fullscreen || chromeRevealed),
           })}
           {/* Grid button — top-right; in fullscreen sit below the h-12 voice header overlay so it never collides with revealed header chrome */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setFocusedParticipant(null);
-            }}
-            {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
-            className={`absolute ${fullscreen ? 'top-14 right-3 z-30' : 'top-4 right-4 z-20'} h-7 px-3 bg-black/60 hover:bg-black/80 rounded-lg flex items-center gap-2 text-white/70 hover:text-white transition-all duration-300 ease-out ${fullscreen ? fullscreenChromeFade : ''}`}
-            title={t('voice:grid.backToGrid')}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="currentColor"
+          {!isImmersiveControl && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setFocusedParticipant(null);
+              }}
+              {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
+              className={`absolute ${fullscreen ? 'top-14 right-3 z-30' : 'top-4 right-4 z-20'} h-7 px-3 bg-black/60 hover:bg-black/80 rounded-lg flex items-center gap-2 text-white/70 hover:text-white transition-all duration-300 ease-out ${fullscreen ? fullscreenChromeFade : ''}`}
+              title={t('voice:grid.backToGrid')}
             >
-              <path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z" />
-            </svg>
-            <span className="text-xs font-medium">{t('voice:grid.gridButton')}</span>
-          </button>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path d="M3 3h8v8H3V3zm0 10h8v8H3v-8zm10-10h8v8h-8V3zm0 10h8v8h-8v-8z" />
+              </svg>
+              <span className="text-xs font-medium">{t('voice:grid.gridButton')}</span>
+            </button>
+          )}
         </div>
 
         {/* Single toggle wrapper so the button stays mounted (preserving focus)
@@ -232,7 +265,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
             fullscreen it floats above VoiceControlBar and auto-hides with
             chromeRevealed; when expanded (or docked) it sits in normal flex
             flow so the focused video shrinks cleanly above the strip. */}
-        {otherTiles.length > 0 && (
+        {!isImmersiveControl && otherTiles.length > 0 && (
           <div
             data-testid={fullscreen && stripHidden ? 'fullscreen-members-overlay' : 'members-toggle-bar'}
             {...(fullscreen && stripHidden ? { [VOICE_CHROME_ATTR]: '' } : {})}
@@ -249,7 +282,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
         {/* Reserve the h-24 bottom band owned by the floating VoiceControlBar
             in fullscreen (`mb-24`) so the call controls never overlap or
             intercept clicks on the center thumbnails of the member strip. */}
-        {!stripHidden && otherTiles.length > 0 && (
+        {!isImmersiveControl && !stripHidden && otherTiles.length > 0 && (
           <div
             data-testid="members-strip"
             className={`h-[120px] max-h-[calc(20*var(--app-vh))] min-h-[80px] flex-shrink-0 flex items-center justify-center gap-2 p-2 overflow-x-auto no-scrollbar ${

@@ -172,20 +172,29 @@ export class NativePointerOverlay {
       this.restartTimer = null;
     }
     this.lastPingBySender.clear();
-    if (this.child) {
+    const child = this.child;
+    this.child = null;
+    if (child) {
+      child.stdin?.on('error', () => {
+        // ignore async EPIPE/EOF errors on overlay teardown
+      });
       try {
-        this.child.stdin?.end();
-      } catch {
-        // ignore
-      }
-      try {
-        if (!this.child.killed) {
-          this.child.kill();
+        const stdin = child.stdin;
+        if (stdin && !stdin.destroyed && !stdin.writableEnded) {
+          stdin.end(() => {
+            // ignore async teardown finish
+          });
         }
       } catch {
         // ignore
       }
-      this.child = null;
+      try {
+        if (!child.killed) {
+          child.kill();
+        }
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -196,6 +205,9 @@ export class NativePointerOverlay {
     try {
       const child = this.spawnFn(this.binPath);
       this.child = child;
+      child.stdin?.on('error', () => {
+        // ignore async EPIPE/EOF errors on overlay helper stdin
+      });
       child.once('exit', () => {
         if (this.child === child) {
           this.child = null;
@@ -229,9 +241,13 @@ export class NativePointerOverlay {
   }
 
   private writeCommand(payload: Record<string, unknown>): boolean {
-    if (!this.child?.stdin || this.child.stdin.destroyed) return false;
+    const child = this.child;
+    const stdin = child?.stdin;
+    if (!child || child.killed || !stdin || stdin.destroyed || stdin.writableEnded) return false;
     try {
-      this.child.stdin.write(`${JSON.stringify(payload)}\n`);
+      stdin.write(`${JSON.stringify(payload)}\n`, () => {
+        // ignore async EPIPE/EOF errors
+      });
       return true;
     } catch {
       return false;

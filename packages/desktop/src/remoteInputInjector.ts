@@ -279,10 +279,24 @@ export class RemoteInputInjector {
   private cachedGamepadProbe: { at: number; available: boolean; backend: 'win32_vigem' | 'none' } | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchdogMs: number;
+  private readonly platform: NodeJS.Platform;
+  private readonly spawnFn: typeof spawn;
+  private readonly findRustBinaryFn: () => string | null;
 
-  constructor(backend?: InputDispatchBackend, opts?: { watchdogMs?: number }) {
+  constructor(
+    backend?: InputDispatchBackend,
+    opts?: {
+      watchdogMs?: number;
+      platform?: NodeJS.Platform;
+      spawnFn?: typeof spawn;
+      findRustBinary?: () => string | null;
+    },
+  ) {
     this.customBackend = backend ?? null;
     this.watchdogMs = opts?.watchdogMs ?? DEFAULT_KEY_HOLD_WATCHDOG_MS;
+    this.platform = opts?.platform ?? process.platform;
+    this.spawnFn = opts?.spawnFn ?? spawn;
+    this.findRustBinaryFn = opts?.findRustBinary ?? (() => this.findRustInputBinary());
   }
 
   isArmed(): boolean {
@@ -320,7 +334,7 @@ export class RemoteInputInjector {
         gamepadBackend: 'win32_vigem',
       };
     }
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       const gp = this.probeWinGamepadCapability();
       return {
         available: true,
@@ -329,7 +343,7 @@ export class RemoteInputInjector {
         gamepadBackend: gp.backend,
       };
     }
-    if (process.platform === 'linux') {
+    if (this.platform === 'linux') {
       const tool = this.detectLinuxTool();
       if (tool === 'xdotool') {
         return {
@@ -348,7 +362,7 @@ export class RemoteInputInjector {
     if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < 10_000) {
       return { available: this.cachedGamepadProbe.available, backend: this.cachedGamepadProbe.backend };
     }
-    const rustBin = this.findRustInputBinary();
+    const rustBin = this.findRustBinaryFn();
     if (!rustBin) {
       this.cachedGamepadProbe = { at: now, available: false, backend: 'none' };
       return { available: false, backend: 'none' };
@@ -409,7 +423,7 @@ export class RemoteInputInjector {
         this.customBackend.sendCommand(`MR ${dx} ${dy}`);
         return true;
       }
-      if (process.platform === 'win32') {
+      if (this.platform === 'win32') {
         this.ensureBackend();
         if (this.winHelperSupportsWindowAndRel) {
           this.writeWinLine(`MR ${dx} ${dy}`);
@@ -417,8 +431,9 @@ export class RemoteInputInjector {
         }
         return false;
       }
-      if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
-        spawn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
+      if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+        const child = this.spawnFn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
+        child.on('error', () => { /* ignore missing xdotool */ });
         return true;
       }
       return false;
@@ -460,7 +475,7 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       this.ensureBackend();
       if (!event.relative) {
         if (this.targetWindowHwnd !== null && this.winHelperSupportsWindowAndRel) {
@@ -478,7 +493,7 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+    if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
       const args = ['mousemove', '--sync', String(mapped.pixelX), String(mapped.pixelY)];
       if (event.action === 'down' || event.action === 'up') {
         const xBtn = safeButton === 2 ? '3' : safeButton === 1 ? '2' : '1';
@@ -486,7 +501,8 @@ export class RemoteInputInjector {
       } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
         args.push('click', event.deltaY > 0 ? '5' : '4');
       }
-      spawn('xdotool', args, { stdio: 'ignore' });
+      const child = this.spawnFn('xdotool', args, { stdio: 'ignore' });
+      child.on('error', () => { /* ignore missing xdotool */ });
       return true;
     }
 
@@ -532,7 +548,7 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       this.ensureBackend();
       if (this.winHelperSupportsWindowAndRel) {
         this.writeWinLine(line);
@@ -550,7 +566,7 @@ export class RemoteInputInjector {
       const line = `GP_UNPLUG ${slot}`;
       if (this.customBackend) {
         this.customBackend.sendCommand(line);
-      } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+      } else if (this.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
         this.writeWinLine(line);
       }
       return;
@@ -560,7 +576,7 @@ export class RemoteInputInjector {
     if (!hadSlots && !this.armed) return;
     if (this.customBackend) {
       this.customBackend.sendCommand('GP_UNPLUG_ALL');
-    } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+    } else if (this.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
       this.writeWinLine('GP_UNPLUG_ALL');
     }
   }
@@ -586,7 +602,7 @@ export class RemoteInputInjector {
       const line = `GP ${slot} 0 0 0 0 0 0 0`;
       if (this.customBackend) {
         this.customBackend.sendCommand(line);
-      } else if (process.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
+      } else if (this.platform === 'win32' && this.winHelperSupportsWindowAndRel) {
         this.writeWinLine(line);
       }
     }
@@ -627,7 +643,7 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       const vk = DOM_CODE_TO_WIN32_VK[code];
       if (vk === undefined) return false;
       this.ensureBackend();
@@ -635,10 +651,11 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (process.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
+    if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
       const keysym = domCodeToX11Keysym(code);
       if (!keysym) return false;
-      spawn('xdotool', [down ? 'keydown' : 'keyup', keysym], { stdio: 'ignore' });
+      const child = this.spawnFn('xdotool', [down ? 'keydown' : 'keyup', keysym], { stdio: 'ignore' });
+      child.on('error', () => { /* ignore missing xdotool */ });
       return true;
     }
 
@@ -685,7 +702,7 @@ export class RemoteInputInjector {
   }
 
   private findRustInputBinary(): string | null {
-    if (process.platform !== 'win32') return null;
+    if (this.platform !== 'win32') return null;
     const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '';
     const candidates: string[] = [];
     if (resourcesPath) {
@@ -708,44 +725,59 @@ export class RemoteInputInjector {
     return null;
   }
 
+  private attachWinHelper(child: ChildProcess, supportsWindowAndRel: boolean): void {
+    child.on('error', () => {
+      if (this.winHelper === child) {
+        this.winHelper = null;
+        this.winHelperSupportsWindowAndRel = false;
+      }
+    });
+    child.stdin?.on('error', () => {
+      // ignore async EPIPE/EOF errors on helper shutdown
+    });
+    child.on('exit', () => {
+      if (this.winHelper === child) {
+        this.winHelper = null;
+        this.winHelperSupportsWindowAndRel = false;
+      }
+    });
+    this.winHelper = child;
+    this.winHelperSupportsWindowAndRel = supportsWindowAndRel;
+
+    const stdin = child.stdin;
+    if (stdin && !stdin.destroyed && !stdin.writableEnded && stdin.writable) {
+      try {
+        stdin.write('READY\n', () => {
+          // ignore async EPIPE/EOF on initial handshake
+        });
+      } catch {
+        // ignore broken pipe on startup
+      }
+    }
+  }
+
   private ensureBackend(): void {
-    if (this.customBackend || process.platform !== 'win32') return;
+    if (this.customBackend || this.platform !== 'win32') return;
     if (this.winHelper && !this.winHelper.killed) return;
     try {
-      const rustBin = this.findRustInputBinary();
+      const rustBin = this.findRustBinaryFn();
       if (rustBin) {
-        const child = spawn(rustBin, [], {
+        const child = this.spawnFn(rustBin, [], {
           windowsHide: true,
           stdio: ['pipe', 'ignore', 'ignore'],
         });
-        child.stdin.write('READY\n');
-        child.on('exit', () => {
-          if (this.winHelper === child) {
-            this.winHelper = null;
-            this.winHelperSupportsWindowAndRel = false;
-          }
-        });
-        this.winHelper = child;
-        this.winHelperSupportsWindowAndRel = true;
+        this.attachWinHelper(child, true);
         return;
       }
 
       const encoded = Buffer.from(WIN32_HELPER_SCRIPT, 'utf16le').toString('base64');
-      const child = spawn(
+      const child = this.spawnFn(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
         { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
       );
       // Initial handshake line consumed by `[Console]::In.ReadLine()`
-      child.stdin.write('READY\n');
-      child.on('exit', () => {
-        if (this.winHelper === child) {
-          this.winHelper = null;
-          this.winHelperSupportsWindowAndRel = false;
-        }
-      });
-      this.winHelper = child;
-      this.winHelperSupportsWindowAndRel = false;
+      this.attachWinHelper(child, false);
     } catch {
       this.winHelper = null;
       this.winHelperSupportsWindowAndRel = false;
@@ -753,9 +785,14 @@ export class RemoteInputInjector {
   }
 
   private writeWinLine(line: string): void {
-    if (!this.winHelper || this.winHelper.killed || !this.winHelper.stdin?.writable) return;
+    const stdin = this.winHelper?.stdin;
+    if (!this.winHelper || this.winHelper.killed || !stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
+      return;
+    }
     try {
-      this.winHelper.stdin.write(`${line}\n`);
+      stdin.write(`${line}\n`, () => {
+        // ignore async EPIPE/EOF on teardown
+      });
     } catch {
       // ignore broken pipe on teardown
     }
@@ -766,13 +803,37 @@ export class RemoteInputInjector {
       this.customBackend.shutdown();
       return;
     }
-    if (this.winHelper) {
+    const child = this.winHelper;
+    this.winHelper = null;
+    this.winHelperSupportsWindowAndRel = false;
+    if (!child) return;
+
+    child.stdin?.on('error', () => {
+      // ignore async EPIPE/EOF on helper teardown
+    });
+
+    try {
+      const stdin = child.stdin;
+      if (stdin && !stdin.destroyed && !stdin.writableEnded) {
+        stdin.write('Q\n', () => {
+          // ignore async EPIPE/EOF on teardown
+        });
+        if (!stdin.destroyed && !stdin.writableEnded) {
+          stdin.end(() => {
+            // ignore async teardown finish
+          });
+        }
+      }
+    } catch { /* ignore */ }
+
+    const killTimer = setTimeout(() => {
       try {
-        this.winHelper.stdin?.write('Q\n');
-        this.winHelper.stdin?.end();
+        if (!child.killed) child.kill();
       } catch { /* ignore */ }
-      try { this.winHelper.kill(); } catch { /* ignore */ }
-      this.winHelper = null;
-    }
+    }, 80);
+    killTimer.unref?.();
+    child.once('exit', () => {
+      clearTimeout(killTimer);
+    });
   }
 }

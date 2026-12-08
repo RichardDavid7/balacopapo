@@ -186,11 +186,21 @@ export function createWinProcessAudioController(
     if (helperChild) {
       const child = helperChild;
       helperChild = null;
+      child.stdin?.on('error', () => {
+        // ignore async EPIPE/EOF errors on helper teardown
+      });
       try {
-        child.stdin?.end();
+        const stdin = child.stdin;
+        if (stdin && !stdin.destroyed && !stdin.writableEnded) {
+          stdin.end(() => {
+            // ignore async teardown finish
+          });
+        }
       } catch { /* ignore */ }
       try {
-        child.kill();
+        if (!child.killed) {
+          child.kill();
+        }
       } catch { /* ignore */ }
     }
     if (!active) return;
@@ -248,6 +258,9 @@ export function createWinProcessAudioController(
       }
 
       helperChild = child;
+      child.stdin?.on('error', () => {
+        // ignore async EPIPE/EOF errors on helper stdin
+      });
       let stdoutBuf = '';
 
       const timer = setTimeout(() => {

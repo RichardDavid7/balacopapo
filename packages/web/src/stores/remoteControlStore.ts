@@ -68,6 +68,8 @@ interface RemoteControlState {
   /** Viewer-side state when requesting or holding control over another participant's stream. */
   outgoingRequest: OutgoingRemoteControlRequest | null;
   controllingHost: ControllingHostSession | null;
+  /** Viewer-side full-window distraction-free mode while controlling a remote stream. */
+  immersiveMode: boolean;
   hostAvailability: Record<string, RemoteControlHostAvailability>;
   /** Optional viewer-side toggle allowing keyboard keys (WASD/Arrows/Space/JKL) to emulate a virtual gamepad. */
   keyboardGamepadEmulation: boolean;
@@ -94,6 +96,8 @@ interface RemoteControlState {
   clearHeldKeys: (userId?: string) => string[];
   setOutgoingRequest: (req: OutgoingRemoteControlRequest | null) => void;
   setControllingHost: (session: ControllingHostSession | null) => void;
+  setImmersiveMode: (immersiveMode: boolean) => void;
+  toggleImmersiveMode: () => void;
   setHostAvailability: (hostUserId: string, availability: RemoteControlHostAvailability) => void;
   clearHostAvailability: (hostUserId: string) => void;
   setKeyboardGamepadEmulation: (enabled: boolean) => void;
@@ -110,6 +114,7 @@ export const useRemoteControlStore = create<RemoteControlState>()((set, get) => 
   activeController: null,
   outgoingRequest: null,
   controllingHost: null,
+  immersiveMode: false,
   hostAvailability: {},
   keyboardGamepadEmulation: false,
   selectedLocalGamepadIndex: null,
@@ -299,10 +304,15 @@ export const useRemoteControlStore = create<RemoteControlState>()((set, get) => 
             permissions: controllingHost.permissions ?? { ...DEFAULT_REMOTE_CONTROL_PERMISSIONS },
           }
         : null,
+      immersiveMode: controllingHost ? s.immersiveMode : false,
       keyboardGamepadEmulation: controllingHost?.permissions?.gamepad
         ? s.keyboardGamepadEmulation
         : false,
     })),
+
+  setImmersiveMode: (immersiveMode) => set({ immersiveMode }),
+
+  toggleImmersiveMode: () => set((s) => ({ immersiveMode: !s.immersiveMode })),
 
   setHostAvailability: (hostUserId, availability) =>
     set((s) => ({
@@ -335,6 +345,7 @@ export const useRemoteControlStore = create<RemoteControlState>()((set, get) => 
       activeController: null,
       outgoingRequest: null,
       controllingHost: null,
+      immersiveMode: false,
       hostAvailability: {},
       keyboardGamepadEmulation: false,
     }),

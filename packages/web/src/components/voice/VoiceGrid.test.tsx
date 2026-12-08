@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VoiceGrid } from './VoiceGrid';
 import { VoiceControlBar } from './VoiceControlBar';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useRemoteControlStore } from '../../stores/remoteControlStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 
 vi.mock('../../audio/AudioManager', () => ({
   AudioManager: { getInstance: () => ({}) },
@@ -42,11 +44,14 @@ function participant(identity: string, isLocal: boolean, overrides: Record<strin
 }
 
 beforeEach(() => {
+  useRemoteControlStore.getState().resetAll();
+  useP2PScreenShareStore.getState().clearAll();
   useVoiceStore.setState({
     focusedParticipantId: 'ada',
     currentVoiceChannelId: 'voice-1',
     isDeafened: false,
     hideNonVideoParticipants: false,
+    watchingStreams: new Set(),
     speakingParticipantIds: new Set(),
     spaceMutedUserIds: new Set(),
     spaceDeafenedUserIds: new Set(),
@@ -54,6 +59,11 @@ beforeEach(() => {
     unwatchedCameras: new Set(),
     participantMutes: new Map(),
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('VoiceGrid participant strip', () => {
@@ -214,5 +224,78 @@ describe('VoiceGrid participant strip', () => {
     // Focus handed off from the unmounted empty-state button to the persistent filter toggle
     const persistentToggle = screen.getByRole('button', { name: /hide non-video/i });
     expect(document.activeElement).toBe(persistentToggle);
+  });
+
+  it('keeps focused P2P stream alive and blocks focus-exit clicks while controlling a stream', () => {
+    vi.stubGlobal(
+      'MediaStream',
+      class FakeMediaStream {
+        tracks: MediaStreamTrack[];
+        constructor(tracks: MediaStreamTrack[] = []) {
+          this.tracks = tracks;
+        }
+      },
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const p2pTrack = {
+      readyState: 'live',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getSettings: () => ({ height: 1080, frameRate: 60 }),
+    } as unknown as MediaStreamTrack;
+
+    useP2PScreenShareStore.getState().upsertInboundStream({
+      userId: 'bob',
+      state: 'connected',
+      route: 'lan',
+      rttMs: 4,
+      bitrateKbps: 15000,
+      fps: 60,
+      width: 1920,
+      height: 1080,
+      controlChannelReady: true,
+      lastUpdatedAt: Date.now(),
+      videoTrack: p2pTrack,
+      audioTrack: null,
+    });
+
+    useVoiceStore.setState({
+      focusedParticipantId: 'bob:stream',
+      watchingStreams: new Set(['bob']),
+    });
+    useRemoteControlStore.getState().setControllingHost({
+      hostUserId: 'bob',
+      hostName: 'bob',
+      sessionToken: 'p2p-tok',
+      grantedAt: Date.now(),
+      permissions: { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
+    });
+
+    render(
+      <VoiceGrid
+        participants={[
+          participant('ada', true),
+          participant('bob', false, { isScreenSharing: true, screenTrack: null }),
+        ]}
+      />,
+    );
+
+    // Auto-unfocus effect keeps direct P2P stream focused even with screenTrack === null
+    expect(useVoiceStore.getState().focusedParticipantId).toBe('bob:stream');
+
+    // Clicking the focused-tile-container while controlling bob's stream does NOT exit focus mode
+    const focusedContainer = screen.getByTestId('focused-tile-container');
+    fireEvent.click(focusedContainer);
+    expect(useVoiceStore.getState().focusedParticipantId).toBe('bob:stream');
+
+    // Enabling immersive mode hides Grid button & members strip and uses edge-to-edge black container
+    act(() => {
+      useRemoteControlStore.getState().setImmersiveMode(true);
+    });
+    expect(screen.queryByRole('button', { name: /grid/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('members-strip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('focused-tile-container').className).toContain('p-0');
+    expect(screen.getByTestId('focused-tile-container').className).toContain('bg-black');
+    expect(screen.getByTestId('remote-immersive-hud')).toBeInTheDocument();
   });
 });

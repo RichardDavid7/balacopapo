@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
+import { Writable } from 'stream';
 import type { ChildProcess } from 'child_process';
 import {
   NativePointerOverlay,
@@ -7,23 +8,34 @@ import {
   toPhysicalDisplayBounds,
 } from './NativePointerOverlay';
 
-function makeFakeChild() {
+function makeFakeChild(opts?: { shouldEpipe?: (chunk: string) => boolean }) {
   const emitter = new EventEmitter();
   const written: string[] = [];
   let ended = false;
   let killed = false;
+  const stdin = new Writable({
+    write(chunk, _encoding, callback) {
+      const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      written.push(text);
+      if (opts?.shouldEpipe?.(text)) {
+        const err = Object.assign(new Error('write EPIPE'), {
+          code: 'EPIPE',
+          errno: -4047,
+          syscall: 'write',
+        });
+        process.nextTick(() => callback(err));
+        return;
+      }
+      callback();
+    },
+    final(callback) {
+      ended = true;
+      callback();
+    },
+  });
   const fake = Object.assign(emitter, {
     killed: false,
-    stdin: {
-      destroyed: false,
-      write: (chunk: string) => {
-        written.push(chunk);
-        return true;
-      },
-      end: () => {
-        ended = true;
-      },
-    },
+    stdin,
     kill: () => {
       killed = true;
       fake.killed = true;
@@ -32,8 +44,9 @@ function makeFakeChild() {
   });
   return {
     child: fake as unknown as ChildProcess,
+    stdin,
     written,
-    wasEnded: () => ended,
+    wasEnded: () => ended || stdin.writableEnded,
     wasKilled: () => killed,
   };
 }
@@ -97,5 +110,49 @@ describe('NativePointerOverlay', () => {
     overlay.destroy();
     expect(fake.wasEnded()).toBe(true);
     expect(fake.wasKilled()).toBe(true);
+  });
+
+  it('swallows async write EPIPE errors on overlay stdin during sendPing, clear, and destroy', async () => {
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => {
+      uncaught.push(err);
+    };
+    process.on('uncaughtException', onUncaught);
+
+    try {
+      const fake = makeFakeChild({
+        shouldEpipe: (chunk) => chunk.includes('pointer:ping') || chunk.includes('pointer:clear'),
+      });
+      let now = 1000;
+      const overlay = new NativePointerOverlay({
+        binPath: '/fake/balacopapo-pointer-overlay',
+        spawnFn: () => fake.child,
+        nowFn: () => now,
+        throttleMs: 10,
+      });
+
+      expect(() =>
+        overlay.sendPing({ x: 0.25, y: 0.75, senderName: 'Ana', color: '#60a5fa' }),
+      ).not.toThrow();
+      expect(fake.stdin.listenerCount('error')).toBeGreaterThanOrEqual(1);
+
+      now += 20;
+      expect(() => overlay.clear()).not.toThrow();
+      expect(() => overlay.destroy()).not.toThrow();
+
+      // Emit out-of-band EPIPE error after destroy
+      fake.stdin.emit(
+        'error',
+        Object.assign(new Error('write EPIPE'), { code: 'EPIPE', syscall: 'write' }),
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      expect(uncaught).toEqual([]);
+      expect(fake.wasKilled()).toBe(true);
+      expect(overlay.clear()).toBe(false);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
   });
 });

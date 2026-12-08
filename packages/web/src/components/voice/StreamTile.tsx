@@ -60,6 +60,16 @@ function finitePositiveRounded(value: number | undefined): number | null {
   return Math.round(value);
 }
 
+function isOverlayControlTarget(target: EventTarget | null): boolean {
+  if (!target) return false;
+  const el = target as HTMLElement;
+  if (typeof el.closest === 'function') {
+    return Boolean(el.closest('button, [role="dialog"], [data-remote-immersive-hud]'));
+  }
+  const parent = (target as { parentElement?: HTMLElement | null }).parentElement;
+  return Boolean(parent?.closest?.('button, [role="dialog"], [data-remote-immersive-hud]'));
+}
+
 /** Wrapper component for stream quality settings — needs its own state + close guard. */
 function StreamQualityItem() {
   const { t } = useTranslation(['voice', 'common']);
@@ -359,11 +369,14 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcActiveControllers = useRemoteControlStore((s) => s.activeControllers);
   const rcAllowRequests = useRemoteControlStore((s) => s.allowRequests);
+  const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
+  const setRcImmersiveMode = useRemoteControlStore((s) => s.setImmersiveMode);
   const kbGamepadEmulation = useRemoteControlStore((s) => s.keyboardGamepadEmulation);
   const setKbGamepadEmulation = useRemoteControlStore((s) => s.setKeyboardGamepadEmulation);
   const rcActiveCount = Object.keys(rcActiveControllers).length;
   const isControllingThisStream =
     !isLocal && liveScreenTrack !== null && isWatching && rcControllingHost?.hostUserId === userId;
+  const isImmersiveControl = isControllingThisStream && rcImmersiveMode;
   const hasRemoteMouse = isControllingThisStream && Boolean(rcControllingHost?.permissions.mouse);
   const hasRemoteKeyboard = isControllingThisStream && Boolean(rcControllingHost?.permissions.keyboard);
   const hasRemoteGamepad = isControllingThisStream && Boolean(rcControllingHost?.permissions.gamepad);
@@ -371,6 +384,47 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const [rcPopoverOpen, setRcPopoverOpen] = useState(false);
   const lastRemoteMoveAtRef = useRef(0);
   const [isPointerLocked, setIsPointerLocked] = useState(false);
+  const hudRef = useRef<HTMLDivElement>(null);
+  const [hudCollapsed, setHudCollapsed] = useState(false);
+  const [hudPos, setHudPos] = useState<{ x: number; y: number } | null>(null);
+  const hudDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    hudWidth: number;
+    hudHeight: number;
+  } | null>(null);
+
+  const exitImmersiveMode = useCallback(() => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    setRcImmersiveMode(false);
+  }, [setRcImmersiveMode]);
+
+  const stopRemoteControl = useCallback(() => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    remoteControlManager.releaseMyControl();
+  }, []);
+
+  // Safe shortcut to exit immersive mode without stealing plain Escape from remote games
+  useEffect(() => {
+    if (!isImmersiveControl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        remoteControlManager.releaseViewerHeldKeys();
+        exitImmersiveMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isImmersiveControl, exitImmersiveMode]);
 
   // Sync Pointer Lock state for 3D / FPS relative mouse mode
   useEffect(() => {
@@ -404,6 +458,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
+      if (isImmersiveControl && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'Escape') return;
       if (isEditableTarget(e.target)) return;
       if (hasRemoteKeyboard) {
         e.preventDefault();
@@ -420,6 +475,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.altKey && e.code === 'Escape') return;
+      if (isImmersiveControl && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'Escape') return;
       if (isEditableTarget(e.target)) return;
       if (hasRemoteKeyboard) {
         e.preventDefault();
@@ -446,7 +502,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       remoteControlManager.releaseViewerHeldKeys();
       remoteControlManager.releaseViewerGamepad();
     };
-  }, [hasRemoteKeyboard, hasRemoteGamepad, kbGamepadEmulation, isPointerLocked, userId]);
+  }, [hasRemoteKeyboard, hasRemoteGamepad, kbGamepadEmulation, isPointerLocked, isImmersiveControl, userId]);
   const activePointers = Object.values(allPointers).filter((p) => p.streamIdentity === participant.identity);
   const contentBox = computeVideoContentBox(boxDims.w, boxDims.h, boxDims.vw, boxDims.vh);
 
@@ -475,6 +531,19 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     }
   }, [large, liveScreenTrack, isWatching, participant.identity, resetZoom, setPointMode]);
 
+  useEffect(() => {
+    if (isImmersiveControl) {
+      resetZoom();
+      setPointMode(false);
+      setViewersOpen(false);
+      setRcPopoverOpen(false);
+    } else {
+      setHudCollapsed(false);
+      setHudPos(null);
+      hudDragRef.current = null;
+    }
+  }, [isImmersiveControl, resetZoom, setPointMode]);
+
   // Track container + video natural dimensions so normalized pointers map exactly onto the object-contain video box
   useEffect(() => {
     const el = containerRef.current;
@@ -492,7 +561,61 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [large, liveScreenTrack, isWatching]);
+  }, [large, liveScreenTrack, isWatching, isImmersiveControl]);
+
+  const stopHudEvent = useCallback((e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  }, []);
+
+  const stopHudContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  }, []);
+
+  const handleHudDragPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const hudEl = hudRef.current;
+    const containerEl = containerRef.current;
+    if (!hudEl || !containerEl) return;
+    const hudRect = hudEl.getBoundingClientRect();
+    const containerRect = containerEl.getBoundingClientRect();
+    hudDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: hudRect.left - containerRect.left,
+      originY: hudRect.top - containerRect.top,
+      hudWidth: hudRect.width,
+      hudHeight: hudRect.height,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }, []);
+
+  const handleHudDragPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const drag = hudDragRef.current;
+    const containerEl = containerRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || !containerEl) return;
+    const nextX = drag.originX + (e.clientX - drag.startX);
+    const nextY = drag.originY + (e.clientY - drag.startY);
+    const maxX = Math.max(8, containerEl.clientWidth - drag.hudWidth - 8);
+    const maxY = Math.max(8, containerEl.clientHeight - drag.hudHeight - 8);
+    setHudPos({
+      x: Math.max(8, Math.min(maxX, nextX)),
+      y: Math.max(8, Math.min(maxY, nextY)),
+    });
+  }, []);
+
+  const handleHudDragPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (hudDragRef.current?.pointerId === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+      hudDragRef.current = null;
+    }
+  }, []);
 
   const sendStreamPointer = useCallback(
     (x: number, y: number, mode: StreamPointerMode) => {
@@ -568,6 +691,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLDivElement>) => {
+      if (isOverlayControlTarget(e.target)) return;
       if (hasRemoteMouse) {
         if (isPointerLocked) {
           e.preventDefault();
@@ -602,7 +726,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         }
         return;
       }
-      if (!large || !liveScreenTrack || !isWatching) return;
+      if (isImmersiveControl || !large || !liveScreenTrack || !isWatching) return;
       e.preventDefault();
       const el = containerRef.current;
       if (!el) return;
@@ -627,15 +751,15 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return nextZoom;
       });
     },
-    [hasRemoteMouse, isPointerLocked, userId, large, liveScreenTrack, isWatching, clampPan],
+    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, large, liveScreenTrack, isWatching, clampPan],
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!liveScreenTrack || !isWatching) return;
 
-      // Ignore clicks on overlay buttons or open remote-control popovers
-      if ((e.target as HTMLElement | null)?.closest('button, [role="dialog"]')) return;
+      // Ignore clicks on overlay buttons, open popovers, or the immersive floating HUD
+      if (isOverlayControlTarget(e.target)) return;
 
       // Phase 8C/8D: direct remote mouse button press (left/middle/right)
       if (hasRemoteMouse) {
@@ -660,9 +784,9 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           videoEl.videoWidth,
           videoEl.videoHeight,
         );
-        if (!norm) return;
         e.preventDefault();
         e.stopPropagation();
+        if (!norm) return;
         remoteControlManager.sendMouseInput(userId, {
           x: norm.x,
           y: norm.y,
@@ -672,6 +796,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return;
       }
 
+      if (isImmersiveControl) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
       // Desktop Shift+click or active Point Mode: send ping immediately + allow throttled drag (~100 ms)
@@ -699,12 +824,13 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
     },
-    [hasRemoteMouse, isPointerLocked, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (hasRemoteMouse) {
+        if (!isPointerLocked && isOverlayControlTarget(e.target)) return;
         if (isPointerLocked) {
           const dx = e.movementX || 0;
           const dy = e.movementY || 0;
@@ -743,6 +869,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         }
         return;
       }
+      if (isImmersiveControl) return;
       if (isPointDraggingRef.current && (pointMode || e.shiftKey)) {
         const now = Date.now();
         if (now - lastDragPingAtRef.current < 100) return;
@@ -766,12 +893,18 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       const dy = e.clientY - panStartRef.current.y;
       setPan(clampPan(panStartRef.current.panX + dx, panStartRef.current.panY + dy, zoom));
     },
-    [hasRemoteMouse, isPointerLocked, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (hasRemoteMouse && !(e.target as HTMLElement | null)?.closest('button, [role="dialog"]')) {
+      if (isOverlayControlTarget(e.target)) {
+        isPointDraggingRef.current = false;
+        setIsPanning(false);
+        panStartRef.current = null;
+        return;
+      }
+      if (hasRemoteMouse) {
         if (isPointerLocked) {
           e.preventDefault();
           e.stopPropagation();
@@ -901,7 +1034,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     if (!videoEl) return;
     if (p2pVideoTrack) {
       videoEl.srcObject = new MediaStream([p2pVideoTrack]);
-      void videoEl.play().catch(() => { /* autoplay policy */ });
+      void videoEl.play()?.catch(() => { /* autoplay policy */ });
       return () => {
         if (videoEl.srcObject) videoEl.srcObject = null;
       };
@@ -949,10 +1082,14 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   // --- CONTEXT MENU ---
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-remote-immersive-hud]')) {
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
-      // While controlling mouse remotely, right-click goes to the remote PC (via pointerdown/up) instead of opening our menu.
-      if (hasRemoteMouse) return;
+      // While controlling mouse remotely (or in immersive mode), right-click stays isolated from stream menus.
+      if (hasRemoteMouse || isImmersiveControl) return;
 
       const items: ContextMenuItem[] = [];
 
@@ -1093,7 +1230,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
-    [hasRemoteMouse, isLocal, userId, participant.identity, openContextMenu, t],
+    [hasRemoteMouse, isImmersiveControl, isLocal, userId, participant.identity, openContextMenu, t],
   );
 
   const handleWatch = useCallback(() => {
@@ -1110,15 +1247,20 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     <div
       ref={containerRef}
       data-context-menu
-      className={`relative overflow-hidden flex items-center justify-center group transition-all duration-200 h-full w-full ${
-        edgeToEdge
-          ? 'bg-black rounded-none ring-0'
-          : isControllingThisStream
-            ? 'bg-surface-base rounded-xl ring-2 ring-accent-mint'
-            : isLocal && rcActiveCount > 0
-              ? 'bg-surface-base rounded-xl ring-2 ring-accent-rose'
-              : 'bg-surface-base rounded-xl ring-1 ring-white/[0.06] hover:ring-white/10'
-      } ${
+      data-testid={isImmersiveControl ? 'immersive-stream-tile' : undefined}
+      className={`${
+        isImmersiveControl
+          ? 'fixed inset-0 z-[200] bg-black rounded-none ring-0'
+          : `relative h-full w-full ${
+              edgeToEdge
+                ? 'bg-black rounded-none ring-0'
+                : isControllingThisStream
+                  ? 'bg-surface-base rounded-xl ring-2 ring-accent-mint'
+                  : isLocal && rcActiveCount > 0
+                    ? 'bg-surface-base rounded-xl ring-2 ring-accent-rose'
+                    : 'bg-surface-base rounded-xl ring-1 ring-white/[0.06] hover:ring-white/10'
+            }`
+      } overflow-hidden flex items-center justify-center group transition-all duration-200 ${
         isControllingThisStream
           ? 'cursor-default select-none touch-none'
           : large && hasVideo && isWatching
@@ -1131,9 +1273,20 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       }`}
       onContextMenu={handleContextMenu}
       onClick={(e) => {
+        if (isControllingThisStream && !isOverlayControlTarget(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (e.shiftKey || pointMode) {
           e.stopPropagation();
           e.preventDefault();
+        }
+      }}
+      onAuxClick={(e) => {
+        if (isControllingThisStream && !isOverlayControlTarget(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
         }
       }}
       onWheel={handleWheel}
@@ -1141,12 +1294,19 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      onDoubleClick={() => { if (large && !pointMode && zoom > 1) resetZoom(); }}
+      onDoubleClick={(e) => {
+        if (isControllingThisStream && !isOverlayControlTarget(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (large && !pointMode && zoom > 1) resetZoom();
+      }}
     >
       {hasVideo && isWatching ? (
         <div
           style={
-            large && zoom > 1
+            !isImmersiveControl && large && zoom > 1
               ? {
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                   transformOrigin: 'center center',
@@ -1241,7 +1401,136 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         </div>
       )}
 
+      {/* Floating Immersive Remote Control Pill — draggable & collapsible */}
+      {isImmersiveControl && (
+        <div
+          ref={hudRef}
+          data-testid="remote-immersive-hud"
+          data-remote-immersive-hud=""
+          role="region"
+          aria-label={t('voice:remoteControl.immersiveHudLabel')}
+          style={hudPos ? { left: `${hudPos.x}px`, top: `${hudPos.y}px` } : undefined}
+          onPointerDown={stopHudEvent}
+          onPointerMove={stopHudEvent}
+          onPointerUp={stopHudEvent}
+          onPointerCancel={stopHudEvent}
+          onClick={stopHudEvent}
+          onDoubleClick={stopHudEvent}
+          onAuxClick={stopHudEvent}
+          onWheel={stopHudEvent}
+          onContextMenu={stopHudContextMenu}
+          className={`absolute ${hudPos ? '' : 'top-2 left-1/2 -translate-x-1/2'} z-40 max-w-[calc(100%-1rem)] opacity-55 hover:opacity-100 focus-within:opacity-100 transition-opacity bg-surface-elevated/95 border border-border-soft shadow-2xl rounded-full px-2.5 py-1 flex items-center gap-1.5 select-none`}
+        >
+          <div
+            data-testid="remote-immersive-hud-drag"
+            title={t('voice:remoteControl.immersiveDragHint')}
+            onPointerDown={handleHudDragPointerDown}
+            onPointerMove={handleHudDragPointerMove}
+            onPointerUp={handleHudDragPointerUp}
+            onPointerCancel={handleHudDragPointerUp}
+            className="flex items-center gap-1.5 cursor-grab active:cursor-grabbing touch-none pr-0.5"
+          >
+            <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" className="text-txt-tertiary flex-shrink-0" aria-hidden="true">
+              <circle cx="3" cy="3" r="1.2" />
+              <circle cx="7" cy="3" r="1.2" />
+              <circle cx="3" cy="7" r="1.2" />
+              <circle cx="7" cy="7" r="1.2" />
+              <circle cx="3" cy="11" r="1.2" />
+              <circle cx="7" cy="11" r="1.2" />
+            </svg>
+            <span className="w-2 h-2 rounded-full bg-accent-mint flex-shrink-0" aria-hidden="true" />
+            <span className="text-xs font-semibold text-txt-primary max-w-[120px] truncate">
+              {displayName}
+            </span>
+            {remoteGamepadSlot && (
+              <span className="px-1.5 py-0.5 rounded-full bg-accent-mint/20 text-accent-mint text-[10px] font-bold tabular-nums flex-shrink-0">
+                {t('voice:remoteControl.gamepadSlotShort', { slot: remoteGamepadSlot })}
+              </span>
+            )}
+          </div>
+
+          {!hudCollapsed && (
+            <>
+              {hasRemoteMouse && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (document.pointerLockElement === containerRef.current) {
+                      document.exitPointerLock?.();
+                    } else {
+                      containerRef.current?.requestPointerLock?.();
+                    }
+                  }}
+                  title={t('voice:remoteControl.relativeMouseHint')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer flex-shrink-0 ${
+                    isPointerLocked
+                      ? 'bg-accent-primary text-white border-white/25'
+                      : 'bg-surface-channel hover:bg-interactive-hover text-txt-primary border-border-soft'
+                  }`}
+                >
+                  <span>{isPointerLocked ? t('voice:remoteControl.relativeMouseLocked') : t('voice:remoteControl.relativeMouseToggle')}</span>
+                </button>
+              )}
+
+              {hasRemoteGamepad && !hasRemoteKeyboard && (
+                <button
+                  type="button"
+                  onClick={() => setKbGamepadEmulation(!kbGamepadEmulation)}
+                  aria-pressed={kbGamepadEmulation}
+                  title={t('voice:remoteControl.keyboardGamepadHint')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer flex-shrink-0 ${
+                    kbGamepadEmulation
+                      ? 'bg-accent-primary text-white border-white/25'
+                      : 'bg-surface-channel hover:bg-interactive-hover text-txt-primary border-border-soft'
+                  }`}
+                >
+                  <span>{t('voice:remoteControl.keyboardGamepadToggle')}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="exit-immersive-control-btn"
+                onClick={exitImmersiveMode}
+                title={t('voice:remoteControl.immersiveExitHint')}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-surface-channel hover:bg-interactive-hover text-txt-primary border border-border-soft transition-colors cursor-pointer flex-shrink-0"
+              >
+                <span>{t('voice:remoteControl.immersiveExit')}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="stop-remote-control-btn"
+                onClick={stopRemoteControl}
+                title={t('voice:remoteControl.releaseControl')}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent-rose hover:bg-accent-rose/90 text-white transition-colors cursor-pointer flex-shrink-0"
+              >
+                <span>{t('voice:remoteControl.immersiveStopControl')}</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            data-testid="toggle-immersive-hud-btn"
+            onClick={() => setHudCollapsed((prev) => !prev)}
+            aria-expanded={!hudCollapsed}
+            aria-label={hudCollapsed ? t('voice:remoteControl.immersiveExpand') : t('voice:remoteControl.immersiveCollapse')}
+            title={hudCollapsed ? t('voice:remoteControl.immersiveExpand') : t('voice:remoteControl.immersiveCollapse')}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-txt-secondary hover:text-txt-primary hover:bg-interactive-hover transition-colors cursor-pointer flex-shrink-0"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              {hudCollapsed
+                ? <path d="M7 10l5 5 5-5z" />
+                : <path d="M7 14l5-5 5 5z" />
+              }
+            </svg>
+          </button>
+        </div>
+      )}
+
       {/* LIVE badge + Viewers badge + Point-on-stream toggle + Zoom reset pill — top left */}
+      {!isImmersiveControl && (
       <div className={`absolute top-2 left-2 flex items-center gap-1.5 transition-opacity duration-300 ease-out ${overlayFade}`}>
         <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
           {t('voice:badges.live')}
@@ -1378,6 +1667,22 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
               )}
               <button
                 type="button"
+                data-testid="enter-immersive-control-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  useVoiceStore.getState().setFocusedParticipant(`${participant.identity}:stream`);
+                  setRcImmersiveMode(true);
+                }}
+                title={t('voice:remoteControl.immersiveEnterHint')}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-primary/90 hover:bg-accent-primary text-white border border-white/20 transition-colors cursor-pointer"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3" />
+                </svg>
+                <span>{t('voice:remoteControl.immersiveEnter')}</span>
+              </button>
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   remoteControlManager.releaseMyControl();
@@ -1506,10 +1811,11 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           </button>
         )}
       </div>
+      )}
 
       {/* Stream status — in focus mode this is the visual peer of the Grid
           action: same top edge, height, radius, and surface treatment. */}
-      {(healthWarning || (qualityBadge && hasVideo)) && (
+      {!isImmersiveControl && (healthWarning || (qualityBadge && hasVideo)) && (
         <div className={`absolute top-2 left-20 ${large ? 'right-24' : 'right-2'} flex items-start justify-end gap-1.5 pointer-events-none transition-opacity duration-300 ease-out ${overlayFade}`}>
           {healthWarning && (
             <div className={`${large ? 'h-7 rounded-lg' : 'rounded'} min-w-0 max-w-full px-2 bg-black/75 border border-status-idle/40 flex items-center text-[10px] leading-[15px] text-white/90 truncate`}>
@@ -1528,7 +1834,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       )}
 
       {/* Draggable offset-crosshair aim overlay while dragging from the mobile aim handle */}
-      {touchAim && (
+      {!isImmersiveControl && touchAim && (
         <div className="absolute inset-0 pointer-events-none z-20">
           <svg className="absolute inset-0 w-full h-full">
             <line
@@ -1557,7 +1863,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       )}
 
       {/* Draggable mobile/touch aim handle — bottom right (offset crosshair fires ping on release) */}
-      {large && hasVideo && isWatching && (
+      {!isImmersiveControl && large && hasVideo && isWatching && (
         <button
           type="button"
           onPointerDown={handleAimButtonPointerDown}
@@ -1581,7 +1887,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       )}
 
       {/* Bottom overlay */}
-      {hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${overlayFade}`}>
+      {!isImmersiveControl && hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${overlayFade}`}>
         <div className="flex items-center gap-1.5 min-w-0">
           {/* Screen icon */}
           <svg

@@ -1,38 +1,57 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RemoteControlBanner } from './RemoteControlBanner';
 import {
   RemoteControlHostPopover,
   RemoteControlViewerPopover,
 } from './RemoteControlPopovers';
+import { VoiceGrid } from './VoiceGrid';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { remoteControlManager } from '../../p2p/remoteControlManager';
 import type { P2PScreenControlMessage } from '../../p2p/p2pControlProtocol';
+import type { ParticipantInfo } from '../../hooks/useLiveKit';
 
-vi.mock('../../hooks/useLiveKit', () => ({
-  getActiveRoom: () => null,
+vi.mock('../../audio/AudioManager', () => ({
+  AudioManager: { getInstance: () => ({ playSound: vi.fn() }) },
 }));
 
-vi.mock('../../stores/spaceStore', () => ({
-  getMyUserIdForOrigin: () => 'viewer-local',
-  useSpaceStore: Object.assign(
-    (selector: (s: unknown) => unknown) =>
-      selector({
-        members: [],
-        dmChannels: [],
-        channelToSpaceMap: new Map(),
-      }),
-    {
-      getState: () => ({
-        members: [],
-        dmChannels: [],
-        channelToSpaceMap: new Map(),
-      }),
-    },
-  ),
-}));
+vi.mock('../../hooks/useLiveKit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useLiveKit')>();
+  return {
+    ...actual,
+    getActiveRoom: () => null,
+    setStreamSubscription: vi.fn(),
+    setCameraSubscription: vi.fn(),
+  };
+});
+
+vi.mock('../../stores/spaceStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../stores/spaceStore')>();
+  return {
+    ...actual,
+    getMyUserIdForOrigin: () => 'viewer-local',
+    useSpaceStore: Object.assign(
+      (selector: (s: unknown) => unknown) =>
+        selector({
+          members: [],
+          dmChannels: [],
+          channelToSpaceMap: new Map(),
+          channelPermissions: new Map(),
+        }),
+      {
+        getState: () => ({
+          members: [],
+          dmChannels: [],
+          channelToSpaceMap: new Map(),
+          channelPermissions: new Map(),
+        }),
+      },
+    ),
+  };
+});
 
 describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad Slots 1–4)', () => {
   const sent: Array<{ targetUserId: string | null; msg: P2PScreenControlMessage }> = [];
@@ -40,21 +59,32 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
   beforeEach(() => {
     sent.length = 0;
     useRemoteControlStore.getState().resetAll();
+    useP2PScreenShareStore.getState().clearAll();
     useRemoteControlStore.getState().setAllowOnShareDefault(true);
     useVoiceStore.setState({
       isScreenSharing: true,
       currentVoiceChannelId: 'vc-1',
       activeDmCall: null,
+      focusedParticipantId: null,
+      watchingStreams: new Set(),
       participants: [
         {
           identity: 'viewer-local:Local',
           userId: 'viewer-local',
           username: 'Local',
+          homeUserId: null,
           isLocal: true,
           isMuted: false,
-          isSpeaking: false,
-          hasVideo: false,
-          hasScreenShare: false,
+          isDeafened: false,
+          isCameraOn: false,
+          isScreenSharing: false,
+          audioTrack: null,
+          videoTrack: null,
+          screenTrack: null,
+          screenAudioTrack: null,
+          lkVideoTrack: null,
+          lkScreenTrack: null,
+          cachedUser: null,
         },
       ],
     });
@@ -163,5 +193,173 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
 
     await user.click(screen.getByRole('button', { name: /revoke|revogar/i }));
     expect(useRemoteControlStore.getState().activeControllers.p2).toBeUndefined();
+  });
+
+  it('renders immersive floating HUD, hides stream/grid chrome, isolates video clicks, and supports exiting/re-entering immersive mode', async () => {
+    const user = userEvent.setup({ delay: null });
+    const liveScreenTrack = {
+      readyState: 'live',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getSettings: () => ({ height: 1080, frameRate: 60 }),
+    } as unknown as MediaStreamTrack;
+
+    const participants: ParticipantInfo[] = [
+      {
+        identity: 'viewer-local:Local',
+        userId: 'viewer-local',
+        username: 'Local',
+        homeUserId: null,
+        isLocal: true,
+        isMuted: false,
+        isDeafened: false,
+        isCameraOn: false,
+        isScreenSharing: false,
+        audioTrack: null,
+        videoTrack: null,
+        screenTrack: null,
+        screenAudioTrack: null,
+        lkVideoTrack: null,
+        lkScreenTrack: null,
+        cachedUser: null,
+      },
+      {
+        identity: 'host-1:Richard',
+        userId: 'host-1',
+        username: 'Richard',
+        homeUserId: null,
+        isLocal: false,
+        isMuted: false,
+        isDeafened: false,
+        isCameraOn: false,
+        isScreenSharing: true,
+        audioTrack: null,
+        videoTrack: null,
+        screenTrack: liveScreenTrack,
+        screenAudioTrack: null,
+        lkVideoTrack: null,
+        lkScreenTrack: null,
+        cachedUser: null,
+      },
+    ];
+
+    useVoiceStore.setState({
+      participants,
+      watchingStreams: new Set(['host-1']),
+      focusedParticipantId: 'host-1:Richard:stream',
+    });
+
+    // Host grants control -> activates immersive mode and keeps stream focused
+    remoteControlManager.handleIncomingControlMessage('host-1', 'Richard', {
+      type: 'input:grant',
+      controllerId: 'viewer-local',
+      sessionToken: 'sess-imm',
+      permissions: { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
+    });
+
+    const { container } = render(<VoiceGrid participants={participants} />);
+
+    // Floating HUD visible with Exit immersive mode & Stop control buttons
+    const hud = screen.getByTestId('remote-immersive-hud');
+    expect(hud).toBeInTheDocument();
+    expect(screen.getByTestId('exit-immersive-control-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('stop-remote-control-btn')).toBeInTheDocument();
+
+    // Stream tile promoted to fixed full-window without raw vh/vw classes
+    const immersiveTile = screen.getByTestId('immersive-stream-tile');
+    expect(immersiveTile.className).toContain('fixed');
+    expect(immersiveTile.className).toContain('inset-0');
+
+    // Common stream & grid controls are hidden in immersive mode
+    expect(screen.queryByTestId('stream-tile-caption')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /grid|grade/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('members-strip')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('members-toggle-bar')).not.toBeInTheDocument();
+
+    // Clicking on video sends input:mouse and does NOT exit focus mode
+    const videoEl = container.querySelector('video') as HTMLVideoElement;
+    expect(videoEl).toBeTruthy();
+    vi.spyOn(videoEl, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+      right: 1000,
+      bottom: 500,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    fireEvent.pointerDown(videoEl, { clientX: 500, clientY: 250, button: 0 });
+    fireEvent.pointerUp(videoEl, { clientX: 500, clientY: 250, button: 0 });
+    fireEvent.click(videoEl, { clientX: 500, clientY: 250, button: 0 });
+
+    expect(sent).toContainEqual({
+      targetUserId: 'host-1',
+      msg: expect.objectContaining({
+        type: 'input:mouse',
+        action: 'down',
+        x: 0.5,
+        y: 0.5,
+        button: 0,
+        sessionToken: 'sess-imm',
+      }),
+    });
+    expect(sent).toContainEqual({
+      targetUserId: 'host-1',
+      msg: expect.objectContaining({
+        type: 'input:mouse',
+        action: 'up',
+        x: 0.5,
+        y: 0.5,
+        button: 0,
+        sessionToken: 'sess-imm',
+      }),
+    });
+    expect(useVoiceStore.getState().focusedParticipantId).toBe('host-1:Richard:stream');
+
+    // Plain Escape goes to remote host without exiting immersive mode
+    sent.length = 0;
+    fireEvent.keyDown(window, { code: 'Escape' });
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(true);
+    expect(sent).toContainEqual({
+      targetUserId: 'host-1',
+      msg: { type: 'input:key', code: 'Escape', action: 'down', sessionToken: 'sess-imm' },
+    });
+
+    // Clicking Exit immersive mode returns to normal view while keeping control and showing re-enter button
+    sent.length = 0;
+    await user.click(screen.getByTestId('exit-immersive-control-btn'));
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+    expect(useRemoteControlStore.getState().controllingHost?.hostUserId).toBe('host-1');
+    expect(screen.queryByTestId('remote-immersive-hud')).not.toBeInTheDocument();
+    expect(screen.getByTestId('enter-immersive-control-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('stream-tile-caption')).toBeInTheDocument();
+    // Clicking the HUD exit button must not have sent mouse input to the remote host
+    expect(sent.filter((s) => s.msg.type === 'input:mouse')).toHaveLength(0);
+
+    // Clicking & double-clicking controlled video outside immersive mode STILL does not leave focus mode
+    fireEvent.click(videoEl, { clientX: 400, clientY: 200, button: 0 });
+    fireEvent.doubleClick(videoEl, { clientX: 400, clientY: 200, button: 0 });
+    expect(useVoiceStore.getState().focusedParticipantId).toBe('host-1:Richard:stream');
+
+    // Re-entering immersive mode via top bar button works in 1 click
+    await user.click(screen.getByTestId('enter-immersive-control-btn'));
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(true);
+    expect(screen.getByTestId('remote-immersive-hud')).toBeInTheDocument();
+
+    // Ctrl+Shift+Escape safely exits immersive mode without sending Escape to host
+    sent.length = 0;
+    fireEvent.keyDown(window, { code: 'Escape', ctrlKey: true, shiftKey: true });
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
+    expect(useRemoteControlStore.getState().controllingHost?.hostUserId).toBe('host-1');
+    expect(sent.filter((s) => s.msg.type === 'input:key' && s.msg.code === 'Escape')).toHaveLength(0);
+
+    // Re-enter and click Stop control -> ends remote control + exits immersive mode
+    await user.click(screen.getByTestId('enter-immersive-control-btn'));
+    await user.click(screen.getByTestId('stop-remote-control-btn'));
+    expect(useRemoteControlStore.getState().controllingHost).toBeNull();
+    expect(useRemoteControlStore.getState().immersiveMode).toBe(false);
   });
 });

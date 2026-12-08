@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events';
+import { Writable } from 'node:stream';
+import type { ChildProcess, spawn } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import {
   computeVirtualDesktopBounds,
@@ -183,6 +186,209 @@ describe('remoteInputInjector (Phase 8C)', () => {
       expect(injector.getActiveGamepadSlots()).toEqual([]);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  function makeFakeWinChild(opts?: {
+    shouldEpipe?: (text: string) => boolean;
+  }) {
+    const written: string[] = [];
+    const stdin = new Writable({
+      write(chunk, _encoding, callback) {
+        const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+        written.push(text);
+        if (opts?.shouldEpipe?.(text)) {
+          const err = Object.assign(new Error('write EPIPE'), {
+            code: 'EPIPE',
+            errno: -4047,
+            syscall: 'write',
+          });
+          process.nextTick(() => callback(err));
+          return;
+        }
+        callback();
+      },
+    });
+    const emitter = new EventEmitter();
+    const kill = vi.fn(() => {
+      fake.killed = true;
+      return true;
+    });
+    const fake = Object.assign(emitter, {
+      killed: false,
+      stdin,
+      kill,
+    });
+    return {
+      child: fake as unknown as ChildProcess,
+      stdin,
+      written,
+      kill,
+      lines: () => written.join('').split('\n').filter((line) => line.length > 0),
+    };
+  }
+
+  it('flushes held keys, GP_UNPLUG_ALL, and Q before 80ms grace kill when disarming Windows helper', () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeWinChild();
+      const spawnFn = vi.fn(() => fake.child) as unknown as typeof spawn;
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        spawnFn,
+        findRustBinary: () => 'C:\\fake\\balacopapo-remote-input.exe',
+      });
+
+      injector.setArmed(true);
+      injector.injectKey({ code: 'KeyW', action: 'down' });
+      injector.injectGamepad({ slot: 1, buttons: 0x1000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+
+      injector.setArmed(false);
+
+      const lines = fake.lines();
+      expect(lines[0]).toBe('READY');
+      expect(lines).toContain(`K ${DOM_CODE_TO_WIN32_VK.KeyW} 0`);
+      expect(lines).toContain('GP_UNPLUG_ALL');
+      expect(lines[lines.length - 1]).toBe('Q');
+      expect(lines.indexOf('GP_UNPLUG_ALL')).toBeLessThan(lines.indexOf('Q'));
+      expect(fake.stdin.writableEnded).toBe(true);
+
+      // Must NOT kill synchronously in the same tick; waits 80ms grace window
+      expect(fake.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(79);
+      expect(fake.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(fake.kill).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the 80ms grace kill timer if the Windows helper exits cleanly on Q', () => {
+    vi.useFakeTimers();
+    try {
+      const fake = makeFakeWinChild();
+      const spawnFn = vi.fn(() => fake.child) as unknown as typeof spawn;
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        spawnFn,
+        findRustBinary: () => 'C:\\fake\\balacopapo-remote-input.exe',
+      });
+
+      injector.setArmed(true);
+      injector.injectGamepad({ slot: 1, buttons: 0x1000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      injector.setArmed(false);
+
+      vi.advanceTimersByTime(20);
+      fake.child.emit('exit', 0, null);
+      vi.advanceTimersByTime(200);
+      expect(fake.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never throws uncaught Error: write EPIPE on async stdin failure during unplugGamepad, setArmed(false), and destroy', async () => {
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => {
+      uncaught.push(err);
+    };
+    process.on('uncaughtException', onUncaught);
+
+    try {
+      const children: ReturnType<typeof makeFakeWinChild>[] = [];
+      const spawnFn = vi.fn(() => {
+        const fake = makeFakeWinChild({
+          shouldEpipe: (text) => text.includes('GP_UNPLUG') || text.includes('Q'),
+        });
+        children.push(fake);
+        return fake.child;
+      }) as unknown as typeof spawn;
+
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        spawnFn,
+        findRustBinary: () => 'C:\\fake\\balacopapo-remote-input.exe',
+      });
+
+      // Scenario 1: EPIPE during unplugGamepad() and setArmed(false)
+      injector.setArmed(true);
+      expect(children).toHaveLength(1);
+      expect(children[0]!.stdin.listenerCount('error')).toBeGreaterThanOrEqual(1);
+
+      injector.injectGamepad({ slot: 1, buttons: 0x1000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      injector.unplugGamepad(1);
+      injector.injectGamepad({ slot: 2, buttons: 0x2000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      expect(() => injector.setArmed(false)).not.toThrow();
+
+      // Simulate an out-of-band libuv EPIPE emitted after teardown
+      children[0]!.stdin.emit(
+        'error',
+        Object.assign(new Error('write EPIPE'), { code: 'EPIPE', syscall: 'write' }),
+      );
+
+      // Scenario 2: EPIPE during destroy()
+      injector.setArmed(true);
+      expect(children).toHaveLength(2);
+      injector.injectGamepad({ slot: 3, buttons: 0x4000, lt: 0, rt: 0, lx: 0, ly: 0, rx: 0, ry: 0 });
+      expect(() => injector.destroy()).not.toThrow();
+      children[1]!.stdin.emit(
+        'error',
+        Object.assign(new Error('write EPIPE'), { code: 'EPIPE', syscall: 'write' }),
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(uncaught).toEqual([]);
+      expect(injector.isArmed()).toBe(false);
+      expect(children[0]!.kill).toHaveBeenCalledTimes(1);
+      expect(children[1]!.kill).toHaveBeenCalledTimes(1);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
+  });
+
+  it('guards PowerShell fallback stdin EPIPE and child error events, allowing clean respawn', async () => {
+    const uncaught: Error[] = [];
+    const onUncaught = (err: Error) => {
+      uncaught.push(err);
+    };
+    process.on('uncaughtException', onUncaught);
+
+    try {
+      const children: ReturnType<typeof makeFakeWinChild>[] = [];
+      const spawnFn = vi.fn(() => {
+        const fake = makeFakeWinChild({
+          shouldEpipe: (text) => children.length === 0 && text.includes('READY'),
+        });
+        children.push(fake);
+        return fake.child;
+      }) as unknown as typeof spawn;
+
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        spawnFn,
+        findRustBinary: () => null,
+      });
+
+      injector.setArmed(true);
+      expect(children).toHaveLength(1);
+      expect(children[0]!.child.listenerCount('error')).toBeGreaterThanOrEqual(1);
+      expect(children[0]!.stdin.listenerCount('error')).toBeGreaterThanOrEqual(1);
+
+      // Emit child spawn error -> must not crash and must reset internal helper reference
+      children[0]!.child.emit('error', Object.assign(new Error('spawn powershell.exe ENOENT'), { code: 'ENOENT' }));
+
+      // Subsequent input respawns cleanly
+      expect(injector.injectKey({ code: 'KeyA', action: 'down' })).toBe(true);
+      expect(children).toHaveLength(2);
+
+      injector.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onUncaught);
     }
   });
 });
