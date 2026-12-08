@@ -14,7 +14,7 @@
 #
 # The base is node:24-slim, Node v24.22.3. All three stages pin it by the digest
 # of the multi-arch index, so the same pin resolves on amd64 and on arm64.
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS deps
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS deps
 
 RUN corepack enable && corepack prepare pnpm@10.34.3 --activate
 
@@ -43,7 +43,7 @@ RUN pnpm install --prod --frozen-lockfile
 # the native module is installed once, in `deps`.
 #
 # Base: node:24-slim, Node v24.22.3.
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS builder
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS builder
 
 RUN corepack enable && corepack prepare pnpm@10.34.3 --activate
 
@@ -81,7 +81,7 @@ RUN pnpm --filter @backspace/web build
 # Stage 3: Production runtime
 #
 # Base: node:24-slim, Node v24.22.3.
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS runtime
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 
 # No package manager ships in the runtime image. This stage installs nothing
 # from a registry: node_modules arrives from `deps` as a finished tree and the
