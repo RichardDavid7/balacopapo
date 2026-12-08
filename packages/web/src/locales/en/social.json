@@ -117,6 +117,9 @@
       "listening": "Listening to",
       "streaming": "Streaming",
       "custom": "Activity"
-    }
+    },
+    "partySize": "Party ({{current}} of {{max}})",
+    "partyCompact": "({{current}}/{{max}})",
+    "remaining": "{{duration}} left"
   }
 }

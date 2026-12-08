@@ -411,7 +411,9 @@
     "activity": {
       "sectionTitle": "Aktivitätsstatus",
       "label": "Aktivitätsstatus teilen",
-      "description": "Andere dürfen sehen, was du gerade machst, etwa welche Spiele du spielst oder welche Musik du hörst."
+      "description": "Andere dürfen sehen, was du gerade machst, etwa welche Spiele du spielst oder welche Musik du hörst.",
+      "showDetailsLabel": "Zusätzliche Spiel- und Aktivitätsdetails anzeigen",
+      "showDetailsDescription": "Zeigt Details wie Karte, Punktestand, Gruppengröße und verstrichene Zeit. Wenn deaktiviert, sehen andere nur den Basisnamen und das Symbol."
     },
     "games": {
       "yourGamesTitle": "Deine Spiele",

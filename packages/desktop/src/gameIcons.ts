@@ -116,17 +116,68 @@ async function firstExistingIcon(files: string[]): Promise<GameIcon | null> {
 
 // ─── Steam ──────────────────────────────────────────────────────────────────
 
+const MAX_STEAM_CACHE_SCAN = 64;
+
+function steamRootsForHome(home: string): string[] {
+  const roots = getSteamRoots(home);
+  if (process.platform === 'win32' && home !== os.homedir()) {
+    for (const candidate of [
+      home,
+      path.join(home, 'Steam'),
+      path.join(home, '.steam', 'steam'),
+      path.join(home, '.local', 'share', 'Steam'),
+    ]) {
+      try {
+        const real = fs.realpathSync(candidate);
+        if (!roots.includes(real)) roots.push(real);
+      } catch {
+        // Ignore nonexistent test/synthetic paths
+      }
+    }
+  }
+  return roots;
+}
+
 /** Steam's library cache, keyed by app id: the icon and cover art the client downloaded. */
 async function steamIcon(appId: number, home: string): Promise<GameIcon | null> {
-  for (const root of getSteamRoots(home)) {
+  for (const root of steamRootsForHome(home)) {
     const cache = path.join(root, 'appcache', 'librarycache');
+    const appDir = path.join(cache, `${appId}`);
     const icon = await firstExistingIcon([
       path.join(cache, `${appId}_icon.jpg`),
-      path.join(cache, `${appId}`, 'library_600x900.jpg'),
-      path.join(cache, `${appId}`, 'header.jpg'),
+      path.join(cache, `${appId}_icon.png`),
+      path.join(appDir, 'icon.jpg'),
+      path.join(appDir, 'icon.png'),
+      path.join(appDir, 'header.jpg'),
+      path.join(appDir, 'library_header.jpg'),
+      path.join(appDir, 'library_capsule.jpg'),
+      path.join(appDir, 'library_600x900.jpg'),
       path.join(cache, `${appId}.jpg`),
+      path.join(cache, `${appId}.png`),
     ]);
     if (icon) return icon;
+
+    // Newer Steam clients store hashed filenames inside appcache/librarycache/<appId>/.
+    // Scan boundedly and skip wide library_hero* banners unless nothing else exists.
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(appDir).slice(0, MAX_STEAM_CACHE_SCAN).sort();
+    } catch {
+      entries = [];
+    }
+    const primary: string[] = [];
+    const heroFallback: string[] = [];
+    for (const entry of entries) {
+      if (!/\.(jpe?g|png)$/i.test(entry)) continue;
+      const full = path.join(appDir, entry);
+      if (/^library_hero/i.test(entry)) {
+        heroFallback.push(full);
+      } else {
+        primary.push(full);
+      }
+    }
+    const scanned = await firstExistingIcon([...primary, ...heroFallback]);
+    if (scanned) return scanned;
   }
   return null;
 }
@@ -344,7 +395,7 @@ const STORE_ID = /^(steam|flatpak|gog|heroic|bottles|lutris)-/;
  */
 function installedGameId(target: GameIconTarget, home: string): string | null {
   if (STORE_ID.test(target.id)) return null;
-  const steam = loadSteamIndex(getSteamRoots(home));
+  const steam = loadSteamIndex(steamRootsForHome(home));
   const flatpak = loadFlatpakIndex(getFlatpakInstallDirs(home));
   const gog = loadGogIndex(home);
 
@@ -486,7 +537,11 @@ export function warmGameIcon(target: GameIconTarget, home: string = os.homedir()
   if (pending) return pending;
   const warming = findGameIcon(target, home)
     .then((icon) => {
-      iconCache.set(target.name, icon);
+      // On Windows, poll 1 may detect a game before winExePathCache has its .exe path.
+      // Never permanently cache a miss when !target.exe on win32 so later polls retry.
+      if (icon !== null || process.platform !== 'win32' || Boolean(target.exe)) {
+        iconCache.set(target.name, icon);
+      }
       console.log(
         icon
           ? `[ActivityDetector] Game icon resolved for "${target.name}" (${icon.bytes.length} bytes, ${icon.mime})`
@@ -494,7 +549,9 @@ export function warmGameIcon(target: GameIconTarget, home: string = os.homedir()
       );
     })
     .catch(() => {
-      iconCache.set(target.name, null);
+      if (process.platform !== 'win32' || Boolean(target.exe)) {
+        iconCache.set(target.name, null);
+      }
     })
     .finally(() => {
       iconWarming.delete(target.name);
@@ -508,14 +565,34 @@ export function warmGameIcon(target: GameIconTarget, home: string = os.homedir()
  * executable is the best lead (an AppImage mount keeps `.DirIcon` at its
  * root, two levels above the mounted binary).
  */
-export function warmGameIconForIpc(name: string, pid: number | null, procRoot = '/proc'): Promise<void> {
-  if (!name || iconCache.has(name) || iconWarming.has(name)) return Promise.resolve();
+export async function warmGameIconForIpc(
+  name: string,
+  pid: number | null,
+  procRoot = '/proc',
+  resolver?: (pid: number) => Promise<string | null> | string | null,
+): Promise<void> {
+  if (!name || iconCache.has(name) || iconWarming.has(name)) return;
   let exe: string | null = null;
   if (pid !== null && pid > 0) {
-    try {
-      exe = fs.readlinkSync(path.join(procRoot, String(pid), 'exe'));
-    } catch {
-      exe = null;
+    if (resolver) {
+      try {
+        exe = await resolver(pid);
+      } catch {
+        exe = null;
+      }
+    } else if (process.platform === 'win32' && procRoot === '/proc') {
+      try {
+        const { resolveWinExeByPid } = await import('./activityDetector');
+        exe = await resolveWinExeByPid(pid);
+      } catch {
+        exe = null;
+      }
+    } else {
+      try {
+        exe = fs.readlinkSync(path.join(procRoot, String(pid), 'exe'));
+      } catch {
+        exe = null;
+      }
     }
   }
   return warmGameIcon({ id: '', name, exe, cmdline: '' });

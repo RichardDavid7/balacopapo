@@ -25,7 +25,7 @@ export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = fal
       homeInstance: null,
       homeUserId: null,
       replicatedInstances: [],
-      ...(isSelf ? { showActivity: false } : {}),
+      ...(isSelf ? { showActivity: false, showActivityDetails: false } : {}),
     };
   }
 
@@ -75,6 +75,7 @@ export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = fal
     ...(isSelf
       ? {
           showActivity: row.showActivity !== 0,
+          showActivityDetails: row.showActivityDetails !== 0,
           federationHomeOrphaned: row.federationHomeOrphaned === 1,
           detachedHomeInstance: row.detachedHomeInstance ?? null,
           lastfmHasApiKey: Boolean(decryptedLastfmApiKey),

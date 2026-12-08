@@ -2,22 +2,44 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { Activity, ActivityType, User } from '@backspace/shared';
+import { stripActivitiesDetails, stripActivityDetails } from '@backspace/shared/src/activities.js';
 import { api } from '../../api/client';
-import { useAuthStore } from '../../stores/authStore';
+import { useAuthStore, useSelfIdentity } from '../../stores/authStore';
 import { activitiesFor, useActivityStore } from '../../stores/activityStore';
 import { useManualPresenceStore } from '../../stores/manualPresenceStore';
 import { resolveAssetUrl } from '../../utils/assetUrls';
+import { isMine } from '../../utils/identity';
 
 const LASTFM_POLL_MS = 30_000;
 
-function formatElapsedTime(startMs: number, nowMs: number, t: TFunction<readonly ['social', 'common']>): string {
-  const elapsed = Math.max(0, nowMs - startMs);
-  const minutes = Math.floor(elapsed / 60_000);
+function formatDuration(diffMs: number, t: TFunction<readonly ['social', 'common']>): string {
+  const clamped = Math.max(0, diffMs);
+  const minutes = Math.floor(clamped / 60_000);
   const hours = Math.floor(minutes / 60);
-  const duration = hours > 0
+  return hours > 0
     ? t('common:time.hoursMinutesShort', { hours, minutes: minutes % 60 })
     : t('common:time.minutesShort', { minutes });
-  return t('common:time.elapsed', { duration });
+}
+
+function formatElapsedTime(startMs: number, nowMs: number, t: TFunction<readonly ['social', 'common']>): string {
+  return t('common:time.elapsed', { duration: formatDuration(nowMs - startMs, t) });
+}
+
+function formatRemainingTime(endMs: number, nowMs: number, t: TFunction<readonly ['social', 'common']>): string {
+  return t('social:presence.remaining', { duration: formatDuration(endMs - nowMs, t) });
+}
+
+function resolveActivityImageUrl(raw: string | undefined, origin: string): string | null {
+  if (!raw) return null;
+  if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
+    return raw;
+  }
+  const resolved = resolveAssetUrl(raw, origin);
+  if (!resolved) return null;
+  if (origin && resolved.startsWith('/')) {
+    return `${origin.replace(/\/+$/, '')}${resolved}`;
+  }
+  return resolved;
 }
 
 /**
@@ -38,6 +60,7 @@ export function useRichPresenceSync(): void {
   const setLastfmActivity = useManualPresenceStore((s) => s.setLastfmActivity);
   const pushActivities = useActivityStore((s) => s.pushActivities);
   const showActivity = useActivityStore((s) => s.showActivity);
+  const showActivityDetails = useActivityStore((s) => s.showActivityDetails);
 
   // Poll Last.fm now-playing for the signed-in user when linked
   useEffect(() => {
@@ -116,8 +139,9 @@ export function useRichPresenceSync(): void {
       list.push(lastfmActivity);
     }
 
-    pushActivities(list.slice(0, 5));
-  }, [user?.id, showActivity, detectedActivities, gameOrder, hiddenGameNames, gameAliases, manual, lastfmActivity, pushActivities]);
+    const sliced = list.slice(0, 5);
+    pushActivities(showActivityDetails ? sliced : stripActivitiesDetails(sliced));
+  }, [user?.id, showActivity, showActivityDetails, detectedActivities, gameOrder, hiddenGameNames, gameAliases, manual, lastfmActivity, pushActivities]);
 }
 
 function ActivityHeaderEmoji({ type }: { type: ActivityType }) {
@@ -184,13 +208,67 @@ function cardTheme(type: ActivityType): { box: string; header: string; sub: stri
   };
 }
 
+function ActivityArtwork({ act, origin }: { act: Activity; origin: string }) {
+  const largeSrc = resolveActivityImageUrl(act.assets?.largeImage, origin);
+  const smallSrc = resolveActivityImageUrl(act.assets?.smallImage, origin);
+  const [largeError, setLargeError] = useState(false);
+  const [smallError, setSmallError] = useState(false);
+
+  useEffect(() => {
+    setLargeError(false);
+  }, [largeSrc]);
+
+  useEffect(() => {
+    setSmallError(false);
+  }, [smallSrc]);
+
+  return (
+    <div
+      className="relative w-12 h-12 shrink-0"
+      title={act.assets?.largeText || undefined}
+    >
+      {largeSrc && !largeError ? (
+        <img
+          src={largeSrc}
+          alt={act.assets?.largeText || act.name}
+          onError={() => setLargeError(true)}
+          className="w-12 h-12 rounded-lg object-cover bg-black/25 border border-white/[0.08]"
+          loading="lazy"
+        />
+      ) : (
+        <div className="w-12 h-12 rounded-lg bg-black/25 border border-white/[0.08] flex items-center justify-center text-txt-secondary">
+          <FallbackIcon type={act.type} />
+        </div>
+      )}
+      {smallSrc && !smallError && (
+        <img
+          src={smallSrc}
+          alt={act.assets?.smallText || act.name}
+          title={act.assets?.smallText || undefined}
+          onError={() => setSmallError(true)}
+          className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-full object-cover bg-surface-base border border-border-soft"
+          loading="lazy"
+        />
+      )}
+    </div>
+  );
+}
+
 export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: string }) {
   const { t } = useTranslation(['social', 'common']);
   const userActivities = useActivityStore((s) => s.userActivities);
-  const activities = activitiesFor(userActivities, user, origin).filter((a) => a.type !== 'custom');
+  const showActivityDetails = useActivityStore((s) => s.showActivityDetails);
+  const self = useSelfIdentity();
+  const isSelf = isMine(user, origin, self);
+  const shouldStrip = isSelf && (user.showActivityDetails === false || !showActivityDetails);
+  const activities = activitiesFor(userActivities, user, origin)
+    .filter((a) => a.type !== 'custom')
+    .map((a) => (shouldStrip ? stripActivityDetails(a) : a));
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const hasTimestamps = activities.some((a) => typeof a.timestamps?.start === 'number');
+  const hasTimestamps = activities.some(
+    (a) => typeof a.timestamps?.start === 'number' || typeof a.timestamps?.end === 'number',
+  );
   useEffect(() => {
     if (!hasTimestamps) return;
     const id = setInterval(() => setNowMs(Date.now()), 30_000);
@@ -207,11 +285,12 @@ export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: s
         const headerText = isLastFmListening
           ? `${t('social:presence.activityTypes.listening')} · Last.fm`
           : t(`social:presence.activityTypes.${act.type}`);
-        const imageSrc = act.assets?.largeImage
-          ? (act.assets.largeImage.startsWith('http') || act.assets.largeImage.startsWith('data:')
-              ? act.assets.largeImage
-              : resolveAssetUrl(act.assets.largeImage, origin))
+        const partyText = act.party?.size
+          ? t('social:presence.partySize', { current: act.party.size[0], max: act.party.size[1] })
           : null;
+        const stateLine = [act.state, partyText].filter(Boolean).join(' · ');
+        const hasStart = typeof act.timestamps?.start === 'number';
+        const hasRemaining = !hasStart && typeof act.timestamps?.end === 'number' && act.timestamps.end > nowMs;
 
         return (
           <div
@@ -224,20 +303,9 @@ export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: s
               <span className="truncate">{headerText}</span>
             </div>
 
-            {/* Body: 48x48 program/game icon + title, details, state & live elapsed time */}
+            {/* Body: 48x48 program/game icon + title, details, state & live elapsed/remaining time */}
             <div className="flex items-center gap-3 min-w-0">
-              {imageSrc ? (
-                <img
-                  src={imageSrc}
-                  alt={act.assets?.largeText || act.name}
-                  className="w-12 h-12 rounded-lg object-cover shrink-0 bg-black/25 border border-white/[0.08]"
-                  loading="lazy"
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-lg bg-black/25 border border-white/[0.08] flex items-center justify-center text-txt-secondary shrink-0">
-                  <FallbackIcon type={act.type} />
-                </div>
-              )}
+              <ActivityArtwork act={act} origin={origin} />
 
               <div className="min-w-0 flex-1 space-y-0.5">
                 {act.url ? (
@@ -259,14 +327,19 @@ export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: s
                     {act.details}
                   </div>
                 )}
-                {act.state && (
+                {stateLine && (
                   <div className={`text-xs truncate leading-snug ${theme.muted}`}>
-                    {act.state}
+                    {stateLine}
                   </div>
                 )}
-                {typeof act.timestamps?.start === 'number' && (
+                {hasStart && (
                   <div className={`text-[11px] tabular-nums leading-snug ${theme.muted}`}>
-                    {formatElapsedTime(act.timestamps.start, nowMs, t)}
+                    {formatElapsedTime(act.timestamps!.start!, nowMs, t)}
+                  </div>
+                )}
+                {hasRemaining && (
+                  <div className={`text-[11px] tabular-nums leading-snug ${theme.muted}`}>
+                    {formatRemainingTime(act.timestamps!.end!, nowMs, t)}
                   </div>
                 )}
               </div>

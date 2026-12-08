@@ -31,6 +31,7 @@ export const users = sqliteTable('users', {
   profileUpdatedAt: integer('profile_updated_at'),
   passwordChangedAt: integer('password_changed_at'),
   showActivity: integer('show_activity').notNull().default(1),
+  showActivityDetails: integer('show_activity_details').notNull().default(1),
   lastfmUsername: text('lastfm_username'),
   lastfmShowNowPlaying: integer('lastfm_show_now_playing').notNull().default(1),
   lastfmApiKey: text('lastfm_api_key'),

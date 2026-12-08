@@ -1,3 +1,4 @@
+import { execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -95,25 +96,255 @@ export function parseAppManifest(text: string): ParsedAppManifest | null {
   };
 }
 
+// ─── Windows Registry Cache & Parsers ───────────────────────────────────────
+
+let cachedWinSteamRoots: string[] = [];
+let cachedWinActiveUser: string | null = null;
+let cachedWinRunningAppIds: number[] = [];
+let winRegistryRefreshPromise: Promise<void> | null = null;
+
+function execRegQuery(args: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg',
+      args,
+      { encoding: 'utf8', windowsHide: true, timeout: 2500, maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        if (err || typeof stdout !== 'string') {
+          resolve(null);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+  });
+}
+
+function parseWinSteamPathReg(stdout: string): string | null {
+  const match = /\bSteamPath\s+REG_(?:SZ|EXPAND_SZ)\s+(.+)/i.exec(stdout);
+  const raw = match?.[1]?.trim();
+  if (!raw) return null;
+  return path.normalize(raw);
+}
+
+/**
+ * Parse `reg query HKCU\Software\Valve\Steam\ActiveProcess /v ActiveUser` output.
+ * Accepts both hex (`0x...`) and decimal positive integers; returns null for `0x0` / `0`.
+ */
+export function parseWinSteamActiveUserReg(stdout: string): string | null {
+  const match = /\bActiveUser\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)/i.exec(stdout);
+  const raw = match?.[1];
+  if (!raw) return null;
+  const num = raw.toLowerCase().startsWith('0x') ? Number.parseInt(raw.slice(2), 16) : Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(num) || num <= 0 || num > 0xffffffff) return null;
+  return String(num);
+}
+
+/**
+ * Parse `reg query HKCU\Software\Valve\Steam\Apps /s /v Running` output,
+ * returning deduplicated appIds where `Running REG_DWORD 0x1` (or `1`).
+ */
+export function parseWinSteamRunningAppsReg(stdout: string): number[] {
+  const appIds: number[] = [];
+  const seen = new Set<number>();
+  let currentAppId: number | null = null;
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      currentAppId = null;
+      continue;
+    }
+    const keyMatch = /\\Apps\\(\d+)$/i.exec(line);
+    if (keyMatch) {
+      const parsed = Number(keyMatch[1]);
+      currentAppId = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+      continue;
+    }
+    if (currentAppId !== null) {
+      const valMatch = /\bRunning\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)/i.exec(line);
+      if (valMatch?.[1]) {
+        const val = valMatch[1].toLowerCase().startsWith('0x')
+          ? Number.parseInt(valMatch[1].slice(2), 16)
+          : Number.parseInt(valMatch[1], 10);
+        if (val === 1 && !seen.has(currentAppId)) {
+          seen.add(currentAppId);
+          appIds.push(currentAppId);
+        }
+      }
+    }
+  }
+  return appIds;
+}
+
+/** Parse `RunningAppID` from Linux `~/.steam/registry.vdf`. */
+export function parseLinuxSteamRegistryRunningAppId(vdfText: string): number | null {
+  const match = /"RunningAppID"\s+"(\d+)"/i.exec(vdfText);
+  if (!match?.[1]) return null;
+  const appId = Number(match[1]);
+  return Number.isSafeInteger(appId) && appId > 0 ? appId : null;
+}
+
+/** Read Linux `~/.steam/registry.vdf` (best-effort) for the currently running Steam appId. */
+export function getLinuxSteamRunningAppId(home: string = os.homedir()): number | null {
+  try {
+    const text = fs.readFileSync(path.join(home, '.steam', 'registry.vdf'), 'utf-8');
+    return parseLinuxSteamRegistryRunningAppId(text);
+  } catch {
+    return null;
+  }
+}
+
+export function getCachedWinSteamRoots(): string[] {
+  return cachedWinSteamRoots;
+}
+
+export function getCachedWinActiveUser(): string | null {
+  return cachedWinActiveUser;
+}
+
+export function getCachedWinRunningAppIds(): number[] {
+  return cachedWinRunningAppIds;
+}
+
+/**
+ * Refresh cached Windows Steam registry values asynchronously without blocking
+ * the Electron main thread. Safe no-op on non-Windows platforms.
+ */
+export async function refreshWinSteamRegistryCache(): Promise<void> {
+  if (process.platform !== 'win32') return;
+  if (winRegistryRefreshPromise) return winRegistryRefreshPromise;
+
+  winRegistryRefreshPromise = (async () => {
+    try {
+      const [steamPathOut, activeUserOut, runningAppsOut] = await Promise.all([
+        execRegQuery(['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath']),
+        execRegQuery(['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess', '/v', 'ActiveUser']),
+        execRegQuery(['query', 'HKCU\\Software\\Valve\\Steam\\Apps', '/s', '/v', 'Running']),
+      ]);
+
+      if (steamPathOut !== null) {
+        const parsedRoot = parseWinSteamPathReg(steamPathOut);
+        cachedWinSteamRoots = parsedRoot ? [parsedRoot] : [];
+      }
+      if (activeUserOut !== null) {
+        cachedWinActiveUser = parseWinSteamActiveUserReg(activeUserOut);
+      }
+      if (runningAppsOut !== null) {
+        cachedWinRunningAppIds = parseWinSteamRunningAppsReg(runningAppsOut);
+      }
+    } finally {
+      winRegistryRefreshPromise = null;
+    }
+  })();
+
+  return winRegistryRefreshPromise;
+}
+
+// ─── Account discovery ──────────────────────────────────────────────────────
+
+const STEAM64_BASE = 76561197960265728n;
+
+/** Convert a 64-bit SteamID string to a 32-bit Steam accountId decimal string. */
+export function steam64ToAccountId(steam64: string): string | null {
+  const trimmed = steam64.trim();
+  if (!/^\d{1,20}$/.test(trimmed)) return null;
+  try {
+    const account = BigInt(trimmed) - STEAM64_BASE;
+    if (account <= 0n || account > 0xffffffffn) return null;
+    return account.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse Steam's `config/loginusers.vdf` and return the most recent Steam32
+ * accountId string (`MostRecent == "1"` preferred, then highest `Timestamp`).
+ */
+export function parseLoginUsersVdf(text: string): string | null {
+  const blockRe = /"(\d{1,20})"\s*\{([^}]*)\}/g;
+  let best: { accountId: string; mostRecent: boolean; timestamp: number } | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(text)) !== null) {
+    const steam64 = m[1];
+    const body = m[2];
+    if (!steam64 || body === undefined) continue;
+    const accountId = steam64ToAccountId(steam64);
+    if (!accountId) continue;
+    const mostRecent = acfValue(body, 'MostRecent') === '1';
+    const rawTs = Number(acfValue(body, 'Timestamp') ?? '0');
+    const timestamp = Number.isFinite(rawTs) ? rawTs : 0;
+    if (
+      !best ||
+      (mostRecent && !best.mostRecent) ||
+      (mostRecent === best.mostRecent && timestamp > best.timestamp)
+    ) {
+      best = { accountId, mostRecent, timestamp };
+    }
+  }
+  return best?.accountId ?? null;
+}
+
+/**
+ * Resolve the active Steam32 accountId from the Windows registry ActiveUser
+ * (when provided/cached) or from `<root>/config/loginusers.vdf`.
+ */
+export function getActiveSteamAccountId(
+  roots: string[] = getSteamRoots(),
+  winActiveUser: string | null = cachedWinActiveUser,
+): string | null {
+  if (winActiveUser && /^[1-9]\d{0,11}$/.test(winActiveUser.trim())) {
+    return winActiveUser.trim();
+  }
+  for (const root of roots) {
+    try {
+      const text = fs.readFileSync(path.join(root, 'config', 'loginusers.vdf'), 'utf-8');
+      const accountId = parseLoginUsersVdf(text);
+      if (accountId) return accountId;
+    } catch {
+      // Missing or unreadable loginusers.vdf in this root
+    }
+  }
+  return null;
+}
+
 // ─── Root discovery ─────────────────────────────────────────────────────────
 
 /**
- * Candidate Steam roots on Linux: the ~/.steam/steam symlink (deb/tar
- * installs), the native data dir, the Flatpak sandbox, and the snap layout.
- * Realpath-deduplicated so ~/.steam/steam and ~/.local/share/Steam collapse
- * into a single root, and nonexistent candidates are dropped.
+ * Candidate Steam roots on Linux, macOS, and Windows.
+ * Realpath-deduplicated so symlinks collapse into a single root, and
+ * nonexistent candidates are dropped.
  */
-export function getSteamRoots(home: string = os.homedir()): string[] {
-  const candidates = [
-    path.join(home, '.steam', 'steam'),
-    path.join(home, '.local', 'share', 'Steam'),
-    path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
-    path.join(home, 'snap', 'steam', 'common', '.local', 'share', 'Steam'),
-  ];
+export function getSteamRoots(
+  home: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform,
+  extraWinRoots?: string[],
+): string[] {
+  let candidates: string[];
+  if (platform === 'win32') {
+    candidates = [
+      ...(extraWinRoots ?? getCachedWinSteamRoots()),
+      path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
+      path.join(process.env['ProgramFiles'] || 'C:\\Program Files', 'Steam'),
+    ];
+  } else if (platform === 'darwin') {
+    candidates = [
+      path.join(home, 'Library', 'Application Support', 'Steam'),
+    ];
+  } else {
+    candidates = [
+      path.join(home, '.steam', 'steam'),
+      path.join(home, '.local', 'share', 'Steam'),
+      path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
+      path.join(home, 'snap', 'steam', 'common', '.local', 'share', 'Steam'),
+    ];
+  }
 
   const roots: string[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
+    if (!candidate) continue;
     let real: string;
     try {
       real = fs.realpathSync(candidate);

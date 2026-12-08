@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { Activity } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { wsSendAll } from '../hooks/useWebSocket';
 import { userKey, type PresenceSubject } from '../utils/identity';
 
@@ -42,6 +43,7 @@ interface ActivityState {
    */
   originRows: Map<string, Map<string, PresenceSubject>>;
   showActivity: boolean;
+  showActivityDetails: boolean;
   myActivities: Activity[] | null;
 
   setUserActivities: (subject: PresenceSubject, origin: string, activities: Activity[]) => void;
@@ -58,6 +60,7 @@ interface ActivityState {
   /** Record (or, with null, drop) the rows an older server's `ready` listed. */
   setOriginRows: (origin: string, rows: Map<string, PresenceSubject> | null) => void;
   setShowActivity: (show: boolean) => void;
+  setShowActivityDetails: (show: boolean) => void;
   pushActivities: (activities: Activity[]) => void;
   reset: () => void;
 }
@@ -67,6 +70,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   activityWriters: new Map(),
   originRows: new Map(),
   showActivity: true,
+  showActivityDetails: true,
   myActivities: null,
 
   setUserActivities: (subject, origin, activities) => {
@@ -144,13 +148,30 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     }
   },
 
+  setShowActivityDetails: (show) => {
+    set((state) => {
+      if (!show && state.myActivities && state.myActivities.length > 0) {
+        return {
+          showActivityDetails: false,
+          myActivities: stripActivitiesDetails(state.myActivities),
+        };
+      }
+      return { showActivityDetails: show };
+    });
+  },
+
   pushActivities: (activities) => {
-    if (!get().showActivity) return;
-    set({ myActivities: activities });
+    const initial = get();
+    if (!initial.showActivity) return;
+    const stored = initial.showActivityDetails ? activities : stripActivitiesDetails(activities);
+    set({ myActivities: stored });
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
-      wsSendAll({ type: 'activity_update', activities });
       pushTimer = null;
+      const state = get();
+      if (!state.showActivity) return;
+      const effective = state.showActivityDetails ? activities : stripActivitiesDetails(activities);
+      wsSendAll({ type: 'activity_update', activities: effective });
     }, 5000);
   },
 
@@ -161,6 +182,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       activityWriters: new Map(),
       originRows: new Map(),
       showActivity: true,
+      showActivityDetails: true,
       myActivities: null,
     });
   },

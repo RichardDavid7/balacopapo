@@ -412,7 +412,9 @@
     "activity": {
       "sectionTitle": "Status de atividade",
       "label": "Compartilhar status de atividade",
-      "description": "Permite que outras pessoas vejam o que você está fazendo, como jogos que você está jogando ou músicas que está ouvindo."
+      "description": "Permite que outras pessoas vejam o que você está fazendo, como jogos que você está jogando ou músicas que está ouvindo.",
+      "showDetailsLabel": "Mostrar detalhes extras da partida e atividade",
+      "showDetailsDescription": "Inclui informações como mapa, placar, tamanho do grupo e tempo decorrido. Quando desativado, outras pessoas veem apenas o nome básico e o ícone do jogo."
     },
     "games": {
       "yourGamesTitle": "Seus jogos",

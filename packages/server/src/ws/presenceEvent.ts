@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Activity, ActivityAssets, ActivityPlayback, ActivityTimestamps, ActivityType, PresenceIdentity, ServerEvent } from '@backspace/shared';
-import { ACTIVITY_LIMITS } from '@backspace/shared/src/activities.js';
+import { ACTIVITY_LIMITS, normalizeActivityParty } from '@backspace/shared/src/activities.js';
 import { getDb, schema } from '../db/index.js';
 
 /**
@@ -71,6 +71,54 @@ export function snapshotActivities(live: Activity[], customStatus: string | null
 const VALID_ACTIVITY_TYPES = new Set<string>(['custom', 'playing', 'looking_to_play', 'listening', 'watching', 'streaming']);
 const MAX_TIMESTAMP = 4102444800000;
 const MAX_PLAYBACK_MS = 7 * 24 * 60 * 60 * 1000;
+const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSafeHttpUrl(value: string): boolean {
+  if (!value.startsWith('https://') && !value.startsWith('http://')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate an activity asset image URL (http/https without embedded credentials,
+ * `/api/uploads/<filename>`, or bare upload filename). Rejects `javascript:`,
+ * `data:`, `vbscript:`, `file:`, `.`, `..`, control chars, traversal, and query/hash tricks on local paths.
+ */
+export function isSafeActivityImageUrl(value: string): boolean {
+  if (value.length === 0 || value.length > ACTIVITY_LIMITS.MAX_URL_LENGTH || hasControlChars(value)) {
+    return false;
+  }
+  if (value.startsWith('/api/uploads/')) {
+    const rest = value.slice('/api/uploads/'.length);
+    return rest.length > 0 && rest !== '.' && rest !== '..' && !rest.includes('..') && SAFE_UPLOAD_FILENAME_RE.test(rest);
+  }
+  if (value !== '.' && value !== '..' && !value.includes('..') && SAFE_UPLOAD_FILENAME_RE.test(value)) {
+    return true;
+  }
+  return isSafeHttpUrl(value);
+}
 
 /**
  * Validate and normalize an activity list from a client or a peer. Null when
@@ -92,10 +140,21 @@ export function validateActivities(raw: unknown): Activity[] | null {
 
     const activity: Activity = { type: obj.type as ActivityType, name: (obj.name as string).trim() };
 
-    if (typeof obj.details === 'string' && obj.details.length <= ACTIVITY_LIMITS.MAX_DETAILS_LENGTH) activity.details = obj.details.trim();
-    if (typeof obj.state === 'string' && obj.state.length <= ACTIVITY_LIMITS.MAX_STATE_LENGTH) activity.state = obj.state.trim();
-    if (typeof obj.url === 'string' && obj.url.length <= ACTIVITY_LIMITS.MAX_URL_LENGTH) {
-      if (obj.url.startsWith('https://') || obj.url.startsWith('http://')) activity.url = obj.url;
+    if (typeof obj.details === 'string' && obj.details.length <= ACTIVITY_LIMITS.MAX_DETAILS_LENGTH) {
+      const trimmed = obj.details.trim();
+      if (trimmed.length > 0) activity.details = trimmed;
+    }
+    if (typeof obj.state === 'string' && obj.state.length <= ACTIVITY_LIMITS.MAX_STATE_LENGTH) {
+      const trimmed = obj.state.trim();
+      if (trimmed.length > 0) activity.state = trimmed;
+    }
+    if (
+      typeof obj.url === 'string'
+      && obj.url.length <= ACTIVITY_LIMITS.MAX_URL_LENGTH
+      && !hasControlChars(obj.url)
+      && isSafeHttpUrl(obj.url)
+    ) {
+      activity.url = obj.url;
     }
 
     if (obj.timestamps && typeof obj.timestamps === 'object') {
@@ -133,11 +192,22 @@ export function validateActivities(raw: unknown): Activity[] | null {
     if (obj.assets && typeof obj.assets === 'object') {
       const aObj = obj.assets as Record<string, unknown>;
       const assets: ActivityAssets = {};
-      if (typeof aObj.largeImage === 'string' && aObj.largeImage.length <= ACTIVITY_LIMITS.MAX_URL_LENGTH) assets.largeImage = aObj.largeImage;
-      if (typeof aObj.largeText === 'string' && aObj.largeText.length <= ACTIVITY_LIMITS.MAX_ASSET_TEXT_LENGTH) assets.largeText = aObj.largeText;
-      if (typeof aObj.smallImage === 'string' && aObj.smallImage.length <= ACTIVITY_LIMITS.MAX_URL_LENGTH) assets.smallImage = aObj.smallImage;
-      if (typeof aObj.smallText === 'string' && aObj.smallText.length <= ACTIVITY_LIMITS.MAX_ASSET_TEXT_LENGTH) assets.smallText = aObj.smallText;
+      if (typeof aObj.largeImage === 'string' && isSafeActivityImageUrl(aObj.largeImage)) assets.largeImage = aObj.largeImage;
+      if (typeof aObj.largeText === 'string' && aObj.largeText.length <= ACTIVITY_LIMITS.MAX_ASSET_TEXT_LENGTH) {
+        const trimmed = aObj.largeText.trim();
+        if (trimmed.length > 0) assets.largeText = trimmed;
+      }
+      if (typeof aObj.smallImage === 'string' && isSafeActivityImageUrl(aObj.smallImage)) assets.smallImage = aObj.smallImage;
+      if (typeof aObj.smallText === 'string' && aObj.smallText.length <= ACTIVITY_LIMITS.MAX_ASSET_TEXT_LENGTH) {
+        const trimmed = aObj.smallText.trim();
+        if (trimmed.length > 0) assets.smallText = trimmed;
+      }
       if (Object.keys(assets).length > 0) activity.assets = assets;
+    }
+
+    const party = normalizeActivityParty(obj.party);
+    if (party) {
+      activity.party = party;
     }
 
     validated.push(activity);

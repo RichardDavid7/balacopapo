@@ -6,10 +6,10 @@ import path from 'path';
  * Local rich presence IPC server.
  *
  * Games that integrate rich presence speak a local IPC protocol over
- * Unix domain sockets named discord-ipc-0 … discord-ipc-9. By speaking that
- * protocol ourselves we can receive their activity pushes (osu!lazer's
- * "Playing [map] / streaming from menu", elapsed time, cover art) and surface
- * them as Backspace activities.
+ * Unix domain sockets (POSIX) or named pipes (Windows: \\.\pipe\discord-ipc-0..9).
+ * By speaking that protocol ourselves we can receive their activity pushes
+ * (osu!lazer's "Playing [map] / streaming from menu", elapsed time, cover art)
+ * and surface them as Backspace activities.
  *
  * Protocol (verified against public protocol documentation and the open-source
  * client library osu!lazer uses):
@@ -40,6 +40,11 @@ const MAX_BUFFER_BYTES = 1024 * 1024;
 const DISCONNECT_GRACE_MS = 2500;
 
 const CLIENT_ID_RE = /^\d{1,64}$/;
+const ASSET_KEY_RE = /^[a-zA-Z0-9_.-]{1,128}$/;
+const DISCORD_ASSET_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const DISCORD_ICON_HASH_RE = /^[a-fA-F0-9_]{1,128}$/;
+const DISCORD_METADATA_CACHE_TTL_MS = 10 * 60 * 1000;
+const DISCORD_METADATA_TIMEOUT_MS = 3000;
 
 /** Shared activity limits (kept in sync with @backspace/shared ACTIVITY_LIMITS). */
 const LIMITS = {
@@ -47,6 +52,8 @@ const LIMITS = {
   MAX_DETAILS_LENGTH: 128,
   MAX_STATE_LENGTH: 128,
   MAX_ASSET_TEXT_LENGTH: 128,
+  MAX_PARTY_ID_LENGTH: 128,
+  MAX_PARTY_SIZE: 1_000_000,
   MAX_URL_LENGTH: 512,
 } as const;
 
@@ -59,6 +66,11 @@ export interface IpcAssets {
   smallText?: string;
 }
 
+export interface IpcActivityParty {
+  id?: string;
+  size?: [number, number];
+}
+
 export type IpcActivityType = 'playing' | 'listening' | 'watching' | 'streaming';
 
 export interface IpcActivityPayload {
@@ -68,6 +80,8 @@ export interface IpcActivityPayload {
   state?: string;
   timestamps?: { start?: number; end?: number };
   assets?: IpcAssets;
+  party?: IpcActivityParty;
+  assetKeys?: { largeKey?: string; smallKey?: string };
 }
 
 /** One activity push from one connected game. */
@@ -77,12 +91,21 @@ export interface IpcActivityPush {
   activity: IpcActivityPayload;
 }
 
+export interface IpcEndpoint {
+  path: string;
+  isPipe: boolean;
+}
+
 export interface RichPresenceIpcServerOptions {
   /**
    * Called with the currently winning push (last push wins), or null when no
    * live connection holds an activity.
    */
   onActivity: (push: IpcActivityPush | null) => void;
+  /** Optional override for IPC endpoints (test hook). */
+  endpoints?: IpcEndpoint[];
+  /** Optional override for fetch (test hook). */
+  fetchFn?: typeof fetch;
 }
 
 export interface RichPresenceIpcStatus {
@@ -180,19 +203,42 @@ export function clampByCodepoints(s: string, max: number): string {
 }
 
 /**
- * Accept an art reference from a pushed payload: http(s) URLs pass through
- * (length-clamped), anything else — the Discord protocol's asset keys
- * included — is dropped. Keys only resolve through Discord's CDN, which an
- * independent instance has no business contacting; game icons come from the
- * player's own machine instead (`gameIcons.ts`) and are hosted by the user's
- * own instance.
+ * Accept an art reference from a pushed payload:
+ * - http(s) URLs pass through when length-clamped and free of embedded credentials.
+ * - `mp:external/<hash>/<proto>/<rest>` is decoded to `<proto>://<rest>` for http/https
+ *   and validated via `new URL` (rejecting credentials and oversized URLs).
+ * - Bare Discord asset keys return `undefined` here (recorded separately in `assetKeys`
+ *   for async Discord CDN metadata lookup).
  */
 export function resolveAssetUrl(value: string): string | undefined {
   const v = value.trim();
-  if (!v) return undefined;
-  if (!/^https?:\/\//i.test(v)) return undefined; // asset keys and external schemas are not resolvable here
-  // A cut-off URL points somewhere else (or nowhere): drop it instead
-  return v.length <= LIMITS.MAX_URL_LENGTH ? v : undefined;
+  // eslint-disable-next-line no-control-regex
+  if (!v || /[\x00-\x1f\x7f]/.test(v)) return undefined;
+
+  let candidate = v;
+  if (/^mp:external\//i.test(v)) {
+    const match = /^mp:external\/[^/]+\/(https?)\/([^/].*)$/i.exec(v);
+    if (!match?.[1] || !match[2]) return undefined;
+    candidate = `${match[1].toLowerCase()}://${match[2]}`;
+  }
+
+  if (candidate.length > LIMITS.MAX_URL_LENGTH) return undefined;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    if (parsed.href.length > LIMITS.MAX_URL_LENGTH) return undefined;
+    return parsed.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractAssetKey(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || resolveAssetUrl(trimmed)) return undefined;
+  return ASSET_KEY_RE.test(trimmed) ? trimmed : undefined;
 }
 
 const TYPE_BY_NUMBER: Record<number, IpcActivityType> = {
@@ -230,19 +276,52 @@ function clampTimestamps(value: unknown): { start?: number; end?: number } | und
   return start !== undefined || end !== undefined ? { start, end } : undefined;
 }
 
+function normalizeParty(value: unknown): IpcActivityParty | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const id = clampOptionalString(raw.id, LIMITS.MAX_PARTY_ID_LENGTH);
+  let size: [number, number] | undefined;
+  if (Array.isArray(raw.size) && raw.size.length === 2) {
+    const current = raw.size[0];
+    const max = raw.size[1];
+    if (
+      typeof current === 'number' &&
+      typeof max === 'number' &&
+      Number.isInteger(current) &&
+      Number.isInteger(max) &&
+      current >= 1 &&
+      current <= max &&
+      max <= LIMITS.MAX_PARTY_SIZE
+    ) {
+      size = [current, max];
+    }
+  }
+  if (id === undefined && size === undefined) return undefined;
+  const party: IpcActivityParty = {};
+  if (id !== undefined) party.id = id;
+  if (size !== undefined) party.size = size;
+  return party;
+}
+
 /**
  * Normalize a pushed SET_ACTIVITY payload into our clamped local shape.
- * buttons, party and secrets are intentionally never read, let alone relayed.
+ * buttons and secrets are intentionally never read, let alone relayed.
  */
 export function normalizeActivity(raw: Record<string, unknown>): IpcActivityPayload {
   const assetsRaw = (raw.assets && typeof raw.assets === 'object' ? raw.assets : {}) as Record<string, unknown>;
 
-  const largeImage = typeof assetsRaw.large_image === 'string'
-    ? resolveAssetUrl(assetsRaw.large_image)
-    : typeof assetsRaw.largeImage === 'string' ? resolveAssetUrl(assetsRaw.largeImage) : undefined;
-  const smallImage = typeof assetsRaw.small_image === 'string'
-    ? resolveAssetUrl(assetsRaw.small_image)
-    : typeof assetsRaw.smallImage === 'string' ? resolveAssetUrl(assetsRaw.smallImage) : undefined;
+  const rawLarge = typeof assetsRaw.large_image === 'string'
+    ? assetsRaw.large_image
+    : typeof assetsRaw.largeImage === 'string' ? assetsRaw.largeImage : undefined;
+  const rawSmall = typeof assetsRaw.small_image === 'string'
+    ? assetsRaw.small_image
+    : typeof assetsRaw.smallImage === 'string' ? assetsRaw.smallImage : undefined;
+
+  const largeImage = rawLarge !== undefined ? resolveAssetUrl(rawLarge) : undefined;
+  const smallImage = rawSmall !== undefined ? resolveAssetUrl(rawSmall) : undefined;
+  const largeKey = extractAssetKey(rawLarge);
+  const smallKey = extractAssetKey(rawSmall);
+
   const largeText = clampOptionalString(assetsRaw.large_text ?? assetsRaw.largeText, LIMITS.MAX_ASSET_TEXT_LENGTH);
   const smallText = clampOptionalString(assetsRaw.small_text ?? assetsRaw.smallText, LIMITS.MAX_ASSET_TEXT_LENGTH);
 
@@ -251,6 +330,12 @@ export function normalizeActivity(raw: Record<string, unknown>): IpcActivityPayl
       ? { largeImage, largeText, smallImage, smallText }
       : undefined;
 
+  const assetKeys = largeKey || smallKey
+    ? { ...(largeKey ? { largeKey } : {}), ...(smallKey ? { smallKey } : {}) }
+    : undefined;
+
+  const party = normalizeParty(raw.party);
+
   return {
     type: mapActivityType(raw.type),
     name: clampOptionalString(raw.name, LIMITS.MAX_NAME_LENGTH),
@@ -258,6 +343,8 @@ export function normalizeActivity(raw: Record<string, unknown>): IpcActivityPayl
     state: clampOptionalString(raw.state, LIMITS.MAX_STATE_LENGTH),
     timestamps: clampTimestamps(raw.timestamps),
     assets,
+    ...(party ? { party } : {}),
+    ...(assetKeys ? { assetKeys } : {}),
   };
 }
 
@@ -281,12 +368,147 @@ interface Connection {
 }
 
 let servers: net.Server[] = [];
-let boundPaths: string[] = [];
+let boundEndpoints: IpcEndpoint[] = [];
 let connections = new Set<Connection>();
 let seqCounter = 0;
+let serverEpoch = 0;
 let lastPush: IpcActivityPush | null = null;
 let onActivityCb: RichPresenceIpcServerOptions['onActivity'] | null = null;
+let fetchFnCb: typeof fetch | null = null;
 let startPromise: Promise<void> | null = null;
+
+// ─── Discord RPC Metadata Resolution ────────────────────────────────────────
+
+interface CachedDiscordApp {
+  at: number;
+  name?: string;
+  icon?: string;
+  assets: Map<string, string>;
+}
+
+const discordAppCache = new Map<string, CachedDiscordApp>();
+
+export function __testResetDiscordIpcMetadataCache(): void {
+  discordAppCache.clear();
+}
+
+async function fetchJsonWithTimeout(url: string, fetchFn: typeof fetch): Promise<unknown> {
+  const res = await fetchFn(url, {
+    signal: AbortSignal.timeout(DISCORD_METADATA_TIMEOUT_MS),
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function loadDiscordAppMetadata(
+  clientId: string,
+  fetchFn: typeof fetch,
+  now: number,
+): Promise<CachedDiscordApp | null> {
+  const cached = discordAppCache.get(clientId);
+  if (cached && now - cached.at < DISCORD_METADATA_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  const assetsUrl = `https://discord.com/api/v10/oauth2/applications/${clientId}/assets`;
+  const rpcUrl = `https://discord.com/api/v10/oauth2/applications/${clientId}/rpc`;
+
+  const [assetsRes, rpcRes] = await Promise.allSettled([
+    fetchJsonWithTimeout(assetsUrl, fetchFn),
+    fetchJsonWithTimeout(rpcUrl, fetchFn),
+  ]);
+
+  const assets = new Map<string, string>();
+  let anySuccess = false;
+
+  if (assetsRes.status === 'fulfilled' && Array.isArray(assetsRes.value)) {
+    anySuccess = true;
+    for (const item of assetsRes.value) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as { id?: unknown; name?: unknown };
+      if (
+        typeof row.id === 'string' &&
+        typeof row.name === 'string' &&
+        DISCORD_ASSET_ID_RE.test(row.id) &&
+        ASSET_KEY_RE.test(row.name)
+      ) {
+        assets.set(row.name, row.id);
+      }
+    }
+  }
+
+  let name: string | undefined;
+  let icon: string | undefined;
+  if (rpcRes.status === 'fulfilled' && rpcRes.value && typeof rpcRes.value === 'object' && !Array.isArray(rpcRes.value)) {
+    anySuccess = true;
+    const rpc = rpcRes.value as { name?: unknown; icon?: unknown };
+    name = clampOptionalString(rpc.name, LIMITS.MAX_NAME_LENGTH);
+    if (typeof rpc.icon === 'string' && DISCORD_ICON_HASH_RE.test(rpc.icon)) {
+      icon = rpc.icon;
+    }
+  }
+
+  if (!anySuccess) {
+    return null;
+  }
+
+  const entry: CachedDiscordApp = { at: now, name, icon, assets };
+  discordAppCache.set(clientId, entry);
+  return entry;
+}
+
+/**
+ * Resolve bare Discord asset keys and missing app name/icon via Discord's public
+ * application endpoints, cached for 10 minutes per `clientId`. Silent no-op offline.
+ */
+export async function resolveDiscordIpcMetadata(
+  clientId: string,
+  activity: IpcActivityPayload,
+  opts?: { fetchFn?: typeof fetch; now?: number },
+): Promise<IpcActivityPayload> {
+  if (!isValidClientId(clientId)) return activity;
+
+  const needsAssets = Boolean(activity.assetKeys?.largeKey || activity.assetKeys?.smallKey);
+  const needsName = !activity.name;
+  const needsIconFallback = !activity.assets?.largeImage;
+  if (!needsAssets && !needsName && !needsIconFallback) {
+    return activity;
+  }
+
+  const fetchFn = opts?.fetchFn ?? fetch;
+  const now = opts?.now ?? Date.now();
+  const appMeta = await loadDiscordAppMetadata(clientId, fetchFn, now);
+  if (!appMeta) return activity;
+
+  const nextAssets: IpcAssets = { ...(activity.assets ?? {}) };
+  if (!nextAssets.largeImage && activity.assetKeys?.largeKey) {
+    const assetId = appMeta.assets.get(activity.assetKeys.largeKey);
+    if (assetId) {
+      nextAssets.largeImage = `https://cdn.discordapp.com/app-assets/${clientId}/${assetId}.png`;
+    }
+  }
+  if (!nextAssets.smallImage && activity.assetKeys?.smallKey) {
+    const assetId = appMeta.assets.get(activity.assetKeys.smallKey);
+    if (assetId) {
+      nextAssets.smallImage = `https://cdn.discordapp.com/app-assets/${clientId}/${assetId}.png`;
+    }
+  }
+  if (!nextAssets.largeImage && appMeta.icon) {
+    nextAssets.largeImage = `https://cdn.discordapp.com/app-icons/${clientId}/${appMeta.icon}.png`;
+  }
+
+  const hasAnyAsset = Boolean(
+    nextAssets.largeImage || nextAssets.largeText || nextAssets.smallImage || nextAssets.smallText,
+  );
+  const nextName = activity.name ?? appMeta.name;
+
+  return {
+    ...activity,
+    ...(nextName ? { name: nextName } : {}),
+    assets: hasAnyAsset ? nextAssets : undefined,
+  };
+}
 
 // ─── Socket directory/slot discovery ────────────────────────────────────────
 
@@ -303,16 +525,39 @@ export function candidateSocketDirs(): string[] {
   return dirs;
 }
 
+/**
+ * Candidate IPC endpoints for the target platform:
+ * - win32: `\\.\pipe\discord-ipc-0..9` (`isPipe: true`)
+ * - posix: `discord-ipc-0..9` inside `candidateSocketDirs()` (`isPipe: false`)
+ */
+export function candidateIpcEndpoints(platform: NodeJS.Platform = process.platform): IpcEndpoint[] {
+  if (platform === 'win32') {
+    return SLOTS.map((slot) => ({ path: `\\\\.\\pipe\\discord-ipc-${slot}`, isPipe: true }));
+  }
+  const endpoints: IpcEndpoint[] = [];
+  for (const dir of candidateSocketDirs()) {
+    for (const slot of SLOTS) {
+      endpoints.push({ path: path.join(dir, `discord-ipc-${slot}`), isPipe: false });
+    }
+  }
+  return endpoints;
+}
+
 type SlotStatus = 'free' | 'live' | 'stale' | 'occupied';
 
-/** Probe one socket path: live servers answer, crash leftovers are stale. */
+/** Probe one socket or named pipe path: live servers answer, crash leftovers are stale. */
 function probeSocketPath(socketPath: string, timeoutMs = 400): Promise<'live' | 'stale' | 'free'> {
   return new Promise((resolve) => {
     const client = net.connect(socketPath);
     let settled = false;
+    let timer: NodeJS.Timeout | null = null;
     const finish = (result: 'live' | 'stale' | 'free') => {
       if (settled) return;
       settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       client.destroy();
       resolve(result);
     };
@@ -321,19 +566,23 @@ function probeSocketPath(socketPath: string, timeoutMs = 400): Promise<'live' | 
       const code = (err as NodeJS.ErrnoException).code;
       finish(code === 'ECONNREFUSED' ? 'stale' : 'free'); // ENOENT/permissions: not ours to take
     });
-    setTimeout(() => finish('live'), timeoutMs); // A slow answer still means someone is there
+    timer = setTimeout(() => finish('live'), timeoutMs); // A slow answer still means someone is there
   });
 }
 
-async function slotStatus(socketPath: string): Promise<SlotStatus> {
+async function slotStatus(endpoint: IpcEndpoint): Promise<SlotStatus> {
+  if (endpoint.isPipe) {
+    const probe = await probeSocketPath(endpoint.path);
+    return probe === 'live' ? 'live' : 'free';
+  }
   let stat: fs.Stats;
   try {
-    stat = fs.lstatSync(socketPath);
+    stat = fs.lstatSync(endpoint.path);
   } catch {
     return 'free';
   }
   if (!stat.isSocket()) return 'occupied'; // Never delete a non-socket file
-  const probe = await probeSocketPath(socketPath);
+  const probe = await probeSocketPath(endpoint.path);
   if (probe === 'live') return 'live';
   if (probe === 'stale') return 'stale';
   return 'occupied';
@@ -416,9 +665,29 @@ function handleSetActivity(conn: Connection, args: Record<string, unknown>, nonc
     ` state=${activity.state ? 'yes' : 'no'} assets=${activity.assets ? 'yes' : 'no'}`,
   );
   conn.pid = pid;
-  conn.push = { seq: ++seqCounter, push: { clientId: conn.clientId, pid, activity } };
+  const seq = ++seqCounter;
+  conn.push = { seq, push: { clientId: conn.clientId, pid, activity } };
   recompute();
   reply(conn, { cmd: 'SET_ACTIVITY', data: activity, evt: null, nonce });
+
+  if (activity.assetKeys?.largeKey || activity.assetKeys?.smallKey || !activity.name || !activity.assets?.largeImage) {
+    const targetClientId = conn.clientId;
+    void resolveDiscordIpcMetadata(targetClientId, activity, {
+      fetchFn: fetchFnCb ?? undefined,
+    })
+      .then((enriched) => {
+        if (!connections.has(conn) || conn.push?.seq !== seq) return;
+        if (JSON.stringify(enriched) === JSON.stringify(conn.push.push.activity)) return;
+        conn.push = {
+          seq,
+          push: { clientId: targetClientId, pid, activity: enriched },
+        };
+        recompute();
+      })
+      .catch(() => {
+        // Silent no-op offline / transient failure
+      });
+  }
 }
 
 /**
@@ -475,12 +744,19 @@ function feedConnection(conn: Connection, chunk: Buffer): void {
         }
         break;
       }
-      // Not raw JSON, not a decodable frame: if there are enough bytes for a
-      // header it is malformed (bad opcode/length); otherwise wait for more.
       if (buf.length >= 8) {
-        socket.write(encodeFrame(OP_CLOSE, { code: 4000, message: 'malformed payload' }));
-        socket.end();
-        return;
+        const op = buf.readInt32LE(0);
+        const len = buf.readInt32LE(4);
+        if (op < OP_HANDSHAKE || op > OP_PONG || len < 0 || len > MAX_FRAME_BYTES) {
+          socket.write(encodeFrame(OP_CLOSE, { code: 4000, message: 'malformed payload' }));
+          socket.end();
+          return;
+        }
+        if (buf.length > MAX_BUFFER_BYTES) {
+          socket.end();
+          return;
+        }
+        break; // Valid header; wait for remaining frame bytes
       }
       break;
     }
@@ -560,43 +836,87 @@ export async function startRichPresenceIpcServer(opts: RichPresenceIpcServerOpti
     return;
   }
 
+  const epoch = ++serverEpoch;
   onActivityCb = opts.onActivity;
+  fetchFnCb = opts.fetchFn ?? null;
+  const endpoints = opts.endpoints ?? candidateIpcEndpoints();
 
-  startPromise = (async () => {
-    const bound: string[] = [];
+  const cleanupAborted = (spawned: net.Server[], bound: IpcEndpoint[]) => {
+    for (const s of spawned) s.close();
+    for (const ep of bound) {
+      if (ep.isPipe) continue;
+      try {
+        fs.unlinkSync(ep.path);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+
+  const run = (async () => {
+    const bound: IpcEndpoint[] = [];
     const spawned: net.Server[] = [];
 
-    for (const dir of candidateSocketDirs()) {
-      for (const slot of SLOTS) {
-        const socketPath = path.join(dir, `discord-ipc-${slot}`);
-        const status = await slotStatus(socketPath);
-        if (status === 'live' || status === 'occupied') continue; // Someone else's — leave it alone
-        if (status === 'stale') {
-          try {
-            fs.unlinkSync(socketPath); // Reclaim a crashed server's leftover
-          } catch {
-            continue;
-          }
+    for (const endpoint of endpoints) {
+      if (epoch !== serverEpoch) {
+        cleanupAborted(spawned, bound);
+        return;
+      }
+      const status = await slotStatus(endpoint);
+      if (epoch !== serverEpoch) {
+        cleanupAborted(spawned, bound);
+        return;
+      }
+      if (status === 'live' || status === 'occupied') continue; // Someone else's — leave it alone
+      if (!endpoint.isPipe && status === 'stale') {
+        try {
+          fs.unlinkSync(endpoint.path); // Reclaim a crashed server's leftover
+        } catch {
+          continue;
         }
+      }
 
-        // One net.Server per path — a server can only listen once
-        const socketServer = net.createServer(handleConnection);
-        const listen = new Promise<boolean>((resolve) => {
-          socketServer.once('error', () => resolve(false));
-          socketServer.listen(socketPath, () => resolve(true));
-        });
-        if (await listen) {
-          try {
-            fs.chmodSync(socketPath, 0o600);
-          } catch {
-            // Permissions are best-effort hardening
+      // One net.Server per path — a server can only listen once
+      const socketServer = net.createServer(handleConnection);
+      const listen = new Promise<boolean>((resolve) => {
+        socketServer.once('error', () => resolve(false));
+        socketServer.listen(endpoint.path, () => resolve(true));
+      });
+      const listened = await listen;
+      if (epoch !== serverEpoch) {
+        if (listened) {
+          socketServer.close();
+          if (!endpoint.isPipe) {
+            try {
+              fs.unlinkSync(endpoint.path);
+            } catch {
+              // Ignore cleanup errors
+            }
           }
-          spawned.push(socketServer);
-          bound.push(socketPath);
         } else {
           socketServer.close();
         }
+        cleanupAborted(spawned, bound);
+        return;
       }
+      if (listened) {
+        if (!endpoint.isPipe) {
+          try {
+            fs.chmodSync(endpoint.path, 0o600);
+          } catch {
+            // Permissions are best-effort hardening
+          }
+        }
+        spawned.push(socketServer);
+        bound.push(endpoint);
+      } else {
+        socketServer.close();
+      }
+    }
+
+    if (epoch !== serverEpoch) {
+      cleanupAborted(spawned, bound);
+      return;
     }
 
     if (bound.length === 0) {
@@ -606,16 +926,24 @@ export async function startRichPresenceIpcServer(opts: RichPresenceIpcServerOpti
     }
 
     servers = spawned;
-    boundPaths = bound;
-    console.log(`[RichPresenceIpc] Listening on ${bound.length} socket(s)`);
+    boundEndpoints = bound;
+    console.log(`[RichPresenceIpc] Listening on ${bound.length} endpoint(s)`);
   })();
 
-  await startPromise;
-  startPromise = null;
+  startPromise = run;
+  try {
+    await run;
+  } finally {
+    if (startPromise === run) {
+      startPromise = null;
+    }
+  }
 }
 
 /** Stop the server, unlink its sockets and drop all state. Restartable. */
 export function stopRichPresenceIpcServer(): void {
+  serverEpoch++;
+
   for (const conn of connections) {
     if (conn.graceTimer) clearTimeout(conn.graceTimer);
     conn.socket.destroy();
@@ -627,27 +955,29 @@ export function stopRichPresenceIpcServer(): void {
     servers = [];
   }
 
-  for (const p of boundPaths) {
+  for (const endpoint of boundEndpoints) {
+    if (endpoint.isPipe) continue;
     try {
-      fs.unlinkSync(p);
+      fs.unlinkSync(endpoint.path);
     } catch {
       // Already gone
     }
   }
-  boundPaths = [];
+  boundEndpoints = [];
 
   if (lastPush !== null) {
     lastPush = null;
     onActivityCb?.(null);
   }
   onActivityCb = null;
+  fetchFnCb = null;
   startPromise = null;
 }
 
 export function getRichPresenceIpcStatus(): RichPresenceIpcStatus {
   return {
     running: servers.length > 0,
-    socketCount: boundPaths.length,
+    socketCount: boundEndpoints.length,
     connectionCount: connections.size,
   };
 }

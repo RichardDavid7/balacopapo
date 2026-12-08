@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { ownsChosenStatus, type Activity, type ChosenUserStatus } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { getDb, schema } from '../db/index.js';
 import { connectionManager } from './handler.js';
 import { collectProfileBroadcastTargetIds } from '../utils/userDeletion.js';
@@ -47,7 +48,10 @@ export function applyChosenStatus(userId: string, status: ChosenUserStatus): voi
   if (!connected) return;
 
   connectionManager.setUserStatus(userId, status);
-  const activities: Activity[] = connectionManager.getUserActivities(userId);
+  const rawActivities: Activity[] = connectionManager.getUserActivities(userId);
+  const activities: Activity[] = (connectionManager.getUserShowActivityDetails?.(userId) ?? true)
+    ? rawActivities
+    : stripActivitiesDetails(rawActivities);
   const payload = presenceUpdateFor(userId, status, activities.length > 0 ? activities : undefined);
   for (const uid of collectProfileBroadcastTargetIds(userId)) connectionManager.sendToUser(uid, payload);
   connectionManager.sendToUser(userId, payload);
@@ -71,15 +75,19 @@ export function sendPresenceSnapshot(recipientId: string, subjectId: string): vo
       homeInstance: schema.users.homeInstance,
       status: schema.users.status,
       customStatus: schema.users.customStatus,
+      showActivityDetails: schema.users.showActivityDetails,
     })
     .from(schema.users)
     .where(eq(schema.users.id, subjectId))
     .get();
   if (!subject) return;
   const status = subject.status ?? 'offline';
+  const rawLive = connectionManager.getUserActivities(subject.id);
+  const hideDetails = subject.showActivityDetails === 0 || !(connectionManager.getUserShowActivityDetails?.(subject.id) ?? true);
+  const effectiveLive = hideDetails ? stripActivitiesDetails(rawLive) : rawLive;
   const activities = status === 'offline'
     ? []
-    : snapshotActivities(connectionManager.getUserActivities(subject.id), subject.customStatus);
+    : snapshotActivities(effectiveLive, subject.customStatus);
   connectionManager.sendToUser(recipientId, presenceUpdateEvent(subject, status, activities));
 }
 
@@ -99,8 +107,18 @@ export function exchangeFriendPresence(userIdA: string, userIdB: string): void {
   try {
     sendPresenceSnapshot(userIdA, userIdB);
     sendPresenceSnapshot(userIdB, userIdA);
-    const activitiesA = connectionManager.getUserActivities(userIdA);
-    const activitiesB = connectionManager.getUserActivities(userIdB);
+    const rows = getDb()
+      .select({ id: schema.users.id, showActivityDetails: schema.users.showActivityDetails })
+      .from(schema.users)
+      .where(inArray(schema.users.id, [userIdA, userIdB]))
+      .all();
+    const showDetailsById = new Map(rows.map((r) => [r.id, r.showActivityDetails]));
+    const rawA = connectionManager.getUserActivities(userIdA);
+    const rawB = connectionManager.getUserActivities(userIdB);
+    const hideA = showDetailsById.get(userIdA) === 0 || !(connectionManager.getUserShowActivityDetails?.(userIdA) ?? true);
+    const hideB = showDetailsById.get(userIdB) === 0 || !(connectionManager.getUserShowActivityDetails?.(userIdB) ?? true);
+    const activitiesA = hideA ? stripActivitiesDetails(rawA) : rawA;
+    const activitiesB = hideB ? stripActivitiesDetails(rawB) : rawB;
     // Imported lazily: federationPresence reaches the federation routes, which
     // import the WS handler that imports this module.
     void import('../utils/federationPresence.js')

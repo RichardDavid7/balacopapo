@@ -94,6 +94,7 @@ function MemberSidebarRow({
           <ActivityCard
             activities={activities}
             fallbackCustomStatus={canonical.customStatus}
+            origin={origin}
           />
         )}
       </div>

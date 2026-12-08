@@ -121,6 +121,9 @@
       "listening": "Слушает",
       "streaming": "Стримит",
       "custom": "Активность"
-    }
+    },
+    "partySize": "Группа ({{current}} из {{max}})",
+    "partyCompact": "({{current}}/{{max}})",
+    "remaining": "Осталось {{duration}}"
   }
 }

@@ -30,6 +30,7 @@ import { loadOpenDmChannels } from '../utils/dmChannelWire.js';
 import { collectProfileBroadcastTargetIds } from '../utils/userDeletion.js';
 import { statusOnConnect, type StatusSourceRow } from '../utils/presenceStatus.js';
 import { ownsChosenStatus, type ChosenUserStatus } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { attachReplicaSessionHost, showReplicaStatusOnConnect, showReplicaStatusOnDisconnect, type ReplicaSessionHost } from './replicaPresence.js';
 import { presenceIdentityOf, presenceUpdateFor, snapshotActivities } from './presenceEvent.js';
 import { touchUserActivity, parseClientKind } from '../telemetry/activity.js';
@@ -173,6 +174,8 @@ class ConnectionManager implements ReplicaSessionHost {
   private userActivities: Map<string, Activity[]> = new Map();
   // userId → boolean (cached from DB at auth time, updated via REST)
   private userShowActivity: Map<string, boolean> = new Map();
+  // userId → boolean (cached from DB at auth time, updated via REST)
+  private userShowActivityDetails: Map<string, boolean> = new Map();
   // userId → status string (cached at auth, updated on presence_update)
   private userStatuses: Map<string, string> = new Map();
   // userId → timestamp of last activity_update (rate limiting)
@@ -369,6 +372,7 @@ class ConnectionManager implements ReplicaSessionHost {
   /** The per-session state a user's last disconnect drops. */
   private forgetSessionState(userId: string): void {
     this.userShowActivity.delete(userId);
+    this.userShowActivityDetails.delete(userId);
     this.userStatuses.delete(userId);
     this.lastActivityUpdate.delete(userId);
     // userSpaces is re-populated on the next connect via setUserSpaces.
@@ -439,6 +443,14 @@ class ConnectionManager implements ReplicaSessionHost {
 
   getUserShowActivity(userId: string): boolean {
     return this.userShowActivity.get(userId) ?? true;
+  }
+
+  setUserShowActivityDetails(userId: string, show: boolean): void {
+    this.userShowActivityDetails.set(userId, show);
+  }
+
+  getUserShowActivityDetails(userId: string): boolean {
+    return this.userShowActivityDetails.get(userId) ?? true;
   }
 
   setUserStatus(userId: string, status: string): void {
@@ -1474,6 +1486,7 @@ class ConnectionManager implements ReplicaSessionHost {
     // Clear activity state
     this.clearUserActivities(userId);
     this.userShowActivity.delete(userId);
+    this.userShowActivityDetails.delete(userId);
     this.userStatuses.delete(userId);
     this.lastActivityUpdate.delete(userId);
 
@@ -1648,8 +1661,9 @@ export function buildReadyPayload(userId: string): {
   const user = sanitizeUser(userRow, true);
   const isFederated = !!userRow.homeInstance;
 
-  // Cache showActivity and status for Rich Presence
+  // Cache showActivity, showActivityDetails, and status for Rich Presence
   connectionManager.setUserShowActivity(userId, userRow.showActivity !== 0);
+  connectionManager.setUserShowActivityDetails(userId, userRow.showActivityDetails !== 0);
   connectionManager.setUserStatus(userId, (userRow.status ?? 'offline') as string);
 
   // Get user's space memberships
@@ -1664,6 +1678,7 @@ export function buildReadyPayload(userId: string): {
   // Space channels whose unread count the user may see (`canCountUnread`).
   const countableChannelIds: string[] = [];
   const spaces: SpaceWithChannelsAndMembers[] = [];
+  const userShowDetailsById = new Map<string, number>();
 
   if (spaceIds.length > 0) {
     const spaceRows = db.select()
@@ -1773,6 +1788,7 @@ export function buildReadyPayload(userId: string): {
       const users = memberUserIds.length > 0
         ? batchInArray(memberUserIds, ids => db.select().from(schema.users).where(inArray(schema.users.id, ids)).all())
         : [];
+      for (const u of users) userShowDetailsById.set(u.id, u.showActivityDetails);
       const userMap = new Map(users.map(u => [u.id, u]));
 
       const memberRoleRows = db.select()
@@ -2033,11 +2049,14 @@ export function buildReadyPayload(userId: string): {
   const seenUserIds = new Set<string>();
 
   function collectUserActivities(
-    subject: { id: string; homeUserId: string | null; homeInstance: string | null; customStatus: string | null },
+    subject: { id: string; homeUserId: string | null; homeInstance: string | null; customStatus: string | null; showActivityDetails?: number | null },
   ) {
     if (seenUserIds.has(subject.id)) return;
     seenUserIds.add(subject.id);
-    const acts = snapshotActivities(connectionManager.getUserActivities(subject.id), subject.customStatus);
+    const rawLive = connectionManager.getUserActivities(subject.id);
+    const hideDetails = subject.showActivityDetails === 0 || !(connectionManager.getUserShowActivityDetails?.(subject.id) ?? true);
+    const effectiveLive = hideDetails ? stripActivitiesDetails(rawLive) : rawLive;
+    const acts = snapshotActivities(effectiveLive, subject.customStatus);
     if (acts.length > 0) {
       userActivities[subject.id] = acts;
       userActivityIdentities[subject.id] = presenceIdentityOf(subject);
@@ -2051,8 +2070,22 @@ export function buildReadyPayload(userId: string): {
         homeUserId: member.user?.homeUserId ?? null,
         homeInstance: member.user?.homeInstance ?? null,
         customStatus: member.user?.customStatus ?? null,
+        showActivityDetails: userShowDetailsById.get(member.userId) ?? null,
       });
     }
+  }
+  const dmMemberIdsToFetch = Array.from(new Set(
+    dmChannels.flatMap(dm => dm.members.map(m => m.id)).filter(id => !userShowDetailsById.has(id)),
+  ));
+  if (dmMemberIdsToFetch.length > 0) {
+    const dmUserRows = batchInArray(
+      dmMemberIdsToFetch,
+      ids => db.select({ id: schema.users.id, showActivityDetails: schema.users.showActivityDetails })
+        .from(schema.users)
+        .where(inArray(schema.users.id, ids))
+        .all(),
+    );
+    for (const r of dmUserRows) userShowDetailsById.set(r.id, r.showActivityDetails);
   }
   for (const dm of dmChannels) {
     for (const member of dm.members) {
@@ -2061,6 +2094,7 @@ export function buildReadyPayload(userId: string): {
         homeUserId: member.homeUserId ?? null,
         homeInstance: member.homeInstance ?? null,
         customStatus: member.customStatus ?? null,
+        showActivityDetails: userShowDetailsById.get(member.id) ?? null,
       });
     }
   }
@@ -2075,6 +2109,7 @@ export function buildReadyPayload(userId: string): {
       homeUserId: schema.users.homeUserId,
       homeInstance: schema.users.homeInstance,
       customStatus: schema.users.customStatus,
+      showActivityDetails: schema.users.showActivityDetails,
     })
       .from(schema.users)
       .where(inArray(schema.users.id, friendIds))
@@ -2235,7 +2270,12 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           // The relay is a full snapshot, so it carries the activities another
           // session of this user already reported (none on a first connection).
           const _uid = userId;
-          const connectActivities = connectionManager.getUserActivities(_uid);
+          const rawConnectActivities = connectionManager.getUserActivities(_uid);
+          const connectActivities = userRow.showActivity === 0
+            ? []
+            : (userRow.showActivityDetails === 0 || !(connectionManager.getUserShowActivityDetails?.(_uid) ?? true))
+              ? stripActivitiesDetails(rawConnectActivities)
+              : rawConnectActivities;
           void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
             try { queuePresenceRelay(_uid, connectStatus, connectActivities); } catch (e) { console.warn('[ws] queuePresenceRelay(connect) failed', e); }
           });

@@ -410,7 +410,9 @@
     "activity": {
       "sectionTitle": "活动状态",
       "label": "分享活动状态",
-      "description": "允许他人查看您正在进行的活动，例如您正在玩的游戏或正在听的音乐。"
+      "description": "允许他人查看您正在进行的活动，例如您正在玩的游戏或正在听的音乐。",
+      "showDetailsLabel": "显示比赛和活动的详细信息",
+      "showDetailsDescription": "包含地图、比分、队伍人数和已游玩时间等信息。关闭后，其他人仅能看到基本名称和图标。"
     },
     "games": {
       "yourGamesTitle": "你的游戏",

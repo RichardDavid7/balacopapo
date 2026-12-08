@@ -31,6 +31,8 @@ export interface User {
   homeUserId: string | null;
   replicatedInstances: ReplicatedInstance[];
   showActivity?: boolean;
+  /** Whether to expose extra activity details (map, score, party, timestamps, etc.) alongside name & icon. */
+  showActivityDetails?: boolean;
   /** Optional Last.fm username linked on the user's profile. */
   lastfmUsername?: string | null;
   /** Whether to fetch and show currently playing Last.fm scrobble on the user's profile (default true). */
@@ -726,6 +728,12 @@ export interface ActivityAssets {
   smallText?: string;
 }
 
+export interface ActivityParty {
+  id?: string;
+  /** [currentSize, maxSize], positive integers with 1 <= current <= max */
+  size?: [number, number];
+}
+
 export interface Activity {
   type: ActivityType;
   name: string;
@@ -734,6 +742,7 @@ export interface Activity {
   timestamps?: ActivityTimestamps;
   playback?: ActivityPlayback;
   assets?: ActivityAssets;
+  party?: ActivityParty;
   url?: string;
 }
 
@@ -1032,6 +1041,7 @@ export interface UpdateUserRequest {
   profileUpdatedAt?: number;
   discoverable?: boolean;
   showActivity?: boolean;
+  showActivityDetails?: boolean;
   /** Optional Last.fm username linked on the user's profile. */
   lastfmUsername?: string | null;
   /** Whether to fetch and show currently playing Last.fm scrobble on the user's profile (default true). */

@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import { getDb, schema } from '../db/index.js';
 import { authenticate, verifyPassword, hashPassword, signJwt } from '../utils/auth.js';
 import { connectionManager } from '../ws/handler.js';
-import type { UpdateUserRequest, VerifyPasswordRequest, VerifyPasswordResponse, ChangePasswordRequest, ChangePasswordResponse, DeleteAccountRequest, FederationCredentialRequest, FederationCredentialResponse, ReplicatedInstance, SpaceLayoutItem, SpaceFolder, FederationIdentityDeleteRequest, FederationIdentityDeleteResponse, FederationIdentityDeleteResult, FederationProfileUpdatePayload } from '@backspace/shared';
+import type { Activity, UpdateUserRequest, VerifyPasswordRequest, VerifyPasswordResponse, ChangePasswordRequest, ChangePasswordResponse, DeleteAccountRequest, FederationCredentialRequest, FederationCredentialResponse, ReplicatedInstance, SpaceLayoutItem, SpaceFolder, FederationIdentityDeleteRequest, FederationIdentityDeleteResponse, FederationIdentityDeleteResult, FederationProfileUpdatePayload } from '@backspace/shared';
 import { AVATAR_COLORS, isChosenUserStatus, type ChosenUserStatus } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { PASSWORD_MIN_LENGTH } from '@backspace/shared/src/constants.js';
 import {
   isSocialConnectionPlatform,
@@ -281,7 +282,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.patch<{ Body: UpdateUserRequest }>('/api/users/@me', { preHandler: authenticate }, async (request, reply) => {
-    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections } = request.body;
+    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, showActivityDetails, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections } = request.body;
     const db = getDb();
 
     const updateData: Record<string, string | null | undefined> = {};
@@ -550,6 +551,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       (updateData as Record<string, unknown>).showActivity = showActivity ? 1 : 0;
     }
 
+    if (showActivityDetails !== undefined) {
+      if (typeof showActivityDetails !== 'boolean') {
+        return sendError(reply, 400, 'validation_failed', { field: 'showActivityDetails', reason: 'must be a boolean' });
+      }
+      (updateData as Record<string, unknown>).showActivityDetails = showActivityDetails ? 1 : 0;
+    }
+
     let clearLastfmUserCache = false;
 
     if (lastfmUsername !== undefined) {
@@ -659,31 +667,67 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
     }
+    // Update activity privacy caches and in-memory activities BEFORE applyChosenStatus
+    // so a combined status + privacy PATCH never broadcasts/relays stale unstripped activities.
+    if (showActivity !== undefined) {
+      connectionManager.setUserShowActivity?.(request.userId, showActivity);
+      if (!showActivity) {
+        connectionManager.clearUserActivities?.(request.userId);
+      }
+    }
+
+    let strippedActivitiesOnHide: Activity[] | null = null;
+    if (showActivityDetails !== undefined) {
+      connectionManager.setUserShowActivityDetails?.(request.userId, showActivityDetails);
+      if (showActivityDetails === false) {
+        const currentActivities = connectionManager.getUserActivities?.(request.userId) ?? [];
+        const stripped = stripActivitiesDetails(currentActivities);
+        connectionManager.setUserActivities?.(request.userId, stripped);
+        strippedActivitiesOnHide = stripped;
+      }
+    }
+
     // Writes chosen_status (and the live status while connected), then tells
     // local observers and peers.
     if (chosenStatus !== undefined) applyChosenStatus(request.userId, chosenStatus);
 
-    // Update activity visibility cache and broadcast clear when toggled off
-    if (showActivity !== undefined) {
-      connectionManager.setUserShowActivity(request.userId, showActivity);
-      if (!showActivity) {
-        connectionManager.clearUserActivities(request.userId);
-        const clearPayload = presenceUpdateFor(request.userId, connectionManager.getUserStatus(request.userId), []);
-        const clearTargets = collectProfileBroadcastTargetIds(request.userId);
-        for (const uid of clearTargets) connectionManager.sendToUser(uid, clearPayload);
-        connectionManager.sendToUser(request.userId, clearPayload);
+    // Broadcast clear when showActivity toggled off
+    if (showActivity === false) {
+      const clearPayload = presenceUpdateFor(request.userId, connectionManager.getUserStatus(request.userId), []);
+      const clearTargets = collectProfileBroadcastTargetIds(request.userId);
+      for (const uid of clearTargets) connectionManager.sendToUser(uid, clearPayload);
+      connectionManager.sendToUser(request.userId, clearPayload);
 
-        // S2S: broadcast the cleared-activities snapshot to peers (see queueOutboxEvent).
-        void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
-          try {
-            queuePresenceRelay(
-              request.userId,
-              (connectionManager.getUserStatus(request.userId) ?? 'online') as 'online' | 'idle' | 'dnd' | 'offline',
-              [],
-            );
-          } catch (e) { console.warn('[users] queuePresenceRelay(showActivity-clear) failed', e); }
-        });
-      }
+      // S2S: broadcast the cleared-activities snapshot to peers (see queueOutboxEvent).
+      void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
+        try {
+          queuePresenceRelay(
+            request.userId,
+            (connectionManager.getUserStatus(request.userId) ?? 'online') as 'online' | 'idle' | 'dnd' | 'offline',
+            [],
+          );
+        } catch (e) { console.warn('[users] queuePresenceRelay(showActivity-clear) failed', e); }
+      });
+    }
+
+    // Broadcast stripped activities when showActivityDetails toggled off
+    if (strippedActivitiesOnHide && strippedActivitiesOnHide.length > 0 && showActivity !== false && chosenStatus === undefined) {
+      const currentStatus = connectionManager.getUserStatus(request.userId);
+      const stripPayload = presenceUpdateFor(request.userId, currentStatus, strippedActivitiesOnHide);
+      const stripTargets = collectProfileBroadcastTargetIds(request.userId);
+      for (const uid of stripTargets) connectionManager.sendToUser(uid, stripPayload);
+      connectionManager.sendToUser(request.userId, stripPayload);
+
+      // S2S: broadcast the stripped-activities snapshot to peers (see queueOutboxEvent).
+      void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
+        try {
+          queuePresenceRelay(
+            request.userId,
+            (currentStatus ?? 'online') as 'online' | 'idle' | 'dnd' | 'offline',
+            strippedActivitiesOnHide,
+          );
+        } catch (e) { console.warn('[users] queuePresenceRelay(showActivityDetails-strip) failed', e); }
+      });
     }
 
     // Record profile changes (old/new avatar snapshot, banner snapshot, displayName, bio, customStatus)
@@ -759,12 +803,16 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
 
     // Broadcast user_updated for profile field changes
     if (hasProfileChange) {
-      const userUpdatedEvent = { type: 'user_updated' as const, user: sanitized };
+      const publicUserUpdatedEvent = { type: 'user_updated' as const, user: sanitizeUser(updatedUser, false) };
       const targetUserIds = collectProfileBroadcastTargetIds(sanitized.id);
-      targetUserIds.add(sanitized.id); // Include self (for other tabs/connections)
+      targetUserIds.delete(sanitized.id);
       for (const uid of targetUserIds) {
-        connectionManager.sendToUser(uid, userUpdatedEvent);
+        connectionManager.sendToUser(uid, publicUserUpdatedEvent);
       }
+      connectionManager.sendToUser(sanitized.id, { type: 'user_updated' as const, user: sanitized });
+    } else if (showActivity !== undefined || showActivityDetails !== undefined) {
+      // Multi-session self-sync without leaking self-only privacy fields to other users
+      connectionManager.sendToUser(request.userId, { type: 'user_updated' as const, user: sanitized });
     }
 
     // S2S profile relay: queue profile_update to all peers when durable fields actually changed

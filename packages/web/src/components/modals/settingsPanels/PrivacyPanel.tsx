@@ -16,6 +16,7 @@ export function PrivacyPanel() {
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const showActivity = useActivityStore((s) => s.showActivity);
+  const showActivityDetails = useActivityStore((s) => s.showActivityDetails);
 
   const detectedActivities = useManualPresenceStore((s) => s.detectedActivities);
   const gameOrder = useManualPresenceStore((s) => s.gameOrder);
@@ -156,6 +157,30 @@ export function PrivacyPanel() {
 
           {showActivity && (
             <>
+              {/* Extra match & activity details visibility */}
+              <div className="flex items-center justify-between pt-4 border-t border-white/[0.06]">
+                <div className="flex-1 mr-4">
+                  <div className="text-sm text-txt-primary">{t('settings:privacy.activity.showDetailsLabel')}</div>
+                  <div className="text-xs text-txt-tertiary mt-0.5">
+                    {t('settings:privacy.activity.showDetailsDescription')}
+                  </div>
+                </div>
+                <Toggle
+                  enabled={showActivityDetails}
+                  onChange={async (enabled) => {
+                    const prev = showActivityDetails;
+                    useActivityStore.getState().setShowActivityDetails(enabled);
+                    try {
+                      const updated = await api.users.update({ showActivityDetails: enabled });
+                      setUser(updated);
+                    } catch (err) {
+                      useActivityStore.getState().setShowActivityDetails(prev);
+                      console.error('Failed to update activity details visibility:', err);
+                    }
+                  }}
+                />
+              </div>
+
               {/* Your games — priority order + running dot + hide/show */}
               {yourGames.length > 0 && (
                 <div className="pt-4 border-t border-white/[0.06] space-y-2.5">

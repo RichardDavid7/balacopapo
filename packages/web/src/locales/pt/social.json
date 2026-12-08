@@ -119,6 +119,9 @@
       "listening": "Ouvindo música",
       "streaming": "Transmitindo",
       "custom": "Atividade"
-    }
+    },
+    "partySize": "Grupo ({{current}} de {{max}})",
+    "partyCompact": "({{current}}/{{max}})",
+    "remaining": "{{duration}} restantes"
   }
 }

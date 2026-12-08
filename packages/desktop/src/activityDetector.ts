@@ -4,11 +4,22 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { app } from 'electron';
-import { findSteamGameForLaunch, findSteamGameForProcess, loadSteamIndex, type SteamGame } from './steamGames';
+import {
+  findSteamGameForLaunch,
+  findSteamGameForProcess,
+  getActiveSteamAccountId,
+  getCachedWinRunningAppIds,
+  getLinuxSteamRunningAppId,
+  getSteamRoots,
+  loadSteamIndex,
+  refreshWinSteamRegistryCache,
+  type SteamGame,
+} from './steamGames';
+import { fetchSteamRichPresence, type SteamRichPresenceInfo } from './steamRichPresence';
 import { findFlatpakGameForProcess, loadFlatpakIndex } from './flatpakGames';
 import { findGogGameForProcess, loadGogIndex } from './gogGames';
 import { findLauncherGameForProcess, loadLauncherIndex } from './launcherGames';
-import { warmGameIcon, warmGameIconForIpc } from './gameIcons';
+import { getGameIcon, warmGameIcon, warmGameIconForIpc } from './gameIcons';
 import type { IpcActivityPush } from './richPresenceIpc';
 import { decodeWin32Output } from './mediaDetector/win32Media';
 
@@ -24,6 +35,11 @@ export interface ActivityPlayback {
   durationMs?: number;
 }
 
+export interface ActivityParty {
+  id?: string;
+  size?: [number, number];
+}
+
 export interface Activity {
   type: string;
   name: string;
@@ -32,6 +48,7 @@ export interface Activity {
   timestamps?: ActivityTimestamps;
   playback?: ActivityPlayback;
   assets?: ActivityAssets;
+  party?: ActivityParty;
 }
 
 interface ActivityAssets {
@@ -55,11 +72,6 @@ interface GameEntry {
    */
   cmdlinePatterns?: string[];
   type?: string;
-}
-
-interface VersionedDictionary {
-  version: number;
-  games: GameEntry[];
 }
 
 const VALID_TYPES = new Set(['playing', 'listening', 'watching', 'streaming']);
@@ -204,9 +216,98 @@ export function deriveWindowsExes(exeLink: string | null, cmdlineTokens: string[
 // Cached Windows process executable paths resolved asynchronously on demand
 // so we NEVER spawn `powershell.exe` synchronously on the Electron main thread.
 const winExePathCache = new Map<string, string | null>();
+const lastWinProcessSnapshot = new Map<number, ProcessInfo>();
 let winPathRefreshInFlight = false;
 let winLastPathRefreshMs = 0;
 const WIN_PATH_REFRESH_INTERVAL_MS = 60_000;
+
+function parseWinTasklistInfos(out: string): ProcessInfo[] {
+  const winInfos: ProcessInfo[] = [];
+  const nextSnapshot = new Map<number, ProcessInfo>();
+  let hasUncached = false;
+  for (const line of out.split(/\r?\n/)) {
+    const match = line.match(/^"([^"]+)","(\d+)"/);
+    const proc = match?.[1]?.trim();
+    const pid = Number(match?.[2]);
+    if (!proc || !Number.isFinite(pid)) continue;
+    const key = proc.toLowerCase();
+    if (WIN_SYSTEM_PROCS.has(key)) continue;
+    const cachedPath = winExePathCache.get(key) ?? null;
+    if (!winExePathCache.has(key)) hasUncached = true;
+    const info: ProcessInfo = {
+      pid,
+      name: proc,
+      cmdline: cachedPath ?? proc,
+      exe: cachedPath,
+      cwd: cachedPath ? path.dirname(cachedPath) : undefined,
+      winExes: [proc],
+    };
+    winInfos.push(info);
+    nextSnapshot.set(pid, info);
+  }
+  lastWinProcessSnapshot.clear();
+  for (const [pid, info] of nextSnapshot) {
+    lastWinProcessSnapshot.set(pid, info);
+  }
+  if (hasUncached) {
+    triggerAsyncWinPathRefresh();
+  }
+  return winInfos;
+}
+
+/**
+ * Resolve a running process's executable path by PID:
+ * - On Windows: checks the latest process snapshot + `winExePathCache`, with an
+ *   async `Get-Process -Id <pid>` fallback for newly launched/IPC processes.
+ * - On POSIX: reads `/proc/<pid>/exe`.
+ */
+export async function resolveWinExeByPid(pid: number): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  if (process.platform !== 'win32') {
+    return readProcessInfoByPid(pid)?.exe ?? null;
+  }
+
+  const snap = lastWinProcessSnapshot.get(pid);
+  if (snap?.exe) return snap.exe;
+  if (snap?.name) {
+    const cached = winExePathCache.get(snap.name.toLowerCase());
+    if (cached) return cached;
+  }
+
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-Process -Id ([int]$env:BACKSPACE_PID) -ErrorAction SilentlyContinue).Path',
+      ],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 2500,
+        maxBuffer: 256 * 1024,
+        env: { ...process.env, BACKSPACE_PID: String(pid) },
+      },
+      (err, stdout) => {
+        if (err || typeof stdout !== 'string') {
+          resolve(null);
+          return;
+        }
+        const exePath = stdout.trim();
+        if (!exePath) {
+          resolve(null);
+          return;
+        }
+        if (snap?.name) {
+          winExePathCache.set(snap.name.toLowerCase(), exePath);
+        }
+        resolve(exePath);
+      },
+    );
+  });
+}
 
 function triggerAsyncWinPathRefresh(): void {
   if (process.platform !== 'win32') return;
@@ -214,44 +315,39 @@ function triggerAsyncWinPathRefresh(): void {
   if (winPathRefreshInFlight || now - winLastPathRefreshMs < WIN_PATH_REFRESH_INTERVAL_MS) return;
   winPathRefreshInFlight = true;
   winLastPathRefreshMs = now;
-  import('child_process').then(({ execFile }) => {
-    execFile(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-Process | Where-Object { $_.Path } | Select-Object ProcessName,Path | ConvertTo-Json -Compress',
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 6000, maxBuffer: 4 * 1024 * 1024 },
-      (err, stdout) => {
-        winPathRefreshInFlight = false;
-        if (err || !stdout) return;
-        try {
-          const raw = JSON.parse(stdout.trim()) as unknown;
-          const rows = Array.isArray(raw) ? raw : [raw];
-          for (const item of rows) {
-            if (!item || typeof item !== 'object') continue;
-            const row = item as { ProcessName?: unknown; Path?: unknown };
-            const procBase = typeof row.ProcessName === 'string' ? row.ProcessName.trim() : '';
-            const exePath = typeof row.Path === 'string' ? row.Path.trim() : '';
-            if (!procBase || !exePath) continue;
-            const key = (procBase.toLowerCase().endsWith('.exe') ? procBase : `${procBase}.exe`).toLowerCase();
-            winExePathCache.set(key, exePath);
-          }
-        } catch {
-          // ignore malformed output
+  execFile(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-Process | Where-Object { $_.Path } | Select-Object ProcessName,Path | ConvertTo-Json -Compress',
+    ],
+    { encoding: 'utf8', windowsHide: true, timeout: 6000, maxBuffer: 4 * 1024 * 1024 },
+    (err, stdout) => {
+      winPathRefreshInFlight = false;
+      if (err || !stdout) return;
+      try {
+        const raw = JSON.parse(stdout.trim()) as unknown;
+        const rows = Array.isArray(raw) ? raw : [raw];
+        for (const item of rows) {
+          if (!item || typeof item !== 'object') continue;
+          const row = item as { ProcessName?: unknown; Path?: unknown };
+          const procBase = typeof row.ProcessName === 'string' ? row.ProcessName.trim() : '';
+          const exePath = typeof row.Path === 'string' ? row.Path.trim() : '';
+          if (!procBase || !exePath) continue;
+          const key = (procBase.toLowerCase().endsWith('.exe') ? procBase : `${procBase}.exe`).toLowerCase();
+          winExePathCache.set(key, exePath);
         }
-      },
-    );
-  }).catch(() => {
-    winPathRefreshInFlight = false;
-  });
+      } catch {
+        // ignore malformed output
+      }
+    },
+  );
 }
 
 export function readProcessInfos(procRoot = '/proc'): ProcessInfo[] {
   if (process.platform === 'win32' && procRoot === '/proc') {
-    const winInfos: ProcessInfo[] = [];
     // Lightweight native C utility (~15ms, <0.2% CPU) instead of blocking PowerShell
     try {
       const out = execFileSync('tasklist', ['/fo', 'csv', '/nh'], {
@@ -259,32 +355,10 @@ export function readProcessInfos(procRoot = '/proc'): ProcessInfo[] {
         windowsHide: true,
         timeout: 2000,
       });
-      let hasUncached = false;
-      for (const line of out.split(/\r?\n/)) {
-        const match = line.match(/^"([^"]+)","(\d+)"/);
-        const proc = match?.[1]?.trim();
-        const pid = Number(match?.[2]);
-        if (!proc || !Number.isFinite(pid)) continue;
-        const key = proc.toLowerCase();
-        if (WIN_SYSTEM_PROCS.has(key)) continue;
-        const cachedPath = winExePathCache.get(key) ?? null;
-        if (!winExePathCache.has(key)) hasUncached = true;
-        winInfos.push({
-          pid,
-          name: proc,
-          cmdline: cachedPath ?? proc,
-          exe: cachedPath,
-          cwd: cachedPath ? path.dirname(cachedPath) : undefined,
-          winExes: [proc],
-        });
-      }
-      if (hasUncached) {
-        triggerAsyncWinPathRefresh();
-      }
+      return parseWinTasklistInfos(out);
     } catch {
-      // ignore
+      return [];
     }
-    return winInfos;
   }
 
   const infos: ProcessInfo[] = [];
@@ -1265,24 +1339,175 @@ async function syncDictionary(): Promise<void> {
 
 // ─── Poll logic ─────────────────────────────────────────────────────────────
 
+let pollGeneration = 0;
+let latestSteamInfo: SteamRichPresenceInfo | null = null;
+
+/**
+ * Pure Steam Rich Presence enrichment helper:
+ * - Rebuilds from `{ type, name, timestamps }` so returning to lobby clears stale details.
+ * - Cross-app guard: only applies `steamInfo` when `appId` or normalized `name` matches.
+ * - Preserves existing `timestamps.start` across polls.
+ * - Optionally attaches `steamInfo.logoUrl` fallback when `allowLogoFallback` is true.
+ */
+export function enrichSteamActivity(
+  activity: Activity,
+  steamInfo: SteamRichPresenceInfo | null,
+  detectedAppId?: number,
+  allowLogoFallback = true,
+): Activity {
+  const base: Activity = {
+    type: activity.type,
+    name: activity.name,
+    ...(activity.timestamps ? { timestamps: activity.timestamps } : {}),
+  };
+
+  if (!steamInfo) return base;
+
+  const appIdMatches =
+    steamInfo.appId !== undefined &&
+    detectedAppId !== undefined &&
+    steamInfo.appId === detectedAppId;
+  const nameMatches = Boolean(steamInfo.name && nameKey(steamInfo.name) === nameKey(activity.name));
+  if (!appIdMatches && !nameMatches) {
+    return base;
+  }
+
+  if (steamInfo.details) base.details = steamInfo.details;
+  if (steamInfo.state) base.state = steamInfo.state;
+  if (steamInfo.party) base.party = steamInfo.party;
+  if (allowLogoFallback && getGameIcon(activity.name) === null && steamInfo.logoUrl) {
+    base.assets = { largeImage: steamInfo.logoUrl };
+  }
+  return base;
+}
+
+function appendRunningSteamApps(
+  games: DetectedGame[],
+  runningAppIds: readonly number[],
+  steamGames: readonly SteamGame[],
+): DetectedGame[] {
+  if (runningAppIds.length === 0) return games;
+
+  const result = [...games];
+  const seenIds = new Set(result.map((g) => g.matched.id));
+  const seenNames = new Set(result.map((g) => `${g.matched.type}:${nameKey(g.matched.name)}`));
+
+  for (const appId of runningAppIds) {
+    const game = steamGames.find((g) => g.appId === appId);
+    if (!game) continue;
+    const steamId = `steam-${game.appId}`;
+    const key = `playing:${nameKey(game.name)}`;
+    if (seenIds.has(steamId) || seenNames.has(key)) continue;
+    seenIds.add(steamId);
+    seenNames.add(key);
+    result.push({
+      matched: { id: steamId, name: game.name, type: 'playing' },
+      info: null,
+    });
+  }
+
+  const hasRealGame = result.some(({ matched }) => matched.type === 'playing' && !isLauncherGame(matched));
+  const visible = hasRealGame
+    ? result.filter(({ matched }) => !(matched.type === 'playing' && isLauncherGame(matched)))
+    : result;
+  return visible.slice(0, MAX_DETECTED_GAMES);
+}
+
+function resolveDetectedSteamAppId(
+  matched: MatchedGame,
+  info: ProcessInfo | null,
+  steamGames: SteamGame[],
+): number | undefined {
+  if (matched.id.startsWith('steam-')) {
+    const parsed = Number(matched.id.slice('steam-'.length));
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  if (info?.cmdline) {
+    const byLaunch = findSteamGameForLaunch(info.cmdline, steamGames);
+    if (byLaunch) return byLaunch.appId;
+  }
+  if (info?.exe) {
+    const byExe = findSteamGameForProcess(info.exe, steamGames);
+    if (byExe) return byExe.appId;
+  }
+  const byName = steamGames.find((g) => nameKey(g.name) === nameKey(matched.name));
+  return byName?.appId;
+}
+
 /**
  * Apply a matched game (or its absence) to the scan layer of the detection
  * state, then refresh the effective activity.
  */
-function applyDetectedGames(games: DetectedGame[], infos: ProcessInfo[] = []): void {
+function applyDetectedGames(
+  games: DetectedGame[],
+  infos: ProcessInfo[] = [],
+  runningAppIds: readonly number[] = [],
+): void {
+  const gen = ++pollGeneration;
   unknownWinePrograms = findUnknownWinePrograms(infos, games);
-  for (const { matched, info } of games) {
-    void warmGameIcon({
-      id: matched.id,
-      name: matched.name,
-      exe: info?.exe ?? null,
-      cmdline: info?.cmdline ?? '',
-      winExes: info?.winExes,
-      cwd: info?.cwd ?? null,
-    });
+
+  let steamGames: SteamGame[] = [];
+  try {
+    steamGames = loadSteamIndex();
+  } catch {
+    steamGames = [];
   }
-  scanActivities = nextScanActivities(games.map((game) => game.matched), scanActivities, Date.now());
+
+  const appIdByActivityKey = new Map<string, number>();
+  const warmPromises: Promise<void>[] = [];
+
+  for (const { matched, info } of games) {
+    const appId = resolveDetectedSteamAppId(matched, info, steamGames);
+    if (appId !== undefined) {
+      appIdByActivityKey.set(`${matched.type}:${matched.name}`, appId);
+    }
+    warmPromises.push(
+      warmGameIcon({
+        id: matched.id,
+        name: matched.name,
+        exe: info?.exe ?? null,
+        cmdline: info?.cmdline ?? '',
+        winExes: info?.winExes,
+        cwd: info?.cwd ?? null,
+      }),
+    );
+  }
+
+  const baseActivities = nextScanActivities(games.map((game) => game.matched), scanActivities, Date.now());
+  const hasSteamCandidate = appIdByActivityKey.size > 0 || runningAppIds.length > 0;
+  if (!hasSteamCandidate) {
+    latestSteamInfo = null;
+  }
+
+  // Defer Steam CDN logoUrl fallback until warmGameIcon settles with null,
+  // preventing a race where activityBridge skips uploading a superior local icon.
+  scanActivities = baseActivities.map((act) => {
+    const appId = appIdByActivityKey.get(`${act.type}:${act.name}`);
+    if (appId === undefined && !hasSteamCandidate) return act;
+    return enrichSteamActivity(act, latestSteamInfo, appId, false);
+  });
   refreshEffectiveActivity();
+
+  if (!hasSteamCandidate) return;
+
+  const accountId = getActiveSteamAccountId(getSteamRoots());
+  const steamInfoPromise = accountId ? fetchSteamRichPresence(accountId) : Promise.resolve(null);
+
+  void Promise.all([steamInfoPromise, Promise.all(warmPromises)])
+    .then(([steamInfo]) => {
+      if (gen !== pollGeneration) return;
+      latestSteamInfo = steamInfo;
+      scanActivities = scanActivities.map((act) => {
+        const appId = appIdByActivityKey.get(`${act.type}:${act.name}`);
+        const localIcon = getGameIcon(act.name);
+        const allowLogoFallback = localIcon === null;
+        return enrichSteamActivity(act, steamInfo, appId, allowLogoFallback);
+      });
+      refreshEffectiveActivity();
+    })
+    .catch(() => {
+      // Non-fatal: keep base scan activities
+    });
 }
 
 /**
@@ -1363,15 +1588,30 @@ const KNOWN_CLIENT_APPS: Record<string, string> = {
 
 /**
  * Resolve a display name for an IPC push by looking its pid up in the
- * dictionary: the /proc entry of the pushing process, matched like a scan.
- * `procRoot` is injectable for tests.
+ * dictionary or installed Steam games. `procRoot` is injectable for tests.
  */
 export function resolveIpcGameName(pid: number | null, procRoot = '/proc'): string | null {
   if (pid === null || pid <= 0) return null;
+  if (process.platform === 'win32' && procRoot === '/proc') {
+    const snap = lastWinProcessSnapshot.get(pid);
+    if (!snap) return null;
+    const entry = findMatchingGame([snap], gameEntries);
+    if (entry) return entry.name;
+    if (snap.exe) {
+      const steam = findSteamGameForProcess(snap.exe, loadSteamIndex());
+      if (steam) return steam.name;
+    }
+    return null;
+  }
   const info = readProcessInfoByPid(pid, procRoot);
   if (!info) return null;
   const entry = findMatchingGame([info], gameEntries);
-  return entry ? entry.name : null;
+  if (entry) return entry.name;
+  if (info.exe) {
+    const steam = findSteamGameForProcess(info.exe, loadSteamIndex());
+    if (steam) return steam.name;
+  }
+  return null;
 }
 
 /**
@@ -1386,7 +1626,7 @@ export function applyIpcActivity(push: IpcActivityPush | null): void {
   } else {
     const a = push.activity;
     // Resolve the display name step by step so the log can say where it
-    // came from: the push itself, the /proc dictionary lookup, a known
+    // came from: the push itself, the /proc or snapshot lookup, a known
     // client id, or the last-resort fallback.
     const pushedName = a.name ?? null;
     const procName = pushedName ? null : resolveIpcGameName(push.pid);
@@ -1402,19 +1642,45 @@ export function applyIpcActivity(push: IpcActivityPush | null): void {
       ` details=${a.details ? JSON.stringify(a.details) : 'none'}` +
       ` state=${a.state ? 'yes' : 'no'}` +
       ` timestamps=${a.timestamps ? 'yes' : 'no'}` +
-      ` assets=${a.assets ? 'yes' : 'no'}`,
+      ` assets=${a.assets ? 'yes' : 'no'}` +
+      ` party=${a.party ? 'yes' : 'no'}`,
     );
-    ipcOverride = {
+    const nextOverride: Activity = {
       type: a.type,
       name,
       details: a.details,
       state: a.state,
       timestamps: a.timestamps,
       assets: a.assets,
+      ...(a.party ? { party: a.party } : {}),
     };
+    ipcOverride = nextOverride;
     // The icon is resolved from the pushing process's own executable in the
     // background; the renderer uploads it to the instance on first ask.
-    void warmGameIconForIpc(name, push.pid);
+    void warmGameIconForIpc(name, push.pid, '/proc', resolveWinExeByPid);
+
+    if (!pushedName && !procName && !knownName && process.platform === 'win32' && push.pid && push.pid > 0) {
+      const targetPid = push.pid;
+      void resolveWinExeByPid(targetPid).then((exe) => {
+        if (!exe || ipcOverride !== nextOverride) return;
+        const synthetic: ProcessInfo = {
+          pid: targetPid,
+          name: path.basename(exe),
+          cmdline: exe,
+          exe,
+          cwd: path.dirname(exe),
+          winExes: [path.basename(exe)],
+        };
+        const resolved =
+          findMatchingGame([synthetic], gameEntries)?.name ??
+          findSteamGameForProcess(exe, loadSteamIndex())?.name ??
+          null;
+        if (!resolved || ipcOverride !== nextOverride) return;
+        ipcOverride = { ...nextOverride, name: resolved };
+        void warmGameIconForIpc(resolved, targetPid, '/proc', resolveWinExeByPid);
+        refreshEffectiveActivity();
+      });
+    }
   }
   refreshEffectiveActivity();
 }
@@ -1447,11 +1713,72 @@ function poll(): void {
       return;
     }
     isPolling = false;
-    applyDetectedGames(detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings), infos);
+    const steamRunning = infos.some(
+      (i) => i.name.toLowerCase() === 'steam' || i.name.toLowerCase() === 'steam.sh' ||
+        (i.exe ? path.basename(i.exe).toLowerCase() === 'steam' : false),
+    );
+    const runningAppId = steamRunning ? getLinuxSteamRunningAppId() : null;
+    const runningAppIds = runningAppId ? [runningAppId] : [];
+    const steamGames = runningAppIds.length > 0 ? loadSteamIndex() : [];
+    const detected = appendRunningSteamApps(
+      detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings),
+      runningAppIds,
+      steamGames,
+    );
+    applyDetectedGames(detected, infos, runningAppIds);
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    pollWin32Async();
     return;
   }
 
   pollViaCommand();
+}
+
+function pollWin32Async(): void {
+  const tasklistPromise = new Promise<{ error: Error | null; stdout: string | Buffer }>((resolve) => {
+    execFile(
+      'tasklist',
+      ['/fo', 'csv', '/nh'],
+      { maxBuffer: 2 * 1024 * 1024, encoding: 'buffer', windowsHide: true, timeout: 3000 },
+      (error, stdout) => {
+        resolve({ error: error ?? null, stdout });
+      },
+    );
+  });
+
+  void Promise.all([tasklistPromise, refreshWinSteamRegistryCache()])
+    .then(([tasklistResult]) => {
+      isPolling = false;
+      if (tasklistResult.error) {
+        if (!hasErrored) {
+          console.warn('[ActivityDetector] tasklist execFile failed:', tasklistResult.error.message, '— stopping detection');
+          hasErrored = true;
+          stopActivityDetection();
+        }
+        return;
+      }
+
+      const rawString = typeof tasklistResult.stdout === 'string'
+        ? tasklistResult.stdout
+        : decodeWin32Output(tasklistResult.stdout);
+      const infos = parseWinTasklistInfos(rawString);
+      const steamRunning = infos.some((i) => i.name.toLowerCase() === 'steam.exe');
+      const runningAppIds = steamRunning ? getCachedWinRunningAppIds() : [];
+      const steamGames = runningAppIds.length > 0 ? loadSteamIndex() : [];
+      const detected = appendRunningSteamApps(
+        detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings),
+        runningAppIds,
+        steamGames,
+      );
+      applyDetectedGames(detected, infos, runningAppIds);
+    })
+    .catch((err) => {
+      isPolling = false;
+      console.warn('[ActivityDetector] Windows poll failed:', err);
+    });
 }
 
 function pollViaCommand(): void {

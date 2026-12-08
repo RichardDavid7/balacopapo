@@ -3,13 +3,18 @@ import { api } from '../api/client';
 import { useManualPresenceStore } from '../stores/manualPresenceStore';
 
 let unsubscribe: (() => void) | null = null;
-const uploadedIconCache = new Map<string, string | null>();
+const uploadedIconCache = new Map<string, string>();
+const nullIconRetryAt = new Map<string, number>();
 const inflightIconUploads = new Map<string, Promise<string | null>>();
+const NULL_ICON_RETRY_COOLDOWN_MS = 10_000;
 
 async function resolveAndUploadIcon(gameName: string): Promise<string | null> {
   const key = gameName.trim().toLowerCase();
   if (!key) return null;
-  if (uploadedIconCache.has(key)) return uploadedIconCache.get(key) ?? null;
+  const cached = uploadedIconCache.get(key);
+  if (cached) return cached;
+  const retryAt = nullIconRetryAt.get(key);
+  if (retryAt !== undefined && Date.now() < retryAt) return null;
   const inflight = inflightIconUploads.get(key);
   if (inflight) return inflight;
 
@@ -17,10 +22,11 @@ async function resolveAndUploadIcon(gameName: string): Promise<string | null> {
     try {
       const icon = await window.backspace?.getGameIcon?.(gameName);
       if (!icon?.mime || !icon?.base64) {
-        uploadedIconCache.set(key, null);
+        nullIconRetryAt.set(key, Date.now() + NULL_ICON_RETRY_COOLDOWN_MS);
         return null;
       }
       const { url } = await api.users.uploadGameIcon(icon.mime, icon.base64);
+      nullIconRetryAt.delete(key);
       uploadedIconCache.set(key, url);
       return url;
     } catch {
@@ -41,7 +47,7 @@ async function applyDetectedList(rawList: unknown[]): Promise<void> {
     if (act.assets?.largeImage) return act;
     const cached = uploadedIconCache.get(act.name.trim().toLowerCase());
     if (!cached) return act;
-    return { ...act, assets: { ...act.assets, largeImage: cached } };
+    return { ...act, assets: { ...(act.assets ?? {}), largeImage: cached } };
   });
   useManualPresenceStore.getState().setDetectedActivities(enrichedNow);
 
@@ -65,7 +71,7 @@ async function applyDetectedList(rawList: unknown[]): Promise<void> {
     const url = resolvedMap.get(act.name.trim().toLowerCase());
     if (!url) return act;
     changed = true;
-    return { ...act, assets: { ...act.assets, largeImage: url } };
+    return { ...act, assets: { ...(act.assets ?? {}), largeImage: url } };
   });
   if (changed) {
     useManualPresenceStore.getState().setDetectedActivities(patched);

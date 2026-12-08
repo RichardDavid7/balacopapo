@@ -115,6 +115,9 @@
       "listening": "正在听",
       "streaming": "正在直播",
       "custom": "动态"
-    }
+    },
+    "partySize": "队伍 ({{current}}/{{max}})",
+    "partyCompact": "({{current}}/{{max}})",
+    "remaining": "剩余 {{duration}}"
   }
 }

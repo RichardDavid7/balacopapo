@@ -83,6 +83,7 @@ function ActivityFriendItem({
           <ActivityCard
             activities={activities}
             fallbackCustomStatus={canonical.customStatus}
+            origin={friend._instanceOrigin}
           />
         )}
       </div>

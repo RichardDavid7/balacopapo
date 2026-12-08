@@ -68,6 +68,7 @@ function MobileMemberRow({
           <ActivityCard
             activities={activities}
             fallbackCustomStatus={canonical.customStatus}
+            origin={origin}
           />
         )}
       </div>

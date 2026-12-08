@@ -13,6 +13,7 @@ import { useMusicStore } from '../stores/musicStore';
 import { useSocialStore } from '../stores/socialStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import type { ServerEvent, ClientEvent, ActiveCallInfo, Activity, FederatedIdentity, User } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { resolveAssetUrl, normalizeUserAssets, normalizeMessageAssets } from '../utils/assetUrls';
 import { broadcastVoiceStatus, broadcastDeafenViaLiveKit } from '../utils/voice';
 import { dmCallCredentialsFrom, dmCallIds, dmCallOrigin, dmCallRefFrom, dmCallRoomKey } from '../utils/dmCall';
@@ -485,14 +486,39 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       if (event.user.showActivity !== undefined) {
         useActivityStore.setState({ showActivity: event.user.showActivity });
       }
+      if (isHome && event.user.showActivityDetails !== undefined) {
+        if (!event.user.showActivityDetails) {
+          useActivityStore.getState().setShowActivityDetails(false);
+        } else {
+          useActivityStore.setState({ showActivityDetails: true });
+        }
+      }
 
       // Re-push local Electron activities after reconnect (sleep/wake, network blip, etc.)
       // The process scanner keeps running but onActivityDetected only fires on change,
       // so if the same app was active before and after sleep, nothing would re-push.
-      if (isHome && window.backspace?.getCurrentActivity) {
-        window.backspace.getCurrentActivity().then((activity: unknown) => {
+      if (isHome && (window.backspace?.getCurrentActivities || window.backspace?.getCurrentActivity)) {
+        const fetchCurrent = window.backspace.getCurrentActivities
+          ? window.backspace.getCurrentActivities()
+          : window.backspace.getCurrentActivity().then((act: unknown) => (act ? [act] : []));
+        fetchCurrent.then((rawList: unknown[]) => {
+          const list = Array.isArray(rawList)
+            ? rawList.filter((item): item is Activity => Boolean(item && typeof item === 'object' && 'name' in item))
+            : [];
           void import('../stores/manualPresenceStore').then(({ useManualPresenceStore }) => {
-            useManualPresenceStore.getState().setDetectedActivity((activity as Activity) || null);
+            const prev = useManualPresenceStore.getState().detectedActivities;
+            const prevIconByName = new Map<string, string>();
+            for (const p of prev) {
+              const img = p.assets?.largeImage;
+              if (img) prevIconByName.set(p.name.trim().toLowerCase(), img);
+            }
+            const merged = list.map((act) => {
+              if (act.assets?.largeImage) return act;
+              const cached = prevIconByName.get(act.name.trim().toLowerCase());
+              if (!cached) return act;
+              return { ...act, assets: { ...(act.assets ?? {}), largeImage: cached } };
+            });
+            useManualPresenceStore.getState().setDetectedActivities(merged);
           });
         }).catch(() => {});
       }
@@ -501,9 +527,10 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       // in-memory activity store is populated immediately (covers the case
       // where a user starts a game, then a remote instance connects later).
       {
-        const { myActivities, showActivity } = useActivityStore.getState();
+        const { myActivities, showActivity, showActivityDetails } = useActivityStore.getState();
         if (showActivity && myActivities && myActivities.length > 0) {
-          wsSend({ type: 'activity_update', activities: myActivities }, origin);
+          const outbound = showActivityDetails ? myActivities : stripActivitiesDetails(myActivities);
+          wsSend({ type: 'activity_update', activities: outbound }, origin);
         }
       }
 
@@ -787,6 +814,12 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
           break;
         }
         setUser(event.user);
+        if (event.user.showActivity !== undefined && useActivityStore.getState().showActivity !== event.user.showActivity) {
+          useActivityStore.getState().setShowActivity(event.user.showActivity);
+        }
+        if (event.user.showActivityDetails !== undefined && useActivityStore.getState().showActivityDetails !== event.user.showActivityDetails) {
+          useActivityStore.getState().setShowActivityDetails(event.user.showActivityDetails);
+        }
       }
       {
         // The true home's row of a replicated session carries the choice too.

@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Activity, FederationRelayEvent, FederationPresenceUpdatePayload, ReplicatedInstance } from '@backspace/shared';
+import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { getDb, schema } from '../db/index.js';
 import { getOurOrigin } from './federationAuth.js';
 import { getFriendEventTargets, isFederationRelayEnabled, queueOutboxEvent } from './federationOutbox.js';
@@ -209,7 +210,10 @@ export async function snapshotPresenceForPeer(peerOrigin: string): Promise<void>
     if (!u.status || u.status === 'offline') continue;
     if (u.homeInstance) continue; // belt-and-braces: must be native
 
-    queuePresenceEvent(u.id, u.status as PresenceStatus, connectionManager.getUserActivities(u.id), [peerOrigin], ':snap');
+    const rawActivities = connectionManager.getUserActivities(u.id);
+    const hideDetails = u.showActivityDetails === 0 || !(connectionManager.getUserShowActivityDetails?.(u.id) ?? true);
+    const activities = hideDetails ? stripActivitiesDetails(rawActivities) : rawActivities;
+    queuePresenceEvent(u.id, u.status as PresenceStatus, activities, [peerOrigin], ':snap');
   }
 }
 
