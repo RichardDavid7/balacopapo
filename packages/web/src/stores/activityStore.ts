@@ -62,6 +62,7 @@ interface ActivityState {
   setShowActivity: (show: boolean) => void;
   setShowActivityDetails: (show: boolean) => void;
   pushActivities: (activities: Activity[]) => void;
+  flushClearOnUnload: () => void;
   reset: () => void;
 }
 
@@ -163,9 +164,19 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
   pushActivities: (activities) => {
     const initial = get();
     if (!initial.showActivity) return;
+    const hadActive = (initial.myActivities?.length ?? 0) > 0;
     const stored = initial.showActivityDetails ? activities : stripActivitiesDetails(activities);
     set({ myActivities: stored });
-    if (pushTimer) clearTimeout(pushTimer);
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    if (activities.length === 0) {
+      if (hadActive) {
+        wsSendAll({ type: 'activity_update', activities: [] });
+      }
+      return;
+    }
     pushTimer = setTimeout(() => {
       pushTimer = null;
       const state = get();
@@ -173,6 +184,18 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       const effective = state.showActivityDetails ? activities : stripActivitiesDetails(activities);
       wsSendAll({ type: 'activity_update', activities: effective });
     }, 5000);
+  },
+
+  flushClearOnUnload: () => {
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
+    const state = get();
+    if (state.showActivity && state.myActivities && state.myActivities.length > 0) {
+      set({ myActivities: [] });
+      wsSendAll({ type: 'activity_update', activities: [] });
+    }
   },
 
   reset: () => {

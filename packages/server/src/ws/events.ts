@@ -237,7 +237,7 @@ export function handleClientEvent(
       handleVoiceDisconnect(event, userId);
       break;
     case 'activity_update':
-      handleActivityUpdate(event, userId);
+      handleActivityUpdate(event, userId, ws);
       break;
     default:
       connectionManager.sendToUser(userId, {
@@ -533,12 +533,8 @@ function handlePresenceUpdate(event: Record<string, unknown>, userId: string): v
   applyChosenStatus(userId, event.status);
 }
 
-function handleActivityUpdate(event: Record<string, unknown>, userId: string): void {
+function handleActivityUpdate(event: Record<string, unknown>, userId: string, ws?: WebSocket): void {
   if (!connectionManager.getUserShowActivity(userId)) return;
-  if (!connectionManager.checkActivityRateLimit(userId)) {
-    connectionManager.sendToUser(userId, { type: 'error', message: 'Activity update rate limited' });
-    return;
-  }
 
   const activities = validateActivities(event.activities);
   if (!activities) {
@@ -546,11 +542,19 @@ function handleActivityUpdate(event: Record<string, unknown>, userId: string): v
     return;
   }
 
-  const effectiveActivities = (connectionManager.getUserShowActivityDetails?.(userId) ?? true)
+  const isClearingActive = activities.length === 0 && connectionManager.getUserActivities(userId).length > 0;
+  if (isClearingActive) {
+    connectionManager.touchActivityRateLimit?.(userId);
+  } else if (!connectionManager.checkActivityRateLimit(userId)) {
+    connectionManager.sendToUser(userId, { type: 'error', message: 'Activity update rate limited' });
+    return;
+  }
+
+  const strippedOrValid = (connectionManager.getUserShowActivityDetails?.(userId) ?? true)
     ? activities
     : stripActivitiesDetails(activities);
 
-  connectionManager.setUserActivities(userId, effectiveActivities);
+  const effectiveActivities = connectionManager.setUserActivities(userId, strippedOrValid, ws) ?? strippedOrValid;
   const status = connectionManager.getUserStatus(userId);
 
   const payload = presenceUpdateFor(userId, status, effectiveActivities);

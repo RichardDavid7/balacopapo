@@ -12,6 +12,7 @@ vi.mock('../../hooks/useWebSocket', () => ({
 import { useAuthStore } from '../../stores/authStore';
 import { useActivityStore } from '../../stores/activityStore';
 import { useManualPresenceStore } from '../../stores/manualPresenceStore';
+import * as lastfmClientCache from '../../utils/lastfmClientCache';
 import { RichPresenceCard, useRichPresenceSync } from './RichPresenceCard';
 
 function makeUser(overrides: Partial<User> = {}): User {
@@ -277,5 +278,71 @@ describe('useRichPresenceSync & activityStore privacy stripping', () => {
         },
       ],
     });
+  });
+
+  it('continues polling Last.fm while document is hidden if lastfmActivity is active so stopping playback clears it', async () => {
+    const selfUser = makeUser({
+      id: 'self-lastfm',
+      username: 'me',
+      lastfmUsername: 'alice_lfm',
+      lastfmShowNowPlaying: true,
+    });
+    useAuthStore.setState({ user: selfUser });
+
+    const fetchSpy = vi
+      .spyOn(lastfmClientCache, 'fetchLastFmNowPlayingCached')
+      .mockResolvedValueOnce({
+        linked: true,
+        enabled: true,
+        username: 'alice_lfm',
+        profileUrl: 'https://www.last.fm/user/alice_lfm',
+        isPlaying: true,
+        track: {
+          name: 'Nude',
+          artist: 'Radiohead',
+          album: 'In Rainbows',
+          coverUrl: null,
+          trackUrl: 'https://www.last.fm/music/Radiohead/_/Nude',
+        },
+      })
+      .mockResolvedValueOnce({
+        linked: true,
+        enabled: true,
+        username: 'alice_lfm',
+        profileUrl: 'https://www.last.fm/user/alice_lfm',
+        isPlaying: false,
+        track: null,
+      });
+
+    const originalHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    try {
+      render(<SyncHarness />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(useManualPresenceStore.getState().lastfmActivity?.name).toBe('Nude');
+
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(useManualPresenceStore.getState().lastfmActivity).toBeNull();
+
+      // Once cleared, hidden window stops polling Last.fm
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalHidden) {
+        Object.defineProperty(document, 'hidden', originalHidden);
+      } else {
+        delete (document as { hidden?: boolean }).hidden;
+      }
+    }
   });
 });

@@ -95,7 +95,13 @@ export function useRichPresenceSync(): void {
 
     void poll();
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      if (
+        typeof document !== 'undefined'
+        && document.hidden
+        && useManualPresenceStore.getState().lastfmActivity === null
+      ) {
+        return;
+      }
       void poll();
     }, LASTFM_POLL_MS);
 
@@ -158,6 +164,21 @@ export function useRichPresenceSync(): void {
     const sliced = list.slice(0, 5);
     pushActivities(showActivityDetails ? sliced : stripActivitiesDetails(sliced));
   }, [user?.id, showActivity, showActivityDetails, detectedActivities, gameOrder, hiddenGameNames, gameAliases, manual, lastfmActivity, pushActivities]);
+
+  // Flush a clear before the tab/window closes or is background-unloaded so the
+  // server drops this session's Rich Presence immediately.
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return;
+    const handleUnload = () => {
+      useActivityStore.getState().flushClearOnUnload();
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [user?.id]);
 }
 
 function ActivityHeaderEmoji({ type }: { type: ActivityType }) {

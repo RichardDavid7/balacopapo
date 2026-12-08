@@ -39,6 +39,7 @@ import { UpdateToast } from '../ui/UpdateToast';
 import { InstanceUpdateToast } from '../ui/InstanceUpdateToast';
 import { ContextMenuRenderer } from '../ui/ContextMenuRenderer';
 import { useStatusRevertBootstrap } from '../ui/StatusPickerPopover';
+import { useRichPresenceSync } from '../presence/RichPresenceCard';
 import { useAuth } from '../../hooks/useAuth';
 import { useDelayedLoading } from '../../hooks/useDelayedLoading';
 import { useWebSocket } from '../../hooks/useWebSocket';
@@ -336,6 +337,9 @@ export function AppLayout() {
 
   // Resume any pending status-revert timer across both desktop and mobile shells
   useStatusRevertBootstrap();
+
+  // Keep Rich Presence synced across both desktop and mobile shells
+  useRichPresenceSync();
 
   // Electron activity detection bridge (game/app process scanning → activityStore)
   useEffect(() => {

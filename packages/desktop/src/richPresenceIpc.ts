@@ -38,6 +38,7 @@ const SLOTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const MAX_FRAME_BYTES = 1024 * 1024;
 const MAX_BUFFER_BYTES = 1024 * 1024;
 const DISCONNECT_GRACE_MS = 2500;
+const PID_LIVENESS_INTERVAL_MS = 5000;
 
 const CLIENT_ID_RE = /^\d{1,64}$/;
 const ASSET_KEY_RE = /^[a-zA-Z0-9_.-]{1,128}$/;
@@ -360,7 +361,7 @@ interface Connection {
   clientId: string;
   pid: number | null;
   /** Latest push from this connection; null while none or cleared */
-  push: { seq: number; push: IpcActivityPush } | null;
+  push: { seq: number; push: IpcActivityPush; pidVerifiedAlive: boolean } | null;
   graceTimer: NodeJS.Timeout | null;
   handshakeDone: boolean;
   /** Undelivered bytes waiting for a complete message */
@@ -376,6 +377,53 @@ let lastPush: IpcActivityPush | null = null;
 let onActivityCb: RichPresenceIpcServerOptions['onActivity'] | null = null;
 let fetchFnCb: typeof fetch | null = null;
 let startPromise: Promise<void> | null = null;
+let pidWatchdogTimer: NodeJS.Timeout | null = null;
+
+/** Zero-subprocess OS PID existence probe (signal 0). EPERM means alive under higher privilege. */
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Clear pushes whose owner PID was verified alive at SET_ACTIVITY time and has
+ * since exited (e.g. Windows inherited named-pipe handle in a child/helper
+ * process, or a persistent RPC bridge that forgot to clear on game exit).
+ */
+export function sweepDeadPidConnections(): void {
+  let cleared = false;
+  for (const conn of connections) {
+    if (conn.push?.pidVerifiedAlive && conn.pid !== null && !isPidAlive(conn.pid)) {
+      conn.push = null;
+      cleared = true;
+    }
+  }
+  if (cleared) {
+    recompute();
+  }
+}
+
+function syncPidWatchdog(): void {
+  let needsWatchdog = false;
+  for (const conn of connections) {
+    if (conn.push?.pidVerifiedAlive && conn.pid !== null) {
+      needsWatchdog = true;
+      break;
+    }
+  }
+  if (needsWatchdog && !pidWatchdogTimer) {
+    pidWatchdogTimer = setInterval(sweepDeadPidConnections, PID_LIVENESS_INTERVAL_MS);
+    pidWatchdogTimer.unref?.();
+  } else if (!needsWatchdog && pidWatchdogTimer) {
+    clearInterval(pidWatchdogTimer);
+    pidWatchdogTimer = null;
+  }
+}
 
 // ─── Discord RPC Metadata Resolution ────────────────────────────────────────
 
@@ -666,7 +714,8 @@ function handleSetActivity(conn: Connection, args: Record<string, unknown>, nonc
   );
   conn.pid = pid;
   const seq = ++seqCounter;
-  conn.push = { seq, push: { clientId: conn.clientId, pid, activity } };
+  const pidVerifiedAlive = pid !== null && isPidAlive(pid);
+  conn.push = { seq, push: { clientId: conn.clientId, pid, activity }, pidVerifiedAlive };
   recompute();
   reply(conn, { cmd: 'SET_ACTIVITY', data: activity, evt: null, nonce });
 
@@ -681,6 +730,7 @@ function handleSetActivity(conn: Connection, args: Record<string, unknown>, nonc
         conn.push = {
           seq,
           push: { clientId: targetClientId, pid, activity: enriched },
+          pidVerifiedAlive: conn.push.pidVerifiedAlive,
         };
         recompute();
       })
@@ -708,6 +758,7 @@ function recompute(): void {
     console.log(`[RichPresenceIpc] Activity ${next ? `update (client ${next.clientId})` : 'cleared'}`);
     onActivityCb?.(next);
   }
+  syncPidWatchdog();
 }
 
 function feedConnection(conn: Connection, chunk: Buffer): void {
@@ -943,6 +994,11 @@ export async function startRichPresenceIpcServer(opts: RichPresenceIpcServerOpti
 /** Stop the server, unlink its sockets and drop all state. Restartable. */
 export function stopRichPresenceIpcServer(): void {
   serverEpoch++;
+
+  if (pidWatchdogTimer) {
+    clearInterval(pidWatchdogTimer);
+    pidWatchdogTimer = null;
+  }
 
   for (const conn of connections) {
     if (conn.graceTimer) clearTimeout(conn.graceTimer);

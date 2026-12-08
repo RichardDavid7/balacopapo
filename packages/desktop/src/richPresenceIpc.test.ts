@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -11,6 +12,7 @@ import {
   resolveAssetUrl,
   startRichPresenceIpcServer,
   stopRichPresenceIpcServer,
+  sweepDeadPidConnections,
   tryDecodeFrame,
   type IpcActivityPush,
 } from './richPresenceIpc';
@@ -415,5 +417,68 @@ describe('RichPresenceIpcServer end-to-end framed IPC & async Discord metadata',
     });
 
     client.destroy();
+  });
+
+  it('clears a zombie activity when the verified owner PID exits while the IPC pipe stays open', async () => {
+    const targetEndpoint = await findFreeEndpoint();
+    const pushes: Array<IpcActivityPush | null> = [];
+
+    await startRichPresenceIpcServer({ onActivity: (p) => pushes.push(p) });
+
+    const dummyProcess = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    const ownerPid = dummyProcess.pid;
+    expect(ownerPid).toBeTypeOf('number');
+
+    const client = net.connect(targetEndpoint);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        client.once('connect', () => resolve());
+        client.once('error', reject);
+      });
+
+      const readyPromise = readNextFrame(client);
+      client.write(encodeFrame(0, { v: 1, client_id: '777888999' }));
+      await readyPromise;
+
+      const ackPromise = readNextFrame(client);
+      client.write(
+        encodeFrame(1, {
+          cmd: 'SET_ACTIVITY',
+          nonce: 'zombie-1',
+          args: {
+            pid: ownerPid,
+            activity: {
+              name: 'Zombie Game',
+              details: 'In Lobby',
+            },
+          },
+        }),
+      );
+      await ackPromise;
+
+      await waitForCondition(() => pushes.some((p) => p?.activity.name === 'Zombie Game'));
+      expect(pushes.at(-1)?.activity.name).toBe('Zombie Game');
+
+      // Kill the owner process while intentionally keeping the IPC socket open
+      // (simulates Windows inherited named-pipe handles or a persistent RPC bridge).
+      const exitPromise = new Promise<void>((resolve) => {
+        dummyProcess.once('exit', () => resolve());
+      });
+      dummyProcess.kill();
+      await exitPromise;
+
+      sweepDeadPidConnections();
+      expect(pushes.at(-1)).toBeNull();
+    } finally {
+      try {
+        dummyProcess.kill();
+      } catch {
+        // already exited
+      }
+      client.destroy();
+    }
   });
 });

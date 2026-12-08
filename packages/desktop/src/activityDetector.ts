@@ -1859,6 +1859,12 @@ export function stopActivityDetection(): void {
     clearInterval(intervalId);
     intervalId = null;
   }
+  isPolling = false;
+  pollGeneration++;
+  scanActivities = [];
+  ipcOverride = null;
+  currentActivities = [];
+  latestSteamInfo = null;
   onChangeCallback = null;
   onListChangeCallback = null;
 }

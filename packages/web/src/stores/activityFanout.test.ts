@@ -82,4 +82,45 @@ describe('activityStore fan-out', () => {
     vi.advanceTimersByTime(5000);
     expect(mockWsSendAll).not.toHaveBeenCalled();
   });
+
+  it('pushActivities([]) flushes immediately without waiting 5s when clearing active presence', () => {
+    useActivityStore.getState().pushActivities([GAME_ACTIVITY]);
+    vi.advanceTimersByTime(5000);
+    mockWsSendAll.mockClear();
+
+    useActivityStore.getState().pushActivities([]);
+
+    expect(useActivityStore.getState().myActivities).toEqual([]);
+    expect(mockWsSendAll).toHaveBeenCalledTimes(1);
+    expect(mockWsSendAll).toHaveBeenCalledWith({
+      type: 'activity_update',
+      activities: [],
+    });
+  });
+
+  it('pushActivities([]) does not send a redundant empty clear when no activity was active', () => {
+    useActivityStore.getState().pushActivities([]);
+    vi.advanceTimersByTime(5000);
+
+    expect(useActivityStore.getState().myActivities).toEqual([]);
+    expect(mockWsSendAll).not.toHaveBeenCalled();
+  });
+
+  it('flushClearOnUnload cancels pending debounce and immediately sends empty activities', () => {
+    useActivityStore.getState().pushActivities([GAME_ACTIVITY]);
+    expect(mockWsSendAll).not.toHaveBeenCalled();
+
+    useActivityStore.getState().flushClearOnUnload();
+
+    expect(useActivityStore.getState().myActivities).toEqual([]);
+    expect(mockWsSendAll).toHaveBeenCalledTimes(1);
+    expect(mockWsSendAll).toHaveBeenCalledWith({
+      type: 'activity_update',
+      activities: [],
+    });
+
+    mockWsSendAll.mockClear();
+    vi.advanceTimersByTime(5000);
+    expect(mockWsSendAll).not.toHaveBeenCalled();
+  });
 });

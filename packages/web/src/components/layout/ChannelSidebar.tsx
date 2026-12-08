@@ -12,7 +12,6 @@ import { useInstanceStore } from '../../stores/instanceStore';
 import { VoiceChannel } from '../voice/VoiceChannel';
 import { VoiceControls } from '../voice/VoiceControls';
 import { MusicMiniPlayer } from '../voice/MusicMiniPlayer';
-import { useRichPresenceSync } from '../presence/RichPresenceCard';
 import { useAutoIdle } from '../../hooks/useAutoIdle';
 import { useVoiceStore, isInVoiceRoom } from '../../stores/voiceStore';
 import { Avatar } from '../ui/Avatar';
@@ -45,7 +44,6 @@ import { getCanonicalUserView } from '../../utils/userViewLookup';
 import { friendshipMenuItems } from './memberMenu/memberSocialActions';
 
 export const ChannelSidebar = React.memo(function ChannelSidebar() {
-  useRichPresenceSync();
   useAutoIdle();
   const { t } = useTranslation(['spaces', 'common', 'project']);
   const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);

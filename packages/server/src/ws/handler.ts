@@ -172,6 +172,9 @@ class ConnectionManager implements ReplicaSessionHost {
   // ─── Rich Presence ──────────────────────────────────────────────────────
   // userId → Activity[] (ephemeral, same lifecycle as voiceUserStates)
   private userActivities: Map<string, Activity[]> = new Map();
+  // ws → Activity[] pushed by that specific client socket so closing Desktop
+  // while Browser/Mobile stays online clears Desktop's activities immediately.
+  private wsActivities: Map<WebSocket, Activity[]> = new Map();
   // userId → boolean (cached from DB at auth time, updated via REST)
   private userShowActivity: Map<string, boolean> = new Map();
   // userId → boolean (cached from DB at auth time, updated via REST)
@@ -197,6 +200,7 @@ class ConnectionManager implements ReplicaSessionHost {
     if (!userId) return undefined;
 
     this.wsToUser.delete(ws);
+    const hadWsActivities = this.wsActivities.delete(ws);
     const userConnections = this.connections.get(userId);
     if (userConnections) {
       userConnections.delete(ws);
@@ -212,6 +216,24 @@ class ConnectionManager implements ReplicaSessionHost {
         this.connections.delete(userId);
         // Presence and voice have independent grace periods.
         this.scheduleDisconnect(userId);
+      } else if (hadWsActivities) {
+        // Another session (e.g. browser/mobile) remains online after the socket
+        // that owned Rich Presence closed: recompute and broadcast immediately.
+        const prevJson = JSON.stringify(this.getUserActivities(userId));
+        const nextActivities = this.recomputeSocketActivities(userId);
+        if (JSON.stringify(nextActivities) !== prevJson) {
+          const status = this.getUserStatus(userId);
+          const payload = presenceUpdateFor(userId, status, nextActivities);
+          for (const uid of collectProfileBroadcastTargetIds(userId)) this.sendToUser(uid, payload);
+          this.sendToUser(userId, payload);
+          void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
+            try {
+              queuePresenceRelay(userId, status as 'online' | 'idle' | 'dnd' | 'offline', nextActivities);
+            } catch (e) {
+              console.warn('[ws] queuePresenceRelay(socket-activity-clear) failed', e);
+            }
+          });
+        }
       }
     }
     return userId;
@@ -421,12 +443,61 @@ class ConnectionManager implements ReplicaSessionHost {
 
   // ─── Activity accessors ─────────────────────────────────────────────────
 
-  setUserActivities(userId: string, activities: Activity[]): void {
+  private recomputeSocketActivities(userId: string): Activity[] {
+    const conns = this.connections.get(userId);
+    if (!conns || conns.size === 0) {
+      this.userActivities.delete(userId);
+      return [];
+    }
+    const merged: Activity[] = [];
+    const seen = new Set<string>();
+    const entries = [...this.wsActivities.entries()].reverse();
+    for (const [sock, list] of entries) {
+      if (!conns.has(sock)) continue;
+      for (const act of list) {
+        const key = `${act.type}:${act.name.trim().toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(act);
+        if (merged.length >= 5) break;
+      }
+      if (merged.length >= 5) break;
+    }
+    if (merged.length === 0) {
+      this.userActivities.delete(userId);
+    } else {
+      this.userActivities.set(userId, merged);
+    }
+    return merged;
+  }
+
+  setUserActivities(userId: string, activities: Activity[], ws?: WebSocket): Activity[] {
+    if (ws && this.wsToUser.get(ws) === userId) {
+      this.wsActivities.delete(ws);
+      if (activities.length > 0) {
+        this.wsActivities.set(ws, activities);
+      }
+      return this.recomputeSocketActivities(userId);
+    }
+
+    const conns = this.connections.get(userId);
+    if (conns) {
+      if (activities.length === 0) {
+        for (const sock of conns) this.wsActivities.delete(sock);
+      } else if (!this.getUserShowActivityDetails(userId)) {
+        for (const sock of conns) {
+          const existing = this.wsActivities.get(sock);
+          if (existing) this.wsActivities.set(sock, stripActivitiesDetails(existing));
+        }
+      }
+    }
+
     if (activities.length === 0) {
       this.userActivities.delete(userId);
     } else {
       this.userActivities.set(userId, activities);
     }
+    return activities;
   }
 
   getUserActivities(userId: string): Activity[] {
@@ -435,6 +506,10 @@ class ConnectionManager implements ReplicaSessionHost {
 
   clearUserActivities(userId: string): void {
     this.userActivities.delete(userId);
+    const conns = this.connections.get(userId);
+    if (conns) {
+      for (const sock of conns) this.wsActivities.delete(sock);
+    }
   }
 
   setUserShowActivity(userId: string, show: boolean): void {
@@ -467,6 +542,10 @@ class ConnectionManager implements ReplicaSessionHost {
     if (now - last < 3000) return false;
     this.lastActivityUpdate.set(userId, now);
     return true;
+  }
+
+  touchActivityRateLimit(userId: string): void {
+    this.lastActivityUpdate.set(userId, Date.now());
   }
 
   setUserSpaces(userId: string, spaceIds: string[]): void {
@@ -1495,6 +1574,7 @@ class ConnectionManager implements ReplicaSessionHost {
     if (connections) {
       for (const ws of connections) {
         this.wsToUser.delete(ws);
+        this.wsActivities.delete(ws);
         try { ws.close(4001, 'Account deleted'); } catch { /* ignore */ }
       }
       this.connections.delete(userId);

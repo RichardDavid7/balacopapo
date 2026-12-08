@@ -249,9 +249,7 @@ export async function refreshWinSteamRegistryCache(): Promise<void> {
         rootsCache = null;
         accountIdCache = null;
       }
-      if (runningAppsOut !== null) {
-        cachedWinRunningAppIds = parseWinSteamRunningAppsReg(runningAppsOut);
-      }
+      cachedWinRunningAppIds = runningAppsOut !== null ? parseWinSteamRunningAppsReg(runningAppsOut) : [];
     } finally {
       winRegistryRefreshPromise = null;
     }
