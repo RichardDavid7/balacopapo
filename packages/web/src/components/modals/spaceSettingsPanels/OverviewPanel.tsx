@@ -12,6 +12,13 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../../api/client';
 import { useTransferStore } from '../../../stores/transferStore';
 import { waitForTransferAttachment } from '../../../utils/waitForTransfer';
+import { resolveAssetUrl } from '../../../utils/assetUrls';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../../utils/profileMedia';
 import { hasPermissionBit, PermissionBits } from '../../../utils/permissions';
 import { describeError } from '../../../i18n/errors';
 import { useAvatarColorNames } from './spaceOptions';
@@ -76,12 +83,12 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
       setAvatarColorState(space.avatarColor ?? null);
       setIconFilename(null);
       if (iconPreview) {
-        URL.revokeObjectURL(iconPreview);
+        if (iconPreview.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
         setIconPreview(null);
       }
       setBannerFilename(null);
       if (bannerPreview) {
-        URL.revokeObjectURL(bannerPreview);
+        if (bannerPreview.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
         setBannerPreview(null);
       }
     }
@@ -122,24 +129,38 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
     ? (space.banner.startsWith('http') ? space.banner : api.uploads.url(space.banner))
     : null;
 
+  const toServerPreviewUrl = (filename: string) => {
+    const resolved = space._instanceOrigin
+      ? resolveAssetUrl(filename, space._instanceOrigin)
+      : api.uploads.url(filename);
+    return resolved && (resolved.startsWith('http') || resolved.startsWith('/'))
+      ? resolved
+      : `/api/uploads/${filename}`;
+  };
+
   // ─── Icon handlers ────────────────────────────────────────────────────────
 
-  const handleIconSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleIconSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      await handleCropComplete(normalizeProfileUploadFile(file, directKind), directKind === 'jxl');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleCropComplete = async (blob: Blob) => {
-    if (iconPreview) URL.revokeObjectURL(iconPreview);
+  const handleCropComplete = async (blob: Blob, switchPreviewToServerUrl = false) => {
+    if (iconPreview?.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
     const previewUrl = URL.createObjectURL(blob);
     setIconPreview(previewUrl);
     setCropSrc(null);
 
-    const file = new File([blob], 'icon.webp', { type: blob.type || 'image/webp' });
+    const file = fileFromProfileBlob(blob, 'icon');
     setUploadingIcon(true);
     try {
       const tid = await useTransferStore.getState().startUpload(file, {
@@ -148,6 +169,10 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
       });
       const { filename } = await waitForTransferAttachment(tid);
       setIconFilename(filename);
+      if (switchPreviewToServerUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setIconPreview(toServerPreviewUrl(filename));
+      }
     } catch {
       setSaveError(t('spaces:settings.overview.iconUploadFailed'));
       setIconPreview(null);
@@ -158,29 +183,34 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
   };
 
   const handleRemoveIcon = () => {
-    if (iconPreview) URL.revokeObjectURL(iconPreview);
+    if (iconPreview?.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
     setIconPreview(null);
     setIconFilename('');
   };
 
   // ─── Banner handlers ──────────────────────────────────────────────────────
 
-  const handleBannerSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBannerSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      await handleBannerCropComplete(normalizeProfileUploadFile(file, directKind), directKind === 'jxl');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setBannerCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
   };
 
-  const handleBannerCropComplete = async (blob: Blob) => {
-    if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+  const handleBannerCropComplete = async (blob: Blob, switchPreviewToServerUrl = false) => {
+    if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     const previewUrl = URL.createObjectURL(blob);
     setBannerPreview(previewUrl);
     setBannerCropSrc(null);
 
-    const file = new File([blob], 'banner.webp', { type: blob.type || 'image/webp' });
+    const file = fileFromProfileBlob(blob, 'banner');
     setUploadingBanner(true);
     try {
       const tid = await useTransferStore.getState().startUpload(file, {
@@ -189,6 +219,10 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
       });
       const { filename } = await waitForTransferAttachment(tid);
       setBannerFilename(filename);
+      if (switchPreviewToServerUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setBannerPreview(toServerPreviewUrl(filename));
+      }
     } catch {
       setSaveError(t('spaces:settings.overview.bannerUploadFailed'));
       setBannerPreview(null);
@@ -199,7 +233,7 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
   };
 
   const handleRemoveBanner = () => {
-    if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+    if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     setBannerPreview(null);
     setBannerFilename('');
   };
@@ -224,12 +258,12 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
       await updateSpace(spaceId, updates);
       setIconFilename(null);
       if (iconPreview) {
-        URL.revokeObjectURL(iconPreview);
+        if (iconPreview.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
         setIconPreview(null);
       }
       setBannerFilename(null);
       if (bannerPreview) {
-        URL.revokeObjectURL(bannerPreview);
+        if (bannerPreview.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
         setBannerPreview(null);
       }
       addToast(t('common:states.settingsSaved'), 'success', 2000);
@@ -245,12 +279,12 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
     setAvatarColorState(space.avatarColor ?? null);
     setIconFilename(null);
     if (iconPreview) {
-      URL.revokeObjectURL(iconPreview);
+      if (iconPreview.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
       setIconPreview(null);
     }
     setBannerFilename(null);
     if (bannerPreview) {
-      URL.revokeObjectURL(bannerPreview);
+      if (bannerPreview.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
       setBannerPreview(null);
     }
     setSaveError('');
@@ -350,7 +384,7 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={PROFILE_IMAGE_ACCEPT}
               onChange={handleIconSelect}
               className="hidden"
             />
@@ -439,7 +473,7 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
             <input
               ref={bannerFileInputRef}
               type="file"
-              accept="image/*"
+              accept={PROFILE_IMAGE_ACCEPT}
               onChange={handleBannerSelect}
               className="hidden"
             />
@@ -667,22 +701,22 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
         isOpen={cropSrc !== null}
         onClose={() => setCropSrc(null)}
         imageSrc={cropSrc ?? ''}
-        onCropComplete={handleCropComplete}
+        onCropComplete={(blob) => void handleCropComplete(blob)}
         title={t('spaces:settings.overview.cropIconTitle')}
         cropShape="round"
         aspectRatio={1}
-        maxOutputDimension={256}
+        maxOutputDimension={1024}
       />
 
       <ImageCropModal
         isOpen={bannerCropSrc !== null}
         onClose={() => setBannerCropSrc(null)}
         imageSrc={bannerCropSrc ?? ''}
-        onCropComplete={handleBannerCropComplete}
+        onCropComplete={(blob) => void handleBannerCropComplete(blob)}
         title={t('spaces:settings.overview.cropBannerTitle')}
         cropShape="rect"
         aspectRatio={16 / 9}
-        maxOutputDimension={1280}
+        maxOutputDimension={1920}
       />
     </>
   );

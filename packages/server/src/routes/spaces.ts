@@ -1,6 +1,5 @@
 import { MAX_OWNER_TITLE_LENGTH, normalizeOwnerTitle } from '@backspace/shared/src/constants.js';
 import { updateSpaceMemberRoutes, roleGrantRefusal } from './spaceMemberUpdate.js';
-import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { eq, and, inArray } from 'drizzle-orm';
 import { getDb, getRawDb, schema } from '../db/index.js';
@@ -13,7 +12,7 @@ import crypto from 'crypto';
 import { connectionManager } from '../ws/handler.js';
 import { deleteAttachmentFiles, deleteUploadFile, deleteAttachmentByFilename } from '../utils/fileCleanup.js';
 import { recordSpaceAuditLog, snapshotUploadForAudit } from '../utils/auditLog.js';
-import { resizeProfileImage } from '../utils/thumbnail.js';
+import { finalizeProfileImage } from '../utils/thumbnail.js';
 import { config } from '../config.js';
 import type {
   CreateSpaceRequest,
@@ -288,6 +287,15 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       safeBanner = checkedBanner.value;
     }
 
+    if (safeIcon && !safeIcon.startsWith('http')) {
+      deleteAttachmentByFilename(safeIcon);
+      safeIcon = await finalizeProfileImage(safeIcon, 'icon', config.uploadDir);
+    }
+    if (safeBanner && !safeBanner.startsWith('http')) {
+      deleteAttachmentByFilename(safeBanner);
+      safeBanner = await finalizeProfileImage(safeBanner, 'banner', config.uploadDir);
+    }
+
     const spaceId = generateSnowflake();
     const textCategoryId = generateSnowflake();
     const voiceCategoryId = generateSnowflake();
@@ -375,18 +383,6 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
 
     // Register the creator in connectionManager so they receive WS broadcasts for this space
     connectionManager.addUserSpace(request.userId, spaceId);
-
-    // Clean up attachment records for icon/banner — reference is now in spaces table
-    if (safeIcon && !safeIcon.startsWith('http')) {
-      deleteAttachmentByFilename(safeIcon);
-      const filePath = path.join(config.uploadDir, path.basename(safeIcon));
-      await resizeProfileImage(filePath, 'icon');
-    }
-    if (safeBanner && !safeBanner.startsWith('http')) {
-      deleteAttachmentByFilename(safeBanner);
-      const filePath = path.join(config.uploadDir, path.basename(safeBanner));
-      await resizeProfileImage(filePath, 'banner');
-    }
 
     return reply.code(201).send(rowToSpace(server));
   });
@@ -604,6 +600,7 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     const oldIcon = server.icon;
     const oldBanner = server.banner;
 
+    let newLocalIcon: string | null = null;
     if (icon !== undefined) {
       if (icon !== null && (typeof icon !== 'string' || !isValidAssetUrl(icon))) {
         return sendError(reply, 400, 'icon_url_invalid');
@@ -613,8 +610,12 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, checkedIcon.status, checkedIcon.code);
       }
       updates.icon = checkedIcon.value;
+      if (checkedIcon.value && checkedIcon.value !== oldIcon && !checkedIcon.value.startsWith('http')) {
+        newLocalIcon = checkedIcon.value;
+      }
     }
 
+    let newLocalBanner: string | null = null;
     if (banner !== undefined) {
       if (banner !== null && (typeof banner !== 'string' || !isValidAssetUrl(banner))) {
         return sendError(reply, 400, 'banner_url_invalid');
@@ -624,6 +625,9 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, checkedBanner.status, checkedBanner.code);
       }
       updates.banner = checkedBanner.value;
+      if (checkedBanner.value && checkedBanner.value !== oldBanner && !checkedBanner.value.startsWith('http')) {
+        newLocalBanner = checkedBanner.value;
+      }
     }
 
     if (avatarColor !== undefined) {
@@ -743,6 +747,15 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       updates.fileRetentionEnabled = fileRetentionEnabled ? 1 : 0;
     }
 
+    if (newLocalIcon) {
+      deleteAttachmentByFilename(newLocalIcon);
+      updates.icon = await finalizeProfileImage(newLocalIcon, 'icon', config.uploadDir);
+    }
+    if (newLocalBanner) {
+      deleteAttachmentByFilename(newLocalBanner);
+      updates.banner = await finalizeProfileImage(newLocalBanner, 'banner', config.uploadDir);
+    }
+
     db.update(schema.spaces).set(updates).where(eq(schema.spaces.id, id)).run();
 
     const listedAfter = (updates.directoryListed ?? server.directoryListed) === 1;
@@ -796,18 +809,6 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
     if (banner !== undefined && oldBanner && oldBanner !== nextSpaceBanner && !oldBanner.startsWith('http')) {
       deleteUploadFile(oldBanner);
       deleteAttachmentByFilename(oldBanner);
-    }
-    // Clean up attachment records for newly-set profile images — the reference
-    // now lives in the spaces table, so the attachment record is unnecessary
-    if (icon !== undefined && nextSpaceIcon && nextSpaceIcon !== oldIcon && !nextSpaceIcon.startsWith('http')) {
-      deleteAttachmentByFilename(nextSpaceIcon);
-      const filePath = path.join(config.uploadDir, path.basename(nextSpaceIcon));
-      await resizeProfileImage(filePath, 'icon');
-    }
-    if (banner !== undefined && nextSpaceBanner && nextSpaceBanner !== oldBanner && !nextSpaceBanner.startsWith('http')) {
-      deleteAttachmentByFilename(nextSpaceBanner);
-      const filePath = path.join(config.uploadDir, path.basename(nextSpaceBanner));
-      await resizeProfileImage(filePath, 'banner');
     }
 
     const updated = db.select().from(schema.spaces).where(eq(schema.spaces.id, id)).get();

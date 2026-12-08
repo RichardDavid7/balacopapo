@@ -7,6 +7,13 @@ import { useUIStore } from '../../stores/uiStore';
 import { useTransferStore } from '../../stores/transferStore';
 import { useNavigate } from 'react-router-dom';
 import { waitForTransferAttachment } from '../../utils/waitForTransfer';
+import { api } from '../../api/client';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../utils/profileMedia';
 import { AVATAR_COLORS } from '@backspace/shared';
 import type { SpaceVisibility, AvatarColor } from '@backspace/shared';
 import { SPACE_GRADIENT_MAP, getSpaceGradient, pickInitialAvatarColor } from '../../utils/gradients';
@@ -38,32 +45,41 @@ export function CreateSpaceModal() {
 
   const isOpen = activeModal === 'createSpace';
 
-  const handleIconSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleIconSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset the input so re-selecting the same file triggers onChange
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file) return;
+
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      await handleCropComplete(normalizeProfileUploadFile(file, directKind), directKind === 'jxl');
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = () => setCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-
-    // Reset the input so re-selecting the same file triggers onChange
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleCropComplete = async (blob: Blob) => {
+  const handleCropComplete = async (blob: Blob, switchPreviewToServerUrl = false) => {
     // Show cropped preview
-    if (iconPreview) URL.revokeObjectURL(iconPreview);
+    if (iconPreview?.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
     const previewUrl = URL.createObjectURL(blob);
     setIconPreview(previewUrl);
     setCropSrc(null);
 
-    // Upload the cropped image
-    const file = new File([blob], 'icon.png', { type: 'image/png' });
+    // Upload the cropped or direct-uploaded image
+    const file = fileFromProfileBlob(blob, 'icon');
     setUploadingIcon(true);
     try {
       const tid = await useTransferStore.getState().startUpload(file, { tray: false });
       const { filename } = await waitForTransferAttachment(tid);
       setIconFilename(filename);
+      if (switchPreviewToServerUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setIconPreview(api.uploads.url(filename));
+      }
     } catch {
       setError(t('spaces:create.icon.uploadFailed'));
       setIconPreview(null);
@@ -74,7 +90,7 @@ export function CreateSpaceModal() {
   };
 
   const handleRemoveIcon = () => {
-    if (iconPreview) URL.revokeObjectURL(iconPreview);
+    if (iconPreview?.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
     setIconFilename(null);
     setIconPreview(null);
   };
@@ -85,7 +101,7 @@ export function CreateSpaceModal() {
     setVisibility('private');
     setDescription('');
     setIconFilename(null);
-    if (iconPreview) URL.revokeObjectURL(iconPreview);
+    if (iconPreview?.startsWith('blob:')) URL.revokeObjectURL(iconPreview);
     setIconPreview(null);
     setCropSrc(null);
     setAvatarColor(AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)] ?? 'mint');
@@ -167,7 +183,7 @@ export function CreateSpaceModal() {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept={PROFILE_IMAGE_ACCEPT}
             onChange={handleIconSelect}
             className="hidden"
           />
@@ -300,11 +316,11 @@ export function CreateSpaceModal() {
       isOpen={cropSrc !== null}
       onClose={() => setCropSrc(null)}
       imageSrc={cropSrc ?? ''}
-      onCropComplete={handleCropComplete}
+      onCropComplete={(blob) => void handleCropComplete(blob)}
       title={t('spaces:create.icon.cropTitle')}
       cropShape="round"
       aspectRatio={1}
-      maxOutputDimension={256}
+      maxOutputDimension={1024}
     />
   </>
   );

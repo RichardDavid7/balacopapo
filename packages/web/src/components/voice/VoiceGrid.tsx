@@ -5,6 +5,7 @@ import { StreamTile } from './StreamTile';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
+import { useStreamPointerStore } from '../../stores/streamPointerStore';
 import { deriveGridTiles } from '../../hooks/useLiveKit';
 import { useGridLayout } from '../../hooks/useGridLayout';
 import type { ParticipantInfo, GridTile } from '../../hooks/useLiveKit';
@@ -28,6 +29,8 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
   const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
+  const pointMode = useStreamPointerStore((s) => s.pointMode);
+  const isPointingGesture = useStreamPointerStore((s) => s.isPointingGesture);
   const [stripHidden, setStripHidden] = useState(fullscreen);
 
   const tiles = useMemo(() => deriveGridTiles(participants), [participants]);
@@ -171,7 +174,10 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   );
 
   // Render a single tile polymorphically
-  const renderTile = (tile: GridTile, opts?: { large?: boolean; edgeToEdge?: boolean; chromeVisible?: boolean }) =>
+  const renderTile = (
+    tile: GridTile,
+    opts?: { large?: boolean; edgeToEdge?: boolean; chromeVisible?: boolean; fullscreen?: boolean },
+  ) =>
     tile.kind === 'user' ? (
       <VoiceUser
         tile={tile}
@@ -185,6 +191,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
         large={opts?.large}
         edgeToEdge={opts?.edgeToEdge}
         chromeVisible={opts?.chromeVisible}
+        fullscreen={opts?.fullscreen ?? fullscreen}
         stats={streamStats}
       />
     );
@@ -195,6 +202,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
     const isControllingFocusedStream =
       focusedTile.kind === 'stream'
       && rcControllingHost?.hostUserId === focusedTile.participant.userId;
+    const isActivelyInteracting = Boolean(pointMode || isPointingGesture || isControllingFocusedStream);
     const fullscreenChromeFade = chromeRevealed
       ? 'opacity-100'
       : 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(any-pointer:coarse)]:opacity-100 [@media(any-pointer:coarse)]:pointer-events-auto';
@@ -244,7 +252,13 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
                 setFocusedParticipant(null);
               }}
               {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
-              className={`absolute ${fullscreen ? 'top-14 right-3 z-30' : 'top-4 right-4 z-20'} h-7 px-3 bg-black/60 hover:bg-black/80 rounded-lg flex items-center gap-2 text-white/70 hover:text-white transition-all duration-300 ease-out ${fullscreen ? fullscreenChromeFade : ''}`}
+              className={`absolute ${fullscreen ? 'top-14 right-3 z-30' : 'top-4 right-4 z-20'} h-7 px-3 bg-black/60 hover:bg-black/80 rounded-lg flex items-center gap-2 text-white/70 hover:text-white transition-all duration-300 ease-out ${
+                isActivelyInteracting
+                  ? 'opacity-0 pointer-events-none'
+                  : fullscreen
+                    ? fullscreenChromeFade
+                    : ''
+              }`}
               title={t('voice:grid.backToGrid')}
             >
               <svg
@@ -271,7 +285,9 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
             {...(fullscreen && stripHidden ? { [VOICE_CHROME_ATTR]: '' } : {})}
             className={
               fullscreen && stripHidden
-                ? `absolute bottom-24 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-300 ease-out ${fullscreenChromeFade}`
+                ? `absolute bottom-24 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-300 ease-out ${
+                    isActivelyInteracting ? 'opacity-0 pointer-events-none' : fullscreenChromeFade
+                  }`
                 : `flex justify-center flex-shrink-0 py-1 ${fullscreen ? 'bg-black' : ''}`
             }
           >
@@ -295,7 +311,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
                 onClick={() => setFocusedParticipant(t.key)}
                 className="h-full aspect-video flex-shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
               >
-                {renderTile(t)}
+                {renderTile(t, { fullscreen: false })}
               </div>
             ))}
           </div>

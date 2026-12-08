@@ -33,6 +33,8 @@ import { parseHistoryPage, selectHistoryPage, markHistoryPageHonoured } from '..
 /** Members a group DM can hold, the owner included. */
 const GROUP_DM_MAX_MEMBERS = 10;
 import { deleteAttachmentFiles, deleteUploadFile, deleteAttachmentByFilename } from '../utils/fileCleanup.js';
+import { finalizeProfileImage } from '../utils/thumbnail.js';
+import { config } from '../config.js';
 import { isValidAssetUrl } from './users.js';
 import {
   GROUP_DM_NAME_MIN_LENGTH,
@@ -1353,6 +1355,21 @@ export async function dmRoutes(app: FastifyInstance): Promise<void> {
       }
     });
 
+    // Clean up the attachment record for the newly-set icon and finalize it
+    // (1024px HD resize / animated preservation / JXL + WebP companion) before
+    // broadcasting or relaying to peers so everyone receives the final filename.
+    if (iconChanged && nextIcon && !nextIcon.startsWith('http')) {
+      deleteAttachmentByFilename(nextIcon);
+      const finalIcon = await finalizeProfileImage(nextIcon, 'icon', config.uploadDir);
+      if (finalIcon !== nextIcon) {
+        nextIcon = finalIcon;
+        db.update(schema.dmChannels)
+          .set({ icon: nextIcon })
+          .where(eq(schema.dmChannels.id, id))
+          .run();
+      }
+    }
+
     // ---- Broadcast channel update to local members ----
     connectionManager.sendToDmMembers(id, {
       type: 'dm_channel_updated',
@@ -1396,16 +1413,10 @@ export async function dmRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    // ---- Old icon cleanup (mirror users.ts:463-466 precedent) ----
+    // ---- Old icon cleanup (mirror users.ts precedent) ----
     if (iconChanged && oldIcon && !oldIcon.startsWith('http')) {
       deleteUploadFile(oldIcon);
       deleteAttachmentByFilename(oldIcon);
-    }
-    // Clean up the attachment record for the newly-set icon — the file is
-    // now referenced via dm_channels.icon (protected by the storage janitor),
-    // so the standalone attachment row is unnecessary. Mirrors users.ts:473.
-    if (iconChanged && nextIcon && !nextIcon.startsWith('http')) {
-      deleteAttachmentByFilename(nextIcon);
     }
 
     return reply.code(200).send({

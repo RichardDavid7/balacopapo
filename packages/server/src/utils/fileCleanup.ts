@@ -63,8 +63,9 @@ export function deleteAttachmentByFilename(filename: string): void {
     .get();
   if (!record) return;
 
-  // Delete thumbnail from disk (profile images don't need thumbnails)
-  if (record.thumbnailFilename) {
+  // Delete thumbnail from disk (profile images don't need thumbnails, except .jxl
+  // whose _thumb.webp companion is served via HTTP Vary: Accept on non-JXL browsers)
+  if (record.thumbnailFilename && !safeName.toLowerCase().endsWith('.jxl')) {
     const thumbPath = path.join(config.uploadDir, path.basename(record.thumbnailFilename));
     try { fs.unlinkSync(thumbPath); } catch { /* may not exist */ }
   }

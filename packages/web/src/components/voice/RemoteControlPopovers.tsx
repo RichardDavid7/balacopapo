@@ -177,6 +177,7 @@ interface RemoteControlViewerPopoverProps {
   hostName: string;
   hostAllowRequests: boolean | undefined;
   occupiedSlots?: GamepadSlot[];
+  placement?: 'top' | 'bottom';
   onClose: () => void;
 }
 
@@ -185,6 +186,7 @@ export function RemoteControlViewerPopover({
   hostName,
   hostAllowRequests,
   occupiedSlots = [],
+  placement = 'bottom',
   onClose,
 }: RemoteControlViewerPopoverProps) {
   const { t } = useTranslation(['voice', 'common']);
@@ -219,7 +221,7 @@ export function RemoteControlViewerPopover({
       onPointerDown={(e) => e.stopPropagation()}
       role="dialog"
       aria-label={t('voice:remoteControl.viewerPopoverTitle', { name: hostName })}
-      className="absolute left-0 top-full mt-1.5 z-30 w-72 max-w-[calc(100*var(--app-vw)-2rem)] rounded-xl bg-surface-elevated border border-border-soft shadow-2xl p-3 space-y-2.5 text-left"
+      className={`absolute left-0 ${placement === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-30 w-72 max-w-[calc(100*var(--app-vw)-2rem)] rounded-xl bg-surface-elevated border border-border-soft shadow-2xl p-3 space-y-2.5 text-left`}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -321,11 +323,13 @@ function WatcherQuickGrantRow({
 
 interface RemoteControlHostPopoverProps {
   watchers: ParticipantInfo[];
+  placement?: 'top' | 'bottom';
   onClose: () => void;
 }
 
 export function RemoteControlHostPopover({
   watchers,
+  placement = 'bottom',
   onClose,
 }: RemoteControlHostPopoverProps) {
   const { t } = useTranslation(['voice', 'common']);
@@ -377,7 +381,7 @@ export function RemoteControlHostPopover({
       onPointerDown={(e) => e.stopPropagation()}
       role="dialog"
       aria-label={t('voice:remoteControl.hostPopoverTitle')}
-      className="absolute left-0 top-full mt-1.5 z-30 w-80 max-w-[calc(100*var(--app-vw)-2rem)] max-h-[calc(80*var(--app-vh))] overflow-y-auto scrollbar-thin rounded-xl bg-surface-elevated border border-border-soft shadow-2xl p-3 space-y-3 text-left"
+      className={`absolute left-0 ${placement === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-30 w-80 max-w-[calc(100*var(--app-vw)-2rem)] max-h-[calc(80*var(--app-vh))] overflow-y-auto scrollbar-thin rounded-xl bg-surface-elevated border border-border-soft shadow-2xl p-3 space-y-3 text-left`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="text-xs font-bold text-txt-primary">

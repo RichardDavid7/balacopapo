@@ -11,6 +11,12 @@ import type { AvatarColor, CheckInviteResponse, InstanceInfoResponse } from '@ba
 import { api, HttpError, RateLimitError } from '../../api/client';
 import { useTransferStore } from '../../stores/transferStore';
 import { waitForTransferAttachment } from '../../utils/waitForTransfer';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../utils/profileMedia';
 import { SourceCodeLink } from '../ui/SourceCodeLink';
 import { describeError } from '../../i18n/errors';
 
@@ -306,20 +312,25 @@ export function RegisterPage() {
   };
 
   // ── Avatar file selection ──
-  const handleAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      handleAvatarCropComplete(normalizeProfileUploadFile(file, directKind));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setAvatarCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (avatarInputRef.current) avatarInputRef.current.value = '';
   };
 
   const handleAvatarCropComplete = (blob: Blob) => {
-    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
     const previewUrl = URL.createObjectURL(blob);
     setAvatarPreview(previewUrl);
-    setAvatarFile(new File([blob], 'avatar.png', { type: 'image/png' }));
+    setAvatarFile(fileFromProfileBlob(blob, 'avatar'));
     setAvatarCropSrc(null);
   };
 
@@ -655,7 +666,7 @@ export function RegisterPage() {
               <input
                 ref={avatarInputRef}
                 type="file"
-                accept="image/*"
+                accept={PROFILE_IMAGE_ACCEPT}
                 className="hidden"
                 onChange={handleAvatarSelect}
               />
@@ -762,7 +773,7 @@ export function RegisterPage() {
           title={t('auth:register.cropAvatarTitle')}
           aspectRatio={1}
           cropShape="round"
-          maxOutputDimension={256}
+          maxOutputDimension={1024}
         />
       )}
     </div>

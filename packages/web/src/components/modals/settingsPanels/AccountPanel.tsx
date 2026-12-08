@@ -10,6 +10,12 @@ import { DeleteAccountModal } from '../DeleteAccountModal';
 import { api } from '../../../api/client';
 import { useTransferStore } from '../../../stores/transferStore';
 import { waitForTransferAttachment } from '../../../utils/waitForTransfer';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../../utils/profileMedia';
 import { getAvatarGradient, adjustColor, mutedGradient, AVATAR_GRADIENT_MAP, BANNER_COLOR_PRESETS } from '../../../utils/gradients';
 import { AVATAR_COLORS, detachedHomeOf } from '@backspace/shared';
 import { PASSWORD_MIN_LENGTH } from '@backspace/shared/src/constants';
@@ -64,8 +70,8 @@ export function AccountPanel() {
       setAvatarColorState(user.avatarColor ?? null);
       setCustomHex(user.accentColor ?? '');
       // Reset upload state
-      if (avatarPreview) URL.revokeObjectURL(avatarPreview);
-      if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+      if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
+      if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
       setAvatarPreview(null);
       setAvatarFilename(null);
       setBannerPreview(null);
@@ -179,36 +185,50 @@ export function AccountPanel() {
       })();
 
   // ── File selection handlers ──
-  const handleAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      await handleAvatarCropComplete(normalizeProfileUploadFile(file, directKind), directKind === 'jxl');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setAvatarCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (avatarInputRef.current) avatarInputRef.current.value = '';
   };
 
-  const handleBannerSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBannerSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (bannerInputRef.current) bannerInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      await handleBannerCropComplete(normalizeProfileUploadFile(file, directKind), directKind === 'jxl');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setBannerCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (bannerInputRef.current) bannerInputRef.current.value = '';
   };
 
   // ── Crop complete handlers ──
-  const handleAvatarCropComplete = async (blob: Blob) => {
-    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+  const handleAvatarCropComplete = async (blob: Blob, switchPreviewToServerUrl = false) => {
+    if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
     const previewUrl = URL.createObjectURL(blob);
     setAvatarPreview(previewUrl);
     setAvatarCropSrc(null);
-    const file = new File([blob], 'avatar.webp', { type: blob.type || 'image/webp' });
+    const file = fileFromProfileBlob(blob, 'avatar');
     setUploadingAvatar(true);
     try {
       const tid = await useTransferStore.getState().startUpload(file, { tray: false });
       const { filename } = await waitForTransferAttachment(tid);
       setAvatarFilename(filename);
+      if (switchPreviewToServerUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setAvatarPreview(api.uploads.url(filename));
+      }
     } catch {
       setError(t('settings:account.profile.avatar.uploadFailed'));
       setAvatarPreview(null);
@@ -218,17 +238,21 @@ export function AccountPanel() {
     }
   };
 
-  const handleBannerCropComplete = async (blob: Blob) => {
-    if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+  const handleBannerCropComplete = async (blob: Blob, switchPreviewToServerUrl = false) => {
+    if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     const previewUrl = URL.createObjectURL(blob);
     setBannerPreview(previewUrl);
     setBannerCropSrc(null);
-    const file = new File([blob], 'banner.webp', { type: blob.type || 'image/webp' });
+    const file = fileFromProfileBlob(blob, 'banner');
     setUploadingBanner(true);
     try {
       const tid = await useTransferStore.getState().startUpload(file, { tray: false });
       const { filename } = await waitForTransferAttachment(tid);
       setBannerFilename(filename);
+      if (switchPreviewToServerUrl) {
+        URL.revokeObjectURL(previewUrl);
+        setBannerPreview(api.uploads.url(filename));
+      }
     } catch {
       setError(t('settings:account.profile.banner.uploadFailed'));
       setBannerPreview(null);
@@ -239,13 +263,13 @@ export function AccountPanel() {
   };
 
   const handleRemoveAvatar = () => {
-    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
     setAvatarPreview(null);
     setAvatarFilename('');
   };
 
   const handleRemoveBanner = () => {
-    if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+    if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     setBannerPreview(null);
     setBannerFilename('');
   };
@@ -309,8 +333,8 @@ export function AccountPanel() {
     setAccentColor(user.accentColor ?? null);
     setAvatarColorState(user.avatarColor ?? null);
     setCustomHex(user.accentColor ?? '');
-    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
-    if (bannerPreview) URL.revokeObjectURL(bannerPreview);
+    if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
+    if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     setAvatarPreview(null);
     setAvatarFilename(null);
     setBannerPreview(null);
@@ -449,7 +473,7 @@ export function AccountPanel() {
             <input
               ref={avatarInputRef}
               type="file"
-              accept="image/*"
+              accept={PROFILE_IMAGE_ACCEPT}
               onChange={handleAvatarSelect}
               className="hidden"
             />
@@ -512,7 +536,7 @@ export function AccountPanel() {
             <input
               ref={bannerInputRef}
               type="file"
-              accept="image/*"
+              accept={PROFILE_IMAGE_ACCEPT}
               onChange={handleBannerSelect}
               className="hidden"
             />
@@ -819,21 +843,21 @@ export function AccountPanel() {
         isOpen={avatarCropSrc !== null}
         onClose={() => setAvatarCropSrc(null)}
         imageSrc={avatarCropSrc ?? ''}
-        onCropComplete={handleAvatarCropComplete}
+        onCropComplete={(blob) => void handleAvatarCropComplete(blob)}
         title={t('settings:account.profile.avatar.cropTitle')}
         cropShape="round"
         aspectRatio={1}
-        maxOutputDimension={256}
+        maxOutputDimension={1024}
       />
       <ImageCropModal
         isOpen={bannerCropSrc !== null}
         onClose={() => setBannerCropSrc(null)}
         imageSrc={bannerCropSrc ?? ''}
-        onCropComplete={handleBannerCropComplete}
+        onCropComplete={(blob) => void handleBannerCropComplete(blob)}
         title={t('settings:account.profile.banner.cropTitle')}
         cropShape="rect"
         aspectRatio={3}
-        maxOutputDimension={1280}
+        maxOutputDimension={1920}
       />
 
       <DeleteAccountModal

@@ -3,9 +3,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VoiceGrid } from './VoiceGrid';
 import { VoiceControlBar } from './VoiceControlBar';
+import { useUIStore } from '../../stores/uiStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
+import { useStreamPointerStore } from '../../stores/streamPointerStore';
 
 vi.mock('../../audio/AudioManager', () => ({
   AudioManager: { getInstance: () => ({}) },
@@ -46,6 +48,9 @@ function participant(identity: string, isLocal: boolean, overrides: Record<strin
 beforeEach(() => {
   useRemoteControlStore.getState().resetAll();
   useP2PScreenShareStore.getState().clearAll();
+  useStreamPointerStore.getState().reset();
+  useStreamPointerStore.setState({ toolbarPlacement: 'top' });
+  useUIStore.setState({ voiceFullscreen: false });
   useVoiceStore.setState({
     focusedParticipantId: 'ada',
     currentVoiceChannelId: 'voice-1',
@@ -297,5 +302,126 @@ describe('VoiceGrid participant strip', () => {
     expect(screen.getByTestId('focused-tile-container').className).toContain('p-0');
     expect(screen.getByTestId('focused-tile-container').className).toContain('bg-black');
     expect(screen.getByTestId('remote-immersive-hud')).toBeInTheDocument();
+  });
+
+  it('positions stream-toolbar below the fullscreen header with data-voice-chrome and flips between top-14 and bottom-24', async () => {
+    const liveScreenTrack = {
+      readyState: 'live',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getSettings: () => ({ height: 1080, frameRate: 60 }),
+    } as unknown as MediaStreamTrack;
+
+    useVoiceStore.setState({
+      focusedParticipantId: 'bob:stream',
+      watchingStreams: new Set(['bob']),
+    });
+
+    render(
+      <VoiceGrid
+        participants={[
+          participant('ada', true),
+          participant('bob', false, { isScreenSharing: true, screenTrack: liveScreenTrack }),
+        ]}
+        fullscreen
+        chromeRevealed
+      />,
+    );
+
+    const toolbar = screen.getByTestId('stream-toolbar');
+    expect(toolbar).toHaveAttribute('data-voice-chrome');
+    expect(toolbar.className).toContain('top-14');
+    expect(toolbar.className).toContain('z-30');
+    expect(toolbar.className).not.toContain('bottom-24');
+
+    const flipBtn = screen.getByTestId('flip-stream-toolbar-btn');
+    await userEvent.click(flipBtn);
+
+    expect(toolbar.className).toContain('bottom-24');
+    expect(toolbar.className).not.toContain('top-14');
+
+    await userEvent.click(flipBtn);
+
+    expect(toolbar.className).toContain('top-14');
+    expect(toolbar.className).not.toContain('bottom-24');
+  });
+
+  it('hides passive stream overlays in pointMode and exits pointMode on Escape without leaving fullscreen', async () => {
+    const liveScreenTrack = {
+      readyState: 'live',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      getSettings: () => ({ height: 1080, frameRate: 60 }),
+    } as unknown as MediaStreamTrack;
+
+    useUIStore.setState({ voiceFullscreen: true });
+    useVoiceStore.setState({
+      focusedParticipantId: 'bob:stream',
+      watchingStreams: new Set(['bob']),
+    });
+
+    render(
+      <div>
+        <VoiceGrid
+          participants={[
+            participant('ada', true),
+            participant('bob', false, { isScreenSharing: true, screenTrack: liveScreenTrack }),
+          ]}
+          fullscreen
+          chromeRevealed
+        />
+        <VoiceControlBar revealed />
+      </div>,
+    );
+
+    const caption = screen.getByTestId('stream-tile-caption');
+    const qualityBadge = screen.getByTestId('stream-quality-badge');
+    const gridBtn = screen.getByRole('button', { name: /grid/i });
+    const membersOverlay = screen.getByTestId('fullscreen-members-overlay');
+
+    expect(caption.className).toContain('opacity-100');
+    expect(qualityBadge.parentElement?.className).toContain('top-14');
+    expect(qualityBadge.parentElement?.className).toContain('opacity-100');
+    expect(gridBtn.className).toContain('opacity-100');
+    expect(membersOverlay.className).toContain('opacity-100');
+
+    // Enable Point Mode
+    const pointBtn = screen.getByRole('button', { name: /^point$/i });
+    await userEvent.click(pointBtn);
+
+    expect(useStreamPointerStore.getState().pointMode).toBe(true);
+    expect(caption.className).toContain('opacity-0');
+    expect(caption.className).toContain('pointer-events-none');
+    expect(qualityBadge.parentElement?.className).toContain('opacity-0');
+    expect(qualityBadge.className).toContain('opacity-0');
+    expect(gridBtn.className).toContain('opacity-0');
+    expect(gridBtn.className).toContain('pointer-events-none');
+    expect(membersOverlay.className).toContain('opacity-0');
+    expect(membersOverlay.className).toContain('pointer-events-none');
+    expect(screen.getByTestId('stream-toolbar').className).toContain('opacity-45');
+    expect(screen.queryByText(/^live$/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('flip-stream-toolbar-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-control-overlay').className).toContain('opacity-0');
+
+    // First Escape turns off pointMode without clearing voiceFullscreen
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useStreamPointerStore.getState().pointMode).toBe(false);
+    expect(useUIStore.getState().voiceFullscreen).toBe(true);
+    expect(caption.className).toContain('opacity-100');
+    expect(gridBtn.className).toContain('opacity-100');
+    expect(screen.getByText(/^live$/i)).toBeInTheDocument();
+
+    // Second Escape exits voiceFullscreen
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUIStore.getState().voiceFullscreen).toBe(false);
+
+    // Docked mode also suppresses VoiceControlBar hover reveal while pointing
+    await userEvent.click(screen.getByRole('button', { name: /^point$/i }));
+    expect(screen.getByTestId('voice-control-overlay').className).toContain('pointer-events-none');
+    expect(screen.getByTestId('voice-control-overlay').className).not.toContain('group-hover/voice:opacity-100');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useStreamPointerStore.getState().pointMode).toBe(false);
+    expect(screen.getByTestId('voice-control-overlay').className).toContain('group-hover/voice:opacity-100');
   });
 });

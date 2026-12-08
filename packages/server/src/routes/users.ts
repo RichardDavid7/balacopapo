@@ -27,7 +27,7 @@ import { tombstoneUser, collectDeletionBroadcastTargets, collectProfileBroadcast
 import { queueOutboxEvent, isFederationRelayEnabled, appendMutationLog } from '../utils/federationOutbox.js';
 import { generateSnowflake } from '../utils/snowflake.js';
 import { federationFetch } from '../utils/federationFetch.js';
-import { resizeProfileImage } from '../utils/thumbnail.js';
+import { finalizeProfileImage } from '../utils/thumbnail.js';
 import { config } from '../config.js';
 import { buildFederationHeaders, getOurOrigin, normalizeOriginForCompare, canonicalizeHomeInstance } from '../utils/federationAuth.js';
 import { extractDomain } from './federation.js';
@@ -353,6 +353,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       oldBanner = current?.banner ?? null;
     }
 
+    let newLocalAvatar: string | null = null;
     if (avatar !== undefined) {
       if (avatar !== null && typeof avatar !== 'string') {
         return sendError(reply, 400, 'avatar_url_invalid');
@@ -365,8 +366,12 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, checked.status, checked.code);
       }
       updateData.avatar = checked.value;
+      if (checked.value && checked.value !== oldAvatar && !checked.value.startsWith('http')) {
+        newLocalAvatar = checked.value;
+      }
     }
 
+    let newLocalBanner: string | null = null;
     if (banner !== undefined) {
       if (banner !== null && typeof banner !== 'string') {
         return sendError(reply, 400, 'banner_url_invalid');
@@ -379,6 +384,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, checked.status, checked.code);
       }
       updateData.banner = checked.value;
+      if (checked.value && checked.value !== oldBanner && !checked.value.startsWith('http')) {
+        newLocalBanner = checked.value;
+      }
     }
 
     if (accentColor !== undefined) {
@@ -649,6 +657,17 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 400, 'no_fields_to_update');
     }
 
+    // Finalize newly-claimed local profile images (HD resize / animated preservation / JXL + WebP companion)
+    // and drop their temporary attachment rows BEFORE writing to schema.users.
+    if (newLocalAvatar) {
+      deleteAttachmentByFilename(newLocalAvatar);
+      updateData.avatar = await finalizeProfileImage(newLocalAvatar, 'avatar', config.uploadDir);
+    }
+    if (newLocalBanner) {
+      deleteAttachmentByFilename(newLocalBanner);
+      updateData.banner = await finalizeProfileImage(newLocalBanner, 'banner', config.uploadDir);
+    }
+
     // Detect profile changes and stamp timestamp
     const hasProfileChange = ['username', 'displayName', 'avatar', 'banner', 'accentColor', 'avatarColor', 'bio', 'customStatus', 'lastfmUsername', 'lastfmShowNowPlaying', 'socialConnections'].some(f => f in updateData);
     const hasDurableChange = DURABLE_PROFILE_FIELDS.some(f => f in updateData);
@@ -774,24 +793,6 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     if (banner !== undefined && oldBanner && oldBanner !== nextBanner && !oldBanner.startsWith('http')) {
       deleteUploadFile(oldBanner);
       deleteAttachmentByFilename(oldBanner);
-    }
-    // Clean up attachment records for newly-set profile images — the reference
-    // now lives in the users table, so the attachment record is unnecessary
-    if (avatar !== undefined && nextAvatar && nextAvatar !== oldAvatar && !nextAvatar.startsWith('http')) {
-      deleteAttachmentByFilename(nextAvatar);
-    }
-    if (banner !== undefined && nextBanner && nextBanner !== oldBanner && !nextBanner.startsWith('http')) {
-      deleteAttachmentByFilename(nextBanner);
-    }
-
-    // Resize profile images to optimal dimensions (safety net for federation, API clients, etc.)
-    if (avatar !== undefined && nextAvatar && nextAvatar !== oldAvatar && !nextAvatar.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(nextAvatar));
-      await resizeProfileImage(filePath, 'avatar');
-    }
-    if (banner !== undefined && nextBanner && nextBanner !== oldBanner && !nextBanner.startsWith('http')) {
-      const filePath = path.join(config.uploadDir, path.basename(nextBanner));
-      await resizeProfileImage(filePath, 'banner');
     }
 
     const updatedUser = db.select().from(schema.users).where(eq(schema.users.id, request.userId)).get();

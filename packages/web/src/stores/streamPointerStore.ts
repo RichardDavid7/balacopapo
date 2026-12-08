@@ -15,11 +15,17 @@ export interface ActiveStreamPointer {
   pulseKey: number;
 }
 
+export type StreamToolbarPlacement = 'top' | 'bottom';
+
 interface StreamPointerState {
   pointers: Record<string, ActiveStreamPointer>;
   pointMode: boolean;
   setPointMode: (enabled: boolean) => void;
   togglePointMode: () => void;
+  isPointingGesture: boolean;
+  setPointingGesture: (active: boolean) => void;
+  toolbarPlacement: StreamToolbarPlacement;
+  toggleToolbarPlacement: () => void;
   upsertPointer: (input: {
     streamIdentity: string;
     senderIdentity: string;
@@ -56,6 +62,12 @@ export const useStreamPointerStore = create<StreamPointerState>((set) => ({
   pointMode: false,
   setPointMode: (pointMode) => set({ pointMode }),
   togglePointMode: () => set((s) => ({ pointMode: !s.pointMode })),
+  isPointingGesture: false,
+  setPointingGesture: (active) =>
+    set((s) => (s.isPointingGesture === active ? s : { isPointingGesture: active })),
+  toolbarPlacement: 'top',
+  toggleToolbarPlacement: () =>
+    set((s) => ({ toolbarPlacement: s.toolbarPlacement === 'top' ? 'bottom' : 'top' })),
 
   upsertPointer: ({ streamIdentity, senderIdentity, senderName, x, y, mode, color }) => {
     const id = `${streamIdentity}:${senderIdentity}`;
@@ -108,6 +120,6 @@ export const useStreamPointerStore = create<StreamPointerState>((set) => ({
       clearInterval(sweepTimer);
       sweepTimer = null;
     }
-    set({ pointers: {} });
+    set({ pointers: {}, pointMode: false, isPointingGesture: false });
   },
 }));

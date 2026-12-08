@@ -12,11 +12,71 @@ const JXL_HEAD_READ_BYTES = 4096;
 
 let ffmpegAvailable: boolean | null = null;
 
-const PROFILE_LIMITS = { avatar: 256, icon: 256, banner: 1280 } as const;
+export interface FfmpegCodecs {
+  hasLibJxl: boolean;
+  hasLibJxlAnim: boolean;
+  hasLibWebpAnim: boolean;
+}
+
+let ffmpegCodecsCache: FfmpegCodecs | null = null;
+
+export const PROFILE_LIMITS = { avatar: 1024, icon: 1024, banner: 1920 } as const;
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Detect whether a PNG file is an animated PNG (contains an `acTL` chunk before `IDAT`). */
+async function isAnimatedPngFile(filepath: string): Promise<boolean> {
+  try {
+    const head = await readHeadBytes(filepath, 65_536);
+    if (head.length < 24 || !head.subarray(0, 8).equals(PNG_SIGNATURE)) return false;
+    let offset = 8;
+    while (offset + 12 <= head.length) {
+      const length = head.readUInt32BE(offset);
+      const chunkType = head.subarray(offset + 4, offset + 8).toString('ascii');
+      if (chunkType === 'acTL') return true;
+      if (chunkType === 'IDAT' || chunkType === 'IEND') return false;
+      const nextOffset = offset + 12 + length;
+      if (nextOffset <= offset || nextOffset > head.length) break;
+      offset = nextOffset;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
+
+/**
+ * Probe available ffmpeg image/animation encoders once and cache the result.
+ * Never throws.
+ */
+export async function checkFfmpegCodecs(): Promise<FfmpegCodecs> {
+  if (ffmpegCodecsCache !== null) return ffmpegCodecsCache;
+  const fallback: FfmpegCodecs = {
+    hasLibJxl: false,
+    hasLibJxlAnim: false,
+    hasLibWebpAnim: false,
+  };
+  if (!(await checkFfmpeg())) {
+    ffmpegCodecsCache = fallback;
+    return fallback;
+  }
+  try {
+    const { stdout } = await execFile('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 5000 });
+    ffmpegCodecsCache = {
+      hasLibJxl: /\blibjxl\b/.test(stdout),
+      hasLibJxlAnim: /\blibjxl_anim\b/.test(stdout),
+      hasLibWebpAnim: /\blibwebp_anim\b/.test(stdout),
+    };
+  } catch {
+    ffmpegCodecsCache = fallback;
+  }
+  return ffmpegCodecsCache;
+}
 
 /**
  * Resize a profile image (avatar, icon, or banner) to the target max dimension.
- * Preserves animated GIF frames. No-op if the image is already small enough.
+ * Preserves animated GIF/WebP frames (center-cropping non-square animated avatars/icons
+ * without upscaling). No-op if the image is already within limits.
  * Writes to a temp file then atomically renames to avoid corruption.
  */
 export async function resizeProfileImage(
@@ -24,21 +84,293 @@ export async function resizeProfileImage(
   type: 'avatar' | 'icon' | 'banner',
 ): Promise<void> {
   const maxDim = PROFILE_LIMITS[type];
-  try {
-    const image = sharp(filepath, { animated: true });
-    const metadata = await image.metadata();
-    if (!metadata.width || metadata.width <= maxDim) return;
+  const parsed = path.parse(filepath);
+  const tmpPath = path.join(parsed.dir, `${parsed.name}.tmp${parsed.ext}`);
 
-    const tmpPath = filepath + '.tmp';
-    await sharp(filepath, { animated: true })
-      .resize({ width: maxDim, withoutEnlargement: true })
-      .toFile(tmpPath);
+  try {
+    const inputBuf = await fs.promises.readFile(filepath);
+    const metadata = await sharp(inputBuf, { animated: true }).metadata();
+    const width = metadata.width;
+    const frameHeight = metadata.pageHeight ?? metadata.height;
+    if (!width || !frameHeight) return;
+
+    const pages = metadata.pages ?? 1;
+
+    if (pages > 1) {
+      let pipeline;
+      if (type === 'avatar' || type === 'icon') {
+        if (width <= maxDim && frameHeight <= maxDim && width === frameHeight) return;
+        const target = Math.min(maxDim, Math.min(width, frameHeight));
+        pipeline = sharp(inputBuf, { animated: true }).resize({
+          width: target,
+          height: target,
+          fit: 'cover',
+          withoutEnlargement: true,
+        });
+      } else {
+        if (width <= maxDim) return;
+        pipeline = sharp(inputBuf, { animated: true }).resize({
+          width: maxDim,
+          withoutEnlargement: true,
+        });
+      }
+
+      if (metadata.format === 'gif') {
+        await pipeline.gif().toFile(tmpPath);
+      } else if (metadata.format === 'webp') {
+        await pipeline.webp({ quality: 92, effort: 4, loop: 0 }).toFile(tmpPath);
+      } else {
+        await pipeline.toFile(tmpPath);
+      }
+      fs.renameSync(tmpPath, filepath);
+      return;
+    }
+
+    const needsResize = type === 'banner'
+      ? width > maxDim
+      : (width > maxDim || frameHeight > maxDim);
+    if (!needsResize) return;
+
+    const staticPipeline = type === 'banner'
+      ? sharp(inputBuf).rotate().resize({ width: maxDim, withoutEnlargement: true })
+      : sharp(inputBuf).rotate().resize({
+        width: maxDim,
+        height: maxDim,
+        fit: 'inside',
+        withoutEnlargement: true,
+      });
+
+    if (metadata.format === 'webp') {
+      await staticPipeline.webp({ quality: 93, effort: 5, smartSubsample: true }).toFile(tmpPath);
+    } else if (metadata.format === 'jpeg') {
+      await staticPipeline.jpeg({ quality: 93, mozjpeg: true }).toFile(tmpPath);
+    } else if (metadata.format === 'png') {
+      await staticPipeline.png().toFile(tmpPath);
+    } else {
+      await staticPipeline.toFile(tmpPath);
+    }
     fs.renameSync(tmpPath, filepath);
   } catch (err) {
     // Non-fatal — the original file is still intact
     console.error('Profile image resize failed (non-fatal) for %s:', path.basename(filepath), err);
     // Clean up temp file if it was partially written
-    try { fs.unlinkSync(filepath + '.tmp'); } catch { /* ignore */ }
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Finalize a local profile image (avatar, icon, or banner):
+ * - Resizes to HD profile limits (`1024` avatar/icon, `1920` banner) while preserving animations.
+ * - For `.jxl` uploads, ensures a compatible `_thumb.webp` companion (animated when possible)
+ *   exists for HTTP `Vary: Accept` negotiation on stock Electron/Chromium.
+ * - For static or animated non-JXL uploads, converts to `.jxl` + `_thumb.webp` companion when
+ *   `ffmpeg` provides `libjxl` / `libjxl_anim`, falling back cleanly to the original file otherwise.
+ * - Returns `filename` unchanged immediately when the file is absent on disk (non-fatal / DB-only tests).
+ */
+export async function finalizeProfileImage(
+  filename: string,
+  type: 'avatar' | 'icon' | 'banner',
+  uploadDir: string,
+): Promise<string> {
+  const safeName = path.basename(filename);
+  const srcPath = path.join(uploadDir, safeName);
+  if (!fs.existsSync(srcPath)) {
+    return filename;
+  }
+
+  const maxDim = PROFILE_LIMITS[type];
+  const parsed = path.parse(safeName);
+  const ext = parsed.ext.toLowerCase();
+  const jxlName = `${parsed.name}.jxl`;
+  const jxlPath = path.join(uploadDir, jxlName);
+  const compatThumbPath = path.join(uploadDir, thumbFilename(jxlName));
+
+  // Branch A: Direct JPEG XL upload (static or animated)
+  if (ext === '.jxl') {
+    if (await checkFfmpeg()) {
+      const codecs = await checkFfmpegCodecs();
+      const tmpCompatPath = `${compatThumbPath}.tmp.webp`;
+      let compatReady = false;
+
+      if (codecs.hasLibWebpAnim) {
+        const vf = type === 'banner'
+          ? `scale='min(${maxDim},iw)':-2`
+          : `crop='min(iw,ih)':'min(iw,ih)',scale='min(${maxDim},iw)':-2`;
+        try {
+          await execFile('ffmpeg', [
+            '-v', 'error',
+            '-y',
+            '-i', jxlPath,
+            '-vf', vf,
+            '-loop', '0',
+            '-c:v', 'libwebp_anim',
+            '-lossless', '0',
+            '-compression_level', '5',
+            '-q:v', '92',
+            tmpCompatPath,
+          ], { timeout: JXL_FFMPEG_TIMEOUT });
+          if (fs.existsSync(tmpCompatPath) && fs.statSync(tmpCompatPath).size > 0) {
+            fs.renameSync(tmpCompatPath, compatThumbPath);
+            compatReady = true;
+          }
+        } catch {
+          try { fs.unlinkSync(tmpCompatPath); } catch { /* ignore */ }
+        }
+      }
+
+      if (!compatReady) {
+        try {
+          const { stdout } = await execFile('ffmpeg', [
+            '-v', 'error',
+            '-i', jxlPath,
+            '-frames:v', '1',
+            '-f', 'image2pipe',
+            '-vcodec', 'png',
+            '-',
+          ], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: JXL_FFMPEG_TIMEOUT });
+          const pngBuf = stdout as unknown as Buffer;
+          if (pngBuf && pngBuf.length > 0) {
+            const resizeOpts = type === 'banner'
+              ? { width: maxDim, withoutEnlargement: true }
+              : { width: maxDim, height: maxDim, fit: 'cover' as const, withoutEnlargement: true };
+            await sharp(pngBuf)
+              .rotate()
+              .resize(resizeOpts)
+              .webp({ quality: 92, effort: 5, smartSubsample: true })
+              .toFile(tmpCompatPath);
+            fs.renameSync(tmpCompatPath, compatThumbPath);
+          }
+        } catch (err) {
+          console.error('JXL profile companion generation failed (non-fatal) for %s:', safeName, err);
+          try { fs.unlinkSync(tmpCompatPath); } catch { /* ignore */ }
+        }
+      }
+    }
+    return jxlName;
+  }
+
+  try {
+    const initialBuf = await fs.promises.readFile(srcPath);
+    const meta = await sharp(initialBuf, { animated: true }).metadata();
+    const isMultiPage = (meta.pages ?? 1) > 1;
+    const isApng = !isMultiPage && (ext === '.png' || ext === '.apng') && await isAnimatedPngFile(srcPath);
+
+    // Branch B: Animated GIF / Animated WebP / APNG
+    if (isMultiPage || isApng) {
+      if (isMultiPage) {
+        await resizeProfileImage(srcPath, type);
+      }
+
+      const codecs = await checkFfmpegCodecs();
+      if (codecs.hasLibJxlAnim) {
+        const tmpJxlPath = `${jxlPath}.tmp.jxl`;
+        const tmpCompatPath = `${compatThumbPath}.tmp.webp`;
+        try {
+          await execFile('ffmpeg', [
+            '-v', 'error',
+            '-y',
+            '-i', srcPath,
+            '-c:v', 'libjxl_anim',
+            '-distance', '1.0',
+            '-effort', '7',
+            '-f', 'image2pipe',
+            tmpJxlPath,
+          ], { timeout: JXL_FFMPEG_TIMEOUT });
+
+          if (isMultiPage) {
+            const resizedBuf = await fs.promises.readFile(srcPath);
+            await sharp(resizedBuf, { animated: true })
+              .webp({ quality: 92, effort: 4, loop: 0 })
+              .toFile(tmpCompatPath);
+          } else if (codecs.hasLibWebpAnim) {
+            await execFile('ffmpeg', [
+              '-v', 'error',
+              '-y',
+              '-i', srcPath,
+              '-loop', '0',
+              '-c:v', 'libwebp_anim',
+              '-lossless', '0',
+              '-compression_level', '5',
+              '-q:v', '92',
+              tmpCompatPath,
+            ], { timeout: JXL_FFMPEG_TIMEOUT });
+          }
+
+          if (
+            fs.existsSync(tmpJxlPath) && fs.statSync(tmpJxlPath).size > 0
+            && fs.existsSync(tmpCompatPath) && fs.statSync(tmpCompatPath).size > 0
+          ) {
+            fs.renameSync(tmpCompatPath, compatThumbPath);
+            fs.renameSync(tmpJxlPath, jxlPath);
+            if (srcPath !== jxlPath) {
+              try { fs.unlinkSync(srcPath); } catch { /* ignore */ }
+            }
+            return jxlName;
+          }
+        } catch (err) {
+          console.error('Animated profile JXL conversion failed (non-fatal) for %s:', safeName, err);
+        } finally {
+          try { fs.unlinkSync(tmpJxlPath); } catch { /* ignore */ }
+          try { fs.unlinkSync(tmpCompatPath); } catch { /* ignore */ }
+        }
+      }
+
+      return safeName;
+    }
+
+    // Branch C: Static PNG / JPEG / WebP / AVIF
+    await resizeProfileImage(srcPath, type);
+
+    const codecs = await checkFfmpegCodecs();
+    if (codecs.hasLibJxl) {
+      const tmpJxlPath = `${jxlPath}.tmp.jxl`;
+      const tmpCompatPath = `${compatThumbPath}.tmp.webp`;
+      try {
+        const resizedBuf = await fs.promises.readFile(srcPath);
+        const resizeOpts = type === 'banner'
+          ? { width: maxDim, withoutEnlargement: true }
+          : { width: maxDim, height: maxDim, fit: 'inside' as const, withoutEnlargement: true };
+        await sharp(resizedBuf)
+          .rotate()
+          .resize(resizeOpts)
+          .webp({ quality: 92, effort: 5, smartSubsample: true })
+          .toFile(tmpCompatPath);
+
+        await execFile('ffmpeg', [
+          '-v', 'error',
+          '-y',
+          '-i', srcPath,
+          '-frames:v', '1',
+          '-c:v', 'libjxl',
+          '-distance', '0.8',
+          '-effort', '7',
+          '-f', 'image2pipe',
+          tmpJxlPath,
+        ], { timeout: JXL_FFMPEG_TIMEOUT });
+
+        if (
+          fs.existsSync(tmpJxlPath) && fs.statSync(tmpJxlPath).size > 0
+          && fs.existsSync(tmpCompatPath) && fs.statSync(tmpCompatPath).size > 0
+        ) {
+          fs.renameSync(tmpCompatPath, compatThumbPath);
+          fs.renameSync(tmpJxlPath, jxlPath);
+          if (srcPath !== jxlPath) {
+            try { fs.unlinkSync(srcPath); } catch { /* ignore */ }
+          }
+          return jxlName;
+        }
+      } catch (err) {
+        console.error('Static profile JXL conversion failed (non-fatal) for %s:', safeName, err);
+      } finally {
+        try { fs.unlinkSync(tmpJxlPath); } catch { /* ignore */ }
+        try { fs.unlinkSync(tmpCompatPath); } catch { /* ignore */ }
+      }
+    }
+
+    return safeName;
+  } catch (err) {
+    console.error('Profile image finalization failed (non-fatal) for %s:', safeName, err);
+    return safeName;
   }
 }
 
@@ -52,10 +384,10 @@ const RESIZABLE_MIMETYPES = new Set([
   'image/tiff',
 ]);
 
-const THUMBNAIL_MAX_WIDTH = 800;
-const THUMBNAIL_QUALITY = 80;
-const JXL_PREVIEW_MAX_WIDTH = 1280;
-const JXL_PREVIEW_QUALITY = 84;
+const THUMBNAIL_MAX_WIDTH = 1280;
+const THUMBNAIL_QUALITY = 88;
+const JXL_PREVIEW_MAX_WIDTH = 1600;
+const JXL_PREVIEW_QUALITY = 90;
 const WEBP_THUMBNAIL_OPTIONS = {
   quality: THUMBNAIL_QUALITY,
   effort: 5,

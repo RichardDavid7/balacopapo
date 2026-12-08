@@ -5,6 +5,7 @@ import { FileStore } from '@tus/file-store';
 import { config } from '../config.js';
 import { getDb, getRawDb, schema } from '../db/index.js';
 import { deleteUploadFile, deleteAttachmentFiles } from './fileCleanup.js';
+import { thumbFilename } from './thumbnail.js';
 import { generateSnowflake } from './snowflake.js';
 import { federationFetch } from './federationFetch.js';
 import { MUTATION_LOG_RETENTION_MS } from './federationOutbox.js';
@@ -73,6 +74,13 @@ function getDiskFiles(): DiskFile[] {
 function getProfileReferencedFilenames(): Set<string> {
   const db = getDb();
   const referenced = new Set<string>();
+  const addProfileFilename = (raw: string): void => {
+    const base = path.basename(raw);
+    referenced.add(base);
+    if (base.toLowerCase().endsWith('.jxl')) {
+      referenced.add(thumbFilename(base));
+    }
+  };
 
   // User avatars
   const avatarRows = db.select({ avatar: schema.users.avatar })
@@ -80,7 +88,7 @@ function getProfileReferencedFilenames(): Set<string> {
     .where(isNotNull(schema.users.avatar))
     .all();
   for (const row of avatarRows) {
-    if (row.avatar) referenced.add(path.basename(row.avatar));
+    if (row.avatar) addProfileFilename(row.avatar);
   }
 
   // User banners
@@ -89,7 +97,7 @@ function getProfileReferencedFilenames(): Set<string> {
     .where(isNotNull(schema.users.banner))
     .all();
   for (const row of bannerRows) {
-    if (row.banner) referenced.add(path.basename(row.banner));
+    if (row.banner) addProfileFilename(row.banner);
   }
 
   // Space icons
@@ -98,7 +106,7 @@ function getProfileReferencedFilenames(): Set<string> {
     .where(isNotNull(schema.spaces.icon))
     .all();
   for (const row of iconRows) {
-    if (row.icon) referenced.add(path.basename(row.icon));
+    if (row.icon) addProfileFilename(row.icon);
   }
 
   // Space banners
@@ -107,7 +115,7 @@ function getProfileReferencedFilenames(): Set<string> {
     .where(isNotNull(schema.spaces.banner))
     .all();
   for (const row of spaceBannerRows) {
-    if (row.banner) referenced.add(path.basename(row.banner));
+    if (row.banner) addProfileFilename(row.banner);
   }
 
   // Group DM icons. Skip soft-deleted DMs (the soft-deleted-DM purge in
@@ -123,7 +131,7 @@ function getProfileReferencedFilenames(): Set<string> {
     .all();
   for (const row of dmIconRows) {
     if (row.icon && !row.icon.startsWith('http')) {
-      referenced.add(path.basename(row.icon));
+      addProfileFilename(row.icon);
     }
   }
 
@@ -340,10 +348,9 @@ export function cleanupStorage(dryRun: boolean): CleanupResult {
       try {
         if (!fileInUseByProfile) {
           deleteUploadFile(att.filename);
-        } else if (att.thumbnailFilename) {
-          // Main file is a profile image — keep it. But delete the thumbnail
-          // since it's only useful for message attachments, and the attachment
-          // record is about to be deleted (which would orphan the thumbnail).
+        } else if (att.thumbnailFilename && !path.basename(att.filename).toLowerCase().endsWith('.jxl')) {
+          // Main file is a profile image — keep it. Delete the non-JXL thumbnail
+          // since only .jxl profile images rely on _thumb.webp companions.
           const thumbPath = path.join(config.uploadDir, path.basename(att.thumbnailFilename));
           try { fs.unlinkSync(thumbPath); } catch { /* may not exist */ }
         }

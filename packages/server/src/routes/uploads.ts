@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { sendError } from '../utils/httpErrors.js';
 import { getDb, schema } from '../db/index.js';
+import { thumbFilename } from '../utils/thumbnail.js';
 import { eq } from 'drizzle-orm';
 import fs from 'fs';
 import path from 'path';
@@ -47,21 +48,47 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       ? attachment.mimetype
       : (extMime ?? 'application/octet-stream');
 
+    let servePath = filepath;
+    let serveMimetype = mimetype;
+
+    if (mimetype === 'image/jxl') {
+      reply.header('Vary', 'Accept');
+      const accept = String(request.headers.accept ?? '').toLowerCase();
+      const query = (request.query ?? {}) as Record<string, unknown>;
+      if (
+        query.original !== '1'
+        && accept.length > 0
+        && !accept.includes('image/jxl')
+        && (
+          accept.includes('image/webp')
+          || accept.includes('image/avif')
+          || accept.includes('image/apng')
+          || accept.includes('image/png')
+        )
+      ) {
+        const compatPath = path.join(config.uploadDir, thumbFilename(safeName));
+        if (fs.existsSync(compatPath)) {
+          servePath = compatPath;
+          serveMimetype = 'image/webp';
+        }
+      }
+    }
+
     // Set caching and security headers
     reply.header('Cache-Control', 'public, max-age=31536000, immutable');
-    reply.header('Content-Type', mimetype);
+    reply.header('Content-Type', serveMimetype);
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'");
     reply.header('X-Frame-Options', 'DENY');
 
     // For non-media files and SVGs, force download instead of inline rendering
-    const isSvg = mimetype === 'image/svg+xml';
-    if (isSvg || (!mimetype.startsWith('image/') && !mimetype.startsWith('video/') && !mimetype.startsWith('audio/'))) {
+    const isSvg = serveMimetype === 'image/svg+xml';
+    if (isSvg || (!serveMimetype.startsWith('image/') && !serveMimetype.startsWith('video/') && !serveMimetype.startsWith('audio/'))) {
       reply.header('Content-Disposition', `attachment; filename="${encodeURIComponent(originalName)}"`);
     }
 
     // Support Range requests for audio/video seeking
-    const stat = fs.statSync(filepath);
+    const stat = fs.statSync(servePath);
     const fileSize = stat.size;
     const rangeHeader = request.headers.range;
 
@@ -85,13 +112,13 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       reply.header('Content-Length', chunkSize);
       reply.code(206);
 
-      const stream = fs.createReadStream(filepath, { start, end });
+      const stream = fs.createReadStream(servePath, { start, end });
       return reply.send(stream);
     }
 
     reply.header('Accept-Ranges', 'bytes');
     reply.header('Content-Length', fileSize);
-    const stream = fs.createReadStream(filepath);
+    const stream = fs.createReadStream(servePath);
     return reply.send(stream);
   });
 }

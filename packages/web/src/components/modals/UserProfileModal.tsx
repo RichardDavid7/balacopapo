@@ -34,7 +34,7 @@ type Tab = 'about' | 'connections' | 'friends' | 'spaces';
 
 export function UserProfileModal() {
   useEmojiShortcodeNames();
-  const { t } = useTranslation(['social', 'common']);
+  const { t } = useTranslation(['social', 'common', 'chat']);
   const activeModal = useUIStore((s) => s.activeModal);
   const modalData = useUIStore((s) => s.modalData);
   const closeModal = useUIStore((s) => s.closeModal);
@@ -263,10 +263,34 @@ export function UserProfileModal() {
             : { background: bannerFallback }
           }
         >
+          {bannerSrc && (
+            <button
+              type="button"
+              onClick={() => openImagePreview(bannerSrc)}
+              aria-label={t('chat:preview.alt')}
+              title={t('chat:preview.alt')}
+              className="group/banner absolute inset-0 w-full h-full cursor-pointer bg-black/0 hover:bg-black/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary transition-colors flex items-center justify-center"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none flex items-center justify-center opacity-0 group-hover/banner:opacity-100 group-focus-visible/banner:opacity-100 transition-opacity"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-white drop-shadow">
+                  <circle cx="11" cy="11" r="7" />
+                  <path strokeLinecap="round" d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
+                </svg>
+              </span>
+            </button>
+          )}
           {/* Close button */}
           <button
-            onClick={closeModal}
-            className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center transition-colors"
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeModal();
+            }}
+            aria-label={t('common:actions.close')}
+            className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center transition-colors"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="white">
               <path d="M18.4 4L12 10.4L5.6 4L4 5.6L10.4 12L4 18.4L5.6 20L12 13.6L18.4 20L20 18.4L13.6 12L20 5.6L18.4 4Z" />
@@ -275,7 +299,7 @@ export function UserProfileModal() {
         </div>
 
         {/* Header (avatar + name) */}
-        <div className="px-5 flex-shrink-0 relative">
+        <div className="px-5 flex-shrink-0 relative z-[1]">
           {avatarSrc ? (
             <button
               type="button"

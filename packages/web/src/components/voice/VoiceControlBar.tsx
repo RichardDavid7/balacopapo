@@ -6,6 +6,8 @@ import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
+import { useStreamPointerStore } from '../../stores/streamPointerStore';
+import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { useSpaceStore, getChannelOrigin, getMyUserIdForOrigin } from '../../stores/spaceStore';
 import { selectStreamingLimits, useSettingsStore } from '../../stores/settingsStore';
 import { voiceSessionOrigin } from '../../utils/dmCall';
@@ -68,6 +70,10 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
     enabled: soundboardOpen,
   });
   const soundboardMuted = useVoiceStore((s) => s.soundboardMuted);
+  const pointMode = useStreamPointerStore((s) => s.pointMode);
+  const isPointingGesture = useStreamPointerStore((s) => s.isPointingGesture);
+  const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
+  const isInteracting = Boolean(pointMode || isPointingGesture || rcControllingHost);
 
   useEffect(() => {
     if (!soundboardOpen) return;
@@ -92,12 +98,17 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
 
   // An open share menu or soundboard pins the bar: the popover hangs off it, so letting the
   // idle timer pull it away would take the menu with it.
-  const fullscreenVisibility = revealed || shareMenuOpen || soundboardOpen
+  const suppressBarForInteraction = isInteracting && !shareMenuOpen && !soundboardOpen;
+  const fullscreenVisibility = (revealed && !isInteracting) || shareMenuOpen || soundboardOpen
     ? 'opacity-100'
-    : 'opacity-0 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100';
+    : suppressBarForInteraction
+      ? 'opacity-0 pointer-events-none'
+      : 'opacity-0 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100';
   const containerClassName = voiceFullscreen
     ? `pointer-events-none absolute inset-x-0 bottom-0 z-20 h-24 px-2 flex items-end justify-center pb-6 transition-opacity duration-300 ease-out ${fullscreenVisibility}`
-    : 'absolute bottom-6 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1rem)] opacity-0 translate-y-4 group-hover/voice:opacity-100 group-hover/voice:translate-y-0 transition-all duration-300 ease-out';
+    : suppressBarForInteraction
+      ? 'absolute bottom-6 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1rem)] opacity-0 translate-y-4 pointer-events-none transition-all duration-300 ease-out'
+      : 'absolute bottom-6 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1rem)] opacity-0 translate-y-4 group-hover/voice:opacity-100 group-hover/voice:translate-y-0 transition-all duration-300 ease-out';
 
   const handleMute = React.useCallback(() => {
     handleMuteAction(isSpaceMuted, isSpaceDeafened);
@@ -142,14 +153,21 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   };
 
   useEffect(() => {
+    if (!voiceFullscreen && !pointMode) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && voiceFullscreen) {
+      if (e.key !== 'Escape') return;
+      if (useStreamPointerStore.getState().pointMode) {
+        e.preventDefault();
+        useStreamPointerStore.getState().setPointMode(false);
+        return;
+      }
+      if (voiceFullscreen) {
         useUIStore.getState().setVoiceFullscreen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [voiceFullscreen]);
+  }, [voiceFullscreen, pointMode]);
 
   return (
     <div
@@ -157,7 +175,7 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
       className={containerClassName}
       {...(voiceFullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
     >
-      <div className="pointer-events-auto flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar rounded-full px-3 py-2 glass-bubble">
+      <div className={`${suppressBarForInteraction ? 'pointer-events-none' : 'pointer-events-auto'} flex items-center gap-1.5 max-w-full overflow-x-auto no-scrollbar rounded-full px-3 py-2 glass-bubble`}>
         {/* Mute */}
         <button
           onClick={handleMute}

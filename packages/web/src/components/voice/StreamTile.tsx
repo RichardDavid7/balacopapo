@@ -39,12 +39,14 @@ import {
   classifyStreamHealth,
   useStreamHealthWarning,
 } from '../../hooks/useStreamHealthWarning';
+import { VOICE_CHROME_ATTR } from '../../hooks/usePointerReveal';
 
 interface StreamTileProps {
   tile: StreamTileType;
   large?: boolean;
   edgeToEdge?: boolean;
   chromeVisible?: boolean;
+  fullscreen?: boolean;
   stats: TrackStatsSnapshot | null;
 }
 
@@ -65,10 +67,10 @@ function isOverlayControlTarget(target: EventTarget | null): boolean {
   if (!target) return false;
   const el = target as HTMLElement;
   if (typeof el.closest === 'function') {
-    return Boolean(el.closest('button, [role="dialog"], [data-remote-immersive-hud]'));
+    return Boolean(el.closest('button, [role="dialog"], [data-remote-immersive-hud], [data-testid="stream-toolbar"]'));
   }
   const parent = (target as { parentElement?: HTMLElement | null }).parentElement;
-  return Boolean(parent?.closest?.('button, [role="dialog"], [data-remote-immersive-hud]'));
+  return Boolean(parent?.closest?.('button, [role="dialog"], [data-remote-immersive-hud], [data-testid="stream-toolbar"]'));
 }
 
 /** Wrapper component for stream quality settings — needs its own state + close guard. */
@@ -294,7 +296,7 @@ function handleViewerWatchToggle(sharer: StreamWatchTarget, watching: boolean): 
   void room.localParticipant.publishData(payload, { reliable: true });
 }
 
-export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = true, stats }: StreamTileProps) {
+export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = true, fullscreen = false, stats }: StreamTileProps) {
   const { t } = useTranslation(['voice', 'common']);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -368,11 +370,30 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const pointMode = useStreamPointerStore((s) => s.pointMode);
   const setPointMode = useStreamPointerStore((s) => s.setPointMode);
   const togglePointMode = useStreamPointerStore((s) => s.togglePointMode);
+  const isPointingGesture = useStreamPointerStore((s) => s.isPointingGesture);
+  const setPointingGesture = useStreamPointerStore((s) => s.setPointingGesture);
+  const toolbarPlacement = useStreamPointerStore((s) => s.toolbarPlacement);
+  const toggleToolbarPlacement = useStreamPointerStore((s) => s.toggleToolbarPlacement);
   const isPointDraggingRef = useRef(false);
+  const localPointingGestureRef = useRef(false);
+  const [isDraggingPointer, setIsDraggingPointer] = useState(false);
   const lastDragPingAtRef = useRef(0);
   const [touchAim, setTouchAim] = useState<{ fingerX: number; fingerY: number; targetX: number; targetY: number } | null>(null);
   const touchAimActiveRef = useRef(false);
   const [boxDims, setBoxDims] = useState({ w: 0, h: 0, vw: 0, vh: 0 });
+
+  const updatePointingGesture = useCallback(
+    (active: boolean) => {
+      if (active) {
+        localPointingGestureRef.current = true;
+        setPointingGesture(true);
+      } else if (localPointingGestureRef.current) {
+        localPointingGestureRef.current = false;
+        setPointingGesture(false);
+      }
+    },
+    [setPointingGesture],
+  );
 
   const TOUCH_AIM_OFFSET_Y = 64;
 
@@ -549,6 +570,10 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
     if (isImmersiveControl) {
       resetZoom();
       setPointMode(false);
+      isPointDraggingRef.current = false;
+      touchAimActiveRef.current = false;
+      setIsDraggingPointer(false);
+      updatePointingGesture(false);
       setViewersOpen(false);
       setRcPopoverOpen(false);
     } else {
@@ -556,7 +581,43 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setHudPos(null);
       hudDragRef.current = null;
     }
-  }, [isImmersiveControl, resetZoom, setPointMode]);
+  }, [isImmersiveControl, resetZoom, setPointMode, updatePointingGesture]);
+
+  useEffect(() => {
+    if (!liveScreenTrack || !isWatching) {
+      isPointDraggingRef.current = false;
+      touchAimActiveRef.current = false;
+      setIsDraggingPointer(false);
+      updatePointingGesture(false);
+      return;
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') {
+        updatePointingGesture(false);
+      }
+    };
+    const onWindowBlur = () => {
+      isPointDraggingRef.current = false;
+      touchAimActiveRef.current = false;
+      setIsDraggingPointer(false);
+      updatePointingGesture(false);
+    };
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [liveScreenTrack, isWatching, updatePointingGesture]);
+
+  useEffect(() => {
+    return () => {
+      if (localPointingGestureRef.current) {
+        localPointingGestureRef.current = false;
+        setPointingGesture(false);
+      }
+    };
+  }, [setPointingGesture]);
 
   // Track container + video natural dimensions so normalized pointers map exactly onto the object-contain video box
   useEffect(() => {
@@ -828,6 +889,8 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         e.preventDefault();
         e.stopPropagation();
         isPointDraggingRef.current = true;
+        setIsDraggingPointer(true);
+        updatePointingGesture(true);
         lastDragPingAtRef.current = Date.now();
         sendStreamPointer(norm.x, norm.y, 'ping');
         return;
@@ -838,7 +901,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       setIsPanning(true);
       panStartRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
     },
-    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, large, liveScreenTrack, isWatching, pointMode, zoom, pan.x, pan.y, sendStreamPointer, updatePointingGesture],
   );
 
   const handlePointerMove = useCallback(
@@ -884,6 +947,13 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         return;
       }
       if (isImmersiveControl) return;
+      if (liveScreenTrack && isWatching) {
+        if (e.shiftKey) {
+          updatePointingGesture(true);
+        } else if (!isPointDraggingRef.current && !touchAimActiveRef.current) {
+          updatePointingGesture(false);
+        }
+      }
       if (isPointDraggingRef.current && (pointMode || e.shiftKey)) {
         const now = Date.now();
         if (now - lastDragPingAtRef.current < 100) return;
@@ -907,13 +977,15 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       const dy = e.clientY - panStartRef.current.y;
       setPan(clampPan(panStartRef.current.panX + dx, panStartRef.current.panY + dy, zoom));
     },
-    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, isPanning, zoom, clampPan, pointMode, sendStreamPointer],
+    [hasRemoteMouse, isPointerLocked, isImmersiveControl, userId, liveScreenTrack, isWatching, isPanning, zoom, clampPan, pointMode, sendStreamPointer, updatePointingGesture],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (isOverlayControlTarget(e.target)) {
         isPointDraggingRef.current = false;
+        setIsDraggingPointer(false);
+        updatePointingGesture(false);
         setIsPanning(false);
         panStartRef.current = null;
         return;
@@ -953,11 +1025,20 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         }
       }
       isPointDraggingRef.current = false;
+      setIsDraggingPointer(false);
+      updatePointingGesture(false);
       setIsPanning(false);
       panStartRef.current = null;
     },
-    [hasRemoteMouse, isPointerLocked, userId],
+    [hasRemoteMouse, isPointerLocked, userId, updatePointingGesture],
   );
+
+  const handlePointerLeave = useCallback(() => {
+    if (touchAimActiveRef.current) return;
+    isPointDraggingRef.current = false;
+    setIsDraggingPointer(false);
+    updatePointingGesture(false);
+  }, [updatePointingGesture]);
 
   // Mobile / touch draggable crosshair handle: offset 64px above the finger, fires ping on release
   const updateTouchAimFromClient = useCallback((clientX: number, clientY: number) => {
@@ -980,9 +1061,11 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       touchAimActiveRef.current = true;
+      setIsDraggingPointer(true);
+      updatePointingGesture(true);
       updateTouchAimFromClient(e.clientX, e.clientY);
     },
-    [large, liveScreenTrack, isWatching, updateTouchAimFromClient],
+    [large, liveScreenTrack, isWatching, updateTouchAimFromClient, updatePointingGesture],
   );
 
   const handleAimButtonPointerMove = useCallback(
@@ -999,6 +1082,8 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       if (!touchAimActiveRef.current) return;
       e.stopPropagation();
       touchAimActiveRef.current = false;
+      setIsDraggingPointer(false);
+      updatePointingGesture(false);
       const pos = updateTouchAimFromClient(e.clientX, e.clientY);
       setTouchAim(null);
       if (!pos) return;
@@ -1015,7 +1100,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         sendStreamPointer(norm.x, norm.y, 'ping');
       }
     },
-    [updateTouchAimFromClient, sendStreamPointer],
+    [updateTouchAimFromClient, sendStreamPointer, updatePointingGesture],
   );
 
   const openContextMenu = useContextMenuStore((s) => s.open);
@@ -1254,8 +1339,29 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   }, [userId, participant.identity]);
 
   const hasVideo = liveScreenTrack !== null;
+  const isPointingActive = hasVideo && isWatching && (pointMode || isPointingGesture);
+  const isDraggingPoint = isDraggingPointer || Boolean(touchAim);
+  const toolbarPinned = chromeVisible || viewersOpen || rcPopoverOpen || pointMode;
 
   const overlayFade = chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none';
+  const passiveOverlayFade = isPointingActive ? 'opacity-0 pointer-events-none' : overlayFade;
+  const toolbarPositionClass =
+    toolbarPlacement === 'bottom'
+      ? fullscreen
+        ? 'bottom-24 left-3 z-30'
+        : 'bottom-11 left-3 z-20'
+      : fullscreen
+        ? 'top-14 left-3 z-30'
+        : 'top-3 left-3 z-20';
+  const toolbarMaxWidthClass = large ? 'max-w-[calc(100%-7.5rem)]' : 'max-w-[calc(100%-1.5rem)]';
+  const toolbarVisibilityClass = isDraggingPoint
+    ? 'opacity-15 pointer-events-none'
+    : !toolbarPinned
+      ? 'opacity-0 pointer-events-none'
+      : isPointingActive
+        ? 'opacity-45 hover:opacity-100 focus-within:opacity-100'
+        : 'opacity-100';
+  const popoverPlacement = toolbarPlacement === 'bottom' ? 'top' : 'bottom';
 
   return (
     <div
@@ -1308,6 +1414,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onPointerLeave={handlePointerLeave}
       onDoubleClick={(e) => {
         if (isControllingThisStream && !isOverlayControlTarget(e.target)) {
           e.preventDefault();
@@ -1543,13 +1650,19 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         </div>
       )}
 
-      {/* LIVE badge + Viewers badge + Point-on-stream toggle + Zoom reset pill — top left */}
+      {/* LIVE badge + Viewers badge + Point-on-stream toggle + Remote control + Dock flip */}
       {!isImmersiveControl && (
-      <div className={`absolute top-2 left-2 flex items-center gap-1.5 transition-opacity duration-300 ease-out ${overlayFade}`}>
-        <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
-          {t('voice:badges.live')}
-        </div>
-        {activeP2PMetrics && (
+      <div
+        data-testid="stream-toolbar"
+        {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
+        className={`absolute ${toolbarPositionClass} ${toolbarMaxWidthClass} rounded-xl bg-black/75 backdrop-blur-md border border-white/15 px-2 py-1 shadow-lg flex items-center gap-1.5 flex-wrap transition-opacity duration-300 ease-out ${toolbarVisibilityClass}`}
+      >
+        {!isPointingActive && (
+          <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
+            {t('voice:badges.live')}
+          </div>
+        )}
+        {!isPointingActive && activeP2PMetrics && (
           <div
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent-mint/20 border border-accent-mint/40 text-accent-mint text-[10px] font-semibold tabular-nums"
             title={t('voice:streamSettings.p2pDirect.badgeTitle')}
@@ -1575,7 +1688,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             )}
           </div>
         )}
-        {(isLocal || watcherList.length > 0) && (
+        {!isPointingActive && (isLocal || watcherList.length > 0) && (
           <div className="relative">
             <button
               type="button"
@@ -1597,7 +1710,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             {viewersOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute left-0 top-full mt-1.5 z-30 min-w-[180px] max-w-[240px] rounded-lg bg-surface-elevated/95 backdrop-blur-md border border-border-soft shadow-xl p-2 space-y-1.5"
+                className={`absolute left-0 ${toolbarPlacement === 'bottom' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-30 min-w-[180px] max-w-[240px] rounded-lg bg-surface-elevated/95 backdrop-blur-md border border-border-soft shadow-xl p-2 space-y-1.5`}
               >
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-txt-tertiary px-1">
                   {t('voice:stream.viewersHeading', { n: watcherList.length })}
@@ -1620,7 +1733,14 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         {hasVideo && isWatching && (
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); togglePointMode(); }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!pointMode) {
+                setViewersOpen(false);
+                setRcPopoverOpen(false);
+              }
+              togglePointMode();
+            }}
             title={t('voice:stream.pointModeHint')}
             aria-pressed={pointMode}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
@@ -1637,7 +1757,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             <span>{t('voice:stream.pointMode')}</span>
           </button>
         )}
-        {!isLocal && hasVideo && isWatching && (
+        {!isPointingActive && !isLocal && hasVideo && isWatching && (
           rcControllingHost?.hostUserId === userId ? (
             <>
               {hasRemoteMouse && (
@@ -1758,13 +1878,14 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   hostName={displayName}
                   hostAllowRequests={rcHostAvailability?.allowRequests}
                   occupiedSlots={rcHostAvailability?.occupiedGamepadSlots}
+                  placement={popoverPlacement}
                   onClose={() => setRcPopoverOpen(false)}
                 />
               )}
             </div>
           )
         )}
-        {isLocal && hasVideo && (
+        {!isPointingActive && isLocal && hasVideo && (
           <div className="relative flex items-center gap-1.5">
             <button
               type="button"
@@ -1795,6 +1916,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             {rcPopoverOpen && (
               <RemoteControlHostPopover
                 watchers={watcherList}
+                placement={popoverPlacement}
                 onClose={() => setRcPopoverOpen(false)}
               />
             )}
@@ -1813,7 +1935,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             )}
           </div>
         )}
-        {large && hasVideo && isWatching && zoom > 1 && (
+        {!isPointingActive && large && hasVideo && isWatching && zoom > 1 && (
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); resetZoom(); }}
@@ -1824,20 +1946,47 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             {zoom.toFixed(1)}x
           </button>
         )}
+        {hasVideo && isWatching && (
+          <button
+            type="button"
+            data-testid="flip-stream-toolbar-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleToolbarPlacement();
+            }}
+            title={toolbarPlacement === 'top' ? t('voice:soundboard.moveDown') : t('voice:soundboard.moveUp')}
+            aria-label={toolbarPlacement === 'top' ? t('voice:soundboard.moveDown') : t('voice:soundboard.moveUp')}
+            className="inline-flex items-center justify-center w-6 h-5 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 hover:text-white transition-colors cursor-pointer"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {toolbarPlacement === 'top' ? (
+                <>
+                  <path d="M12 5v14" />
+                  <path d="m19 12-7 7-7-7" />
+                </>
+              ) : (
+                <>
+                  <path d="M12 19V5" />
+                  <path d="m5 12 7-7 7 7" />
+                </>
+              )}
+            </svg>
+          </button>
+        )}
       </div>
       )}
 
       {/* Stream status — in focus mode this is the visual peer of the Grid
           action: same top edge, height, radius, and surface treatment. */}
       {!isImmersiveControl && (healthWarning || (qualityBadge && hasVideo)) && (
-        <div className={`absolute top-2 left-20 ${large ? 'right-24' : 'right-2'} flex items-start justify-end gap-1.5 pointer-events-none transition-opacity duration-300 ease-out ${overlayFade}`}>
+        <div className={`absolute ${fullscreen ? 'top-14' : 'top-2'} left-20 ${large ? 'right-24' : 'right-2'} flex items-start justify-end gap-1.5 pointer-events-none transition-opacity duration-300 ease-out ${passiveOverlayFade}`}>
           {healthWarning && (
             <div className={`${large ? 'h-7 rounded-lg' : 'rounded'} min-w-0 max-w-full px-2 bg-black/75 border border-status-idle/40 flex items-center text-[10px] leading-[15px] text-white/90 truncate`}>
               {t(STREAM_HEALTH_KEYS[healthWarning])}
             </div>
           )}
           {qualityBadge && hasVideo && (
-            <div data-testid="stream-quality-badge" className={`${large ? 'h-7 px-3 rounded-lg' : 'px-1.5 py-0.5 rounded'} flex-shrink-0 bg-black/60 flex items-center text-[10px] font-bold text-white/70 uppercase tracking-wide`}>
+            <div data-testid="stream-quality-badge" className={`${large ? 'h-7 px-3 rounded-lg' : 'px-1.5 py-0.5 rounded'} flex-shrink-0 bg-black/60 flex items-center text-[10px] font-bold text-white/70 uppercase tracking-wide ${isPointingActive ? 'opacity-0' : ''}`}>
               {qualityBadge.fps !== null
                 ? t('voice:stream.qualityValue', { height: qualityBadge.height, fps: qualityBadge.fps })
                 // i18n-check: allow-literal "720p" is the format's name and reads the same in every language
@@ -1889,7 +2038,9 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           className={`absolute bottom-12 right-3 z-20 touch-none select-none w-11 h-11 rounded-full border flex items-center justify-center shadow-lg transition-all duration-200 ${
             touchAim
               ? 'bg-accent-primary border-accent-primary text-white scale-110 opacity-100'
-              : `bg-black/75 hover:bg-black/90 border-white/20 text-white/90 ${overlayFade}`
+              : isDraggingPointer
+                ? 'opacity-0 pointer-events-none'
+                : `bg-black/75 hover:bg-black/90 border-white/20 text-white/90 ${overlayFade}`
           }`}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
@@ -1901,7 +2052,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       )}
 
       {/* Bottom overlay */}
-      {!isImmersiveControl && hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${overlayFade}`}>
+      {!isImmersiveControl && hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${passiveOverlayFade}`}>
         <div className="flex items-center gap-1.5 min-w-0">
           {/* Screen icon */}
           <svg

@@ -9,6 +9,12 @@ import { useSpaceStore } from '../../stores/spaceStore';
 import { useSocialStore } from '../../stores/socialStore';
 import { useTransferStore } from '../../stores/transferStore';
 import { waitForTransferAttachment } from '../../utils/waitForTransfer';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../utils/profileMedia';
 import { api } from '../../api/client';
 import { kickFromGroupDm, transferGroupDmOwnership, updateGroupDmMetadata } from '../../utils/groupDmOwnerActions';
 import { isMine, parseFederatedUsername, userKey } from '../../utils/identity';
@@ -156,14 +162,19 @@ export function GroupDmSettings() {
     fileInputRef.current?.click();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset so picking the same file again re-fires onChange.
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      handleCropComplete(normalizeProfileUploadFile(file, directKind));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    // Reset so picking the same file again re-fires onChange.
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleCropComplete = (blob: Blob) => {
@@ -209,9 +220,7 @@ export function GroupDmSettings() {
         body.icon = null;
       } else if (iconState.kind === 'staged') {
         // Defer-to-save upload: only fires when the user commits the change.
-        const file = new File([iconState.blob], 'dm-icon.webp', {
-          type: iconState.blob.type || 'image/webp',
-        });
+        const file = fileFromProfileBlob(iconState.blob, 'dm-icon');
         const tid = await useTransferStore.getState().startUpload(file, {
           tray: false,
         });
@@ -412,7 +421,7 @@ export function GroupDmSettings() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept={PROFILE_IMAGE_ACCEPT}
           onChange={handleFileChange}
           className="hidden"
           aria-hidden="true"
@@ -669,7 +678,7 @@ export function GroupDmSettings() {
         title={t('dm:groupSettings.cropTitle')}
         cropShape="round"
         aspectRatio={1}
-        maxOutputDimension={256}
+        maxOutputDimension={1024}
       />
 
       {/* Confirmations for member-row actions and Leave Group */}

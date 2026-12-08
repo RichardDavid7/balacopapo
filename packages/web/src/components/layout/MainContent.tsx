@@ -23,6 +23,7 @@ import { AvatarStack } from '../ui/AvatarStack';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
+import { useStreamPointerStore } from '../../stores/streamPointerStore';
 import { canStartDmCall, startDmCall, cancelOutgoingDmCall, isDmCallRunning, joinDmCall } from '../../utils/voiceActions';
 import { useActiveDmCall } from '../../hooks/useActiveDmCall';
 import { MemberListToggleButton } from './MemberListToggleButton';
@@ -53,12 +54,12 @@ import { usePointerReveal, VOICE_CHROME_ATTR } from '../../hooks/usePointerRevea
  * by keyboard, and pointers that cannot hover keep it up permanently.
  */
 function voiceHeaderClassName(fullscreen: boolean, revealed: boolean): string {
-  const base = 'h-12 px-5 flex items-center justify-between bg-surface-base transition-opacity duration-300';
+  const base = 'h-12 px-5 flex items-center justify-between transition-opacity duration-300';
   if (!fullscreen) {
-    return `${base} border-b border-border-hard flex-shrink-0`;
+    return `${base} bg-surface-base border-b border-border-hard flex-shrink-0`;
   }
   const overlay =
-    'pointer-events-none absolute inset-x-0 top-0 z-30 border-b border-white/5 bg-gradient-to-b from-black/90 via-black/70 to-transparent';
+    'pointer-events-none absolute inset-x-0 top-0 z-30 bg-gradient-to-b from-black/80 via-black/40 to-transparent';
   const visibility = revealed
     ? 'opacity-100'
     : 'opacity-0 focus-within:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100';
@@ -79,6 +80,8 @@ export function MainContent() {
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
   const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
+  const pointMode = useStreamPointerStore((s) => s.pointMode);
+  const isPointingGesture = useStreamPointerStore((s) => s.isPointingGesture);
   const isImmersiveControl = Boolean(
     rcControllingHost
     && rcImmersiveMode
@@ -118,6 +121,8 @@ export function MainContent() {
   // container the whole viewport, so hover is true wherever the pointer is
   // and the chrome would never leave. See usePointerReveal.
   const chromeRevealed = usePointerReveal(voiceContainerRef, voiceFullscreen);
+  const isInteractingWithStream = Boolean(pointMode || isPointingGesture || rcControllingHost);
+  const effectiveChromeRevealed = chromeRevealed && !isInteractingWithStream;
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [jumpToMessageId, setJumpToMessageId] = useState<string | null>(null);
@@ -302,7 +307,7 @@ export function MainContent() {
           {!isImmersiveControl && (
             <div
               data-testid="voice-header-overlay"
-              className={voiceHeaderClassName(voiceFullscreen, chromeRevealed)}
+              className={voiceHeaderClassName(voiceFullscreen, effectiveChromeRevealed)}
               {...(voiceFullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
             >
               <div className="flex items-center gap-[10px]">
@@ -321,7 +326,7 @@ export function MainContent() {
                   <span className="text-xs text-status-idle font-medium ml-2">{t('spaces:main.voice.connecting')}</span>
                 )}
               </div>
-              <div className={`flex items-center gap-1 flex-shrink-0 ${voiceFullscreen ? 'pointer-events-auto mr-24' : ''}`}>
+              <div className={`flex items-center gap-1 flex-shrink-0 ${voiceFullscreen ? (isInteractingWithStream ? 'pointer-events-none mr-24' : 'pointer-events-auto mr-24') : ''}`}>
                 <TransferIndicator />
                 <MemberListToggleButton />
               </div>
@@ -335,7 +340,7 @@ export function MainContent() {
                 fullscreen={voiceFullscreen}
                 chromeRevealed={chromeRevealed}
               />
-              {!isImmersiveControl && <VoiceControlBar revealed={chromeRevealed} />}
+              {!isImmersiveControl && <VoiceControlBar revealed={effectiveChromeRevealed} />}
             </div>
             {voiceChatOpen && !voiceFullscreen && !isImmersiveControl && (
               <VoiceChatPanel channelId={currentChannelId} channelName={`@${dmName}`} />
@@ -610,7 +615,7 @@ export function MainContent() {
         {!isImmersiveControl && (
           <div
             data-testid="voice-header-overlay"
-            className={voiceHeaderClassName(voiceFullscreen, chromeRevealed)}
+            className={voiceHeaderClassName(voiceFullscreen, effectiveChromeRevealed)}
             {...(voiceFullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
           >
             <div className="flex items-center gap-[10px] min-w-0">
@@ -636,7 +641,7 @@ export function MainContent() {
                 )}
               </div>
             </div>
-            <div className={`flex items-center gap-1 flex-shrink-0 ${voiceFullscreen ? 'pointer-events-auto mr-24' : ''}`}>
+            <div className={`flex items-center gap-1 flex-shrink-0 ${voiceFullscreen ? (isInteractingWithStream ? 'pointer-events-none mr-24' : 'pointer-events-auto mr-24') : ''}`}>
               {currentChannelId && <VoiceHeaderMusicButton channelId={currentChannelId} />}
               <TransferIndicator />
               <MemberListToggleButton />
@@ -651,7 +656,7 @@ export function MainContent() {
               fullscreen={voiceFullscreen}
               chromeRevealed={chromeRevealed}
             />
-            {!isImmersiveControl && <VoiceControlBar revealed={chromeRevealed} />}
+            {!isImmersiveControl && <VoiceControlBar revealed={effectiveChromeRevealed} />}
           </div>
           {voiceChatOpen && !voiceFullscreen && !isImmersiveControl && (
             <VoiceChatPanel channelId={currentChannelId} channelName={channel.name} />

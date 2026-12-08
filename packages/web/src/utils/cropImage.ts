@@ -17,7 +17,7 @@ export function cropImage(
   outputType = 'image/webp',
   options: CropOptions = {},
 ): Promise<Blob> {
-  const { maxDimension, quality = 0.85 } = options;
+  const { maxDimension, quality = 0.95 } = options;
   const finalType = options.outputType ?? outputType;
 
   return new Promise((resolve, reject) => {
@@ -33,6 +33,8 @@ export function cropImage(
         reject(new Error('Failed to get canvas context'));
         return;
       }
+      cropCtx.imageSmoothingEnabled = true;
+      cropCtx.imageSmoothingQuality = 'high';
       cropCtx.drawImage(
         img,
         pixelCrop.x,
@@ -45,22 +47,48 @@ export function cropImage(
         pixelCrop.height,
       );
 
-      // Step 2: Downscale if either dimension exceeds maxDimension
+      // Step 2: Progressive 2x step-down halving when either dimension exceeds maxDimension
       let outputCanvas = cropCanvas;
       if (maxDimension && (pixelCrop.width > maxDimension || pixelCrop.height > maxDimension)) {
         const scale = maxDimension / Math.max(pixelCrop.width, pixelCrop.height);
-        const scaledW = Math.round(pixelCrop.width * scale);
-        const scaledH = Math.round(pixelCrop.height * scale);
-        const scaledCanvas = document.createElement('canvas');
-        scaledCanvas.width = scaledW;
-        scaledCanvas.height = scaledH;
-        const scaledCtx = scaledCanvas.getContext('2d');
-        if (!scaledCtx) {
-          reject(new Error('Failed to get scaled canvas context'));
-          return;
+        const scaledW = Math.max(1, Math.round(pixelCrop.width * scale));
+        const scaledH = Math.max(1, Math.round(pixelCrop.height * scale));
+
+        let currentCanvas = cropCanvas;
+        while (currentCanvas.width * 0.5 >= scaledW && currentCanvas.height * 0.5 >= scaledH) {
+          const stepW = Math.max(scaledW, Math.round(currentCanvas.width * 0.5));
+          const stepH = Math.max(scaledH, Math.round(currentCanvas.height * 0.5));
+          if (stepW >= currentCanvas.width && stepH >= currentCanvas.height) break;
+          const stepCanvas = document.createElement('canvas');
+          stepCanvas.width = stepW;
+          stepCanvas.height = stepH;
+          const stepCtx = stepCanvas.getContext('2d');
+          if (!stepCtx) {
+            reject(new Error('Failed to get scaled canvas context'));
+            return;
+          }
+          stepCtx.imageSmoothingEnabled = true;
+          stepCtx.imageSmoothingQuality = 'high';
+          stepCtx.drawImage(currentCanvas, 0, 0, stepW, stepH);
+          currentCanvas = stepCanvas;
         }
-        scaledCtx.drawImage(cropCanvas, 0, 0, scaledW, scaledH);
-        outputCanvas = scaledCanvas;
+
+        if (currentCanvas.width !== scaledW || currentCanvas.height !== scaledH) {
+          const scaledCanvas = document.createElement('canvas');
+          scaledCanvas.width = scaledW;
+          scaledCanvas.height = scaledH;
+          const scaledCtx = scaledCanvas.getContext('2d');
+          if (!scaledCtx) {
+            reject(new Error('Failed to get scaled canvas context'));
+            return;
+          }
+          scaledCtx.imageSmoothingEnabled = true;
+          scaledCtx.imageSmoothingQuality = 'high';
+          scaledCtx.drawImage(currentCanvas, 0, 0, scaledW, scaledH);
+          outputCanvas = scaledCanvas;
+        } else {
+          outputCanvas = currentCanvas;
+        }
       }
 
       // Step 3: Export to blob — try WebP first, fall back to PNG if unsupported

@@ -6,6 +6,12 @@ import { useSpaceStore } from '../../stores/spaceStore';
 import { useSocialStore } from '../../stores/socialStore';
 import { useTransferStore } from '../../stores/transferStore';
 import { waitForTransferAttachment } from '../../utils/waitForTransfer';
+import {
+  PROFILE_IMAGE_ACCEPT,
+  detectDirectProfileMedia,
+  normalizeProfileUploadFile,
+  fileFromProfileBlob,
+} from '../../utils/profileMedia';
 import { api } from '../../api/client';
 import { kickFromGroupDm, transferGroupDmOwnership, updateGroupDmMetadata } from '../../utils/groupDmOwnerActions';
 import { isMine, parseFederatedUsername, isFederationGlobeApplicable, userKey } from '../../utils/identity';
@@ -208,13 +214,18 @@ export function MobileGroupDmInfo({ params }: MobileGroupDmInfoProps) {
     fileInputRef.current?.click();
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
     if (!file) return;
+    const directKind = await detectDirectProfileMedia(file);
+    if (directKind) {
+      handleCropComplete(normalizeProfileUploadFile(file, directKind));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setCropSrc(reader.result as string);
     reader.readAsDataURL(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleCropComplete = (blob: Blob) => {
@@ -258,9 +269,7 @@ export function MobileGroupDmInfo({ params }: MobileGroupDmInfoProps) {
       if (iconState.kind === 'cleared') {
         body.icon = null;
       } else if (iconState.kind === 'staged') {
-        const file = new File([iconState.blob], 'dm-icon.webp', {
-          type: iconState.blob.type || 'image/webp',
-        });
+        const file = fileFromProfileBlob(iconState.blob, 'dm-icon');
         const tid = await useTransferStore.getState().startUpload(file, {
           tray: false,
         });
@@ -460,7 +469,7 @@ export function MobileGroupDmInfo({ params }: MobileGroupDmInfoProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={PROFILE_IMAGE_ACCEPT}
               onChange={handleFileChange}
               className="hidden"
               aria-hidden="true"
@@ -613,7 +622,7 @@ export function MobileGroupDmInfo({ params }: MobileGroupDmInfoProps) {
         </div>
       )}
 
-      {/* Cropper for new icons — 1:1, 256px max, matches GroupDmSettings. */}
+      {/* Cropper for new icons — 1:1, 1024px max, matches GroupDmSettings. */}
       <ImageCropModal
         isOpen={cropSrc !== null}
         onClose={() => setCropSrc(null)}
@@ -622,7 +631,7 @@ export function MobileGroupDmInfo({ params }: MobileGroupDmInfoProps) {
         title={t('dm:groupSettings.cropTitle')}
         cropShape="round"
         aspectRatio={1}
-        maxOutputDimension={256}
+        maxOutputDimension={1024}
       />
 
       {/* Destructive confirms — leave + kick + transfer */}
