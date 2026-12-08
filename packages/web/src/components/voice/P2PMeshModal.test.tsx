@@ -201,8 +201,8 @@ describe('P2PStatusButton sizing and actions', () => {
   });
 });
 
-describe('VoiceControls dedicated P2P status row', () => {
-  it('places P2PStatusButton in a dedicated h-5 shrink-0 whitespace-nowrap row separate from statusLabel across idle and active states', async () => {
+describe('VoiceControls inline P2P badge', () => {
+  it('renders P2PInlineBadge inline beside statusLabel without the old extra row and opens the mesh modal on click', async () => {
     let rerender!: ReturnType<typeof render>['rerender'];
     await act(async () => {
       ({ rerender } = render(
@@ -212,21 +212,43 @@ describe('VoiceControls dedicated P2P status row', () => {
       ));
     });
 
-    const assertDedicatedLayout = () => {
+    const assertInlineLayout = () => {
       const statusLabel = screen.getByTitle('Voice Connected');
-      const p2pRow = screen.getByTestId('voice-p2p-status-row');
-      const meshBtn = screen.getByTitle('Open P2P mesh latency map');
+      const inlineBadge = screen.getByTestId('voice-p2p-inline-badge');
 
-      expect(p2pRow).toHaveClass('h-5', 'shrink-0', 'whitespace-nowrap');
-      expect(p2pRow).toContainElement(meshBtn);
-      expect(statusLabel.parentElement).not.toContainElement(meshBtn);
+      expect(screen.queryByTestId('voice-p2p-status-row')).toBeNull();
+      expect(statusLabel.parentElement).toContainElement(inlineBadge);
       expect(statusLabel).toHaveClass('truncate');
+      expect(inlineBadge).toHaveClass(
+        'inline-flex',
+        'items-center',
+        'h-[17px]',
+        'px-1.5',
+        'shrink-0',
+        'whitespace-nowrap',
+        'tabular-nums',
+      );
     };
 
-    // Idle state
-    assertDedicatedLayout();
+    // Idle enabled state
+    assertInlineLayout();
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveClass('bg-white/[0.06]', 'text-txt-secondary');
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveTextContent('P2P');
 
-    // Active state with multiple peers & 3-digit RTT
+    // Disabled state
+    await act(async () => {
+      useP2PStore.setState({ enabled: false });
+      rerender(
+        <div className="w-60 desktop:w-[296px]">
+          <VoiceControls />
+        </div>,
+      );
+    });
+    assertInlineLayout();
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveClass('bg-white/[0.04]', 'text-txt-tertiary');
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveTextContent('P2P');
+
+    // Active state with multiple peers
     await act(async () => {
       useP2PStore.setState({
         enabled: true,
@@ -242,7 +264,24 @@ describe('VoiceControls dedicated P2P status row', () => {
       );
     });
 
-    assertDedicatedLayout();
-    expect(screen.getByTitle('Open P2P mesh latency map')).toHaveTextContent('P2P2 · 120 ms');
+    assertInlineLayout();
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveClass('bg-accent-mint/15', 'text-accent-mint');
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveTextContent('P2P2');
+
+    // Survival mode
+    await act(async () => {
+      useP2PStore.setState({ survivalMode: true });
+      rerender(
+        <div className="w-60 desktop:w-[296px]">
+          <VoiceControls />
+        </div>,
+      );
+    });
+    assertInlineLayout();
+    expect(screen.getByTestId('voice-p2p-inline-badge')).toHaveClass('bg-accent-amber/20', 'text-accent-amber');
+
+    // Clicking the inline badge opens the P2P mesh modal
+    fireEvent.click(screen.getByTestId('voice-p2p-inline-badge'));
+    expect(useP2PStore.getState().meshModalOpen).toBe(true);
   });
 });

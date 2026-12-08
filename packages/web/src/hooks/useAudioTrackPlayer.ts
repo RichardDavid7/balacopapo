@@ -7,6 +7,19 @@ interface UseAudioTrackPlayerOptions {
   muted: boolean;  // deafen, stream mute, etc.
 }
 
+type MediaElementWithSink = HTMLMediaElement & {
+  sinkId?: string;
+  setSinkId?: (sinkId: string) => Promise<void>;
+};
+
+function applyMediaSink(el: HTMLMediaElement | null, sinkId: string): void {
+  if (!el) return;
+  const mediaEl = el as MediaElementWithSink;
+  if (typeof mediaEl.setSinkId !== 'function') return;
+  if (typeof mediaEl.sinkId === 'string' && mediaEl.sinkId === sinkId) return;
+  void mediaEl.setSinkId(sinkId).catch(() => {});
+}
+
 /**
  * Hybrid audio pipeline for a single remote audio track.
  *
@@ -135,7 +148,15 @@ export function useAudioTrackPlayer(
       audioEl.muted = true;
       audioEl.volume = 0;
       audioEl.srcObject = new MediaStream([track]);
+      applyMediaSink(audioEl, audioManager.getResolvedOutputSinkId?.() ?? '');
     }
+
+    const unsubSink = audioManager.onOutputSinkChanged?.((sinkId) => {
+      applyMediaSink(audioEl, sinkId);
+      if (audioEl && audioEl.paused) {
+        attemptPlay();
+      }
+    });
 
     const unsubResume = audioManager.onResumed(() => {
       if (audioEl && audioEl.paused) {
@@ -149,6 +170,7 @@ export function useAudioTrackPlayer(
 
     const cleanupPlayRetry = () => {
       disposed = true;
+      unsubSink?.();
       unsubResume();
       removeGestureListeners();
       document.removeEventListener('visibilitychange', onVisibility);

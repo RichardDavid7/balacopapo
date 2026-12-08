@@ -1,6 +1,7 @@
 import React from 'react';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useP2PStore } from '../../stores/p2pStore';
+import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { useSpaceStore, getChannelOrigin, getMyUserIdForOrigin } from '../../stores/spaceStore';
 import { useAudioTrackPlayer } from '../../hooks/useAudioTrackPlayer';
 import type { ParticipantInfo } from '../../hooks/useLiveKit';
@@ -83,6 +84,7 @@ export function GlobalAudioRenderer() {
   const p2pPeers = useP2PStore((s) => s.peers);
   const p2pRemoteAudioTracks = useP2PStore((s) => s.remoteAudioTracks);
   const p2pSurvivalMode = useP2PStore((s) => s.survivalMode);
+  const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
 
   // Compute effective deafened: user intent || server enforcement
   const spaceId = useSpaceStore((s) => currentVoiceChannelId ? s.channelToSpaceMap.get(currentVoiceChannelId) : null);
@@ -124,6 +126,12 @@ export function GlobalAudioRenderer() {
         const useDirectP2P = p2pPeers[p.userId]?.audioRoute === 'p2p' && p2pTrackHealthy;
         const activeMicTrack = useDirectP2P ? p2pTrack : p.audioTrack;
 
+        const p2pScreenStream = p2pInboundStreams[p.userId];
+        const activeScreenAudioTrack =
+          p2pScreenStream?.state === 'connected' && p2pScreenStream.audioTrack?.readyState === 'live'
+            ? p2pScreenStream.audioTrack
+            : p.screenAudioTrack;
+
         return (
           <React.Fragment key={p.identity}>
             {/* Mic audio (hybrid P2P direct or LiveKit failover) */}
@@ -142,9 +150,9 @@ export function GlobalAudioRenderer() {
             )}
 
             {/* Screen share audio — only when user opted in to watch */}
-            {p.screenAudioTrack && watchingStreams.has(p.userId) && (
+            {activeScreenAudioTrack && watchingStreams.has(p.userId) && (
               <AudioTrackElement
-                track={p.screenAudioTrack}
+                track={activeScreenAudioTrack}
                 globalVolume={outputVolume}
                 perSourceVolume={streamVol}
                 isDeafened={isDeafened}

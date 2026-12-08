@@ -49,8 +49,16 @@
     "gathering": "Сбор статистики…",
     "section": {
       "network": "Сеть",
+      "p2p": "P2P-сеть",
       "audio": "Аудио",
       "video": "Видео"
+    },
+    "p2p": {
+      "directPeers": "Прямые пиры",
+      "bestPing": "Прямой P2P-пинг",
+      "audioRoute": "Маршрут голоса",
+      "survival": "Режим выживания",
+      "routeSfu": "Через LiveKit SFU"
     },
     "network": {
       "ping": "Пинг",

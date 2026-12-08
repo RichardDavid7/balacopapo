@@ -49,8 +49,16 @@
     "gathering": "Coletando estatísticas...",
     "section": {
       "network": "Rede",
+      "p2p": "Malha P2P",
       "audio": "Áudio",
       "video": "Vídeo"
+    },
+    "p2p": {
+      "directPeers": "Pares diretos",
+      "bestPing": "Ping P2P direto",
+      "audioRoute": "Rota de voz",
+      "survival": "Modo Sobrevivência",
+      "routeSfu": "SFU LiveKit"
     },
     "network": {
       "ping": "Ping",

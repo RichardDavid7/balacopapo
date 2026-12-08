@@ -148,6 +148,60 @@ export function useP2PMeshSync(): void {
 }
 
 /**
+ * Ultra-compact P2P pill rendered inline beside the voice connection status label
+ * in VoiceControls. Keeps useP2PMeshSync() active while VoiceControls is mounted
+ * and opens the full P2P Mesh Map modal on click.
+ */
+export function P2PInlineBadge() {
+  const { t } = useTranslation(['voice']);
+  const enabled = useP2PStore((s) => s.enabled);
+  const peersMap = useP2PStore((s) => s.peers);
+  const survivalMode = useP2PStore((s) => s.survivalMode);
+  const setMeshModalOpen = useP2PStore((s) => s.setMeshModalOpen);
+
+  useP2PMeshSync();
+
+  const peers = Object.values(peersMap);
+  const connectedPeers = peers.filter((p) => p.state === 'connected');
+  const directAudioPeers = connectedPeers.filter((p) => p.audioRoute === 'p2p');
+
+  return (
+    <button
+      type="button"
+      data-testid="voice-p2p-inline-badge"
+      onClick={() => setMeshModalOpen(true)}
+      title={t('voice:p2p.openMeshTitle')}
+      className={`inline-flex items-center gap-1 h-[17px] px-1.5 rounded text-[10px] leading-none font-semibold shrink-0 whitespace-nowrap tabular-nums transition-colors ${
+        !enabled
+          ? 'bg-white/[0.04] text-txt-tertiary hover:text-txt-secondary'
+          : survivalMode
+            ? 'bg-accent-amber/20 text-accent-amber hover:bg-accent-amber/30'
+            : directAudioPeers.length > 0 || connectedPeers.length > 0
+              ? 'bg-accent-mint/15 text-accent-mint hover:bg-accent-mint/25'
+              : 'bg-white/[0.06] text-txt-secondary hover:bg-white/[0.10]'
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          !enabled
+            ? 'bg-txt-tertiary/50'
+            : survivalMode
+              ? 'bg-accent-amber animate-pulse'
+              : directAudioPeers.length > 0 || connectedPeers.length > 0
+                ? 'bg-accent-mint'
+                : 'bg-accent-amber'
+        }`}
+      />
+      {/* i18n-check: allow-literal "P2P" is the protocol acronym */}
+      <span>P2P</span>
+      {enabled && connectedPeers.length > 0 && (
+        <span className="tabular-nums opacity-90">{connectedPeers.length}</span>
+      )}
+    </button>
+  );
+}
+
+/**
  * Compact P2P indicator badge placed in VoiceControls.
  * Shows connected direct peer count + best RTT and opens the P2P Mesh Map modal.
  */

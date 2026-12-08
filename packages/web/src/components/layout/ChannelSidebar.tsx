@@ -14,7 +14,7 @@ import { VoiceControls } from '../voice/VoiceControls';
 import { MusicMiniPlayer } from '../voice/MusicMiniPlayer';
 import { useRichPresenceSync } from '../presence/RichPresenceCard';
 import { useAutoIdle } from '../../hooks/useAutoIdle';
-import { useVoiceStore } from '../../stores/voiceStore';
+import { useVoiceStore, isInVoiceRoom } from '../../stores/voiceStore';
 import { Avatar } from '../ui/Avatar';
 import { StatusPickerPopover } from '../ui/StatusPickerPopover';
 import { Mascot } from '../ui/Mascot';
@@ -1108,6 +1108,30 @@ function SidebarMusicDock({ channelId }: { channelId: string }) {
 
 /* ─── User Area Panel ──────────────────────────────────────────────────────── */
 
+const VOLUME_SNAP_MIN = 96;
+const VOLUME_SNAP_MAX = 104;
+const ARROW_STEP_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+function snapVolumeTo100(value: number, bypass: boolean): number {
+  return !bypass && value >= VOLUME_SNAP_MIN && value <= VOLUME_SNAP_MAX ? 100 : value;
+}
+
+function filterSelectableDevices(devices: MediaDeviceInfo[]): MediaDeviceInfo[] {
+  return devices.filter((d) => {
+    if (d.deviceId === 'default') return false;
+    if (d.deviceId === 'communications' && d.groupId) {
+      const hasConcreteSibling = devices.some(
+        (other) =>
+          other.deviceId !== 'default'
+          && other.deviceId !== 'communications'
+          && other.groupId === d.groupId,
+      );
+      if (hasConcreteSibling) return false;
+    }
+    return true;
+  });
+}
+
 function UserAreaPanel({
   user,
   isMuted,
@@ -1161,6 +1185,8 @@ function UserAreaPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number>(0);
+  const inputSnapBypassRef = useRef(false);
+  const outputSnapBypassRef = useRef(false);
 
   // Start mic level monitoring when input panel opens
   useEffect(() => {
@@ -1234,7 +1260,10 @@ function UserAreaPanel({
 
   const selectInput = (deviceId: string) => {
     setInputDevice(deviceId); // Pure state update → triggers syncMic if in voice call
-    AudioManager.getInstance().setInputDevice(deviceId).catch(() => {});
+    const am = AudioManager.getInstance();
+    if (am.hasActiveStream?.() || am.isMicLoopbackActive?.() || isInVoiceRoom(useVoiceStore.getState())) {
+      am.setInputDevice(deviceId).catch(() => {});
+    }
     setShowInputDeviceList(false);
   };
 
@@ -1243,6 +1272,9 @@ function UserAreaPanel({
     AudioManager.getInstance().setOutputDevice(deviceId).catch(() => {});
     setShowOutputDeviceList(false);
   };
+
+  const selectableInputDevices = filterSelectableDevices(inputDevices);
+  const selectableOutputDevices = filterSelectableDevices(outputDevices);
 
   // Generate mic level bars (20 bars like Discord)
   const micBars = 20;
@@ -1287,7 +1319,7 @@ function UserAreaPanel({
                       active={inputDeviceId === 'default'}
                       onClick={() => selectInput('default')}
                     />
-                    {inputDevices.filter(d => d.deviceId !== 'default').map(d => (
+                    {selectableInputDevices.map(d => (
                       <DropdownItem
                         key={d.deviceId}
                         label={inputLabels.get(d.deviceId) ?? d.deviceId}
@@ -1306,20 +1338,35 @@ function UserAreaPanel({
                       {/* Input Volume */}
                       <div className="px-4 py-3">
                         <div className="text-[15px] font-semibold text-txt-primary mb-2">{t('spaces:sidebar.userArea.inputVolume')}</div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={200}
-                          value={inputVolume}
-                          onChange={(e) => {
-                            const vol = Number(e.target.value);
-                            storeSetInputVolume(vol);
-                          }}
-                          className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-accent-primary bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-                          style={{
-                            background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-                          }}
-                        />
+                        <div className="relative flex items-center">
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
+                          />
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={inputVolume}
+                            onPointerDown={() => { inputSnapBypassRef.current = false; }}
+                            onKeyDown={(e) => {
+                              if (ARROW_STEP_KEYS.has(e.key)) {
+                                inputSnapBypassRef.current = true;
+                              }
+                            }}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value);
+                              const bypass = inputSnapBypassRef.current;
+                              inputSnapBypassRef.current = false;
+                              storeSetInputVolume(snapVolumeTo100(raw, bypass));
+                            }}
+                            onDoubleClick={() => storeSetInputVolume(100)}
+                            className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer accent-accent-primary bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                            style={{
+                              background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+                            }}
+                          />
+                        </div>
                         {/* Mic level meter */}
                         <div className="flex items-center gap-[3px] mt-2.5">
                           {Array.from({ length: micBars }).map((_, i) => (
@@ -1385,7 +1432,7 @@ function UserAreaPanel({
                                   active={outputDeviceId === 'default'}
                                   onClick={() => selectOutput('default')}
                                 />
-                                {outputDevices.filter(d => d.deviceId !== 'default').map(d => (
+                                {selectableOutputDevices.map(d => (
                                   <DropdownItem
                                     key={d.deviceId}
                                     label={outputLabels.get(d.deviceId) ?? d.deviceId}
@@ -1404,20 +1451,35 @@ function UserAreaPanel({
                       {/* Output Volume */}
                       <div className="px-4 py-3">
                         <div className="text-[15px] font-semibold text-txt-primary mb-2">{t('spaces:sidebar.userArea.outputVolume')}</div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={200}
-                          value={outputVolume}
-                          onChange={(e) => {
-                            const vol = Number(e.target.value);
-                            storeSetOutputVolume(vol);
-                          }}
-                          className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-                          style={{
-                            background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-                          }}
-                        />
+                        <div className="relative flex items-center">
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
+                          />
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={outputVolume}
+                            onPointerDown={() => { outputSnapBypassRef.current = false; }}
+                            onKeyDown={(e) => {
+                              if (ARROW_STEP_KEYS.has(e.key)) {
+                                outputSnapBypassRef.current = true;
+                              }
+                            }}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value);
+                              const bypass = outputSnapBypassRef.current;
+                              outputSnapBypassRef.current = false;
+                              storeSetOutputVolume(snapVolumeTo100(raw, bypass));
+                            }}
+                            onDoubleClick={() => storeSetOutputVolume(100)}
+                            className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                            style={{
+                              background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+                            }}
+                          />
+                        </div>
                       </div>
           <div className="mx-4 border-t border-border-soft" />
 

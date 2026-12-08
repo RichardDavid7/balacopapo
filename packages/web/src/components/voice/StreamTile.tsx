@@ -30,6 +30,7 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { AudioManager } from '../../audio/AudioManager';
 import { getSfxVolume } from '../../utils/sfx';
+import { useUnityVolumeSnap } from '../../utils/volumeSnap';
 import { ScreenShareSettingsPopover } from './ScreenShareSettingsPopover';
 import { useVoiceParticipantMeta } from '../../hooks/useVoiceParticipantMeta';
 import type { StreamTile as StreamTileType } from '../../hooks/useLiveKit';
@@ -138,6 +139,7 @@ function StreamVolumeItem({ userId }: { userId: string }) {
   const f = useFormatters();
   const streamVolume = useVoiceStore((s) => s.streamVolumes.get(userId) ?? 100);
   const setStreamVolume = useVoiceStore((s) => s.setStreamVolume);
+  const volumeSnap = useUnityVolumeSnap();
 
   return (
     <div className="p-3">
@@ -148,15 +150,27 @@ function StreamVolumeItem({ userId }: { userId: string }) {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary flex-shrink-0">
           <path d="M3 9v6h4l5 5V4L7 9H3z" />
         </svg>
-        <input
-          type="range"
-          min="0"
-          max="200"
-          value={streamVolume}
-          onChange={(e) => setStreamVolume(userId, parseInt(e.target.value))}
-          className="flex-1 min-w-0 accent-accent-primary h-1"
-        />
-        <span className="text-xs text-txt-secondary min-w-[32px] flex-shrink-0 text-right">
+        <div className="relative flex-1 flex items-center min-w-0">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[2px] h-2.5 rounded-full bg-white/25"
+          />
+          <input
+            type="range"
+            min="0"
+            max="200"
+            value={streamVolume}
+            onKeyDown={volumeSnap.onKeyDown}
+            onPointerDown={volumeSnap.onPointerDown}
+            onDoubleClick={() => setStreamVolume(userId, 100)}
+            onChange={(e) => setStreamVolume(userId, volumeSnap.snapChange(parseInt(e.target.value, 10)))}
+            className="relative w-full accent-accent-primary h-1"
+          />
+        </div>
+        <span
+          onDoubleClick={() => setStreamVolume(userId, 100)}
+          className="text-xs text-txt-secondary min-w-[32px] flex-shrink-0 text-right cursor-pointer select-none tabular-nums"
+        >
           {f.formatPercent(streamVolume)}
         </span>
       </div>

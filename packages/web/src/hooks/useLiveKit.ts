@@ -611,6 +611,7 @@ async function republishMicrophone(
   r: Room,
   lastMicGenRef: { current: number },
   lastPublishSigRef?: { current: string },
+  keepMuted = false,
 ): Promise<void> {
   const audioManager = AudioManager.getInstance();
   const currentGen = audioManager.getStreamGeneration();
@@ -624,14 +625,35 @@ async function republishMicrophone(
     // Track already published — check if it's still current
     const sameOpus = !lastPublishSigRef || lastPublishSigRef.current === publishSig;
     if (micPub.track.mediaStreamTrack?.readyState === 'live' && lastMicGenRef.current === currentGen && sameOpus) {
-      // Current and live — just unmute if needed
-      if (micPub.isMuted) {
-        await r.localParticipant.setMicrophoneEnabled(true);
+      // Current and live — sync mute state if needed
+      if (Boolean(micPub.isMuted) !== keepMuted) {
+        await r.localParticipant.setMicrophoneEnabled(!keepMuted);
       }
       return;
     }
+
+    const localAudioTrack = micPub.track as LocalAudioTrack;
+    if (sameOpus && typeof localAudioTrack.replaceTrack === 'function') {
+      const audioTrack = audioManager.getFreshTrack();
+      if (audioTrack) {
+        try {
+          console.log('[LiveKit] Replacing microphone track in-place (gen:', currentGen, 'opus:', publishSig, ')');
+          await localAudioTrack.replaceTrack(audioTrack, true);
+          lastMicGenRef.current = currentGen;
+          if (lastPublishSigRef) lastPublishSigRef.current = publishSig;
+          if (Boolean(micPub.isMuted) !== keepMuted) {
+            await r.localParticipant.setMicrophoneEnabled(!keepMuted);
+          }
+          return;
+        } catch (err) {
+          console.warn('[LiveKit] In-place mic replaceTrack failed, falling back to republish:', err);
+          try { audioTrack.stop(); } catch { /* ignore */ }
+        }
+      }
+    }
+
     // Track is stale (device, constraint, or Opus config change) — replace it
-    await r.localParticipant.unpublishTrack(micPub.track as LocalAudioTrack);
+    await r.localParticipant.unpublishTrack(localAudioTrack);
   }
 
   // Publish fresh track from AudioManager pipeline
@@ -643,6 +665,9 @@ async function republishMicrophone(
   await r.localParticipant.publishTrack(audioTrack, publishOpts);
   lastMicGenRef.current = currentGen;
   if (lastPublishSigRef) lastPublishSigRef.current = publishSig;
+  if (keepMuted) {
+    await r.localParticipant.setMicrophoneEnabled(false);
+  }
 }
 
 export function useLiveKit() {
@@ -1217,6 +1242,33 @@ export function useLiveKit() {
           if (micPub?.track && !micPub.isMuted) {
             await r.localParticipant.setMicrophoneEnabled(false);
           }
+          if (
+            audioManager.hasActiveStream?.()
+            && typeof audioManager.getCurrentInputDeviceId === 'function'
+            && (
+              audioManager.getCurrentInputDeviceId() !== inputDeviceId
+              || (micPub?.track && lastMicGenRef.current !== audioManager.getStreamGeneration())
+            )
+          ) {
+            try {
+              await audioManager.setInputDevice(inputDeviceId);
+            } catch (err: unknown) {
+              if (!isCurrentRoom()) return;
+              const name = err instanceof Error ? err.name : (err as { name?: string } | null)?.name;
+              if (name === 'NotAllowedError') {
+                useVoiceStore.getState().setMicPermissionDenied(true);
+                useUIStore.getState().addToast(i18n.t('voice:micPrearm.denied'), 'warning');
+                return;
+              }
+              throw err;
+            }
+            if (!isCurrentRoom()) return;
+            audioManager.setInputVolume(inputVolume);
+            if (micPub?.track) {
+              await republishMicrophone(r, lastMicGenRef, lastPublishSigRef, true);
+              if (isCurrentRoom()) updateParticipants();
+            }
+          }
           return;
         }
 
@@ -1242,23 +1294,47 @@ export function useLiveKit() {
         if (!isCurrentRoom()) return;
         audioManager.setInputVolume(inputVolume);
         await republishMicrophone(r, lastMicGenRef, lastPublishSigRef);
+        if (isCurrentRoom()) updateParticipants();
       } catch (err) {
         console.error('[LiveKit] Failed to sync mic state:', err);
       }
     };
 
-    syncMic();
+    let syncRunning = false;
+    let syncPending = false;
+    const triggerSyncMic = () => {
+      if (cancelled) return;
+      if (syncRunning) {
+        syncPending = true;
+        return;
+      }
+      syncRunning = true;
+      void syncMic().finally(() => {
+        syncRunning = false;
+        if (syncPending && !cancelled) {
+          syncPending = false;
+          triggerSyncMic();
+        }
+      });
+    };
 
-    // Re-sync when AudioManager resumes
-    const unsubscribeResume = AudioManager.getInstance().onResumed(() => {
-      syncMic();
+    triggerSyncMic();
+
+    // Re-sync when AudioManager resumes or re-acquires the input stream (e.g. 'default' devicechange)
+    const audioManager = AudioManager.getInstance();
+    const unsubscribeResume = audioManager.onResumed(() => {
+      triggerSyncMic();
+    });
+    const unsubscribeInputChanged = audioManager.onInputStreamChanged?.(() => {
+      triggerSyncMic();
     });
 
     return () => {
       cancelled = true;
       unsubscribeResume();
+      unsubscribeInputChanged?.();
     };
-  }, [isMuted, isDeafened, spaceMutedUserIds, spaceDeafenedUserIds, permissionMutedUserIds, inputDeviceId, inputVolume, isConnected, echoCancellation, noiseSuppression, autoGainControl, rnnoiseEnabled, audioMode, audioStereo, audioBitrateAuto, audioBitrate, activeChannelAudioBitrate, activeChannelMaxAudioBitrate, activeChannelAllowMusic, activeChannelAllowStereo, streamHostLimits, micPermissionDenied]);
+  }, [isMuted, isDeafened, spaceMutedUserIds, spaceDeafenedUserIds, permissionMutedUserIds, inputDeviceId, inputVolume, isConnected, echoCancellation, noiseSuppression, autoGainControl, rnnoiseEnabled, audioMode, audioStereo, audioBitrateAuto, audioBitrate, activeChannelAudioBitrate, activeChannelMaxAudioBitrate, activeChannelAllowMusic, activeChannelAllowStereo, streamHostLimits, micPermissionDenied, updateParticipants]);
 
   // Subscribe to upstream-input-track-end events from AudioManager whenever a
   // room is connected. The published mic track is a clone of a WebAudio

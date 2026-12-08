@@ -92,8 +92,51 @@ export function AppLayout() {
   // so this is safe to call before any user interaction.
   const outputDeviceId = useVoiceStore((s) => s.outputDeviceId);
   useEffect(() => {
-    AudioManager.getInstance().setOutputDevice(outputDeviceId);
+    void AudioManager.getInstance().setOutputDevice(outputDeviceId);
   }, [outputDeviceId]);
+
+  // Keep mounted HTMLMediaElements (<audio>/<video> in chat, previews, etc.)
+  // routed to the active output sink whenever the sink changes or playback starts.
+  useEffect(() => {
+    const am = AudioManager.getInstance();
+    const applySinkToMediaElement = (el: HTMLMediaElement, sinkId: string) => {
+      const mediaEl = el as HTMLMediaElement & {
+        sinkId?: string;
+        setSinkId?: (id: string) => Promise<void>;
+      };
+      if (typeof mediaEl.setSinkId !== 'function') return;
+      if (typeof mediaEl.sinkId === 'string' && mediaEl.sinkId === sinkId) return;
+      void mediaEl.setSinkId(sinkId).catch(() => {});
+    };
+
+    const syncAllMediaElements = (sinkId: string) => {
+      document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((el) => {
+        applySinkToMediaElement(el, sinkId);
+      });
+    };
+
+    const initialSink = am.getResolvedOutputSinkId?.() ?? '';
+    if (initialSink) {
+      syncAllMediaElements(initialSink);
+    }
+
+    const unsubSink = am.onOutputSinkChanged?.((sinkId) => {
+      syncAllMediaElements(sinkId);
+    });
+
+    const onMediaPlay = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLMediaElement) {
+        applySinkToMediaElement(target, am.getResolvedOutputSinkId?.() ?? '');
+      }
+    };
+
+    document.addEventListener('play', onMediaPlay, true);
+    return () => {
+      unsubSink?.();
+      document.removeEventListener('play', onMediaPlay, true);
+    };
+  }, []);
 
   // Keep the live Soundboard master gain bus synced with user preferences so
   // volume/mute changes take effect immediately on both active and remote clips.
@@ -189,10 +232,10 @@ export function AppLayout() {
       // Re-acquire input only if user is on 'default' AND a stream is live.
       // Anything else: persisted ID is concrete, stream stays bound correctly.
       if (inputId === 'default' && am.hasActiveStream()) {
-        try { await am.setInputDevice('default'); } catch { /* serialized chain handles errors */ }
+        try { await am.setInputDevice('default', { force: true }); } catch { /* serialized chain handles errors */ }
       }
       if (outputId === 'default') {
-        try { await am.setOutputDevice('default'); } catch { /* setSinkId may not exist on Safari */ }
+        try { await am.setOutputDevice('default', { force: true }); } catch { /* setSinkId may not exist on Safari */ }
       }
     };
 

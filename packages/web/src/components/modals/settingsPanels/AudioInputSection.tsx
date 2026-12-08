@@ -1,9 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useVoiceStore } from '../../../stores/voiceStore';
+import { useVoiceStore, isInVoiceRoom } from '../../../stores/voiceStore';
 import { AudioManager } from '../../../audio/AudioManager';
 import { useAudioDevices } from '../../../hooks/useAudioDevices';
 import { SectionShell, DropdownItem } from './_shared/SettingsPickerPrimitives';
+
+const VOLUME_SNAP_MIN = 96;
+const VOLUME_SNAP_MAX = 104;
+const ARROW_STEP_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+function snapVolumeTo100(value: number, bypass: boolean): number {
+  return !bypass && value >= VOLUME_SNAP_MIN && value <= VOLUME_SNAP_MAX ? 100 : value;
+}
+
+function filterSelectableDevices(devices: MediaDeviceInfo[]): MediaDeviceInfo[] {
+  return devices.filter((d) => {
+    if (d.deviceId === 'default') return false;
+    if (d.deviceId === 'communications' && d.groupId) {
+      const hasConcreteSibling = devices.some(
+        (other) =>
+          other.deviceId !== 'default'
+          && other.deviceId !== 'communications'
+          && other.groupId === d.groupId,
+      );
+      if (hasConcreteSibling) return false;
+    }
+    return true;
+  });
+}
 
 export function AudioInputSection() {
   const { t } = useTranslation(['settings', 'common']);
@@ -26,6 +50,7 @@ export function AudioInputSection() {
   const [audioCtxGen, setAudioCtxGen] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const animFrameRef = useRef<number>(0);
+  const volumeSnapBypassRef = useRef(false);
 
   // Click-outside-to-close. iOS Safari does not synthesize `mousedown` from
   // touch reliably, so we listen for `touchstart` alongside `mousedown` to
@@ -52,8 +77,12 @@ export function AudioInputSection() {
   useEffect(() => {
     if (permState !== 'granted') return;
     const am = AudioManager.getInstance();
-    const unsubscribe = am.onResumed(() => setAudioCtxGen((g) => g + 1));
-    return () => { unsubscribe(); };
+    const unsubscribeResumed = am.onResumed(() => setAudioCtxGen((g) => g + 1));
+    const unsubscribeInput = am.onInputStreamChanged?.(() => setAudioCtxGen((g) => g + 1));
+    return () => {
+      unsubscribeResumed();
+      unsubscribeInput?.();
+    };
   }, [permState]);
 
   // Live mic-level meter. Reuses AudioManager's analyser node, which is part
@@ -156,9 +185,14 @@ export function AudioInputSection() {
 
   const handleSelect = (id: string) => {
     setInputDevice(id);
-    AudioManager.getInstance().setInputDevice(id).catch(() => {});
+    const am = AudioManager.getInstance();
+    if (am.hasActiveStream?.() || am.isMicLoopbackActive?.() || isInVoiceRoom(useVoiceStore.getState())) {
+      am.setInputDevice(id).catch(() => {});
+    }
     setListOpen(false);
   };
+
+  const selectableInputs = filterSelectableDevices(inputs);
 
   const micBars = 20;
   const activeBars = Math.round(micLevel * micBars * (inputVolume / 100));
@@ -181,7 +215,7 @@ export function AudioInputSection() {
           {listOpen && (
             <div className="mt-1 rounded-md bg-surface-base border border-border-hard py-1 max-h-64 overflow-y-auto">
               <DropdownItem label={systemDefaultLabel} active={inputDeviceId === 'default'} onClick={() => handleSelect('default')} />
-              {inputs.filter(d => d.deviceId !== 'default').map((d) => (
+              {selectableInputs.map((d) => (
                 <DropdownItem
                   key={d.deviceId}
                   label={inputLabels.get(d.deviceId) ?? d.deviceId}
@@ -204,17 +238,35 @@ export function AudioInputSection() {
             <div className="text-[13px] font-medium text-txt-primary">{t('voice.input.volume.label')}</div>
             <div className="text-xs text-txt-tertiary tabular-nums">{t('common:units.percent', { value: inputVolume })}</div>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={200}
-            value={inputVolume}
-            onChange={(e) => setInputVolume(Number(e.target.value))}
-            className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-            style={{
-              background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-            }}
-          />
+          <div className="relative flex items-center">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
+            />
+            <input
+              type="range"
+              min={0}
+              max={200}
+              value={inputVolume}
+              onPointerDown={() => { volumeSnapBypassRef.current = false; }}
+              onKeyDown={(e) => {
+                if (ARROW_STEP_KEYS.has(e.key)) {
+                  volumeSnapBypassRef.current = true;
+                }
+              }}
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                const bypass = volumeSnapBypassRef.current;
+                volumeSnapBypassRef.current = false;
+                setInputVolume(snapVolumeTo100(raw, bypass));
+              }}
+              onDoubleClick={() => setInputVolume(100)}
+              className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+              style={{
+                background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+              }}
+            />
+          </div>
           <div className="flex items-center gap-[3px] mt-2">
             {Array.from({ length: micBars }).map((_, i) => (
               <div

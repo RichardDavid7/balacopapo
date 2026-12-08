@@ -18,11 +18,15 @@ export class AudioManager {
   
   private currentInputDeviceId: string = 'default';
   private desiredOutputDeviceId: string = 'default';
+  private resolvedOutputSinkId = '';
+  private outputSwitchChain: Promise<void> = Promise.resolve();
+  private outputSinkListeners: Set<(sinkId: string) => void> = new Set();
   private desiredInputVolume = 100;
   private currentStream: MediaStream | null = null;
   private isInitialized = false;
   
   private listeners: Set<() => void> = new Set();
+  private inputStreamChangedListeners: Set<(generation: number) => void> = new Set();
   private soundBuffers: Map<string, AudioBuffer> = new Map();
   private voiceEchoCancellation = true;
   private voiceNoiseSuppression = true;
@@ -168,7 +172,7 @@ export class AudioManager {
     }
 
     // Apply pending output device selection (user preference loaded before context creation)
-    this.applyOutputDevice();
+    void this.setOutputDevice(this.desiredOutputDeviceId, { force: true });
     this.installWakeRecovery();
   }
 
@@ -272,25 +276,186 @@ export class AudioManager {
     };
   }
 
+  getResolvedOutputSinkId(): string {
+    return this.resolvedOutputSinkId;
+  }
+
+  onOutputSinkChanged(cb: (sinkId: string) => void): () => void {
+    this.outputSinkListeners.add(cb);
+    return () => {
+      this.outputSinkListeners.delete(cb);
+    };
+  }
+
+  private notifyOutputSinkChanged(sinkId: string): void {
+    const snapshot = Array.from(this.outputSinkListeners);
+    for (const cb of snapshot) {
+      try {
+        cb(sinkId);
+      } catch (err) {
+        console.error('[AudioManager] outputSinkChanged listener threw:', err);
+      }
+    }
+  }
+
+  onInputStreamChanged(cb: (generation: number) => void): () => void {
+    this.inputStreamChangedListeners.add(cb);
+    return () => {
+      this.inputStreamChangedListeners.delete(cb);
+    };
+  }
+
+  private notifyInputStreamChanged(generation: number): void {
+    const snapshot = Array.from(this.inputStreamChangedListeners);
+    for (const cb of snapshot) {
+      try {
+        cb(generation);
+      } catch (err) {
+        console.error('[AudioManager] inputStreamChanged listener threw:', err);
+      }
+    }
+  }
+
+  private async resolveConcreteDeviceId(
+    kind: 'audioinput' | 'audiooutput',
+    deviceId: string,
+  ): Promise<string> {
+    if (!deviceId || deviceId === 'default') return 'default';
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return deviceId;
+    }
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const list = devs.filter((d) => d.kind === kind && d.deviceId);
+      if (list.length === 0) return deviceId;
+      if (deviceId === 'communications') {
+        const comm = list.find((d) => d.deviceId === 'communications');
+        if (comm?.groupId) {
+          const concrete = list.find(
+            (d) =>
+              d.deviceId !== 'default'
+              && d.deviceId !== 'communications'
+              && d.groupId === comm.groupId,
+          );
+          if (concrete) return concrete.deviceId;
+        }
+      }
+      if (list.some((d) => d.deviceId === deviceId)) {
+        return deviceId;
+      }
+      return 'default';
+    } catch {
+      return deviceId;
+    }
+  }
+
   /**
    * Routes all Web Audio output to the specified device via AudioContext.setSinkId().
    * This is the ONLY correct way to switch output devices when using a custom Web Audio
    * pipeline — LiveKit's switchActiveDevice('audiooutput') targets <audio> elements
    * which we deliberately kill via MutationObserver.
    */
-  async setOutputDevice(deviceId: string): Promise<void> {
+  async setOutputDevice(deviceId: string, opts?: { force?: boolean }): Promise<void> {
     this.desiredOutputDeviceId = deviceId;
-    await this.applyOutputDevice();
+    const force = opts?.force === true;
+    this.outputSwitchChain = this.outputSwitchChain
+      .then(() => this._applyOutputDeviceImpl(deviceId, force))
+      .catch(() => {});
+    return this.outputSwitchChain;
   }
 
-  private async applyOutputDevice(): Promise<void> {
+  private async _applyOutputDeviceImpl(requestedDeviceId: string, force: boolean): Promise<void> {
+    if (!force && requestedDeviceId !== this.desiredOutputDeviceId) return;
+
+    const resolvedDevice = await this.resolveConcreteDeviceId('audiooutput', this.desiredOutputDeviceId);
+    if (!force && requestedDeviceId !== this.desiredOutputDeviceId) return;
+
+    const sinkId = resolvedDevice === 'default' ? '' : resolvedDevice;
+    const prevResolved = this.resolvedOutputSinkId;
+    this.resolvedOutputSinkId = sinkId;
+    if (prevResolved !== sinkId || force) {
+      this.notifyOutputSinkChanged(sinkId);
+    }
+
     if (!this.ctx || !('setSinkId' in this.ctx)) return;
+
+    const ctxWithSink = this.ctx as unknown as {
+      sinkId?: unknown;
+      setSinkId: (id: string) => Promise<void>;
+    };
+    const currentCtxSink = typeof ctxWithSink.sinkId === 'string' ? ctxWithSink.sinkId : null;
+    if (!force && currentCtxSink !== null && currentCtxSink === sinkId) {
+      if (this.isAudioInUse() && this.ctx.state !== 'running') {
+        await this.resumeContext();
+      }
+      return;
+    }
+
+    let applied = false;
     try {
-      const sinkId = this.desiredOutputDeviceId === 'default' ? '' : this.desiredOutputDeviceId;
-      await (this.ctx as any).setSinkId(sinkId);
-      console.log(`[AudioManager] Output device set to: ${this.desiredOutputDeviceId}`);
-    } catch (err) {
-      console.error('[AudioManager] Failed to set output device:', err);
+      await ctxWithSink.setSinkId(sinkId);
+      applied = true;
+    } catch (err: unknown) {
+      const name = err instanceof Error ? err.name : (err as { name?: string } | null)?.name ?? '';
+      if (name === 'InvalidStateError' || name === 'AbortError' || name === 'NotReadableError') {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        if (this.ctx && 'setSinkId' in this.ctx) {
+          try {
+            await (this.ctx as unknown as { setSinkId: (id: string) => Promise<void> }).setSinkId(sinkId);
+            applied = true;
+          } catch (retryErr) {
+            console.error('[AudioManager] Failed to set output device after retry:', retryErr);
+          }
+        }
+      } else if (name === 'NotFoundError' && sinkId !== '') {
+        try {
+          await ctxWithSink.setSinkId('');
+          const prev = this.resolvedOutputSinkId;
+          this.resolvedOutputSinkId = '';
+          if (prev !== '') {
+            this.notifyOutputSinkChanged('');
+          }
+          applied = true;
+        } catch (fallbackErr) {
+          console.error('[AudioManager] Failed to fall back to default output device:', fallbackErr);
+        }
+      } else {
+        console.error('[AudioManager] Failed to set output device:', err);
+      }
+    }
+
+    if (!applied) return;
+    console.log('[AudioManager] Output device set to:', this.desiredOutputDeviceId);
+
+    if (this.ctx && this.isAudioInUse()) {
+      if (this.ctx.state !== 'running') {
+        await this.resumeContext();
+      }
+      // Recover frozen WASAPI clock after sink switch (safe for jsdom where currentTime === 0)
+      if (
+        this.ctx
+        && this.ctx.state === 'running'
+        && this.ctx.currentTime > 0
+        && typeof this.ctx.suspend === 'function'
+      ) {
+        const t0 = this.ctx.currentTime;
+        await new Promise<void>((resolve) => setTimeout(resolve, 80));
+        if (
+          this.ctx
+          && this.isAudioInUse()
+          && this.ctx.state === 'running'
+          && this.ctx.currentTime === t0
+        ) {
+          try {
+            await this.ctx.suspend();
+            if (this.ctx && this.isAudioInUse()) {
+              await this.ctx.resume();
+            }
+          } catch (err) {
+            console.warn('[AudioManager] Failed to bounce frozen WASAPI context:', err);
+          }
+        }
+      }
     }
   }
 
@@ -559,19 +724,30 @@ export class AudioManager {
    * Chaining ensures only one getUserMedia runs at a time, and the second
    * call short-circuits if the first already set the same device.
    */
-  async setInputDevice(deviceId: string): Promise<MediaStream | null> {
+  async setInputDevice(deviceId: string, opts?: { force?: boolean }): Promise<MediaStream | null> {
+    const force = opts?.force === true;
     const generation = this.inputReleaseGeneration;
     const job = this.inputSwitchChain.then(() => generation === this.inputReleaseGeneration
-      ? this._setInputDeviceImpl(deviceId, generation) : null);
+      ? this._setInputDeviceImpl(deviceId, generation, force) : null);
     this.inputSwitchChain = job.catch(() => null);
     return job;
   }
 
-  private async _setInputDeviceImpl(deviceId: string, generation: number): Promise<MediaStream | null> {
+  private async _setInputDeviceImpl(
+    deviceId: string,
+    generation: number,
+    force = false,
+  ): Promise<MediaStream | null> {
     if (!this.isInitialized) this.initContext();
 
-    // Skip if already set and stream is active
-    if (this.currentInputDeviceId === deviceId && this.currentStream?.active) {
+    // Skip if already set and stream is active with all audio tracks live
+    const existingAudioTracks = typeof this.currentStream?.getAudioTracks === 'function'
+      ? this.currentStream.getAudioTracks()
+      : null;
+    const allTracksLive = existingAudioTracks === null
+      ? true
+      : existingAudioTracks.every((t) => t.readyState === 'live');
+    if (!force && this.currentInputDeviceId === deviceId && this.currentStream?.active && allTracksLive) {
       return this.currentStream;
     }
 
@@ -582,6 +758,13 @@ export class AudioManager {
     }
 
     try {
+      const resolvedId = deviceId === 'communications'
+        ? await this.resolveConcreteDeviceId('audioinput', deviceId)
+        : deviceId;
+      if (generation !== this.inputReleaseGeneration) {
+        return null;
+      }
+
       if (this.currentStream) {
         // Detach our `onended` handlers BEFORE stopping. `.stop()` synchronously
         // queues an `ended` event on each track; by clearing the listener first
@@ -605,7 +788,7 @@ export class AudioManager {
 
       const constraints = {
         audio: {
-          deviceId: deviceId === 'default' ? undefined : { exact: deviceId },
+          deviceId: resolvedId === 'default' ? undefined : { exact: resolvedId },
           ...(this.voiceStereo ? { channelCount: { ideal: 2 } } : {}),
           echoCancellation: this.voiceEchoCancellation,
           noiseSuppression: effectiveNoiseSuppression,
@@ -620,7 +803,42 @@ export class AudioManager {
         } as any
       };
 
-      const newStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const acquireStream = async (): Promise<MediaStream> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err: unknown) {
+          if (generation !== this.inputReleaseGeneration) throw err;
+          const name = err instanceof Error ? err.name : (err as { name?: string } | null)?.name ?? '';
+          if (
+            resolvedId !== 'default'
+            && (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError')
+          ) {
+            const minimalConstraints: MediaStreamConstraints = {
+              audio: { deviceId: { exact: resolvedId } },
+            };
+            try {
+              return await navigator.mediaDevices.getUserMedia(minimalConstraints);
+            } catch (minErr: unknown) {
+              if (generation !== this.inputReleaseGeneration) throw minErr;
+              const minName = minErr instanceof Error ? minErr.name : (minErr as { name?: string } | null)?.name ?? '';
+              if (minName === 'NotReadableError' || minName === 'AbortError') {
+                await new Promise<void>((resolve) => setTimeout(resolve, 150));
+                if (generation !== this.inputReleaseGeneration) throw minErr;
+                return await navigator.mediaDevices.getUserMedia(minimalConstraints);
+              }
+              throw minErr;
+            }
+          }
+          if (resolvedId !== 'default' && (name === 'NotReadableError' || name === 'AbortError')) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 150));
+            if (generation !== this.inputReleaseGeneration) throw err;
+            return await navigator.mediaDevices.getUserMedia(constraints);
+          }
+          throw err;
+        }
+      };
+
+      const newStream = await acquireStream();
       // Permission prompts cannot be cancelled. Stop a late result immediately
       // instead of reconnecting capture after the user has left the call.
       if (generation !== this.inputReleaseGeneration) {
@@ -650,6 +868,14 @@ export class AudioManager {
         this.inputSource = this.ctx.createMediaStreamSource(this.currentStream);
         this.inputSource.connect(this.getInputTarget());
       }
+
+      if (this.audioSessions.size > 0 && this.ctx && this.ctx.state !== 'running') {
+        void this.resumeContext();
+      }
+      if (this.audioSessions.size > 0 && this.desiredOutputDeviceId !== 'default') {
+        void this.setOutputDevice(this.desiredOutputDeviceId);
+      }
+      this.notifyInputStreamChanged(this.streamGeneration);
 
       return this.currentStream;
     } catch (err) {
@@ -1056,9 +1282,9 @@ export class AudioManager {
       if (state === 'suspended' || state === 'interrupted') {
         await this.ctx.resume();
       }
-      await this.applyOutputDevice();
+      await this.setOutputDevice(this.desiredOutputDeviceId, { force: true });
       if (this.currentStream && this.currentStream.getAudioTracks().some((t) => t.readyState === 'ended')) {
-        await this.setInputDevice(this.currentInputDeviceId);
+        await this.setInputDevice(this.currentInputDeviceId, { force: true });
       }
     } catch (err) {
       console.warn('[AudioManager] Wake recovery failed:', err);

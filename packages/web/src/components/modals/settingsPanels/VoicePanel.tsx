@@ -10,6 +10,7 @@ import { getChannelOrigin, useSpaceStore } from '../../../stores/spaceStore';
 import { useUIStore } from '../../../stores/uiStore';
 import { useFormatters } from '../../../i18n/formatters';
 import { resolveAudioPolicyHierarchy } from '../../../utils/audioPolicy';
+import { useUnityVolumeSnap } from '../../../utils/volumeSnap';
 import { Toggle } from '../../ui/Toggle';
 import { VideoSection } from './VideoSection';
 import { AudioInputSection } from './AudioInputSection';
@@ -32,6 +33,7 @@ export function VoicePanel() {
   const setRnnoiseEnabled = useVoiceStore((s) => s.setRnnoiseEnabled);
   const soundEffectVolume = useVoiceStore((s) => s.soundEffectVolume);
   const setSoundEffectVolume = useVoiceStore((s) => s.setSoundEffectVolume);
+  const sfxVolumeSnap = useUnityVolumeSnap();
   const messageSoundAllChannels = useVoiceStore((s) => s.messageSoundAllChannels);
   const setMessageSoundAllChannels = useVoiceStore((s) => s.setMessageSoundAllChannels);
   const pipEnabled = useVoiceStore((s) => s.pipEnabled);
@@ -129,19 +131,33 @@ export function VoicePanel() {
           <div className="py-1">
             <div className="flex items-center justify-between mb-2">
               <div className="text-sm text-txt-primary">{t('settings:voice.volume.soundEffects.label')}</div>
-              <div className="text-xs text-txt-tertiary tabular-nums">{f.formatPercent(soundEffectVolume)}</div>
+              <div
+                onDoubleClick={() => setSoundEffectVolume(100)}
+                className="text-xs text-txt-tertiary tabular-nums cursor-pointer select-none"
+              >
+                {f.formatPercent(soundEffectVolume)}
+              </div>
             </div>
-            <input
-              type="range"
-              min={0}
-              max={200}
-              value={soundEffectVolume}
-              onChange={(e) => setSoundEffectVolume(Number(e.target.value))}
-              className="w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-              style={{
-                background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${soundEffectVolume / 2}%, rgb(var(--interactive-muted)) ${soundEffectVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-              }}
-            />
+            <div className="relative w-full flex items-center">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[2px] h-2.5 rounded-full bg-white/25"
+              />
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={soundEffectVolume}
+                onKeyDown={sfxVolumeSnap.onKeyDown}
+                onPointerDown={sfxVolumeSnap.onPointerDown}
+                onDoubleClick={() => setSoundEffectVolume(100)}
+                onChange={(e) => setSoundEffectVolume(sfxVolumeSnap.snapChange(Number(e.target.value)))}
+                className="relative w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                style={{
+                  background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${soundEffectVolume / 2}%, rgb(var(--interactive-muted)) ${soundEffectVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+                }}
+              />
+            </div>
           </div>
           <div className="flex items-center justify-between py-2">
             <div className="flex-1 mr-4">

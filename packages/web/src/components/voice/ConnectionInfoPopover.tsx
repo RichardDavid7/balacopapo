@@ -11,6 +11,7 @@ import { VOICE_HEALTH, healthBand, type HealthBand } from '../../utils/voiceHeal
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
 import { useSettingsStore, selectStreamingLimits } from '../../stores/settingsStore';
+import { useP2PStore } from '../../stores/p2pStore';
 
 interface ConnectionInfoPopoverProps {
   open: boolean;
@@ -184,6 +185,11 @@ export function ConnectionInfoPopover({ open, onClose, anchorRef }: ConnectionIn
   );
   const channelOrigin = currentVoiceChannelId ? getChannelOrigin(currentVoiceChannelId) : '';
   const limits = useSettingsStore((s) => selectStreamingLimits(s, channelOrigin) ?? s.streamingLimits);
+  const p2pEnabled = useP2PStore((s) => s.enabled);
+  const setP2PEnabled = useP2PStore((s) => s.setEnabled);
+  const setMeshModalOpen = useP2PStore((s) => s.setMeshModalOpen);
+  const p2pPeersMap = useP2PStore((s) => s.peers);
+  const survivalMode = useP2PStore((s) => s.survivalMode);
   const effectiveLocalAudio = resolveEffectiveAudioConfig({
     audioMode,
     audioStereo,
@@ -244,6 +250,79 @@ export function ConnectionInfoPopover({ open, onClose, anchorRef }: ConnectionIn
     track.direction === 'send' && track.source === 'screen_share',
   );
 
+  const p2pPeers = Object.values(p2pPeersMap);
+  const connectedP2PPeers = p2pPeers.filter((p) => p.state === 'connected');
+  const directAudioPeers = connectedP2PPeers.filter((p) => p.audioRoute === 'p2p');
+  const bestP2PRtt = connectedP2PPeers.reduce<number | null>(
+    (min, p) => (p.rttMs !== null && (min === null || p.rttMs < min) ? p.rttMs : min),
+    null,
+  );
+
+  const p2pSection = (
+    <div data-testid="connection-info-p2p-section">
+      <div className="flex items-center justify-between pt-1 pb-1">
+        <SectionHeader title={t('voice:connectionInfo.section.p2p')} />
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={p2pEnabled}
+            onClick={() => setP2PEnabled(!p2pEnabled)}
+            title={p2pEnabled ? t('voice:p2p.disableQuick') : t('voice:p2p.enableQuick')}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+              p2pEnabled
+                ? 'bg-accent-mint/15 text-accent-mint hover:bg-accent-mint/25'
+                : 'bg-white/[0.06] text-txt-tertiary hover:text-txt-secondary hover:bg-white/[0.10]'
+            }`}
+          >
+            {p2pEnabled ? t('voice:p2p.statusOn') : t('voice:p2p.statusOff')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMeshModalOpen(true);
+              onClose();
+            }}
+            title={t('voice:p2p.openMeshTitle')}
+            className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white/[0.06] text-txt-secondary hover:text-txt-primary hover:bg-white/[0.12] transition-colors"
+          >
+            {t('voice:p2p.modalTitle')}
+          </button>
+        </div>
+      </div>
+      {p2pEnabled && (
+        <>
+          <Row
+            label={t('voice:connectionInfo.p2p.directPeers')}
+            value={`${connectedP2PPeers.length}/${p2pPeers.length}`}
+            colorClass={connectedP2PPeers.length > 0 ? 'text-status-online' : undefined}
+          />
+          <Row
+            label={t('voice:connectionInfo.p2p.bestPing')}
+            value={bestP2PRtt !== null ? formatMilliseconds(bestP2PRtt) : '\u2014'}
+            colorClass={bestP2PRtt !== null ? pingColor(bestP2PRtt) : undefined}
+          />
+          <Row
+            label={t('voice:connectionInfo.p2p.audioRoute')}
+            value={
+              survivalMode
+                ? t('voice:connectionInfo.p2p.survival')
+                : directAudioPeers.length > 0
+                  ? t('voice:p2p.audioDirect')
+                  : t('voice:connectionInfo.p2p.routeSfu')
+            }
+            colorClass={
+              survivalMode
+                ? 'text-accent-amber'
+                : directAudioPeers.length > 0
+                  ? 'text-status-online'
+                  : undefined
+            }
+          />
+        </>
+      )}
+    </div>
+  );
+
   return createPortal(
     <div
       ref={popoverRef}
@@ -256,9 +335,17 @@ export function ConnectionInfoPopover({ open, onClose, anchorRef }: ConnectionIn
 
       <div className="px-3 py-2 max-h-[calc(calc(100*var(--app-vh))-32px)] overflow-y-auto scrollbar-thin">
         {!room ? (
-          <div className="text-[12px] text-txt-tertiary py-2 text-center">{t('voice:connectionInfo.notConnected')}</div>
+          <>
+            <div className="text-[12px] text-txt-tertiary py-2 text-center">{t('voice:connectionInfo.notConnected')}</div>
+            <Divider />
+            {p2pSection}
+          </>
         ) : !stats ? (
-          <div className="text-[12px] text-txt-tertiary py-2 text-center">{t('voice:connectionInfo.gathering')}</div>
+          <>
+            <div className="text-[12px] text-txt-tertiary py-2 text-center">{t('voice:connectionInfo.gathering')}</div>
+            <Divider />
+            {p2pSection}
+          </>
         ) : (
           <>
             {/* Network */}
@@ -287,6 +374,10 @@ export function ConnectionInfoPopover({ open, onClose, anchorRef }: ConnectionIn
                   : '\u2014'
               }
             />
+
+            {/* P2P Mesh */}
+            <Divider />
+            {p2pSection}
 
             {/* Audio Tracks */}
             {stats.audioTracks.length > 0 && (

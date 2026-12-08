@@ -7,6 +7,7 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { getApiForOrigin, getChannelOrigin, useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
+import { useUnityVolumeSnap } from '../../utils/volumeSnap';
 
 const VOTE_SKIP_PCT_OPTIONS = [25, 50, 60, 75, 100] as const;
 
@@ -67,6 +68,7 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
   const localBotMuted = useVoiceStore((s) => s.participantMutes.get(botUserId) ?? false);
   const setParticipantVolume = useVoiceStore((s) => s.setParticipantVolume);
   const setParticipantMute = useVoiceStore((s) => s.setParticipantMute);
+  const localVolumeSnap = useUnityVolumeSnap();
 
   const [expanded, setExpanded] = useState(alwaysExpanded);
   const [urlInput, setUrlInput] = useState('');
@@ -436,20 +438,38 @@ export function MusicMiniPlayer({ channelId, alwaysExpanded = false }: MusicMini
                 )}
               </button>
               <span className="text-[10px] text-txt-tertiary shrink-0">{t('voice:music.myLocalVolume')}</span>
-              <input
-                type="range"
-                min={0}
-                max={200}
-                aria-label={t('voice:music.myLocalVolume')}
-                value={localBotMuted ? 0 : localBotVolume}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (localBotMuted && v > 0) setParticipantMute(botUserId, false);
-                  setParticipantVolume(botUserId, v);
+              <div className="relative flex-1 flex items-center min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[2px] h-2.5 rounded-full bg-white/25"
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  aria-label={t('voice:music.myLocalVolume')}
+                  value={localBotMuted ? 0 : localBotVolume}
+                  onKeyDown={localVolumeSnap.onKeyDown}
+                  onPointerDown={localVolumeSnap.onPointerDown}
+                  onDoubleClick={() => {
+                    if (localBotMuted) setParticipantMute(botUserId, false);
+                    setParticipantVolume(botUserId, 100);
+                  }}
+                  onChange={(e) => {
+                    const v = localVolumeSnap.snapChange(Number(e.target.value));
+                    if (localBotMuted && v > 0) setParticipantMute(botUserId, false);
+                    setParticipantVolume(botUserId, v);
+                  }}
+                  className="relative w-full h-1 accent-accent-mint"
+                />
+              </div>
+              <span
+                onDoubleClick={() => {
+                  if (localBotMuted) setParticipantMute(botUserId, false);
+                  setParticipantVolume(botUserId, 100);
                 }}
-                className="flex-1 h-1 accent-accent-mint"
-              />
-              <span className="text-[10px] text-txt-secondary tabular-nums w-8 text-right shrink-0">
+                className="text-[10px] text-txt-secondary tabular-nums w-8 text-right shrink-0 cursor-pointer select-none"
+              >
                 {localBotMuted ? '0%' : `${localBotVolume}%`}
               </span>
             </div>

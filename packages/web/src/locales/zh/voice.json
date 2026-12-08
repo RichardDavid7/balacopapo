@@ -49,8 +49,16 @@
     "gathering": "正在收集统计数据…",
     "section": {
       "network": "网络",
+      "p2p": "P2P 网格",
       "audio": "音频",
       "video": "视频"
+    },
+    "p2p": {
+      "directPeers": "直连节点",
+      "bestPing": "直连 P2P 延迟",
+      "audioRoute": "语音路由",
+      "survival": "生存模式",
+      "routeSfu": "经 LiveKit SFU"
     },
     "network": {
       "ping": "延迟 (Ping)",
