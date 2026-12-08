@@ -45,6 +45,11 @@ describe('remoteInputInjector (Phase 8C)', () => {
     expect(DOM_CODE_TO_WIN32_VK.ShiftLeft).toBe(0xa0);
     expect(DOM_CODE_TO_WIN32_VK.Space).toBe(0x20);
     expect(DOM_CODE_TO_WIN32_VK.Escape).toBe(0x1b);
+    expect(DOM_CODE_TO_WIN32_VK.F13).toBe(0x7c);
+    expect(DOM_CODE_TO_WIN32_VK.F24).toBe(0x87);
+    expect(DOM_CODE_TO_WIN32_VK.NumLock).toBe(0x90);
+    expect(DOM_CODE_TO_WIN32_VK.ScrollLock).toBe(0x91);
+    expect(DOM_CODE_TO_WIN32_VK.PrintScreen).toBe(0x2c);
 
     expect(domCodeToX11Keysym('KeyW')).toBe('w');
     expect(domCodeToX11Keysym('Digit5')).toBe('5');
@@ -389,6 +394,83 @@ describe('remoteInputInjector (Phase 8C)', () => {
       expect(uncaught).toEqual([]);
     } finally {
       process.off('uncaughtException', onUncaught);
+    }
+  });
+
+  it('probes Windows gamepad capability asynchronously with 60s cache and concurrent call coalescing', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-08T00:00:00Z'));
+
+      const pendingCallbacks: Array<(error: Error | null, stdout: string, stderr: string) => void> = [];
+      const execFileFn = vi.fn(
+        (
+          _file: string,
+          _args: readonly string[],
+          _opts: { timeout: number; windowsHide: boolean; encoding: 'utf8' },
+          cb: (error: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          pendingCallbacks.push(cb);
+        },
+      );
+
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        execFileFn,
+        findRustBinary: () => 'C:\\fake\\balacopapo-remote-input.exe',
+      });
+
+      // Two concurrent calls must coalesce into a single async execFile('--probe')
+      const p1 = injector.probeCapabilityAsync();
+      const p2 = injector.probeCapabilityAsync();
+      expect(execFileFn).toHaveBeenCalledTimes(1);
+      expect(execFileFn).toHaveBeenCalledWith(
+        'C:\\fake\\balacopapo-remote-input.exe',
+        ['--probe'],
+        { timeout: 1500, windowsHide: true, encoding: 'utf8' },
+        expect.any(Function),
+      );
+
+      pendingCallbacks.shift()!(
+        null,
+        '{"mouseKeyboard":true,"gamepad":true,"gamepadBackend":"win32_vigem"}\n',
+        '',
+      );
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1).toEqual({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: 'win32_vigem',
+      });
+      expect(r2).toEqual(r1);
+
+      // Within the 60s TTL, both async and sync probes reuse the cache without spawning
+      vi.advanceTimersByTime(59_999);
+      const cachedAsync = await injector.probeCapabilityAsync();
+      const cachedSync = injector.probeCapability();
+      expect(cachedAsync).toEqual(r1);
+      expect(cachedSync).toEqual(r1);
+      expect(execFileFn).toHaveBeenCalledTimes(1);
+
+      // Once 60s elapse, async probe refreshes cleanly
+      vi.advanceTimersByTime(2);
+      const p3 = injector.probeCapabilityAsync();
+      expect(execFileFn).toHaveBeenCalledTimes(2);
+      pendingCallbacks.shift()!(
+        null,
+        '{"mouseKeyboard":true,"gamepad":false,"gamepadBackend":"none"}\n',
+        '',
+      );
+      expect(await p3).toEqual({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: false,
+        gamepadBackend: 'none',
+      });
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

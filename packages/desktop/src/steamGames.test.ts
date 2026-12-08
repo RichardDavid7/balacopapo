@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   findSteamGameForLaunch,
   findSteamGameForProcess,
@@ -27,6 +27,7 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   resetSteamIndexCache();
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -240,5 +241,66 @@ describe('Steam accountId & running app registry parsers', () => {
 }`;
     expect(parseLinuxSteamRegistryRunningAppId(linuxRegistry)).toBe(730);
     expect(parseLinuxSteamRegistryRunningAppId('"RunningAppID" "0"')).toBeNull();
+  });
+
+  it('caches default-argument getSteamRoots and getActiveSteamAccountId, invalidates on resetSteamIndexCache, and never caches custom args', () => {
+    // 1. Default-arg getSteamRoots caches realpathSync within TTL and resetSteamIndexCache invalidates it
+    const realpathSpy = vi.spyOn(fs, 'realpathSync');
+    getSteamRoots();
+    const afterFirstCall = realpathSpy.mock.calls.length;
+    expect(afterFirstCall).toBeGreaterThan(0);
+
+    getSteamRoots();
+    expect(realpathSpy.mock.calls.length).toBe(afterFirstCall);
+
+    resetSteamIndexCache();
+    getSteamRoots();
+    expect(realpathSpy.mock.calls.length).toBeGreaterThan(afterFirstCall);
+    realpathSpy.mockRestore();
+
+    // 2. Custom-arg getSteamRoots(fakeHome, 'linux') always bypasses cache
+    const fakeHome = makeTempDir('bs-steam-uncached-');
+    expect(getSteamRoots(fakeHome, 'linux')).toEqual([]);
+    const linuxRoot = path.join(fakeHome, '.local', 'share', 'Steam');
+    fs.mkdirSync(linuxRoot, { recursive: true });
+    expect(getSteamRoots(fakeHome, 'linux')).toContain(fs.realpathSync(linuxRoot));
+
+    // 3. Default-arg getActiveSteamAccountId caches loginusers.vdf reads and resets on resetSteamIndexCache
+    const fakeRoot = makeTempDir('bs-steam-acct-cache-');
+    fs.mkdirSync(path.join(fakeRoot, 'config'), { recursive: true });
+    const loginUsersPath = path.join(fakeRoot, 'config', 'loginusers.vdf');
+    fs.writeFileSync(
+      loginUsersPath,
+      `"users"\n{\n  "76561198000000000"\n  {\n    "MostRecent" "1"\n  }\n}\n`,
+    );
+
+    resetSteamIndexCache();
+    let returnedOnce = false;
+    vi.spyOn(fs, 'realpathSync').mockImplementation(() => {
+      if (!returnedOnce) {
+        returnedOnce = true;
+        return fakeRoot;
+      }
+      throw new Error('ENOENT');
+    });
+    const readSpy = vi.spyOn(fs, 'readFileSync');
+
+    expect(getActiveSteamAccountId()).toBe('39734272');
+    const readsAfterFirst = readSpy.mock.calls.length;
+    expect(readsAfterFirst).toBe(1);
+
+    // Update file on disk: default-arg call stays cached; custom-arg call reads fresh value
+    fs.writeFileSync(
+      loginUsersPath,
+      `"users"\n{\n  "76561198000000002"\n  {\n    "MostRecent" "1"\n  }\n}\n`,
+    );
+    expect(getActiveSteamAccountId()).toBe('39734272');
+    expect(readSpy.mock.calls.length).toBe(readsAfterFirst);
+    expect(getActiveSteamAccountId([fakeRoot], null)).toBe('39734274');
+
+    // Resetting cache causes default-arg getActiveSteamAccountId to re-read
+    resetSteamIndexCache();
+    returnedOnce = false;
+    expect(getActiveSteamAccountId()).toBe('39734274');
   });
 });

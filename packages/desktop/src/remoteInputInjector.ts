@@ -1,10 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { screen } from 'electron';
 import { parseHwndFromSourceId } from './winProcessAudio';
 
 export const DEFAULT_KEY_HOLD_WATCHDOG_MS = 3_500;
+export const GAMEPAD_PROBE_CACHE_TTL_MS = 60_000;
+
+export type ExecFileProbeFn = (
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; windowsHide: boolean; encoding: 'utf8' },
+  callback: (error: Error | null, stdout: string, stderr: string) => void,
+) => unknown;
 
 export interface RemoteMouseInputEvent {
   x: number;
@@ -106,6 +114,8 @@ export const DOM_CODE_TO_WIN32_VK: Record<string, number> = {
   // Function keys
   F1: 0x70, F2: 0x71, F3: 0x72, F4: 0x73, F5: 0x74, F6: 0x75,
   F7: 0x76, F8: 0x77, F9: 0x78, F10: 0x79, F11: 0x7a, F12: 0x7b,
+  F13: 0x7c, F14: 0x7d, F15: 0x7e, F16: 0x7f, F17: 0x80, F18: 0x81,
+  F19: 0x82, F20: 0x83, F21: 0x84, F22: 0x85, F23: 0x86, F24: 0x87,
   // Modifiers
   ShiftLeft: 0xa0, ShiftRight: 0xa1,
   ControlLeft: 0xa2, ControlRight: 0xa3,
@@ -126,7 +136,33 @@ export const DOM_CODE_TO_WIN32_VK: Record<string, number> = {
   Numpad5: 0x65, Numpad6: 0x66, Numpad7: 0x67, Numpad8: 0x68, Numpad9: 0x69,
   NumpadMultiply: 0x6a, NumpadAdd: 0x6b, NumpadSubtract: 0x6d,
   NumpadDecimal: 0x6e, NumpadDivide: 0x6f,
+  // Locks / Print
+  NumLock: 0x90, ScrollLock: 0x91, PrintScreen: 0x2c,
 };
+
+export function findRemoteInputBinary(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform !== 'win32') return null;
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '';
+  const candidates: string[] = [];
+  if (resourcesPath) {
+    candidates.push(path.join(resourcesPath, 'bin', 'balacopapo-remote-input.exe'));
+  }
+  candidates.push(path.resolve(__dirname, '..', 'resources', 'bin', 'balacopapo-remote-input.exe'));
+  candidates.push(
+    path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'release', 'balacopapo-remote-input.exe'),
+  );
+  candidates.push(
+    path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'debug', 'balacopapo-remote-input.exe'),
+  );
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // ignore fs errors
+    }
+  }
+  return null;
+}
 
 /** DOM KeyboardEvent.code → X11 keysym name (for xdotool). */
 export const DOM_CODE_TO_X11_KEYSYM: Record<string, string> = {
@@ -277,10 +313,12 @@ export class RemoteInputInjector {
   private customBackend: InputDispatchBackend | null = null;
   private linuxTool: 'xdotool' | 'none' | null = null;
   private cachedGamepadProbe: { at: number; available: boolean; backend: 'win32_vigem' | 'none' } | null = null;
+  private inflightGamepadProbe: Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchdogMs: number;
   private readonly platform: NodeJS.Platform;
   private readonly spawnFn: typeof spawn;
+  private readonly execFileFn: ExecFileProbeFn;
   private readonly findRustBinaryFn: () => string | null;
 
   constructor(
@@ -289,6 +327,7 @@ export class RemoteInputInjector {
       watchdogMs?: number;
       platform?: NodeJS.Platform;
       spawnFn?: typeof spawn;
+      execFileFn?: ExecFileProbeFn;
       findRustBinary?: () => string | null;
     },
   ) {
@@ -296,6 +335,7 @@ export class RemoteInputInjector {
     this.watchdogMs = opts?.watchdogMs ?? DEFAULT_KEY_HOLD_WATCHDOG_MS;
     this.platform = opts?.platform ?? process.platform;
     this.spawnFn = opts?.spawnFn ?? spawn;
+    this.execFileFn = opts?.execFileFn ?? execFile;
     this.findRustBinaryFn = opts?.findRustBinary ?? (() => this.findRustInputBinary());
   }
 
@@ -357,9 +397,101 @@ export class RemoteInputInjector {
     return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
   }
 
+  async probeCapabilityAsync(): Promise<RemoteInputCapability> {
+    if (this.customBackend) {
+      return {
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: 'win32_vigem',
+      };
+    }
+    if (this.platform === 'win32') {
+      const gp = await this.probeWinGamepadCapabilityAsync();
+      return {
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: gp.available,
+        gamepadBackend: gp.backend,
+      };
+    }
+    if (this.platform === 'linux') {
+      const tool = this.detectLinuxTool();
+      if (tool === 'xdotool') {
+        return {
+          available: true,
+          backend: 'linux_xdotool',
+          gamepadAvailable: false,
+          gamepadBackend: 'none',
+        };
+      }
+    }
+    return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
+  }
+
+  private parseGamepadProbeOutput(stdout: string): { available: boolean; backend: 'win32_vigem' | 'none' } {
+    try {
+      const parsed = JSON.parse(stdout.trim()) as { gamepad?: unknown; gamepadBackend?: unknown };
+      const available = parsed.gamepad === true;
+      const backend: 'win32_vigem' | 'none' =
+        available && parsed.gamepadBackend === 'win32_vigem' ? 'win32_vigem' : 'none';
+      return { available, backend };
+    } catch {
+      return { available: false, backend: 'none' };
+    }
+  }
+
+  private probeWinGamepadCapabilityAsync(): Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }> {
+    const now = Date.now();
+    if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < GAMEPAD_PROBE_CACHE_TTL_MS) {
+      return Promise.resolve({
+        available: this.cachedGamepadProbe.available,
+        backend: this.cachedGamepadProbe.backend,
+      });
+    }
+    if (this.inflightGamepadProbe) {
+      return this.inflightGamepadProbe;
+    }
+    const rustBin = this.findRustBinaryFn();
+    if (!rustBin) {
+      this.cachedGamepadProbe = { at: now, available: false, backend: 'none' };
+      return Promise.resolve({ available: false, backend: 'none' });
+    }
+
+    let settled = false;
+    const promise = new Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }>((resolve) => {
+      const finish = (result: { available: boolean; backend: 'win32_vigem' | 'none' }) => {
+        settled = true;
+        this.cachedGamepadProbe = { at: Date.now(), ...result };
+        this.inflightGamepadProbe = null;
+        resolve(result);
+      };
+      try {
+        this.execFileFn(
+          rustBin,
+          ['--probe'],
+          { timeout: 1500, windowsHide: true, encoding: 'utf8' },
+          (err, stdout) => {
+            const result =
+              !err && typeof stdout === 'string'
+                ? this.parseGamepadProbeOutput(stdout)
+                : { available: false, backend: 'none' as const };
+            finish(result);
+          },
+        );
+      } catch {
+        finish({ available: false, backend: 'none' });
+      }
+    });
+    if (!settled) {
+      this.inflightGamepadProbe = promise;
+    }
+    return promise;
+  }
+
   private probeWinGamepadCapability(): { available: boolean; backend: 'win32_vigem' | 'none' } {
     const now = Date.now();
-    if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < 10_000) {
+    if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < GAMEPAD_PROBE_CACHE_TTL_MS) {
       return { available: this.cachedGamepadProbe.available, backend: this.cachedGamepadProbe.backend };
     }
     const rustBin = this.findRustBinaryFn();
@@ -374,12 +506,9 @@ export class RemoteInputInjector {
         encoding: 'utf8',
       });
       if (res.status === 0 && typeof res.stdout === 'string') {
-        const parsed = JSON.parse(res.stdout.trim()) as { gamepad?: unknown; gamepadBackend?: unknown };
-        const available = parsed.gamepad === true;
-        const backend: 'win32_vigem' | 'none' =
-          available && parsed.gamepadBackend === 'win32_vigem' ? 'win32_vigem' : 'none';
-        this.cachedGamepadProbe = { at: now, available, backend };
-        return { available, backend };
+        const result = this.parseGamepadProbeOutput(res.stdout);
+        this.cachedGamepadProbe = { at: now, ...result };
+        return result;
       }
     } catch {
       // ignore probe errors
@@ -702,27 +831,7 @@ export class RemoteInputInjector {
   }
 
   private findRustInputBinary(): string | null {
-    if (this.platform !== 'win32') return null;
-    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '';
-    const candidates: string[] = [];
-    if (resourcesPath) {
-      candidates.push(path.join(resourcesPath, 'bin', 'balacopapo-remote-input.exe'));
-    }
-    candidates.push(path.resolve(__dirname, '..', 'resources', 'bin', 'balacopapo-remote-input.exe'));
-    candidates.push(
-      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'release', 'balacopapo-remote-input.exe'),
-    );
-    candidates.push(
-      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'debug', 'balacopapo-remote-input.exe'),
-    );
-    for (const candidate of candidates) {
-      try {
-        if (fs.existsSync(candidate)) return candidate;
-      } catch {
-        // ignore fs errors
-      }
-    }
-    return null;
+    return findRemoteInputBinary(this.platform);
   }
 
   private attachWinHelper(child: ChildProcess, supportsWindowAndRel: boolean): void {

@@ -366,7 +366,10 @@ export class OverlayManager {
       },
     });
     this.win.setAlwaysOnTop(true, 'pop-up-menu');
-    this.win.setIgnoreMouseEvents(true, { forward: true });
+    // Omit `{ forward: true }`: on Windows it runs a continuous 60Hz global cursor
+    // poll (`GetCursorPos` + hit-test + `WM_MOUSEMOVE`) for this fullscreen transparent
+    // window even though `overlayHtml.ts` applies `pointer-events: none` everywhere.
+    this.win.setIgnoreMouseEvents(true);
     this.win.on('closed', () => {
       this.win = null;
       this.ready = false;

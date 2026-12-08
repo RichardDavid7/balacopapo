@@ -394,4 +394,16 @@ describe('OverlayManager (M4a)', () => {
     expect(OVERLAY_SHELL_HTML).toContain('animation: fadeout 3.2s ease-out forwards;');
     expect(OVERLAY_SHELL_HTML).toContain('setTimeout(function() { el.remove(); }, 3300);');
   });
+
+  it('calls setIgnoreMouseEvents(true) without { forward: true } to avoid continuous Windows cursor polling', () => {
+    const mgr = new OverlayManager();
+    mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+
+    expect(mockState.windows).toHaveLength(1);
+    const win = mockState.windows[0]!;
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledTimes(1);
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(win.setIgnoreMouseEvents.mock.calls[0]).toEqual([true]);
+    mgr.destroy();
+  });
 });

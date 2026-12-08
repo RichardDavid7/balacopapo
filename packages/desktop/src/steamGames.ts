@@ -30,6 +30,8 @@ export interface SteamGame {
 const INDEX_TTL_MS = 60_000;
 
 let indexCache: { at: number; games: SteamGame[] } | null = null;
+let rootsCache: { at: number; roots: string[] } | null = null;
+let accountIdCache: { at: number; accountId: string | null } | null = null;
 
 // ─── VDF / ACF parsing ──────────────────────────────────────────────────────
 
@@ -223,12 +225,29 @@ export async function refreshWinSteamRegistryCache(): Promise<void> {
         execRegQuery(['query', 'HKCU\\Software\\Valve\\Steam\\Apps', '/s', '/v', 'Running']),
       ]);
 
+      let rootsChanged = false;
+      let activeUserChanged = false;
       if (steamPathOut !== null) {
         const parsedRoot = parseWinSteamPathReg(steamPathOut);
-        cachedWinSteamRoots = parsedRoot ? [parsedRoot] : [];
+        const nextRoots = parsedRoot ? [parsedRoot] : [];
+        if (
+          nextRoots.length !== cachedWinSteamRoots.length ||
+          nextRoots.some((root, i) => root !== cachedWinSteamRoots[i])
+        ) {
+          cachedWinSteamRoots = nextRoots;
+          rootsChanged = true;
+        }
       }
       if (activeUserOut !== null) {
-        cachedWinActiveUser = parseWinSteamActiveUserReg(activeUserOut);
+        const nextUser = parseWinSteamActiveUserReg(activeUserOut);
+        if (nextUser !== cachedWinActiveUser) {
+          cachedWinActiveUser = nextUser;
+          activeUserChanged = true;
+        }
+      }
+      if (rootsChanged || activeUserChanged) {
+        rootsCache = null;
+        accountIdCache = null;
       }
       if (runningAppsOut !== null) {
         cachedWinRunningAppIds = parseWinSteamRunningAppsReg(runningAppsOut);
@@ -291,22 +310,38 @@ export function parseLoginUsersVdf(text: string): string | null {
  * (when provided/cached) or from `<root>/config/loginusers.vdf`.
  */
 export function getActiveSteamAccountId(
-  roots: string[] = getSteamRoots(),
-  winActiveUser: string | null = cachedWinActiveUser,
+  roots?: string[],
+  winActiveUser?: string | null,
 ): string | null {
-  if (winActiveUser && /^[1-9]\d{0,11}$/.test(winActiveUser.trim())) {
-    return winActiveUser.trim();
+  const useCache = roots === undefined && winActiveUser === undefined;
+  if (useCache && accountIdCache && Date.now() - accountIdCache.at < INDEX_TTL_MS) {
+    return accountIdCache.accountId;
   }
-  for (const root of roots) {
-    try {
-      const text = fs.readFileSync(path.join(root, 'config', 'loginusers.vdf'), 'utf-8');
-      const accountId = parseLoginUsersVdf(text);
-      if (accountId) return accountId;
-    } catch {
-      // Missing or unreadable loginusers.vdf in this root
+
+  const effectiveActiveUser = winActiveUser !== undefined ? winActiveUser : cachedWinActiveUser;
+  let resolved: string | null = null;
+  if (effectiveActiveUser && /^[1-9]\d{0,11}$/.test(effectiveActiveUser.trim())) {
+    resolved = effectiveActiveUser.trim();
+  } else {
+    const effectiveRoots = roots !== undefined ? roots : getSteamRoots();
+    for (const root of effectiveRoots) {
+      try {
+        const text = fs.readFileSync(path.join(root, 'config', 'loginusers.vdf'), 'utf-8');
+        const accountId = parseLoginUsersVdf(text);
+        if (accountId) {
+          resolved = accountId;
+          break;
+        }
+      } catch {
+        // Missing or unreadable loginusers.vdf in this root
+      }
     }
   }
-  return null;
+
+  if (useCache) {
+    accountIdCache = { at: Date.now(), accountId: resolved };
+  }
+  return resolved;
 }
 
 // ─── Root discovery ─────────────────────────────────────────────────────────
@@ -317,27 +352,36 @@ export function getActiveSteamAccountId(
  * nonexistent candidates are dropped.
  */
 export function getSteamRoots(
-  home: string = os.homedir(),
-  platform: NodeJS.Platform = process.platform,
+  home?: string,
+  platform?: NodeJS.Platform,
   extraWinRoots?: string[],
 ): string[] {
+  const useCache =
+    (home === undefined && platform === undefined && extraWinRoots === undefined) ||
+    (home === os.homedir() && platform === process.platform && extraWinRoots === undefined);
+  if (useCache && rootsCache && Date.now() - rootsCache.at < INDEX_TTL_MS) {
+    return rootsCache.roots;
+  }
+
+  const effectiveHome = home ?? os.homedir();
+  const effectivePlatform = platform ?? process.platform;
   let candidates: string[];
-  if (platform === 'win32') {
+  if (effectivePlatform === 'win32') {
     candidates = [
       ...(extraWinRoots ?? getCachedWinSteamRoots()),
       path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
       path.join(process.env['ProgramFiles'] || 'C:\\Program Files', 'Steam'),
     ];
-  } else if (platform === 'darwin') {
+  } else if (effectivePlatform === 'darwin') {
     candidates = [
-      path.join(home, 'Library', 'Application Support', 'Steam'),
+      path.join(effectiveHome, 'Library', 'Application Support', 'Steam'),
     ];
   } else {
     candidates = [
-      path.join(home, '.steam', 'steam'),
-      path.join(home, '.local', 'share', 'Steam'),
-      path.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
-      path.join(home, 'snap', 'steam', 'common', '.local', 'share', 'Steam'),
+      path.join(effectiveHome, '.steam', 'steam'),
+      path.join(effectiveHome, '.local', 'share', 'Steam'),
+      path.join(effectiveHome, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
+      path.join(effectiveHome, 'snap', 'steam', 'common', '.local', 'share', 'Steam'),
     ];
   }
 
@@ -355,6 +399,9 @@ export function getSteamRoots(
       seen.add(real);
       roots.push(real);
     }
+  }
+  if (useCache) {
+    rootsCache = { at: Date.now(), roots };
   }
   return roots;
 }
@@ -434,6 +481,8 @@ function readManifests(lib: string): SteamGame[] {
 /** Drop the index cache (test hook; also used after library changes). */
 export function resetSteamIndexCache(): void {
   indexCache = null;
+  rootsCache = null;
+  accountIdCache = null;
 }
 
 /**
@@ -442,14 +491,15 @@ export function resetSteamIndexCache(): void {
  * re-reading manifests, while installs/uninstalls still show up within a
  * minute. Pass force=true to bypass.
  */
-export function loadSteamIndex(roots: string[] = getSteamRoots(), force = false): SteamGame[] {
+export function loadSteamIndex(roots?: string[], force = false): SteamGame[] {
   if (!force && indexCache && Date.now() - indexCache.at < INDEX_TTL_MS) {
     return indexCache.games;
   }
 
+  const effectiveRoots = roots ?? getSteamRoots();
   const games: SteamGame[] = [];
   const seenAppIds = new Set<number>();
-  for (const root of roots) {
+  for (const root of effectiveRoots) {
     for (const lib of libraryPathsForRoot(root)) {
       for (const game of readManifests(lib)) {
         if (seenAppIds.has(game.appId)) continue; // Same library via two roots

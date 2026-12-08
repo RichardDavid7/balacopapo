@@ -1207,7 +1207,7 @@ function registerIpcHandlers(): void {
   // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow mainFrame + OS confirmation)
   ipcMain.handle('remote-input:capability', (event) => {
     if (!isTrustedMainFrame(event)) return { available: false, backend: 'none' };
-    return remoteInputInjector.probeCapability();
+    return remoteInputInjector.probeCapabilityAsync();
   });
   ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null, sourceId?: string | null) => {
     if (!isTrustedMainFrame(event)) return;

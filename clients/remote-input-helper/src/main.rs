@@ -13,14 +13,20 @@ fn main() {
         println!("{{\"mouseKeyboard\":false,\"gamepad\":false,\"gamepadBackend\":\"none\"}}");
         return;
     }
+    if std::env::args().any(|a| a == "--keywatch") {
+        eprintln!("balacopapo-remote-input --keywatch only runs on Windows.");
+        std::process::exit(1);
+    }
     eprintln!("balacopapo-remote-input only runs on Windows.");
     std::process::exit(1);
 }
 
 #[cfg(target_os = "windows")]
 mod win_input {
-    use std::io::{self, BufRead};
+    use std::io::{self, BufRead, Write};
     use std::mem::{size_of, zeroed};
+    use std::sync::mpsc::{self, TryRecvError};
+    use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -28,8 +34,8 @@ mod win_input {
         SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+        KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE,
         MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
         MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
         MOUSEEVENTF_WHEEL, MOUSEINPUT,
@@ -865,6 +871,172 @@ mod win_input {
         true
     }
 
+    const MAX_WATCHED_VKS: usize = 128;
+
+    enum KeywatchCommand {
+        Update(Vec<u16>),
+        Quit,
+    }
+
+    pub fn parse_vk_token(token: &str) -> Option<u16> {
+        let parsed = if let Some(hex) = token
+            .strip_prefix("0x")
+            .or_else(|| token.strip_prefix("0X"))
+        {
+            u16::from_str_radix(hex, 16).ok()?
+        } else {
+            token.parse::<u16>().ok()?
+        };
+        if (1..=254).contains(&parsed) {
+            Some(parsed)
+        } else {
+            None
+        }
+    }
+
+    pub fn parse_watch_line(line: &str) -> Option<Vec<u16>> {
+        let mut parts = line.split_whitespace();
+        if parts.next()? != "WATCH" {
+            return None;
+        }
+        let mut seen = [false; 256];
+        let mut vks = Vec::new();
+        for token in parts {
+            if vks.len() >= MAX_WATCHED_VKS {
+                break;
+            }
+            if let Some(vk) = parse_vk_token(token) {
+                let idx = vk as usize;
+                if !seen[idx] {
+                    seen[idx] = true;
+                    vks.push(vk);
+                }
+            }
+        }
+        Some(vks)
+    }
+
+    pub fn apply_watch_update(
+        watched_vks: &mut Vec<u16>,
+        down: &mut [bool; 256],
+        next_vks: Vec<u16>,
+    ) {
+        let mut next_set = [false; 256];
+        for &vk in &next_vks {
+            if (1..=254).contains(&vk) {
+                next_set[vk as usize] = true;
+            }
+        }
+        for &old_vk in watched_vks.iter() {
+            let idx = old_vk as usize;
+            if idx < 256 && !next_set[idx] {
+                down[idx] = false;
+            }
+        }
+        *watched_vks = next_vks;
+    }
+
+    pub fn poll_keywatch_tick<F, W>(
+        watched_vks: &[u16],
+        down: &mut [bool; 256],
+        mut is_vk_down: F,
+        out: &mut W,
+    ) -> io::Result<bool>
+    where
+        F: FnMut(u16) -> bool,
+        W: Write,
+    {
+        let mut wrote = false;
+        for &vk in watched_vks {
+            let idx = vk as usize;
+            if idx == 0 || idx > 254 {
+                continue;
+            }
+            let is_down = is_vk_down(vk);
+            if is_down != down[idx] {
+                down[idx] = is_down;
+                if is_down {
+                    writeln!(out, "KD {}", vk)?;
+                } else {
+                    writeln!(out, "KU {}", vk)?;
+                }
+                wrote = true;
+            }
+        }
+        if wrote {
+            out.flush()?;
+        }
+        Ok(wrote)
+    }
+
+    /// Hook-free global key/button watcher using `GetAsyncKeyState` polling (10ms).
+    /// Never installs `SetWindowsHookEx` (`WH_MOUSE_LL` / `WH_KEYBOARD_LL`), so
+    /// high-polling-rate mice (1k–8kHz) never stall across Windows.
+    fn run_keywatch() {
+        let (tx, rx) = mpsc::channel::<KeywatchCommand>();
+
+        std::thread::spawn(move || {
+            let stdin = io::stdin();
+            for line in stdin.lock().lines() {
+                let Ok(text) = line else {
+                    break;
+                };
+                let trimmed = text.trim();
+                if trimmed == "Q" {
+                    let _ = tx.send(KeywatchCommand::Quit);
+                    break;
+                }
+                if let Some(vks) = parse_watch_line(trimmed) {
+                    if tx.send(KeywatchCommand::Update(vks)).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let mut watched_vks: Vec<u16> = Vec::new();
+        let mut down = [false; 256];
+        let stdout = io::stdout();
+        let mut out = stdout.lock();
+
+        loop {
+            loop {
+                match rx.try_recv() {
+                    Ok(KeywatchCommand::Update(next_vks)) => {
+                        apply_watch_update(&mut watched_vks, &mut down, next_vks);
+                    }
+                    Ok(KeywatchCommand::Quit) | Err(TryRecvError::Disconnected) => {
+                        return;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+
+            if watched_vks.is_empty() {
+                match rx.recv() {
+                    Ok(KeywatchCommand::Update(next_vks)) => {
+                        apply_watch_update(&mut watched_vks, &mut down, next_vks);
+                    }
+                    Ok(KeywatchCommand::Quit) | Err(_) => return,
+                }
+                continue;
+            }
+
+            if poll_keywatch_tick(
+                &watched_vks,
+                &mut down,
+                |vk| unsafe { (GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000) != 0 },
+                &mut out,
+            )
+            .is_err()
+            {
+                return;
+            }
+
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     pub fn run() {
         if std::env::args().any(|a| a == "--probe") {
             let gamepad = vigem::VigemManager::probe_available();
@@ -873,6 +1045,10 @@ mod win_input {
                 "{{\"mouseKeyboard\":true,\"gamepad\":{},\"gamepadBackend\":\"{}\"}}",
                 gamepad, backend
             );
+            return;
+        }
+        if std::env::args().any(|a| a == "--keywatch") {
+            run_keywatch();
             return;
         }
         enable_dpi_awareness();
@@ -956,6 +1132,81 @@ mod win_input {
             assert!(parse_gamepad_command(&mut invalid_slot).is_none());
             let mut zero_slot = "0 0 0 0 0 0 0 0".split_whitespace();
             assert!(parse_gamepad_command(&mut zero_slot).is_none());
+        }
+
+        #[test]
+        fn parses_watch_line_with_decimal_hex_dedup_range_and_cap() {
+            assert_eq!(
+                parse_watch_line("WATCH 162 164 27 0x05"),
+                Some(vec![162, 164, 27, 5])
+            );
+            assert_eq!(
+                parse_watch_line("WATCH 162 0xa2 0xA2 27 27 0x05 5"),
+                Some(vec![162, 27, 5])
+            );
+            assert_eq!(
+                parse_watch_line("WATCH 0 255 256 -1 bogus 0x00 0xFF 0x100 1 254"),
+                Some(vec![1, 254])
+            );
+            assert_eq!(parse_watch_line("WATCH"), Some(vec![]));
+            assert_eq!(parse_watch_line("WATCH   "), Some(vec![]));
+            assert_eq!(parse_watch_line("PING"), None);
+            assert_eq!(parse_watch_line(""), None);
+
+            let mut over_cap = String::from("WATCH");
+            for vk in 1u16..=150 {
+                over_cap.push(' ');
+                over_cap.push_str(&vk.to_string());
+            }
+            let capped = parse_watch_line(&over_cap).expect("valid WATCH command");
+            assert_eq!(capped.len(), MAX_WATCHED_VKS);
+            assert_eq!(capped.first().copied(), Some(1));
+            assert_eq!(capped.last().copied(), Some(MAX_WATCHED_VKS as u16));
+        }
+
+        #[test]
+        fn keywatch_tick_emits_kd_ku_diffs_and_clears_removed_vks() {
+            let mut watched = vec![162, 164, 27];
+            let mut down = [false; 256];
+            let mut out: Vec<u8> = Vec::new();
+
+            // Idle tick -> nothing emitted
+            assert!(!poll_keywatch_tick(&watched, &mut down, |_| false, &mut out).unwrap());
+            assert!(out.is_empty());
+
+            // Press 162 and 27
+            assert!(
+                poll_keywatch_tick(&watched, &mut down, |vk| vk == 162 || vk == 27, &mut out)
+                    .unwrap()
+            );
+            assert_eq!(String::from_utf8(out.clone()).unwrap(), "KD 162\nKD 27\n");
+            assert!(down[162]);
+            assert!(!down[164]);
+            assert!(down[27]);
+
+            // Still held -> no duplicate events
+            out.clear();
+            assert!(
+                !poll_keywatch_tick(&watched, &mut down, |vk| vk == 162 || vk == 27, &mut out)
+                    .unwrap()
+            );
+            assert!(out.is_empty());
+
+            // Release 27 while 162 remains held
+            assert!(poll_keywatch_tick(&watched, &mut down, |vk| vk == 162, &mut out).unwrap());
+            assert_eq!(String::from_utf8(out.clone()).unwrap(), "KU 27\n");
+            assert!(down[162]);
+            assert!(!down[27]);
+
+            // Removing 162 via a new WATCH resets down[162] so it cannot stay stuck
+            apply_watch_update(&mut watched, &mut down, vec![164, 27]);
+            assert!(!down[162]);
+
+            // Re-adding 162 while pressed cleanly emits KD 162 again
+            out.clear();
+            apply_watch_update(&mut watched, &mut down, vec![162, 164, 27]);
+            assert!(poll_keywatch_tick(&watched, &mut down, |vk| vk == 162, &mut out).unwrap());
+            assert_eq!(String::from_utf8(out).unwrap(), "KD 162\n");
         }
     }
 }

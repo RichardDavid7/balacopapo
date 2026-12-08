@@ -1,9 +1,11 @@
 import type { UiohookKeyboardEvent, UiohookMouseEvent } from 'uiohook-napi';
 import { app, BrowserWindow, systemPreferences } from 'electron';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GlobalShortcutsPortal } from './globalShortcutsPortal';
 import { isWayland, PortalKeybindStatus } from './portalShortcut';
+import { DOM_CODE_TO_WIN32_VK, findRemoteInputBinary } from './remoteInputInjector';
 
 // ---------------------------------------------------------------------------
 // Uiohook keycode → DOM event.code mapping
@@ -53,7 +55,7 @@ const UIOHOOK_TO_DOM_CODE: Record<number, string> = {
 };
 
 /** djb2 hash — must match codeToNumeric() in KeybindsPanel.tsx */
-function djb2(code: string): number {
+export function djb2(code: string): number {
   let hash = 5381;
   for (let i = 0; i < code.length; i++) {
     hash = ((hash << 5) + hash + code.charCodeAt(i)) | 0;
@@ -67,6 +69,119 @@ for (const [keycode, domCode] of Object.entries(UIOHOOK_TO_DOM_CODE)) {
   UIOHOOK_TO_HASH.set(Number(keycode), djb2(domCode));
 }
 
+// Pre-compute: Win32 VK ↔ djb2 hash (used on Windows instead of uiohook-napi
+// so we NEVER install a synchronous WH_MOUSE_LL hook that stalls the cursor).
+const HASH_TO_WIN32_VK = new Map<number, number>();
+const WIN32_VK_TO_HASHES = new Map<number, number[]>();
+for (const [domCode, vk] of Object.entries(DOM_CODE_TO_WIN32_VK)) {
+  const hash = djb2(domCode);
+  HASH_TO_WIN32_VK.set(hash, vk);
+  const existing = WIN32_VK_TO_HASHES.get(vk);
+  if (existing) {
+    if (!existing.includes(hash)) existing.push(hash);
+  } else {
+    WIN32_VK_TO_HASHES.set(vk, [hash]);
+  }
+}
+
+// Aligned with useKeybinds.ts ({ 1: 3, 3: 4, 4: 5 } browser → uiohook button ids)
+const MOUSE_BUTTON_TO_WIN32_VK: Record<number, number> = {
+  3: 0x04, // VK_MBUTTON
+  4: 0x05, // VK_XBUTTON1
+  5: 0x06, // VK_XBUTTON2
+};
+const WIN32_VK_TO_MOUSE_BUTTON: Record<number, number> = {
+  0x04: 3,
+  0x05: 4,
+  0x06: 5,
+};
+
+// Panic kill-switch VKs always watched when active on Windows:
+// ControlLeft (0xa2), ControlRight (0xa3), AltLeft (0xa4), AltRight (0xa5), Escape (0x1b)
+const WIN32_PANIC_VKS: readonly number[] = [0xa2, 0xa3, 0xa4, 0xa5, 0x1b];
+
+const WIN32_KEYWATCH_PS_SCRIPT = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class BpKeywatch {
+  [DllImport("user32.dll")]
+  public static extern short GetAsyncKeyState(int vKey);
+
+  private static readonly object Sync = new object();
+  private static int[] Watched = new int[0];
+  private static volatile bool StopFlag = false;
+
+  private static int[] ParseWatch(string line) {
+    var parts = line.Split(new[] { ' ', '\\t' }, StringSplitOptions.RemoveEmptyEntries);
+    if (parts.Length == 0 || parts[0] != "WATCH") return null;
+    var seen = new bool[256];
+    var list = new List<int>();
+    for (int i = 1; i < parts.Length && list.Count < 128; i++) {
+      int vk;
+      var tok = parts[i];
+      bool ok = tok.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        ? int.TryParse(tok.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out vk)
+        : int.TryParse(tok, NumberStyles.Integer, CultureInfo.InvariantCulture, out vk);
+      if (ok && vk >= 1 && vk <= 254 && !seen[vk]) {
+        seen[vk] = true;
+        list.Add(vk);
+      }
+    }
+    return list.ToArray();
+  }
+
+  public static void Run() {
+    var reader = new Thread(() => {
+      try {
+        string line;
+        while ((line = Console.In.ReadLine()) != null) {
+          var trimmed = line.Trim();
+          if (trimmed == "Q") { StopFlag = true; break; }
+          var next = ParseWatch(trimmed);
+          if (next != null) {
+            lock (Sync) { Watched = next; }
+          }
+        }
+      } catch { }
+      StopFlag = true;
+    });
+    reader.IsBackground = true;
+    reader.Start();
+
+    var down = new bool[256];
+    var active = new bool[256];
+    while (!StopFlag) {
+      int[] current;
+      lock (Sync) { current = Watched; }
+      Array.Clear(active, 0, 256);
+      for (int i = 0; i < current.Length; i++) active[current[i]] = true;
+      for (int vk = 1; vk <= 254; vk++) {
+        if (!active[vk]) down[vk] = false;
+      }
+      bool wrote = false;
+      for (int i = 0; i < current.Length; i++) {
+        int vk = current[i];
+        bool isDown = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        if (isDown != down[vk]) {
+          down[vk] = isDown;
+          Console.Out.WriteLine((isDown ? "KD " : "KU ") + vk);
+          wrote = true;
+        }
+      }
+      if (wrote) Console.Out.Flush();
+      Thread.Sleep(15);
+    }
+  }
+}
+"@
+[BpKeywatch]::Run()
+`;
+
 const PANIC_CTRL_HASHES = [djb2('ControlLeft'), djb2('ControlRight')];
 const PANIC_ALT_HASHES = [djb2('AltLeft'), djb2('AltRight')];
 const PANIC_ESCAPE_HASH = djb2('Escape');
@@ -77,10 +192,16 @@ export function isPanicKillSwitchPressed(pressedKeys: ReadonlySet<number>): bool
   return hasCtrl && hasAlt && pressedKeys.has(PANIC_ESCAPE_HASH);
 }
 
-interface KeybindConfig {
+export interface KeybindConfig {
   actionId: string;
   keys: number[];
   mouseButton?: number;
+}
+
+export interface KeybindManagerOptions {
+  platform?: NodeJS.Platform;
+  spawnFn?: typeof spawn;
+  findHelperBinary?: () => string | null;
 }
 
 export class KeybindManager {
@@ -90,9 +211,14 @@ export class KeybindManager {
   private window: BrowserWindow | null = null;
   private started = false;
   private hook?: typeof import('uiohook-napi').uIOhook;
+  private winWatcher: ChildProcess | null = null;
+  private winStdoutBuf = '';
   private portal?: GlobalShortcutsPortal;
   private portalRegistered = false;
-  private portalStatus: PortalKeybindStatus | null = isWayland() ? { state: 'idle', shortcuts: {} } : null;
+  private portalStatus: PortalKeybindStatus | null;
+  private readonly platform: NodeJS.Platform;
+  private readonly spawnFn: typeof spawn;
+  private readonly findHelperBinary: () => string | null;
 
   getPortalStatus(): PortalKeybindStatus | null { return this.portalStatus; }
   isHookRunning(): boolean { return this.started; }
@@ -125,7 +251,14 @@ export class KeybindManager {
     void this.portal.start();
   }
 
-  constructor() {
+  constructor(opts?: KeybindManagerOptions) {
+    this.platform = opts?.platform ?? process.platform;
+    this.spawnFn = opts?.spawnFn ?? spawn;
+    this.findHelperBinary = opts?.findHelperBinary ?? (() => findRemoteInputBinary(this.platform));
+    const waylandActive = opts?.platform !== undefined
+      ? opts.platform === 'linux' && isWayland(opts.platform)
+      : isWayland();
+    this.portalStatus = waylandActive ? { state: 'idle', shortcuts: {} } : null;
     this.onKeyDown = this.onKeyDown.bind(this);
     this.onKeyUp = this.onKeyUp.bind(this);
     this.onMouseDown = this.onMouseDown.bind(this);
@@ -166,6 +299,8 @@ export class KeybindManager {
     }
     if (keybinds.length > 0 && !this.started) {
       this.start();
+    } else if (keybinds.length > 0 && this.started && this.platform === 'win32') {
+      this.syncWinWatchedKeys();
     }
     if (keybinds.length === 0 && this.started) {
       this.stop();
@@ -174,7 +309,11 @@ export class KeybindManager {
 
   private start(): void {
     if (this.started) return;
-    if (process.platform === 'darwin') {
+    if (this.platform === 'win32') {
+      this.startWinKeywatch();
+      return;
+    }
+    if (this.platform === 'darwin') {
       const trusted = systemPreferences.isTrustedAccessibilityClient(true);
       this.sendAccessibilityStatus(trusted);
       if (!trusted) return;
@@ -192,8 +331,191 @@ export class KeybindManager {
     } catch (err) {
       this.removeHookListeners();
       console.error('[KeybindManager] Failed to start uiohook:', err);
-      this.window?.webContents.send('keybind-hook-error', { message: String(err) });
+      if (this.window && !this.window.isDestroyed()) {
+        this.window.webContents.send('keybind-hook-error', { message: String(err) });
+      }
     }
+  }
+
+  private startWinKeywatch(): void {
+    if (this.started) return;
+    try {
+      const rustBin = this.findHelperBinary();
+      let child: ChildProcess;
+      if (rustBin) {
+        child = this.spawnFn(rustBin, ['--keywatch'], {
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'ignore'],
+        });
+      } else {
+        const encoded = Buffer.from(WIN32_KEYWATCH_PS_SCRIPT, 'utf16le').toString('base64');
+        child = this.spawnFn(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+          { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
+        );
+      }
+
+      this.winWatcher = child;
+      this.winStdoutBuf = '';
+
+      child.stdin?.on('error', () => {
+        // ignore async EPIPE/EOF errors on keywatch shutdown
+      });
+      child.stdout?.on('error', () => {
+        // ignore stdout pipe errors on keywatch shutdown
+      });
+      child.stdout?.on('data', (chunk: Buffer | string) => {
+        if (this.winWatcher !== child) return;
+        this.winStdoutBuf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        let nlIdx = this.winStdoutBuf.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = this.winStdoutBuf.slice(0, nlIdx).trim();
+          this.winStdoutBuf = this.winStdoutBuf.slice(nlIdx + 1);
+          if (line.length > 0) {
+            this.handleWinKeywatchLine(line);
+          }
+          nlIdx = this.winStdoutBuf.indexOf('\n');
+        }
+      });
+      child.on('error', (err) => {
+        if (this.winWatcher === child) {
+          this.winWatcher = null;
+          this.winStdoutBuf = '';
+          this.started = false;
+          console.error('[KeybindManager] Windows keywatch error:', err);
+          if (this.window && !this.window.isDestroyed()) {
+            this.window.webContents.send('keybind-hook-error', { message: String(err) });
+          }
+        }
+      });
+      child.on('exit', () => {
+        if (this.winWatcher === child) {
+          this.winWatcher = null;
+          this.winStdoutBuf = '';
+          this.started = false;
+        }
+      });
+
+      this.started = true;
+      this.syncWinWatchedKeys();
+    } catch (err) {
+      this.winWatcher = null;
+      this.winStdoutBuf = '';
+      this.started = false;
+      console.error('[KeybindManager] Failed to start Windows keywatch:', err);
+      if (this.window && !this.window.isDestroyed()) {
+        this.window.webContents.send('keybind-hook-error', { message: String(err) });
+      }
+    }
+  }
+
+  private computeWatchedWinVks(): number[] {
+    const vks = new Set<number>(WIN32_PANIC_VKS);
+    for (const kb of this.keybinds) {
+      for (const keyHash of kb.keys) {
+        const vk = HASH_TO_WIN32_VK.get(keyHash);
+        if (vk !== undefined) vks.add(vk);
+      }
+      if (kb.mouseButton !== undefined) {
+        const mouseVk = MOUSE_BUTTON_TO_WIN32_VK[kb.mouseButton];
+        if (mouseVk !== undefined) vks.add(mouseVk);
+      }
+    }
+    return Array.from(vks).sort((a, b) => a - b);
+  }
+
+  private syncWinWatchedKeys(): void {
+    const vks = this.computeWatchedWinVks();
+    const watchedSet = new Set(vks);
+    for (const hash of this.pressedKeys) {
+      const vk = HASH_TO_WIN32_VK.get(hash);
+      if (vk === undefined || !watchedSet.has(vk)) {
+        this.pressedKeys.delete(hash);
+      }
+    }
+    this.checkReleases();
+    this.writeWinWatchLine(`WATCH ${vks.join(' ')}`);
+  }
+
+  private writeWinWatchLine(line: string): void {
+    const child = this.winWatcher;
+    const stdin = child?.stdin;
+    if (!child || child.killed || !stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
+      return;
+    }
+    try {
+      stdin.write(`${line}\n`, () => {
+        // ignore async EPIPE/EOF on keywatch shutdown
+      });
+    } catch {
+      // ignore broken pipe on keywatch shutdown
+    }
+  }
+
+  private handleWinKeywatchLine(line: string): void {
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) return;
+    const cmd = parts[0];
+    if (cmd !== 'KD' && cmd !== 'KU') return;
+    const vk = Number.parseInt(parts[1]!, 10);
+    if (!Number.isInteger(vk) || vk < 1 || vk > 254) return;
+    const isDown = cmd === 'KD';
+
+    const mouseButton = WIN32_VK_TO_MOUSE_BUTTON[vk];
+    if (mouseButton !== undefined) {
+      if (isDown) {
+        this.evaluateKeybindsWithMouse(mouseButton);
+      } else {
+        this.checkMouseReleases(mouseButton);
+      }
+      return;
+    }
+
+    const hashes = WIN32_VK_TO_HASHES.get(vk);
+    if (!hashes) return;
+    if (isDown) {
+      for (const hash of hashes) this.pressedKeys.add(hash);
+      this.evaluateKeybinds();
+    } else {
+      for (const hash of hashes) this.pressedKeys.delete(hash);
+      this.checkReleases();
+    }
+  }
+
+  private teardownWinKeywatch(): void {
+    const child = this.winWatcher;
+    this.winWatcher = null;
+    this.winStdoutBuf = '';
+    if (!child) return;
+
+    child.stdin?.on('error', () => {
+      // ignore async EPIPE/EOF on keywatch teardown
+    });
+
+    try {
+      const stdin = child.stdin;
+      if (stdin && !stdin.destroyed && !stdin.writableEnded && stdin.writable) {
+        stdin.write('Q\n', () => {
+          // ignore async EPIPE/EOF on teardown
+        });
+        if (!stdin.destroyed && !stdin.writableEnded) {
+          stdin.end(() => {
+            // ignore async teardown finish
+          });
+        }
+      }
+    } catch { /* ignore */ }
+
+    const killTimer = setTimeout(() => {
+      try {
+        if (!child.killed) child.kill();
+      } catch { /* ignore */ }
+    }, 80);
+    killTimer.unref?.();
+    child.once('exit', () => {
+      clearTimeout(killTimer);
+    });
   }
 
   stop(): void {
@@ -201,12 +523,13 @@ export class KeybindManager {
     this.portal = undefined;
     this.keybinds = [];
     if (this.portalStatus) this.sendPortalStatus({ state: 'idle', shortcuts: {} });
-    if (!this.started) return;
+    if (!this.started && !this.winWatcher) return;
     for (const actionId of this.activeActions) {
       this.sendAction(actionId, false);
     }
     this.activeActions.clear();
     this.pressedKeys.clear();
+    this.teardownWinKeywatch();
     this.removeHookListeners();
     try { this.hook?.stop(); } catch { /* ignore */ }
     this.started = false;
@@ -220,7 +543,7 @@ export class KeybindManager {
   }
 
   checkAccessibility(): boolean {
-    if (process.platform !== 'darwin') return true;
+    if (this.platform !== 'darwin') return true;
     return systemPreferences.isTrustedAccessibilityClient(false);
   }
 
