@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DmChannel, MemberWithUser, MessageWithUser, User } from '@backspace/shared';
 import { useAuthStore } from '../../stores/authStore';
 import { useSpaceStore } from '../../stores/spaceStore';
+import { useSocialStore } from '../../stores/socialStore';
 import { useComposerStore } from '../../stores/composerStore';
 import { useChannelPokeStore } from '../../stores/channelPokeStore';
 import { useContextMenuStore } from '../../stores/contextMenuStore';
@@ -91,6 +92,7 @@ beforeEach(() => {
     channelPermissions: new Map([['space-ch-1', PermissionBits.SEND_MESSAGES]]),
   });
   useComposerStore.setState({ states: new Map() });
+  useSocialStore.setState({ friends: [], requests: [] });
   useChannelPokeStore.getState().reset();
 });
 
@@ -100,6 +102,7 @@ afterEach(() => {
     currentSpaceId: null, dmChannels: [], members: [],
     channelToSpaceMap: new Map(), channelOriginMap: new Map(), channelPermissions: new Map(),
   });
+  useSocialStore.setState({ friends: [], requests: [] });
   useAuthStore.setState({ user: null, myRowIds: new Map() });
 });
 
@@ -109,7 +112,7 @@ describe('Message author context menu', () => {
     const { container } = renderChannel(dm.id, makeMessage(dm.id, true));
 
     rightClickAvatar(container, bob.id);
-    expect(menuLabels()).toEqual(['@Bob']);
+    expect(menuLabels()).toEqual(['@Bob', 'Add Friend']);
     fireEvent.click(screen.getByRole('menuitem', { name: '@Bob' }));
     await nextFrame();
 
@@ -127,7 +130,7 @@ describe('Message author context menu', () => {
     renderChannel('space-ch-1', makeMessage('space-ch-1', false));
 
     fireEvent.contextMenu(screen.getAllByText('Bobby')[0]!, { clientX: 20, clientY: 30 });
-    expect(menuLabels()).toEqual(['@Bobby', 'Poke']);
+    expect(menuLabels()).toEqual(['@Bobby', 'Poke', 'Add Friend']);
     fireEvent.click(screen.getByRole('menuitem', { name: '@Bobby' }));
     await nextFrame();
 
@@ -165,13 +168,13 @@ describe('Message author context menu', () => {
     expect(name).toHaveFocus();
 
     fireEvent.keyDown(name, { key: 'F10', shiftKey: true });
-    expect(menuLabels()).toEqual(['@Bobby', 'Poke']);
+    expect(menuLabels()).toEqual(['@Bobby', 'Poke', 'Add Friend']);
     expect(useContextMenuStore.getState().menu?.position).toEqual({ x: 116, y: 60 });
     expect(screen.getByRole('menuitem', { name: '@Bobby' }).closest('[role="menu"]')).toHaveFocus();
 
     act(() => useContextMenuStore.getState().close());
     fireEvent.keyDown(name, { key: 'ContextMenu' });
-    expect(menuLabels()).toEqual(['@Bobby', 'Poke']);
+    expect(menuLabels()).toEqual(['@Bobby', 'Poke', 'Add Friend']);
 
     act(() => useContextMenuStore.getState().close());
     fireEvent.keyDown(name, { key: 'F10' });
