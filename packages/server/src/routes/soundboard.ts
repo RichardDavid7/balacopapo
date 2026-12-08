@@ -800,9 +800,6 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     if (!source) {
       return sendError(reply, 404, 'not_found');
     }
-    if (source.scopeType === 'instance') {
-      return reply.code(200).send(rowToSound(source));
-    }
     if (source.scopeType !== 'space') {
       return sendError(reply, 400, 'validation_failed', {
         field: 'scopeType',

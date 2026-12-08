@@ -726,7 +726,7 @@ describe('Soundboard upload & multipart hardening (R2)', () => {
     expect(fs.existsSync(path.join(TEMP_UPLOAD_DIR, linkedFile))).toBe(true);
   });
 
-  it('accepts JSON audioBase64 upload (201) with magic-byte sniffing and makes promote idempotent for instance sounds', async () => {
+  it('accepts JSON audioBase64 upload (201) with magic-byte sniffing and rejects promoting non-space sounds with 400', async () => {
     currentUserId = 'admin';
     const wavBuf = Buffer.alloc(44);
     wavBuf.write('RIFF', 0, 'ascii');
@@ -749,16 +749,15 @@ describe('Soundboard upload & multipart hardening (R2)', () => {
     const created = b64Res.json() as { id: string; scopeType: string; name: string };
     expect(created).toMatchObject({ scopeType: 'instance', name: 'Base64 Horn' });
 
-    // Promoting an already-instance sound succeeds idempotently (200)
+    // Promoting an already-instance sound preserves the 400 validation_failed contract
     const promoteAgain = await app.inject({
       method: 'POST',
       url: `/api/soundboard/${created.id}/promote`,
     });
-    expect(promoteAgain.statusCode).toBe(200);
+    expect(promoteAgain.statusCode).toBe(400);
     expect(promoteAgain.json()).toMatchObject({
-      id: created.id,
-      scopeType: 'instance',
-      name: 'Base64 Horn',
+      code: 'validation_failed',
+      details: { field: 'scopeType' },
     });
   });
 });
