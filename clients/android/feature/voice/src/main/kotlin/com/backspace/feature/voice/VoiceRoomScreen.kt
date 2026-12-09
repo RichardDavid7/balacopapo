@@ -1337,30 +1337,37 @@ fun VoiceRoomScreen(
                         )
                     }
                     if (state.userPrefs.transmissionMode == TransmissionMode.VOICE_ACTIVITY) {
-                        val vadPct = (state.userPrefs.vadThreshold * 100f).toInt()
+                        val vadVal = state.userPrefs.vadThreshold.coerceIn(0.0f, 0.8f)
+                        val isAutoVad = vadVal <= 0.005f
+                        val vadPct = (vadVal * 100f).toInt()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Gate VAD ($vadPct%)",
+                                text = if (isAutoVad) "Gate VAD (Automático)" else "Gate VAD ($vadPct%)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
                             Text(
-                                text = if (state.isVadGateOpen) "ABERTO" else "FECHADO",
+                                text = when {
+                                    isAutoVad -> "AUTO"
+                                    state.isVadGateOpen -> "ABERTO"
+                                    else -> "FECHADO"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (state.isVadGateOpen) colors.accentMint else colors.textTertiary,
+                                color = if (isAutoVad || state.isVadGateOpen) colors.accentMint else colors.textTertiary,
                             )
                         }
                         AetherPurpleSlider(
-                            value = state.userPrefs.vadThreshold.coerceIn(0.02f, 0.8f),
+                            value = vadVal,
                             onValueChange = { v ->
-                                voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = v) }
+                                val snapped = if (v < 0.01f) 0.0f else v
+                                voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = snapped) }
                             },
-                            valueRange = 0.02f..0.8f,
+                            valueRange = 0.0f..0.8f,
                         )
                     }
                     Row(

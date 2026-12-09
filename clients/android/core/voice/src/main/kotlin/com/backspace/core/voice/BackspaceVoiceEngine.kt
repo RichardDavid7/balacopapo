@@ -185,14 +185,16 @@ data class VoiceSessionState(
 )
 
 /**
- * Processador DSP de captura em tempo real para o Gate VAD:
- * - Mede o RMS real do microfone antes do gate (evita deadlock quando fechado).
- * - Aplica histerese (limiar de abertura vs fechamento) + hold de 400ms + rampa suave
- *   de ataque/liberação diretamente no buffer PCM, mantendo o hardware de captura aquecido.
+ * Processador DSP de captura em tempo real para medidor de microfone e Gate VAD opcional:
+ * - Quando `vadEnabled == false` ou `vadThreshold <= 0.005f` (Automático), opera em pass-through puro
+ *   sem alterar nenhum sample PCM (deixa NS/AEC/AGC/DTX nativos do WebRTC atuarem sem cortar sílabas).
+ * - Mede o RMS na banda base de voz (banda 0, 0–8 kHz) com detecção de escala travada,
+ *   evitando diluição por bandas silenciosas (8–24 kHz) e glitches em frames baixos.
+ * - Quando o gate manual está ativo, usa ataque instantâneo, histerese ampla e hold de 750ms.
  */
 private class VadGateAudioProcessor : AudioProcessorInterface {
-    @Volatile var vadEnabled: Boolean = true
-    @Volatile var vadThreshold: Float = 0.15f
+    @Volatile var vadEnabled: Boolean = false
+    @Volatile var vadThreshold: Float = 0.0f
     @Volatile var latestRmsLevel: Float = 0f
     @Volatile var isGateOpen: Boolean = false
     @Volatile var lastFrameTimeMs: Long = 0L
@@ -200,8 +202,9 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
     private var channels: Int = 1
     private var currentGain: Float = 1.0f
     private var lastVoiceDetectedMs: Long = 0L
+    private var floatUsesInt16Scale: Boolean = false
 
-    private val holdDurationMs = 400L
+    private val holdDurationMs = 750L
 
     override fun isEnabled(): Boolean = true
 
@@ -210,11 +213,13 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
     override fun initializeAudioProcessing(sampleRateHz: Int, numChannels: Int) {
         channels = numChannels.coerceAtLeast(1)
         currentGain = 1.0f
-        isGateOpen = !vadEnabled
+        floatUsesInt16Scale = false
+        isGateOpen = !vadEnabled || vadThreshold <= 0.005f
     }
 
     override fun resetAudioProcessing(newRate: Int) {
-        currentGain = if (vadEnabled) 0.0f else 1.0f
+        currentGain = 1.0f
+        floatUsesInt16Scale = false
     }
 
     override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
@@ -225,47 +230,58 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
         val nowMs = System.currentTimeMillis()
         lastFrameTimeMs = nowMs
 
-        val expectedSamples = numBands.coerceAtLeast(1) * numFrames.coerceAtLeast(1) * channels.coerceAtLeast(1)
+        val ch = channels.coerceAtLeast(1)
+        val framesPerBand = numFrames.coerceAtLeast(1)
+        val expectedSamples = numBands.coerceAtLeast(1) * framesPerBand * ch
         val isFloatBuffer = expectedSamples > 0 && remainingBytes == expectedSamples * 4
 
         val rmsNormalized: Float = if (isFloatBuffer) {
             val fb = dup.asFloatBuffer()
-            val count = fb.remaining()
-            if (count <= 0) return
+            val totalCount = fb.remaining()
+            if (totalCount <= 0) return
+            // No WebRTC split-band (48kHz -> 3 bandas), a banda 0 (0-8kHz) concentra a voz;
+            // medir todas as bandas juntas dilui o RMS por sqrt(3).
+            val band0Count = minOf(totalCount, framesPerBand * ch)
             var sumSq = 0.0
             var maxAbs = 0f
-            for (i in 0 until count) {
+            for (i in 0 until band0Count) {
                 val s = fb.get(i)
                 val a = abs(s)
                 if (a > maxAbs) maxAbs = a
                 sumSq += s.toDouble() * s.toDouble()
             }
-            val rawRms = sqrt(sumSq / count.toDouble()).toFloat()
-            val scale = if (maxAbs > 2.0f) 32768.0f else 1.0f
+            if (maxAbs > 2.0f) {
+                floatUsesInt16Scale = true
+            }
+            val rawRms = sqrt(sumSq / band0Count.toDouble()).toFloat()
+            val scale = if (floatUsesInt16Scale) 32768.0f else 1.0f
             ((rawRms / scale) * 4.5f).coerceIn(0f, 1f)
         } else {
             val sb = dup.asShortBuffer()
-            val count = sb.remaining()
-            if (count <= 0) return
+            val totalCount = sb.remaining()
+            if (totalCount <= 0) return
+            val band0Count = minOf(totalCount, framesPerBand * ch)
             var sumSq = 0.0
-            for (i in 0 until count) {
+            for (i in 0 until band0Count) {
                 val s = sb.get(i).toDouble() / 32768.0
                 sumSq += s * s
             }
-            val rawRms = sqrt(sumSq / count.toDouble()).toFloat()
+            val rawRms = sqrt(sumSq / band0Count.toDouble()).toFloat()
             (rawRms * 4.5f).coerceIn(0f, 1f)
         }
 
         latestRmsLevel = rmsNormalized
 
-        if (!vadEnabled) {
-            isGateOpen = rmsNormalized >= 0.02f
+        // Modo Automático (padrão) ou PTT: pass-through puro sem alterar o PCM do microfone
+        val activeThreshold = vadThreshold.coerceIn(0.0f, 0.8f)
+        if (!vadEnabled || activeThreshold <= 0.005f) {
+            isGateOpen = rmsNormalized >= 0.015f
             currentGain = 1.0f
             return
         }
 
-        val openThreshold = vadThreshold.coerceIn(0.02f, 0.8f)
-        val closeThreshold = (openThreshold * 0.72f).coerceAtLeast(0.01f)
+        val openThreshold = activeThreshold.coerceIn(0.01f, 0.8f)
+        val closeThreshold = (openThreshold * 0.55f).coerceAtLeast(0.008f)
 
         val shouldHoldOpen = if (isGateOpen) {
             rmsNormalized >= closeThreshold
@@ -282,8 +298,10 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
 
         val targetGain = if (isGateOpen) 1.0f else 0.0f
         currentGain = when {
-            targetGain > currentGain -> (currentGain + 0.35f).coerceAtMost(1.0f)
-            targetGain < currentGain -> (currentGain - 0.12f).coerceAtLeast(0.0f)
+            // Ataque instantâneo para não cortar o início de palavras/consoantes
+            targetGain > currentGain -> 1.0f
+            // Liberação suave (~160ms) para evitar corte seco
+            targetGain < currentGain -> (currentGain - 0.06f).coerceAtLeast(0.0f)
             else -> currentGain
         }
 
@@ -934,8 +952,10 @@ class BackspaceVoiceEngine(
     }
 
     private fun syncVadProcessorState(s: VoiceSessionState) {
-        vadGateProcessor.vadThreshold = s.userPrefs.vadThreshold.coerceIn(0.02f, 0.8f)
+        val threshold = s.userPrefs.vadThreshold.coerceIn(0.0f, 0.8f)
+        vadGateProcessor.vadThreshold = threshold
         vadGateProcessor.vadEnabled = s.userPrefs.transmissionMode == TransmissionMode.VOICE_ACTIVITY &&
+            threshold > 0.005f &&
             !s.isMuted &&
             !s.isDeafened &&
             !s.isIdleSuspended

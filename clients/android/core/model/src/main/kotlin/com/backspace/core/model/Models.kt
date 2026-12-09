@@ -332,7 +332,7 @@ data class UserAudioPreferences(
     val dataSaverMode: Boolean = false,
     val transmissionMode: TransmissionMode = TransmissionMode.VOICE_ACTIVITY,
     val pttHardwareKey: PttHardwareKey = PttHardwareKey.NONE,
-    val vadThreshold: Float = 0.15f,
+    val vadThreshold: Float = 0.0f, // 0.0 = Automático (sem gate de corte); >0 = gate manual
     val masterOutputVolume: Float = 1.0f, // 0.0..2.0
     val audioDuckingEnabled: Boolean = false,
     val uiSoundsEnabled: Boolean = true,

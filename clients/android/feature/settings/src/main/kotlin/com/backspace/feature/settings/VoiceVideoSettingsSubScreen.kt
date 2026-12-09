@@ -365,17 +365,24 @@ fun VoiceVideoSettingsSubScreen(
                 }
             } else {
                 Spacer(Modifier.height(8.dp))
+                val vadSliderVal = prefs.vadThreshold.coerceIn(0.0f, 0.8f)
+                val vadLabel = if (vadSliderVal <= 0.005f) {
+                    "Sensibilidade VAD: Automático (sem corte) — recomendável para evitar voz picotada."
+                } else {
+                    "Sensibilidade VAD: ${(vadSliderVal * 100).toInt()}% — deixe em 0% (Automático) se sua voz estiver cortando."
+                }
                 Text(
-                    text = "Sensibilidade VAD: ${(prefs.vadThreshold * 100).toInt()}% — diminua se sua voz estiver cortando; aumente para ignorar ruído de fundo.",
+                    text = vadLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
                 AetherPurpleSlider(
-                    value = prefs.vadThreshold.coerceIn(0.02f, 0.8f),
+                    value = vadSliderVal,
                     onValueChange = { v ->
-                        voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = v) }
+                        val snapped = if (v < 0.01f) 0.0f else v
+                        voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = snapped) }
                     },
-                    valueRange = 0.02f..0.8f,
+                    valueRange = 0.0f..0.8f,
                 )
                 Text(
                     text = "Nível do microfone ao vivo",
@@ -397,10 +404,11 @@ fun VoiceVideoSettingsSubScreen(
 
         // ── Card 1B: Testar Microfone (fora de chamada) ──
         AetherSurfaceCard {
-            val vadThreshold = prefs.vadThreshold.coerceIn(0.02f, 0.8f)
-            val passedVad = isTestingMic && micTestLevel >= vadThreshold
+            val vadThreshold = prefs.vadThreshold.coerceIn(0.0f, 0.8f)
+            val effectiveTestThreshold = if (vadThreshold <= 0.005f) 0.015f else vadThreshold
+            val passedVad = isTestingMic && micTestLevel >= effectiveTestThreshold
             val activeLevelPct = (micTestLevel * 100f).toInt().coerceIn(0, 100)
-            val vadPct = (vadThreshold * 100f).toInt().coerceIn(2, 80)
+            val vadPct = (vadThreshold * 100f).toInt().coerceIn(0, 80)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -466,13 +474,15 @@ fun VoiceVideoSettingsSubScreen(
                         strokeWidth = 2.dp.toPx(),
                     )
                 }
-                val vadX = (size.width * vadThreshold).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
-                drawLine(
-                    color = vadMarkerColor,
-                    start = Offset(vadX, 0f),
-                    end = Offset(vadX, size.height),
-                    strokeWidth = 2.5.dp.toPx(),
-                )
+                if (vadThreshold > 0.005f) {
+                    val vadX = (size.width * vadThreshold).coerceIn(2.dp.toPx(), size.width - 2.dp.toPx())
+                    drawLine(
+                        color = vadMarkerColor,
+                        start = Offset(vadX, 0f),
+                        end = Offset(vadX, size.height),
+                        strokeWidth = 2.5.dp.toPx(),
+                    )
+                }
             }
 
             Spacer(Modifier.height(8.dp))
