@@ -10,6 +10,20 @@ android {
 
     defaultConfig {
         minSdk = 26
+        externalNativeBuild {
+            cmake {
+                cFlags("-O3", "-Wno-unused-variable", "-Wno-sign-compare")
+            }
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     compileOptions {
@@ -25,7 +39,6 @@ android {
 dependencies {
     api(project(":core:model"))
     api(libs.livekit.android)
-    implementation(libs.rnnoise.kmp)
     implementation(project(":core:network"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.core)

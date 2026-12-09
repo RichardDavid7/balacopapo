@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
-import cn.enaium.rnnoise.Rnnoise
-import cn.enaium.rnnoise.createRnnoise
 import com.backspace.core.model.AudioChannelsMode
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.AudioOutputRoute
@@ -209,10 +207,10 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
     private var floatUsesInt16Scale: Boolean = false
 
     private val rnnoiseLock = Any()
-    private var rnnoiseStates: Array<Rnnoise?> = emptyArray()
+    private var rnnoiseStates: Array<NativeRnnoise?> = emptyArray()
     @Volatile private var rnnoiseLoadFailed: Boolean = false
-    private var rnnoiseIn = FloatArray(480)
-    private var rnnoiseOut = FloatArray(480)
+    private var rnnoiseIn = FloatArray(NativeRnnoise.FRAME_SIZE)
+    private var rnnoiseOut = FloatArray(NativeRnnoise.FRAME_SIZE)
 
     private val holdDurationMs = 750L
 
@@ -248,8 +246,8 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
         for (st in rnnoiseStates) {
             runCatching { st?.close() }
         }
-        val created = Array<Rnnoise?>(channelCount) {
-            runCatching { createRnnoise() }.getOrNull()
+        val created = Array<NativeRnnoise?>(channelCount) {
+            NativeRnnoise.create()
         }
         if (created.any { it == null }) {
             for (st in created) {

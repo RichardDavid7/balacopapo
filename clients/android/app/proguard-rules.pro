@@ -26,11 +26,10 @@
 -keep class io.livekit.** { *; }
 -keep class livekit.** { *; }
 -keep class org.webrtc.** { *; }
--keep class cn.enaium.rnnoise.** { *; }
+-keep class com.backspace.core.voice.NativeRnnoise { *; }
 -dontwarn io.livekit.**
 -dontwarn livekit.**
 -dontwarn org.webrtc.**
--dontwarn cn.enaium.rnnoise.**
 
 # OkHttp / Okio / Conscrypt / BouncyCastle (warnings transitivos)
 -dontwarn okhttp3.**
