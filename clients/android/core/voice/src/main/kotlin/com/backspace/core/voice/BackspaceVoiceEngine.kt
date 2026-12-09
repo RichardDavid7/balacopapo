@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import cn.enaium.rnnoise.Rnnoise
+import cn.enaium.rnnoise.createRnnoise
 import com.backspace.core.model.AudioChannelsMode
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.AudioOutputRoute
@@ -11,6 +13,7 @@ import com.backspace.core.model.AudioPolicyResolver
 import com.backspace.core.model.Channel
 import com.backspace.core.model.ChannelCategory
 import com.backspace.core.model.EffectiveAudioConfig
+import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.OpusFmtpParser
 import com.backspace.core.model.PermissionBits
 import com.backspace.core.model.SoundboardPlayPayload
@@ -185,16 +188,17 @@ data class VoiceSessionState(
 )
 
 /**
- * Processador DSP de captura em tempo real para medidor de microfone e Gate VAD opcional:
- * - Quando `vadEnabled == false` ou `vadThreshold <= 0.005f` (Automático), opera em pass-through puro
- *   sem alterar nenhum sample PCM (deixa NS/AEC/AGC/DTX nativos do WebRTC atuarem sem cortar sílabas).
- * - Mede o RMS na banda base de voz (banda 0, 0–8 kHz) com detecção de escala travada,
- *   evitando diluição por bandas silenciosas (8–24 kHz) e glitches em frames baixos.
- * - Quando o gate manual está ativo, usa ataque instantâneo, histerese ampla e hold de 750ms.
+ * Processador DSP de captura em tempo real para RNNoise neural + medidor de microfone + Gate VAD opcional:
+ * - Quando `rnnoiseEnabled == true`, aplica supressão de ruído neural local (RNNoise 48 kHz / 10 ms)
+ *   com suporte automático a 48 kHz direto (1:1) e resample linear para 16/32 kHz, sem alocações no loop.
+ * - Quando `vadEnabled == false` ou `vadThreshold <= 0.005f` (Automático), o gate opera em pass-through puro
+ *   sem zerar nenhum sample PCM (deixa NS/AEC/AGC/DTX/RNNoise atuarem sem cortar sílabas).
+ * - Mede o RMS na banda base de voz (banda 0, 0–8 kHz) com detecção de escala travada.
  */
 private class VadGateAudioProcessor : AudioProcessorInterface {
     @Volatile var vadEnabled: Boolean = false
     @Volatile var vadThreshold: Float = 0.0f
+    @Volatile var rnnoiseEnabled: Boolean = false
     @Volatile var latestRmsLevel: Float = 0f
     @Volatile var isGateOpen: Boolean = false
     @Volatile var lastFrameTimeMs: Long = 0L
@@ -203,6 +207,12 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
     private var currentGain: Float = 1.0f
     private var lastVoiceDetectedMs: Long = 0L
     private var floatUsesInt16Scale: Boolean = false
+
+    private val rnnoiseLock = Any()
+    private var rnnoiseStates: Array<Rnnoise?> = emptyArray()
+    @Volatile private var rnnoiseLoadFailed: Boolean = false
+    private var rnnoiseIn = FloatArray(480)
+    private var rnnoiseOut = FloatArray(480)
 
     private val holdDurationMs = 750L
 
@@ -220,6 +230,194 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
     override fun resetAudioProcessing(newRate: Int) {
         currentGain = 1.0f
         floatUsesInt16Scale = false
+        releaseRnnoise()
+    }
+
+    fun releaseRnnoise() {
+        synchronized(rnnoiseLock) {
+            for (st in rnnoiseStates) {
+                runCatching { st?.close() }
+            }
+            rnnoiseStates = emptyArray()
+        }
+    }
+
+    private fun ensureRnnoiseStatesLocked(channelCount: Int): Boolean {
+        if (!rnnoiseEnabled || rnnoiseLoadFailed) return false
+        if (rnnoiseStates.size == channelCount && rnnoiseStates.all { it != null }) return true
+        for (st in rnnoiseStates) {
+            runCatching { st?.close() }
+        }
+        val created = Array<Rnnoise?>(channelCount) {
+            runCatching { createRnnoise() }.getOrNull()
+        }
+        if (created.any { it == null }) {
+            for (st in created) {
+                runCatching { st?.close() }
+            }
+            rnnoiseStates = emptyArray()
+            rnnoiseLoadFailed = true
+            return false
+        }
+        rnnoiseStates = created
+        val frameSize = (created[0]?.frameSize ?: 480).coerceAtLeast(1)
+        if (rnnoiseIn.size != frameSize) {
+            rnnoiseIn = FloatArray(frameSize)
+            rnnoiseOut = FloatArray(frameSize)
+        }
+        return true
+    }
+
+    private fun applyRnnoiseFloat(
+        fb: java.nio.FloatBuffer,
+        numBands: Int,
+        framesPerBand: Int,
+        ch: Int,
+    ) {
+        val totalCount = fb.remaining()
+        val band0Stride = framesPerBand * ch
+        if (totalCount < band0Stride) return
+
+        // Detecta se o buffer float do WebRTC está na faixa int16 (-32768..32767) ou normalizado (-1..1)
+        for (i in 0 until band0Stride) {
+            if (abs(fb.get(i)) > 2.0f) {
+                floatUsesInt16Scale = true
+                break
+            }
+        }
+        val scale = if (floatUsesInt16Scale) 32768.0f else 1.0f
+        val invScale = 1.0f / scale
+
+        synchronized(rnnoiseLock) {
+            if (!ensureRnnoiseStatesLocked(ch)) return
+            val frameSize = rnnoiseIn.size
+            var avgSpeechProb = 0f
+
+            for (c in 0 until ch) {
+                val st = rnnoiseStates.getOrNull(c) ?: continue
+                val baseOffset = c * framesPerBand
+
+                // Copia (ou faz upsample linear) da banda 0 para rnnoiseIn [-1..1]
+                if (framesPerBand == frameSize) {
+                    for (i in 0 until frameSize) {
+                        rnnoiseIn[i] = (fb.get(baseOffset + i) * invScale).coerceIn(-1.0f, 1.0f)
+                    }
+                } else {
+                    val lastSrc = (framesPerBand - 1).coerceAtLeast(1)
+                    val ratio = lastSrc.toFloat() / (frameSize - 1).coerceAtLeast(1).toFloat()
+                    for (i in 0 until frameSize) {
+                        val pos = i * ratio
+                        val idx = pos.toInt().coerceIn(0, framesPerBand - 1)
+                        val nextIdx = (idx + 1).coerceAtMost(framesPerBand - 1)
+                        val frac = pos - idx
+                        val s0 = fb.get(baseOffset + idx)
+                        val s1 = fb.get(baseOffset + nextIdx)
+                        rnnoiseIn[i] = ((s0 + (s1 - s0) * frac) * invScale).coerceIn(-1.0f, 1.0f)
+                    }
+                }
+
+                val prob = runCatching { st.processFrame(rnnoiseIn, rnnoiseOut) }.getOrDefault(1.0f)
+                avgSpeechProb += prob.coerceIn(0f, 1f)
+
+                // Escreve de volta (ou faz downsample linear) para a banda 0
+                if (framesPerBand == frameSize) {
+                    for (i in 0 until frameSize) {
+                        fb.put(baseOffset + i, rnnoiseOut[i] * scale)
+                    }
+                } else {
+                    val lastOut = (frameSize - 1).coerceAtLeast(1)
+                    val ratio = lastOut.toFloat() / (framesPerBand - 1).coerceAtLeast(1).toFloat()
+                    for (i in 0 until framesPerBand) {
+                        val pos = i * ratio
+                        val idx = pos.toInt().coerceIn(0, frameSize - 1)
+                        val nextIdx = (idx + 1).coerceAtMost(frameSize - 1)
+                        val frac = pos - idx
+                        val s0 = rnnoiseOut[idx]
+                        val s1 = rnnoiseOut[nextIdx]
+                        fb.put(baseOffset + i, (s0 + (s1 - s0) * frac) * scale)
+                    }
+                }
+            }
+
+            // Se o WebRTC forneceu split-band (numBands > 1), atenua suavemente chiado nas bandas altas
+            if (numBands > 1 && totalCount > band0Stride) {
+                val speechProb = (avgSpeechProb / ch.toFloat()).coerceIn(0f, 1f)
+                val hfGain = 0.20f + 0.80f * speechProb
+                for (i in band0Stride until totalCount) {
+                    fb.put(i, fb.get(i) * hfGain)
+                }
+            }
+        }
+    }
+
+    private fun applyRnnoiseShort(
+        sb: java.nio.ShortBuffer,
+        numBands: Int,
+        framesPerBand: Int,
+        ch: Int,
+    ) {
+        val totalCount = sb.remaining()
+        val band0Stride = framesPerBand * ch
+        if (totalCount < band0Stride) return
+
+        synchronized(rnnoiseLock) {
+            if (!ensureRnnoiseStatesLocked(ch)) return
+            val frameSize = rnnoiseIn.size
+            var avgSpeechProb = 0f
+
+            for (c in 0 until ch) {
+                val st = rnnoiseStates.getOrNull(c) ?: continue
+                if (framesPerBand == frameSize) {
+                    for (i in 0 until frameSize) {
+                        rnnoiseIn[i] = (sb.get(i * ch + c).toFloat() / 32768.0f).coerceIn(-1.0f, 1.0f)
+                    }
+                } else {
+                    val lastSrc = (framesPerBand - 1).coerceAtLeast(1)
+                    val ratio = lastSrc.toFloat() / (frameSize - 1).coerceAtLeast(1).toFloat()
+                    for (i in 0 until frameSize) {
+                        val pos = i * ratio
+                        val idx = pos.toInt().coerceIn(0, framesPerBand - 1)
+                        val nextIdx = (idx + 1).coerceAtMost(framesPerBand - 1)
+                        val frac = pos - idx
+                        val s0 = sb.get(idx * ch + c).toFloat()
+                        val s1 = sb.get(nextIdx * ch + c).toFloat()
+                        rnnoiseIn[i] = ((s0 + (s1 - s0) * frac) / 32768.0f).coerceIn(-1.0f, 1.0f)
+                    }
+                }
+
+                val prob = runCatching { st.processFrame(rnnoiseIn, rnnoiseOut) }.getOrDefault(1.0f)
+                avgSpeechProb += prob.coerceIn(0f, 1f)
+
+                if (framesPerBand == frameSize) {
+                    for (i in 0 until frameSize) {
+                        val sample = (rnnoiseOut[i] * 32767.0f).roundToInt().coerceIn(-32768, 32767)
+                        sb.put(i * ch + c, sample.toShort())
+                    }
+                } else {
+                    val lastOut = (frameSize - 1).coerceAtLeast(1)
+                    val ratio = lastOut.toFloat() / (framesPerBand - 1).coerceAtLeast(1).toFloat()
+                    for (i in 0 until framesPerBand) {
+                        val pos = i * ratio
+                        val idx = pos.toInt().coerceIn(0, frameSize - 1)
+                        val nextIdx = (idx + 1).coerceAtMost(frameSize - 1)
+                        val frac = pos - idx
+                        val s0 = rnnoiseOut[idx]
+                        val s1 = rnnoiseOut[nextIdx]
+                        val sample = ((s0 + (s1 - s0) * frac) * 32767.0f).roundToInt().coerceIn(-32768, 32767)
+                        sb.put(i * ch + c, sample.toShort())
+                    }
+                }
+            }
+
+            if (numBands > 1 && totalCount > band0Stride) {
+                val speechProb = (avgSpeechProb / ch.toFloat()).coerceIn(0f, 1f)
+                val hfGain = 0.20f + 0.80f * speechProb
+                for (i in band0Stride until totalCount) {
+                    val sample = (sb.get(i) * hfGain).roundToInt().coerceIn(-32768, 32767)
+                    sb.put(i, sample.toShort())
+                }
+            }
+        }
     }
 
     override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
@@ -235,12 +433,20 @@ private class VadGateAudioProcessor : AudioProcessorInterface {
         val expectedSamples = numBands.coerceAtLeast(1) * framesPerBand * ch
         val isFloatBuffer = expectedSamples > 0 && remainingBytes == expectedSamples * 4
 
+        // 1. Aplica RNNoise neural antes da medição RMS / gate manual (quando ativo)
+        if (rnnoiseEnabled && !rnnoiseLoadFailed) {
+            if (isFloatBuffer) {
+                applyRnnoiseFloat(dup.asFloatBuffer(), numBands.coerceAtLeast(1), framesPerBand, ch)
+            } else {
+                applyRnnoiseShort(dup.asShortBuffer(), numBands.coerceAtLeast(1), framesPerBand, ch)
+            }
+        }
+
+        // 2. Mede o RMS na banda base de voz (banda 0, 0-8kHz)
         val rmsNormalized: Float = if (isFloatBuffer) {
             val fb = dup.asFloatBuffer()
             val totalCount = fb.remaining()
             if (totalCount <= 0) return
-            // No WebRTC split-band (48kHz -> 3 bandas), a banda 0 (0-8kHz) concentra a voz;
-            // medir todas as bandas juntas dilui o RMS por sqrt(3).
             val band0Count = minOf(totalCount, framesPerBand * ch)
             var sumSq = 0.0
             var maxAbs = 0f
@@ -818,6 +1024,7 @@ class BackspaceVoiceEngine(
         val dmChannelIdToEnd = _state.value.channelId
         val uiSoundsOn = _state.value.userPrefs.uiSoundsEnabled
         val lkRoomToRelease = detachRoomImmediately()
+        vadGateProcessor.releaseRnnoise()
 
         // Atualiza o estado da UI para IDLE imediatamente (0ms, sem travar a Main thread)
         _state.update {
@@ -953,12 +1160,20 @@ class BackspaceVoiceEngine(
 
     private fun syncVadProcessorState(s: VoiceSessionState) {
         val threshold = s.userPrefs.vadThreshold.coerceIn(0.0f, 0.8f)
+        val isMusic = s.effectiveAudio.mode == AudioMode.MUSIC
+        val activeMic = !s.isMuted && !s.isDeafened && !s.isIdleSuspended
+        val wantsRnnoise = !isMusic &&
+            activeMic &&
+            (s.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.RNNOISE ||
+                s.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.HYBRID)
         vadGateProcessor.vadThreshold = threshold
         vadGateProcessor.vadEnabled = s.userPrefs.transmissionMode == TransmissionMode.VOICE_ACTIVITY &&
             threshold > 0.005f &&
-            !s.isMuted &&
-            !s.isDeafened &&
-            !s.isIdleSuspended
+            activeMic
+        vadGateProcessor.rnnoiseEnabled = wantsRnnoise
+        if (!wantsRnnoise) {
+            vadGateProcessor.releaseRnnoise()
+        }
     }
 
     fun toggleMute() {
@@ -1450,6 +1665,7 @@ class BackspaceVoiceEngine(
                 updatedPrefs.opusFrameSizeMs != oldPrefs.opusFrameSizeMs
             val captureFiltersChanged = updatedPrefs.echoCancellation != oldPrefs.echoCancellation ||
                 updatedPrefs.noiseSuppression != oldPrefs.noiseSuppression ||
+                updatedPrefs.noiseSuppressionMode != oldPrefs.noiseSuppressionMode ||
                 updatedPrefs.autoGainControl != oldPrefs.autoGainControl
             val txModeChanged = updatedPrefs.transmissionMode != oldPrefs.transmissionMode
 
@@ -1484,8 +1700,12 @@ class BackspaceVoiceEngine(
 
     private fun buildCaptureOptions(effective: EffectiveAudioConfig, prefs: UserAudioPreferences): LocalAudioTrackOptions {
         val isMusic = effective.mode == AudioMode.MUSIC
+        val useWebRtcNs = !isMusic && (
+            prefs.noiseSuppressionMode == NoiseSuppressionMode.STANDARD ||
+                prefs.noiseSuppressionMode == NoiseSuppressionMode.HYBRID
+            )
         return LocalAudioTrackOptions(
-            noiseSuppression = !isMusic && prefs.noiseSuppression,
+            noiseSuppression = useWebRtcNs,
             echoCancellation = !isMusic && prefs.echoCancellation,
             autoGainControl = !isMusic && prefs.autoGainControl,
         )

@@ -89,4 +89,13 @@ class AudioPolicyResolverTest {
             OpusFmtpParser.detectChannelsMode(null),
         )
     }
+
+    @Test
+    fun `default audio preferences use automatic vad and standard noise suppression`() {
+        val prefs = UserAudioPreferences()
+        assertEquals(0.0f, prefs.vadThreshold, 0.0001f)
+        assertEquals(NoiseSuppressionMode.STANDARD, prefs.noiseSuppressionMode)
+        assertTrue(prefs.noiseSuppression)
+        assertEquals(4, NoiseSuppressionMode.entries.size)
+    }
 }

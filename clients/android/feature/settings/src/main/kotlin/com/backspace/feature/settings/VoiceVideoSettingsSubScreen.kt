@@ -63,6 +63,7 @@ import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.InstanceStreamingLimits
+import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.PttHardwareKey
 import com.backspace.core.model.TransmissionMode
 import com.backspace.core.voice.BackspaceVoiceEngine
@@ -628,13 +629,50 @@ fun VoiceVideoSettingsSubScreen(
                     voiceEngine.updateUserAudioPreferences { it.copy(echoCancellation = v) }
                 },
             )
-            VoiceToggleRow(
-                label = "Supressão de Ruído (NS)",
-                checked = prefs.noiseSuppression,
-                onCheckedChange = { v ->
-                    voiceEngine.updateUserAudioPreferences { it.copy(noiseSuppression = v) }
-                },
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Filtro de Ruído",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.textPrimary,
             )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = when (prefs.noiseSuppressionMode) {
+                    NoiseSuppressionMode.OFF -> "Desativado — áudio puro sem filtragem (ideal para música/estúdio)."
+                    NoiseSuppressionMode.STANDARD -> "Padrão — supressor nativo do Android/WebRTC (leve e econômico)."
+                    NoiseSuppressionMode.RNNOISE -> "RNNoise — rede neural local que remove ventilador, teclado e trânsito mantendo voz natural."
+                    NoiseSuppressionMode.HYBRID -> "Híbrido — RNNoise neural + filtro nativo do sistema juntos (ambientes muito barulhentos)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    NoiseSuppressionMode.OFF to "Desativado",
+                    NoiseSuppressionMode.STANDARD to "Padrão",
+                    NoiseSuppressionMode.RNNOISE to "RNNoise",
+                    NoiseSuppressionMode.HYBRID to "Híbrido",
+                ).forEach { (nsMode, label) ->
+                    FilterChip(
+                        selected = prefs.noiseSuppressionMode == nsMode,
+                        onClick = {
+                            voiceEngine.updateUserAudioPreferences {
+                                it.copy(
+                                    noiseSuppressionMode = nsMode,
+                                    noiseSuppression = nsMode != NoiseSuppressionMode.OFF,
+                                )
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             VoiceToggleRow(
                 label = "Ganho Automático (AGC)",
                 checked = prefs.autoGainControl,

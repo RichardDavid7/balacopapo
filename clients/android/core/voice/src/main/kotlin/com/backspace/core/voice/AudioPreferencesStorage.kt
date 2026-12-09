@@ -2,6 +2,7 @@ package com.backspace.core.voice
 
 import android.content.Context
 import com.backspace.core.model.AudioMode
+import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.PttHardwareKey
 import com.backspace.core.model.TransmissionMode
 import com.backspace.core.model.UserAudioPreferences
@@ -27,6 +28,11 @@ class AudioPreferencesStorage(context: Context) {
             prefs.getFloat("vad_threshold", 0.0f).coerceIn(0.0f, 0.8f)
         }
 
+        val legacyNs = prefs.getBoolean("ns", true)
+        val savedNsMode = prefs.getString("noise_suppression_mode", null)?.let { rawName ->
+            runCatching { NoiseSuppressionMode.valueOf(rawName) }.getOrNull()
+        } ?: if (legacyNs) NoiseSuppressionMode.STANDARD else NoiseSuppressionMode.OFF
+
         return UserAudioPreferences(
             mode = runCatching { AudioMode.valueOf(prefs.getString("mode", AudioMode.VOICE.name)!!) }
                 .getOrDefault(AudioMode.VOICE),
@@ -46,7 +52,8 @@ class AudioPreferencesStorage(context: Context) {
             audioDuckingEnabled = prefs.getBoolean("ducking", false),
             uiSoundsEnabled = prefs.getBoolean("ui_sounds", true),
             echoCancellation = prefs.getBoolean("aec", true),
-            noiseSuppression = prefs.getBoolean("ns", true),
+            noiseSuppression = savedNsMode != NoiseSuppressionMode.OFF,
+            noiseSuppressionMode = savedNsMode,
             autoGainControl = prefs.getBoolean("agc", true),
             idleSuspendEnabled = prefs.getBoolean("idle_suspend", true),
             idleSuspendTimeoutSeconds = prefs.getInt("idle_timeout", 60),
@@ -75,7 +82,8 @@ class AudioPreferencesStorage(context: Context) {
             .putBoolean("ducking", p.audioDuckingEnabled)
             .putBoolean("ui_sounds", p.uiSoundsEnabled)
             .putBoolean("aec", p.echoCancellation)
-            .putBoolean("ns", p.noiseSuppression)
+            .putBoolean("ns", p.noiseSuppressionMode != NoiseSuppressionMode.OFF)
+            .putString("noise_suppression_mode", p.noiseSuppressionMode.name)
             .putBoolean("agc", p.autoGainControl)
             .putBoolean("idle_suspend", p.idleSuspendEnabled)
             .putInt("idle_timeout", p.idleSuspendTimeoutSeconds)

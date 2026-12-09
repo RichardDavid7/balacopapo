@@ -137,6 +137,7 @@ import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.AudioOutputRoute
+import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.StreamPointerEvent
 import com.backspace.core.model.TransmissionMode
 import com.backspace.core.voice.BackspaceVoiceEngine
@@ -1368,6 +1369,63 @@ fun VoiceRoomScreen(
                                 voiceEngine.updateUserAudioPreferences { it.copy(vadThreshold = snapped) }
                             },
                             valueRange = 0.0f..0.8f,
+                        )
+                    }
+                    Text(
+                        text = "Filtro de ruído",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.OFF,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences {
+                                    it.copy(
+                                        noiseSuppressionMode = NoiseSuppressionMode.OFF,
+                                        noiseSuppression = false,
+                                    )
+                                }
+                            },
+                            label = { Text("Desativado") },
+                        )
+                        FilterChip(
+                            selected = state.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.STANDARD,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences {
+                                    it.copy(
+                                        noiseSuppressionMode = NoiseSuppressionMode.STANDARD,
+                                        noiseSuppression = true,
+                                    )
+                                }
+                            },
+                            label = { Text("Padrão") },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.RNNOISE,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences {
+                                    it.copy(
+                                        noiseSuppressionMode = NoiseSuppressionMode.RNNOISE,
+                                        noiseSuppression = true,
+                                    )
+                                }
+                            },
+                            label = { Text("RNNoise") },
+                        )
+                        FilterChip(
+                            selected = state.userPrefs.noiseSuppressionMode == NoiseSuppressionMode.HYBRID,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences {
+                                    it.copy(
+                                        noiseSuppressionMode = NoiseSuppressionMode.HYBRID,
+                                        noiseSuppression = true,
+                                    )
+                                }
+                            },
+                            label = { Text("Híbrido") },
                         )
                     }
                     Row(

@@ -323,6 +323,13 @@ enum class PttHardwareKey {
     VOLUME_DOWN,
 }
 
+enum class NoiseSuppressionMode {
+    OFF,
+    STANDARD,
+    RNNOISE,
+    HYBRID,
+}
+
 data class UserAudioPreferences(
     val mode: AudioMode = AudioMode.VOICE,
     val stereo: Boolean = false,
@@ -338,6 +345,7 @@ data class UserAudioPreferences(
     val uiSoundsEnabled: Boolean = true,
     val echoCancellation: Boolean = true,
     val noiseSuppression: Boolean = true,
+    val noiseSuppressionMode: NoiseSuppressionMode = NoiseSuppressionMode.STANDARD,
     val autoGainControl: Boolean = true,
     val idleSuspendEnabled: Boolean = true,
     val idleSuspendTimeoutSeconds: Int = 60,
