@@ -644,7 +644,7 @@
     "revokeOne": "Revogar",
     "stopAllButton": "Parar todos (Ctrl+Alt+Esc)",
     "selectAtLeastOne": "Selecione ao menos um dispositivo.",
-    "vigemHint": "Para controles virtuais Xbox 360 (1–4) no Windows, instale o driver ViGEmBus.",
+    "vigemHint": "Para controles virtuais Xbox (1–4) no Windows, instale o driver WinUHid (compatível com Windows 11; ViGEmBus legado também é aceito se já estiver instalado).",
     "requestButton": "Pedir controle",
     "requestPending": "Solicitando… Cancelar",
     "cancelRequest": "Cancelar pedido de controle",

@@ -261,7 +261,7 @@ contextBridge.exposeInMainWorld('backspace', {
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
     gamepadAvailable?: boolean;
-    gamepadBackend?: 'win32_vigem' | 'none';
+    gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
   }> => {
     return ipcRenderer.invoke('remote-input:capability');
   },

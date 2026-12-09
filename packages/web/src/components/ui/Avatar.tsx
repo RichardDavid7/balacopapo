@@ -1,6 +1,7 @@
 import React from 'react';
 import type { User } from '@backspace/shared';
 import { getAvatarGradient, getSpaceGradient } from '../../utils/gradients';
+import { sanitizeImageSrc } from '../../utils/safeUrl';
 
 interface AvatarProps {
   src?: string | null;
@@ -77,6 +78,7 @@ export function Avatar({ src, name, size = 40, status, className = '', onClick, 
     : undefined;
 
   const { dot: dotDiameter, inset: dotInset } = getDotMetrics(size, ringWidth);
+  const safeSrc = sanitizeImageSrc(src);
 
   return (
     <div
@@ -94,10 +96,9 @@ export function Avatar({ src, name, size = 40, status, className = '', onClick, 
           ...maskStyle,
         }}
       >
-        {src ? (
+        {safeSrc ? (
           <img
-            src={(src.startsWith('http') || src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('/'))
-              ? src : `/api/uploads/${src}`}
+            src={safeSrc}
             alt={name}
             loading="lazy"
             draggable={false}
@@ -113,8 +114,8 @@ export function Avatar({ src, name, size = 40, status, className = '', onClick, 
           />
         ) : null}
         <div
-          className={`avatar-fallback w-full h-full rounded-full flex items-center justify-center font-bold text-white ${src ? 'hidden' : 'flex'}`}
-          style={{ background: gradient.gradient, fontSize: fontPx, ...(src ? { display: 'none' } : {}) }}
+          className={`avatar-fallback w-full h-full rounded-full flex items-center justify-center font-bold text-white ${safeSrc ? 'hidden' : 'flex'}`}
+          style={{ background: gradient.gradient, fontSize: fontPx, ...(safeSrc ? { display: 'none' } : {}) }}
         >
           {initials}
         </div>

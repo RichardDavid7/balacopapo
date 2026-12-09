@@ -267,7 +267,7 @@ interface BackspaceElectronAPI {
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
     gamepadAvailable?: boolean;
-    gamepadBackend?: 'win32_vigem' | 'none';
+    gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
   }>;
   setRemoteInputArmed?: (armed: boolean, displayId?: string | null, sourceId?: string | null) => void;
   injectRemoteMouse?: (payload: {

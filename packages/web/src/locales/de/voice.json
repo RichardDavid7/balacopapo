@@ -642,7 +642,7 @@
     "revokeOne": "Entziehen",
     "stopAllButton": "Alle stoppen (Strg+Alt+Esc)",
     "selectAtLeastOne": "Wähle mindestens ein Gerät aus.",
-    "vigemHint": "Für virtuelle Xbox-360-Controller (1–4) unter Windows den ViGEmBus-Treiber installieren.",
+    "vigemHint": "Für virtuelle Xbox-Controller (1–4) unter Windows den WinUHid-Treiber installieren (Windows-11-kompatibel; vorhandenes ViGEmBus wird weiterhin unterstützt).",
     "requestButton": "Steuerung anfragen",
     "requestPending": "Angefragt… Abbrechen",
     "cancelRequest": "Anfrage abbrechen",

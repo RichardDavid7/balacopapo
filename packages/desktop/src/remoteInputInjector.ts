@@ -43,11 +43,13 @@ export interface RemoteGamepadInputEvent {
   ry: number;
 }
 
+export type GamepadBackendKind = 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
+
 export interface RemoteInputCapability {
   available: boolean;
   backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
   gamepadAvailable?: boolean;
-  gamepadBackend?: 'win32_vigem' | 'none';
+  gamepadBackend?: GamepadBackendKind;
 }
 
 export interface DisplayRect {
@@ -312,8 +314,8 @@ export class RemoteInputInjector {
   private winHelperSupportsWindowAndRel = false;
   private customBackend: InputDispatchBackend | null = null;
   private linuxTool: 'xdotool' | 'none' | null = null;
-  private cachedGamepadProbe: { at: number; available: boolean; backend: 'win32_vigem' | 'none' } | null = null;
-  private inflightGamepadProbe: Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }> | null = null;
+  private cachedGamepadProbe: { at: number; available: boolean; backend: GamepadBackendKind } | null = null;
+  private inflightGamepadProbe: Promise<{ available: boolean; backend: GamepadBackendKind }> | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchdogMs: number;
   private readonly platform: NodeJS.Platform;
@@ -429,19 +431,23 @@ export class RemoteInputInjector {
     return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
   }
 
-  private parseGamepadProbeOutput(stdout: string): { available: boolean; backend: 'win32_vigem' | 'none' } {
+  private parseGamepadProbeOutput(stdout: string): { available: boolean; backend: GamepadBackendKind } {
     try {
       const parsed = JSON.parse(stdout.trim()) as { gamepad?: unknown; gamepadBackend?: unknown };
       const available = parsed.gamepad === true;
-      const backend: 'win32_vigem' | 'none' =
-        available && parsed.gamepadBackend === 'win32_vigem' ? 'win32_vigem' : 'none';
-      return { available, backend };
+      const rawBackend = parsed.gamepadBackend;
+      const backend: GamepadBackendKind =
+        available &&
+        (rawBackend === 'win32_winuhid' || rawBackend === 'win32_vigem' || rawBackend === 'win32_winrt_injector')
+          ? rawBackend
+          : 'none';
+      return { available: available && backend !== 'none', backend };
     } catch {
       return { available: false, backend: 'none' };
     }
   }
 
-  private probeWinGamepadCapabilityAsync(): Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }> {
+  private probeWinGamepadCapabilityAsync(): Promise<{ available: boolean; backend: GamepadBackendKind }> {
     const now = Date.now();
     if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < GAMEPAD_PROBE_CACHE_TTL_MS) {
       return Promise.resolve({
@@ -459,8 +465,8 @@ export class RemoteInputInjector {
     }
 
     let settled = false;
-    const promise = new Promise<{ available: boolean; backend: 'win32_vigem' | 'none' }>((resolve) => {
-      const finish = (result: { available: boolean; backend: 'win32_vigem' | 'none' }) => {
+    const promise = new Promise<{ available: boolean; backend: GamepadBackendKind }>((resolve) => {
+      const finish = (result: { available: boolean; backend: GamepadBackendKind }) => {
         settled = true;
         this.cachedGamepadProbe = { at: Date.now(), ...result };
         this.inflightGamepadProbe = null;
@@ -489,7 +495,7 @@ export class RemoteInputInjector {
     return promise;
   }
 
-  private probeWinGamepadCapability(): { available: boolean; backend: 'win32_vigem' | 'none' } {
+  private probeWinGamepadCapability(): { available: boolean; backend: GamepadBackendKind } {
     const now = Date.now();
     if (this.cachedGamepadProbe && now - this.cachedGamepadProbe.at < GAMEPAD_PROBE_CACHE_TTL_MS) {
       return { available: this.cachedGamepadProbe.available, backend: this.cachedGamepadProbe.backend };

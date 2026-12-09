@@ -473,4 +473,34 @@ describe('remoteInputInjector (Phase 8C)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('accepts win32_winuhid and win32_winrt_injector backends from async --probe output', async () => {
+    for (const expectedBackend of ['win32_winuhid', 'win32_winrt_injector'] as const) {
+      const execFileFn = vi.fn(
+        (
+          _file: string,
+          _args: readonly string[],
+          _opts: { timeout: number; windowsHide: boolean; encoding: 'utf8' },
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          cb(
+            null,
+            `{"mouseKeyboard":true,"gamepad":true,"gamepadBackend":"${expectedBackend}"}\n`,
+            '',
+          );
+        },
+      );
+      const injector = new RemoteInputInjector(undefined, {
+        platform: 'win32',
+        execFileFn,
+        findRustBinary: () => 'C:\\fake\\balacopapo-remote-input.exe',
+      });
+      await expect(injector.probeCapabilityAsync()).resolves.toEqual({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: expectedBackend,
+      });
+    }
+  });
 });

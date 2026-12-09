@@ -646,7 +646,7 @@
     "revokeOne": "Отозвать",
     "stopAllButton": "Остановить всех (Ctrl+Alt+Esc)",
     "selectAtLeastOne": "Выберите хотя бы одно устройство.",
-    "vigemHint": "Для виртуальных геймпадов Xbox 360 (1–4) в Windows установите драйвер ViGEmBus.",
+    "vigemHint": "Для виртуальных геймпадов Xbox (1–4) в Windows установите драйвер WinUHid (совместим с Windows 11; уже установленный ViGEmBus также поддерживается).",
     "requestButton": "Запросить управление",
     "requestPending": "Запрошено… Отмена",
     "cancelRequest": "Отменить запрос",

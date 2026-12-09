@@ -13,6 +13,7 @@ import { api } from '../../../api/client';
 import { useTransferStore } from '../../../stores/transferStore';
 import { waitForTransferAttachment } from '../../../utils/waitForTransfer';
 import { resolveAssetUrl } from '../../../utils/assetUrls';
+import { sanitizeImageSrc } from '../../../utils/safeUrl';
 import {
   PROFILE_IMAGE_ACCEPT,
   detectDirectProfileMedia,
@@ -327,8 +328,8 @@ export function OverviewPanel({ spaceId }: OverviewPanelProps) {
     }
   };
 
-  const displayIconSrc = iconPreview ?? (iconFilename === '' ? null : currentIconUrl);
-  const displayBannerSrc = bannerPreview ?? (bannerFilename === '' ? null : currentBannerUrl);
+  const displayIconSrc = sanitizeImageSrc(iconPreview ?? (iconFilename === '' ? null : currentIconUrl)) ?? null;
+  const displayBannerSrc = sanitizeImageSrc(bannerPreview ?? (bannerFilename === '' ? null : currentBannerUrl)) ?? null;
 
   return (
     <>

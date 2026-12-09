@@ -3,6 +3,7 @@ import type { User } from '@backspace/shared';
 import { Avatar } from './Avatar';
 import { useCanonicalUserView } from '../../utils/userViewLookup';
 import { parseFederatedUsername } from '../../utils/identity';
+import { sanitizeImageSrc } from '../../utils/safeUrl';
 
 /**
  * Reusable avatar-stack widget for group-DM identity slots.
@@ -63,14 +64,6 @@ const BORDER_CLASS: Record<AvatarStackProps['border'], string> = {
  * visible avatar/initials end up shifted toward the upper-left of the tile.
  */
 const TILE_BORDER_WIDTH = 2;
-
-/** Resolves a bare filename to /api/uploads/, leaves absolute URLs alone. */
-function resolveIconSrc(iconUrl: string): string {
-  if (iconUrl.startsWith('http') || iconUrl.startsWith('blob:') || iconUrl.startsWith('data:') || iconUrl.startsWith('/')) {
-    return iconUrl;
-  }
-  return `/api/uploads/${iconUrl}`;
-}
 
 /** Two-figure people SVG used as the group badge for 0/1-member groups. */
 function GroupBadgeIcon({ size }: { size: number }) {
@@ -145,14 +138,15 @@ export function AvatarStack({ members, origin, size, border, iconUrl }: AvatarSt
   const borderClass = BORDER_CLASS[border];
 
   // Icon override — bypass the stack entirely.
-  if (iconUrl) {
+  const safeIconSrc = sanitizeImageSrc(iconUrl);
+  if (safeIconSrc) {
     return (
       <div
         className="relative flex-shrink-0 rounded-full overflow-hidden"
         style={{ width: size, height: size }}
       >
         <img
-          src={resolveIconSrc(iconUrl)}
+          src={safeIconSrc}
           alt=""
           loading="lazy"
           className="w-full h-full rounded-full object-cover"

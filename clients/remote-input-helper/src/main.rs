@@ -4,8 +4,11 @@
 //! `SendInput` with Per-Monitor V2 DPI awareness, exact DWM window frame bounds
 //! (`MW`), multi-monitor virtual-desktop absolute positioning (`M`), raw
 //! relative mouse deltas (`MR`) for 3D camera / Pointer Lock games, and up to
-//! 4 independent virtual Xbox 360 gamepads (`GP` / `GP_PLUG` / `GP_UNPLUG` /
-//! `GP_UNPLUG_ALL`) via the Windows `ViGEmBus` kernel driver.
+//! 4 independent virtual Xbox gamepads (`GP` / `GP_PLUG` / `GP_UNPLUG` /
+//! `GP_UNPLUG_ALL`) across a prioritized multi-backend stack:
+//!   1. `WinUHid` (modern signed UMDF2/VHF driver, HVCI / Windows 11 safe, Xbox One HID)
+//!   2. `ViGEmBus` (legacy Xbox 360 kernel bus driver if already installed)
+//!   3. `Windows.UI.Input.Preview.Injection` (zero-driver WinRT fallback)
 
 #[cfg(not(target_os = "windows"))]
 fn main() {
@@ -579,6 +582,1185 @@ mod win_input {
         }
     }
 
+    pub mod winuhid {
+        use std::ffi::c_void;
+        use std::mem::{size_of, zeroed};
+        use std::ptr::{null, null_mut};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread::{self, JoinHandle};
+
+        use windows_sys::core::GUID;
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, GetLastError, ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING, GENERIC_READ,
+            GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_DELETE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        use windows_sys::Win32::System::IO::{
+            CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
+        };
+        use windows_sys::Win32::System::Threading::{
+            CreateEventW, ResetEvent, WaitForSingleObject, INFINITE,
+        };
+
+        use super::vigem::{ctl_code, XusbReport};
+
+        pub const FILE_DEVICE_UNKNOWN: u32 = 0x0000_0022;
+        pub const METHOD_BUFFERED: u32 = 0;
+        pub const FILE_ANY_ACCESS: u32 = 0;
+        pub const FILE_WRITE_DATA: u32 = 0x0002;
+
+        pub const WINUHID_VERSION_LATEST: u32 = 1;
+        pub const WINUHID_EVENT_SET_FEATURE: u32 = 0x2;
+        pub const WINUHID_EVENT_WRITE_REPORT: u32 = 0x4;
+
+        pub const XONE_VID: u16 = 0x045E;
+        pub const XONE_PID: u16 = 0x02FF;
+
+        pub const IOCTL_WINUHID_SET_DEVICE_INFO: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_SET_REPORT_DESCRIPTOR: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_SET_INSTANCE_ID: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_SET_HARDWARE_IDS: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_CREATE_DEVICE: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_START_DEVICE: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_GET_NEXT_EVENT: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_COMPLETE_WRITE_EVENT: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, FILE_WRITE_DATA);
+        pub const IOCTL_WINUHID_GET_INTERFACE_VERSION: u32 =
+            ctl_code(FILE_DEVICE_UNKNOWN, 0x809, METHOD_BUFFERED, FILE_ANY_ACCESS);
+
+        /// `L"\\\\.\\WinUHid\0"`
+        const WINUHID_WIN32_PATH_UTF16: [u16; 12] = [
+            b'\\' as u16,
+            b'\\' as u16,
+            b'.' as u16,
+            b'\\' as u16,
+            b'W' as u16,
+            b'i' as u16,
+            b'n' as u16,
+            b'U' as u16,
+            b'H' as u16,
+            b'i' as u16,
+            b'd' as u16,
+            0,
+        ];
+
+        /// Xbox One HID Report Descriptor (`k_XOneReportDescriptor` from `WinUHidXOne.cpp`).
+        pub const XONE_REPORT_DESCRIPTOR: &[u8] = &[
+            0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, // Generic Desktop / Game Pad / App Collection
+            0xA1, 0x00, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x95,
+            0x02, 0x75, 0x10, 0x81, 0x02, 0xC0, // Left Stick X/Y (u16 x2)
+            0xA1, 0x00, 0x09, 0x33, 0x09, 0x34, 0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, 0x95,
+            0x02, 0x75, 0x10, 0x81, 0x02, 0xC0, // Right Stick Rx/Ry (u16 x2)
+            0x05, 0x01, 0x09, 0x32, 0x15, 0x00, 0x26, 0xFF, 0x03, 0x95, 0x01, 0x75, 0x0A, 0x81,
+            0x02, 0x15, 0x00, 0x25, 0x00, 0x75, 0x06, 0x95, 0x01, 0x81,
+            0x03, // Left Trigger Z (10-bit + 6-bit pad)
+            0x05, 0x01, 0x09, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x03, 0x95, 0x01, 0x75, 0x0A, 0x81,
+            0x02, 0x15, 0x00, 0x25, 0x00, 0x75, 0x06, 0x95, 0x01, 0x81,
+            0x03, // Right Trigger Rz (10-bit + 6-bit pad)
+            0x05, 0x09, 0x19, 0x01, 0x29, 0x0A, 0x95, 0x0A, 0x75, 0x01, 0x81, 0x02, 0x15, 0x00,
+            0x25, 0x00, 0x75, 0x06, 0x95, 0x01, 0x81,
+            0x03, // 10 Buttons + 6-bit pad
+            0x05, 0x01, 0x09, 0x39, 0x15, 0x01, 0x25, 0x08, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x66,
+            0x14, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x42, // Hat Switch (4-bit)
+            0x75, 0x04, 0x95, 0x01, 0x15, 0x00, 0x25, 0x00, 0x35, 0x00, 0x45, 0x00, 0x65, 0x00,
+            0x81, 0x03, // 4-bit pad
+            0xA1, 0x02, 0x05, 0x0F, 0x09, 0x97, 0x15, 0x00, 0x25, 0x01, 0x75, 0x04, 0x95, 0x01,
+            0x91, 0x02, 0x15, 0x00, 0x25, 0x00, 0x91, 0x03, 0x09, 0x70, 0x15, 0x00, 0x25, 0x64,
+            0x75, 0x08, 0x95, 0x04, 0x91, 0x02, 0x09, 0x50, 0x66, 0x01, 0x10, 0x55, 0x0E, 0x26,
+            0xFF, 0x00, 0x95, 0x01, 0x91, 0x02, 0x09, 0xA7, 0x91, 0x02, 0x65, 0x00, 0x55, 0x00,
+            0x09, 0x7C, 0x91, 0x02, 0xC0, // PID Rumble Output Report
+            0x05, 0x01, 0x09, 0x80, 0xA1, 0x00, 0x09, 0x85, 0x15, 0x00, 0x25, 0x01, 0x95, 0x01,
+            0x75, 0x01, 0x81, 0x02, 0x15, 0x00, 0x25, 0x00, 0x75, 0x07, 0x95, 0x01, 0x81, 0x03,
+            0xC0, // Guide / Home button (1-bit + 7-bit pad)
+            0x05, 0x06, 0x09, 0x20, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81,
+            0x02, 0xC0, // Battery Strength (u8) + End Collection
+        ];
+
+        /// Matches `WINUHID_DEVICE_INFO` in `WinUHid Driver/Public.h` (default alignment, 32 bytes).
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct WinUHidDeviceInfo {
+            pub interface_version: u32,
+            pub supported_events: u32,
+            pub vendor_id: u16,
+            pub product_id: u16,
+            pub version_number: u16,
+            pub container_id: GUID,
+        }
+
+        /// Matches `#include <pshpack1.h> WINUHID_WRITE_EVENT_COMPLETE` (8 bytes).
+        #[repr(C, packed)]
+        #[derive(Clone, Copy)]
+        pub struct WinUHidWriteEventComplete {
+            pub request_id: u32,
+            pub status: i32,
+        }
+
+        /// Matches `#include <pshpack1.h> WINUHID_XONE_INPUT_REPORT` (17 bytes).
+        #[repr(C, packed)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct WinUHidXOneInputReport {
+            pub left_stick_x: u16,
+            pub left_stick_y: u16,
+            pub right_stick_x: u16,
+            pub right_stick_y: u16,
+            pub left_trigger: u16,
+            pub right_trigger: u16,
+            pub buttons_low: u8,
+            pub buttons_high: u8,
+            pub hat: u8,
+            pub home: u8,
+            pub battery_level: u8,
+        }
+
+        impl Default for WinUHidXOneInputReport {
+            fn default() -> Self {
+                Self {
+                    left_stick_x: 0x8000,
+                    left_stick_y: 0x8000,
+                    right_stick_x: 0x8000,
+                    right_stick_y: 0x8000,
+                    left_trigger: 0,
+                    right_trigger: 0,
+                    buttons_low: 0,
+                    buttons_high: 0,
+                    hat: 0,
+                    home: 0,
+                    battery_level: 0xFF,
+                }
+            }
+        }
+
+        /// Converts an XInput/XUSB report to a 17-byte WinUHid Xbox One HID input report.
+        pub fn xusb_to_xone_hid(r: XusbReport) -> WinUHidXOneInputReport {
+            let left_stick_x = (i32::from(r.s_thumb_lx) + 32768).clamp(0, 65535) as u16;
+            let left_stick_y = (-i32::from(r.s_thumb_ly) + 32768).clamp(0, 65535) as u16;
+            let right_stick_x = (i32::from(r.s_thumb_rx) + 32768).clamp(0, 65535) as u16;
+            let right_stick_y = (-i32::from(r.s_thumb_ry) + 32768).clamp(0, 65535) as u16;
+
+            let left_trigger = ((u32::from(r.b_left_trigger) * 0x03FF) / 0xFF) as u16;
+            let right_trigger = ((u32::from(r.b_right_trigger) * 0x03FF) / 0xFF) as u16;
+
+            let b = r.w_buttons;
+            let mut buttons_low: u8 = 0;
+            if (b & 0x1000) != 0 {
+                buttons_low |= 1 << 0; // A
+            }
+            if (b & 0x2000) != 0 {
+                buttons_low |= 1 << 1; // B
+            }
+            if (b & 0x4000) != 0 {
+                buttons_low |= 1 << 2; // X
+            }
+            if (b & 0x8000) != 0 {
+                buttons_low |= 1 << 3; // Y
+            }
+            if (b & 0x0100) != 0 {
+                buttons_low |= 1 << 4; // LB
+            }
+            if (b & 0x0200) != 0 {
+                buttons_low |= 1 << 5; // RB
+            }
+            if (b & 0x0020) != 0 {
+                buttons_low |= 1 << 6; // Back / View
+            }
+            if (b & 0x0010) != 0 {
+                buttons_low |= 1 << 7; // Start / Menu
+            }
+
+            let mut buttons_high: u8 = 0;
+            if (b & 0x0040) != 0 {
+                buttons_high |= 1 << 0; // LS
+            }
+            if (b & 0x0080) != 0 {
+                buttons_high |= 1 << 1; // RS
+            }
+
+            let home = if (b & 0x0400) != 0 { 1 } else { 0 };
+
+            let hat_x = i8::from((b & 0x0008) != 0) - i8::from((b & 0x0004) != 0);
+            let hat_y = i8::from((b & 0x0002) != 0) - i8::from((b & 0x0001) != 0);
+            let hat = match (hat_x, hat_y) {
+                (0, 0) => 0x0,
+                (0, -1) => 0x1,  // Up
+                (1, -1) => 0x2,  // Up-Right
+                (1, 0) => 0x3,   // Right
+                (1, 1) => 0x4,   // Down-Right
+                (0, 1) => 0x5,   // Down
+                (-1, 1) => 0x6,  // Down-Left
+                (-1, 0) => 0x7,  // Left
+                (-1, -1) => 0x8, // Up-Left
+                _ => 0x0,
+            };
+
+            WinUHidXOneInputReport {
+                left_stick_x,
+                left_stick_y,
+                right_stick_x,
+                right_stick_y,
+                left_trigger,
+                right_trigger,
+                buttons_low,
+                buttons_high,
+                hat,
+                home,
+                battery_level: 0xFF,
+            }
+        }
+
+        struct SendHandle(HANDLE);
+        // SAFETY: Win32 overlapped file handles support concurrent I/O across threads;
+        // the handle is only closed after the drain thread is joined.
+        unsafe impl Send for SendHandle {}
+
+        impl SendHandle {
+            fn into_raw(self) -> HANDLE {
+                self.0
+            }
+        }
+
+        fn ioctl_overlapped_in(
+            handle: HANDLE,
+            code: u32,
+            in_ptr: *const c_void,
+            in_len: u32,
+            timeout_ms: u32,
+        ) -> bool {
+            unsafe {
+                let event = CreateEventW(null(), 1, 0, null());
+                if event.is_null() {
+                    return false;
+                }
+                let mut ov: OVERLAPPED = zeroed();
+                ov.hEvent = event;
+                let mut transferred: u32 = 0;
+
+                let ok = DeviceIoControl(
+                    handle,
+                    code,
+                    in_ptr,
+                    in_len,
+                    null_mut(),
+                    0,
+                    &mut transferred,
+                    &mut ov,
+                );
+                let result = if ok != 0 {
+                    true
+                } else if GetLastError() == ERROR_IO_PENDING {
+                    let wait = WaitForSingleObject(event, timeout_ms);
+                    if wait == WAIT_OBJECT_0 {
+                        GetOverlappedResult(handle, &ov, &mut transferred, 0) != 0
+                    } else {
+                        let _ = CancelIoEx(handle, &ov);
+                        let _ = WaitForSingleObject(event, 100);
+                        false
+                    }
+                } else {
+                    false
+                };
+                let _ = CloseHandle(event);
+                result
+            }
+        }
+
+        fn write_report_overlapped(handle: HANDLE, report: &WinUHidXOneInputReport) -> bool {
+            unsafe {
+                let event = CreateEventW(null(), 1, 0, null());
+                if event.is_null() {
+                    return false;
+                }
+                let mut ov: OVERLAPPED = zeroed();
+                ov.hEvent = event;
+                let mut written: u32 = 0;
+
+                let ok = WriteFile(
+                    handle,
+                    (report as *const WinUHidXOneInputReport).cast(),
+                    size_of::<WinUHidXOneInputReport>() as u32,
+                    &mut written,
+                    &mut ov,
+                );
+                let result = if ok != 0 {
+                    true
+                } else if GetLastError() == ERROR_IO_PENDING {
+                    let wait = WaitForSingleObject(event, 150);
+                    if wait == WAIT_OBJECT_0 {
+                        GetOverlappedResult(handle, &ov, &mut written, 0) != 0
+                    } else {
+                        let _ = CancelIoEx(handle, &ov);
+                        let _ = WaitForSingleObject(event, 100);
+                        false
+                    }
+                } else {
+                    false
+                };
+                let _ = CloseHandle(event);
+                result
+            }
+        }
+
+        fn spawn_event_drain_thread(handle: HANDLE, stopping: Arc<AtomicBool>) -> Option<JoinHandle<()>> {
+            let send_handle = SendHandle(handle);
+            thread::Builder::new()
+                .name("winuhid-drain".to_string())
+                .spawn(move || {
+                    let handle = send_handle.into_raw();
+                    unsafe {
+                        let poll_event = CreateEventW(null(), 1, 0, null());
+                        if poll_event.is_null() {
+                            return;
+                        }
+                        let mut buf = vec![0u8; 256];
+                        while !stopping.load(Ordering::Relaxed) {
+                            let _ = ResetEvent(poll_event);
+                            let mut ov: OVERLAPPED = zeroed();
+                            ov.hEvent = poll_event;
+                            let mut transferred: u32 = 0;
+
+                            let mut ok = DeviceIoControl(
+                                handle,
+                                IOCTL_WINUHID_GET_NEXT_EVENT,
+                                null(),
+                                0,
+                                buf.as_mut_ptr().cast(),
+                                buf.len() as u32,
+                                &mut transferred,
+                                &mut ov,
+                            );
+                            if ok == 0 {
+                                let err = GetLastError();
+                                if err == ERROR_IO_PENDING {
+                                    if WaitForSingleObject(poll_event, INFINITE) != WAIT_OBJECT_0 {
+                                        break;
+                                    }
+                                    ok = GetOverlappedResult(handle, &ov, &mut transferred, 0);
+                                } else if err == ERROR_INSUFFICIENT_BUFFER && buf.len() < 4096 {
+                                    buf.resize(buf.len() * 2, 0);
+                                    continue;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if ok == 0 {
+                                if !stopping.load(Ordering::Relaxed)
+                                    && GetLastError() == ERROR_INSUFFICIENT_BUFFER
+                                    && buf.len() < 4096
+                                {
+                                    buf.resize(buf.len() * 2, 0);
+                                    continue;
+                                }
+                                break;
+                            }
+                            if transferred >= 9 {
+                                let event_type =
+                                    u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+                                let request_id =
+                                    u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
+                                if event_type == WINUHID_EVENT_WRITE_REPORT
+                                    || event_type == WINUHID_EVENT_SET_FEATURE
+                                {
+                                    let complete = WinUHidWriteEventComplete {
+                                        request_id,
+                                        status: 0, // STATUS_SUCCESS
+                                    };
+                                    let _ = ioctl_overlapped_in(
+                                        handle,
+                                        IOCTL_WINUHID_COMPLETE_WRITE_EVENT,
+                                        (&complete as *const WinUHidWriteEventComplete).cast(),
+                                        size_of::<WinUHidWriteEventComplete>() as u32,
+                                        300,
+                                    );
+                                }
+                            }
+                        }
+                        let _ = CloseHandle(poll_event);
+                    }
+                })
+                .ok()
+        }
+
+        struct WinUHidPad {
+            handle: HANDLE,
+            stopping: Arc<AtomicBool>,
+            drain_thread: Option<JoinHandle<()>>,
+        }
+
+        impl WinUHidPad {
+            fn close(mut self) {
+                let _ = write_report_overlapped(self.handle, &WinUHidXOneInputReport::default());
+                self.stopping.store(true, Ordering::Relaxed);
+                unsafe {
+                    let _ = CancelIoEx(self.handle, null());
+                }
+                if let Some(t) = self.drain_thread.take() {
+                    let _ = t.join();
+                }
+                unsafe {
+                    let _ = CloseHandle(self.handle);
+                }
+            }
+        }
+
+        pub struct WinUHidManager {
+            slots: [Option<WinUHidPad>; 4],
+            driver_unavailable: bool,
+        }
+
+        impl Default for WinUHidManager {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl WinUHidManager {
+            pub fn new() -> Self {
+                Self {
+                    slots: [None, None, None, None],
+                    driver_unavailable: false,
+                }
+            }
+
+            pub fn probe_available() -> bool {
+                unsafe {
+                    let handle = CreateFileW(
+                        WINUHID_WIN32_PATH_UTF16.as_ptr(),
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        null(),
+                        OPEN_EXISTING,
+                        0,
+                        null_mut(),
+                    );
+                    if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                        return false;
+                    }
+                    let mut version: u32 = 0;
+                    let mut returned: u32 = 0;
+                    let ok = DeviceIoControl(
+                        handle,
+                        IOCTL_WINUHID_GET_INTERFACE_VERSION,
+                        null(),
+                        0,
+                        (&mut version as *mut u32).cast(),
+                        size_of::<u32>() as u32,
+                        &mut returned,
+                        null_mut(),
+                    );
+                    let _ = CloseHandle(handle);
+                    ok != 0 && version >= WINUHID_VERSION_LATEST
+                }
+            }
+
+            pub fn plug_slot(&mut self, slot: u8) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_some() {
+                    return true;
+                }
+                if self.driver_unavailable {
+                    return false;
+                }
+
+                let handle = unsafe {
+                    CreateFileW(
+                        WINUHID_WIN32_PATH_UTF16.as_ptr(),
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        null(),
+                        OPEN_EXISTING,
+                        FILE_FLAG_OVERLAPPED,
+                        null_mut(),
+                    )
+                };
+                if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                    self.driver_unavailable = true;
+                    return false;
+                }
+
+                let dev_info = WinUHidDeviceInfo {
+                    interface_version: WINUHID_VERSION_LATEST,
+                    supported_events: WINUHID_EVENT_WRITE_REPORT,
+                    vendor_id: XONE_VID,
+                    product_id: XONE_PID,
+                    version_number: 0,
+                    container_id: unsafe { zeroed() },
+                };
+
+                let instance_id: Vec<u16> = format!("BalacopapoXOneSlot{}\0", slot)
+                    .encode_utf16()
+                    .collect();
+                // REG_MULTI_SZ: null-terminated string followed by a second terminating null.
+                let mut hardware_ids: Vec<u16> = "HID\\VID_045E&PID_02FF&IG_00"
+                    .encode_utf16()
+                    .collect();
+                hardware_ids.push(0);
+                hardware_ids.push(0);
+
+                let setup_ok = ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_SET_DEVICE_INFO,
+                    (&dev_info as *const WinUHidDeviceInfo).cast(),
+                    size_of::<WinUHidDeviceInfo>() as u32,
+                    500,
+                ) && ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_SET_REPORT_DESCRIPTOR,
+                    XONE_REPORT_DESCRIPTOR.as_ptr().cast(),
+                    XONE_REPORT_DESCRIPTOR.len() as u32,
+                    500,
+                ) && ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_SET_INSTANCE_ID,
+                    instance_id.as_ptr().cast(),
+                    (instance_id.len() * size_of::<u16>()) as u32,
+                    500,
+                ) && ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_SET_HARDWARE_IDS,
+                    hardware_ids.as_ptr().cast(),
+                    (hardware_ids.len() * size_of::<u16>()) as u32,
+                    500,
+                ) && ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_CREATE_DEVICE,
+                    null(),
+                    0,
+                    800,
+                ) && ioctl_overlapped_in(
+                    handle,
+                    IOCTL_WINUHID_START_DEVICE,
+                    null(),
+                    0,
+                    800,
+                );
+
+                if !setup_ok {
+                    unsafe {
+                        let _ = CloseHandle(handle);
+                    }
+                    return false;
+                }
+
+                let stopping = Arc::new(AtomicBool::new(false));
+                let drain_thread = spawn_event_drain_thread(handle, Arc::clone(&stopping));
+                let _ = write_report_overlapped(handle, &WinUHidXOneInputReport::default());
+
+                self.slots[idx] = Some(WinUHidPad {
+                    handle,
+                    stopping,
+                    drain_thread,
+                });
+                true
+            }
+
+            pub fn submit_slot(&mut self, slot: u8, report: XusbReport) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_none() && !self.plug_slot(slot) {
+                    return false;
+                }
+                let Some(pad) = self.slots[idx].as_ref() else {
+                    return false;
+                };
+                let hid = xusb_to_xone_hid(report);
+                write_report_overlapped(pad.handle, &hid)
+            }
+
+            pub fn unplug_slot(&mut self, slot: u8) {
+                if !(1..=4).contains(&slot) {
+                    return;
+                }
+                if let Some(pad) = self.slots[(slot - 1) as usize].take() {
+                    pad.close();
+                }
+            }
+
+            pub fn unplug_all(&mut self) {
+                for slot in 1..=4 {
+                    self.unplug_slot(slot);
+                }
+            }
+        }
+
+        impl Drop for WinUHidManager {
+            fn drop(&mut self) {
+                self.unplug_all();
+            }
+        }
+    }
+
+    pub mod winrt_gamepad {
+        use std::ffi::c_void;
+        use std::mem::{transmute, zeroed};
+        use std::ptr::null_mut;
+        use std::sync::OnceLock;
+
+        use windows_sys::core::GUID;
+
+        use super::vigem::XusbReport;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
+        }
+
+        const RO_INIT_MULTITHREADED: i32 = 1;
+        const RPC_E_CHANGED_MODE: i32 = 0x8001_0106u32 as i32;
+
+        /// `DEAE6943-7402-4141-A5C6-0C01AA57B16A` — `IInputInjectorStatics`
+        const IID_IINPUT_INJECTOR_STATICS: GUID = GUID {
+            data1: 0xDEAE_6943,
+            data2: 0x7402,
+            data3: 0x4141,
+            data4: [0xA5, 0xC6, 0x0C, 0x01, 0xAA, 0x57, 0xB1, 0x6A],
+        };
+
+        /// `8E7A905D-1453-43A7-9BCB-06D6D7B305F7` — `IInputInjector2`
+        const IID_IINPUT_INJECTOR2: GUID = GUID {
+            data1: 0x8E7A_905D,
+            data2: 0x1453,
+            data3: 0x43A7,
+            data4: [0x9B, 0xCB, 0x06, 0xD6, 0xD7, 0xB3, 0x05, 0xF7],
+        };
+
+        /// `20AE9A3F-DF11-4572-A9AB-D75B8A5E48AD` — `IInjectedInputGamepadInfo`
+        const IID_IINJECTED_INPUT_GAMEPAD_INFO: GUID = GUID {
+            data1: 0x20AE_9A3F,
+            data2: 0xDF11,
+            data3: 0x4572,
+            data4: [0xA9, 0xAB, 0xD7, 0x5B, 0x8A, 0x5E, 0x48, 0xAD],
+        };
+
+        #[repr(C, align(8))]
+        struct HStringHeader([u8; 24]);
+
+        type RoInitializeFn = unsafe extern "system" fn(i32) -> i32;
+        type WindowsCreateStringReferenceFn =
+            unsafe extern "system" fn(*const u16, u32, *mut HStringHeader, *mut *mut c_void) -> i32;
+        type RoGetActivationFactoryFn =
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32;
+        type RoActivateInstanceFn =
+            unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+
+        #[derive(Clone, Copy)]
+        struct CombaseApi {
+            ro_initialize: RoInitializeFn,
+            create_string_ref: WindowsCreateStringReferenceFn,
+            get_activation_factory: RoGetActivationFactoryFn,
+            activate_instance: RoActivateInstanceFn,
+        }
+
+        // SAFETY: Function pointers loaded from combase.dll remain valid for the process lifetime.
+        unsafe impl Send for CombaseApi {}
+        unsafe impl Sync for CombaseApi {}
+
+        static COMBASE: OnceLock<Option<CombaseApi>> = OnceLock::new();
+
+        fn load_combase() -> Option<CombaseApi> {
+            *COMBASE.get_or_init(|| unsafe {
+                let dll_name: Vec<u16> = "combase.dll\0".encode_utf16().collect();
+                let module = LoadLibraryW(dll_name.as_ptr());
+                if module.is_null() {
+                    return None;
+                }
+                let p_init = GetProcAddress(module, b"RoInitialize\0".as_ptr());
+                let p_str = GetProcAddress(module, b"WindowsCreateStringReference\0".as_ptr());
+                let p_fac = GetProcAddress(module, b"RoGetActivationFactory\0".as_ptr());
+                let p_act = GetProcAddress(module, b"RoActivateInstance\0".as_ptr());
+                if p_init.is_null() || p_str.is_null() || p_fac.is_null() || p_act.is_null() {
+                    return None;
+                }
+                let api = CombaseApi {
+                    ro_initialize: transmute::<*mut c_void, RoInitializeFn>(p_init),
+                    create_string_ref: transmute::<*mut c_void, WindowsCreateStringReferenceFn>(
+                        p_str,
+                    ),
+                    get_activation_factory: transmute::<*mut c_void, RoGetActivationFactoryFn>(
+                        p_fac,
+                    ),
+                    activate_instance: transmute::<*mut c_void, RoActivateInstanceFn>(p_act),
+                };
+                let hr = (api.ro_initialize)(RO_INIT_MULTITHREADED);
+                if hr < 0 && hr != RPC_E_CHANGED_MODE {
+                    return None;
+                }
+                Some(api)
+            })
+        }
+
+        #[inline]
+        unsafe fn vtable_slot(obj: *mut c_void, index: usize) -> *const c_void {
+            let vtbl = *(obj as *const *const *const c_void);
+            *vtbl.add(index)
+        }
+
+        unsafe fn com_release(obj: *mut c_void) {
+            if obj.is_null() {
+                return;
+            }
+            let release: unsafe extern "system" fn(*mut c_void) -> u32 =
+                transmute(vtable_slot(obj, 2));
+            let _ = release(obj);
+        }
+
+        unsafe fn com_query_interface(obj: *mut c_void, iid: &GUID) -> Option<*mut c_void> {
+            let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+                transmute(vtable_slot(obj, 0));
+            let mut out = null_mut();
+            let hr = qi(obj, iid, &mut out);
+            if hr >= 0 && !out.is_null() {
+                Some(out)
+            } else {
+                None
+            }
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct WinRtGamepadValues {
+            pub buttons: u32,
+            pub left_thumbstick_x: f64,
+            pub left_thumbstick_y: f64,
+            pub left_trigger: f64,
+            pub right_thumbstick_x: f64,
+            pub right_thumbstick_y: f64,
+            pub right_trigger: f64,
+        }
+
+        pub fn axis_i16_to_f64(v: i16) -> f64 {
+            let norm = if v >= 0 {
+                f64::from(v) / 32767.0
+            } else {
+                f64::from(v) / 32768.0
+            };
+            norm.clamp(-1.0, 1.0)
+        }
+
+        pub fn trigger_u8_to_f64(v: u8) -> f64 {
+            (f64::from(v) / 255.0).clamp(0.0, 1.0)
+        }
+
+        /// Converts an XUSB report to `Windows.Gaming.Input.GamepadButtons` + normalized f64 axes.
+        pub fn xusb_to_winrt_values(r: XusbReport) -> WinRtGamepadValues {
+            let b = r.w_buttons;
+            let mut buttons: u32 = 0;
+            if (b & 0x0010) != 0 {
+                buttons |= 0x0001; // Menu (Start)
+            }
+            if (b & 0x0020) != 0 {
+                buttons |= 0x0002; // View (Back)
+            }
+            if (b & 0x1000) != 0 {
+                buttons |= 0x0004; // A
+            }
+            if (b & 0x2000) != 0 {
+                buttons |= 0x0008; // B
+            }
+            if (b & 0x4000) != 0 {
+                buttons |= 0x0010; // X
+            }
+            if (b & 0x8000) != 0 {
+                buttons |= 0x0020; // Y
+            }
+            if (b & 0x0001) != 0 {
+                buttons |= 0x0040; // DPadUp
+            }
+            if (b & 0x0002) != 0 {
+                buttons |= 0x0080; // DPadDown
+            }
+            if (b & 0x0004) != 0 {
+                buttons |= 0x0100; // DPadLeft
+            }
+            if (b & 0x0008) != 0 {
+                buttons |= 0x0200; // DPadRight
+            }
+            if (b & 0x0100) != 0 {
+                buttons |= 0x0400; // LeftShoulder
+            }
+            if (b & 0x0200) != 0 {
+                buttons |= 0x0800; // RightShoulder
+            }
+            if (b & 0x0040) != 0 {
+                buttons |= 0x1000; // LeftThumbstick
+            }
+            if (b & 0x0080) != 0 {
+                buttons |= 0x2000; // RightThumbstick
+            }
+
+            WinRtGamepadValues {
+                buttons,
+                left_thumbstick_x: axis_i16_to_f64(r.s_thumb_lx),
+                left_thumbstick_y: axis_i16_to_f64(r.s_thumb_ly),
+                left_trigger: trigger_u8_to_f64(r.b_left_trigger),
+                right_thumbstick_x: axis_i16_to_f64(r.s_thumb_rx),
+                right_thumbstick_y: axis_i16_to_f64(r.s_thumb_ry),
+                right_trigger: trigger_u8_to_f64(r.b_right_trigger),
+            }
+        }
+
+        unsafe fn create_injector2(api: CombaseApi) -> Option<*mut c_void> {
+            let class_name: Vec<u16> = "Windows.UI.Input.Preview.Injection.InputInjector\0"
+                .encode_utf16()
+                .collect();
+            let mut header: HStringHeader = zeroed();
+            let mut hstr = null_mut();
+            let hr = (api.create_string_ref)(
+                class_name.as_ptr(),
+                (class_name.len() - 1) as u32,
+                &mut header,
+                &mut hstr,
+            );
+            if hr < 0 {
+                return None;
+            }
+            let mut statics = null_mut();
+            let hr = (api.get_activation_factory)(hstr, &IID_IINPUT_INJECTOR_STATICS, &mut statics);
+            if hr < 0 || statics.is_null() {
+                return None;
+            }
+            let try_create: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+                transmute(vtable_slot(statics, 6));
+            let mut raw_injector = null_mut();
+            let hr = try_create(statics, &mut raw_injector);
+            com_release(statics);
+            if hr < 0 || raw_injector.is_null() {
+                return None;
+            }
+            let injector2 = com_query_interface(raw_injector, &IID_IINPUT_INJECTOR2);
+            com_release(raw_injector);
+            injector2
+        }
+
+        unsafe fn create_gamepad_info(api: CombaseApi) -> Option<*mut c_void> {
+            let class_name: Vec<u16> =
+                "Windows.UI.Input.Preview.Injection.InjectedInputGamepadInfo\0"
+                    .encode_utf16()
+                    .collect();
+            let mut header: HStringHeader = zeroed();
+            let mut hstr = null_mut();
+            let hr = (api.create_string_ref)(
+                class_name.as_ptr(),
+                (class_name.len() - 1) as u32,
+                &mut header,
+                &mut hstr,
+            );
+            if hr < 0 {
+                return None;
+            }
+            let mut raw_info = null_mut();
+            let hr = (api.activate_instance)(hstr, &mut raw_info);
+            if hr < 0 || raw_info.is_null() {
+                return None;
+            }
+            let info = com_query_interface(raw_info, &IID_IINJECTED_INPUT_GAMEPAD_INFO);
+            com_release(raw_info);
+            info
+        }
+
+        struct WinRtPad {
+            injector2: *mut c_void,
+            gamepad_info: *mut c_void,
+        }
+
+        impl WinRtPad {
+            fn inject(&self, report: XusbReport) -> bool {
+                let vals = xusb_to_winrt_values(report);
+                unsafe {
+                    let put_buttons: unsafe extern "system" fn(*mut c_void, u32) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 7));
+                    let put_lx: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 9));
+                    let put_ly: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 11));
+                    let put_lt: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 13));
+                    let put_rx: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 15));
+                    let put_ry: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 17));
+                    let put_rt: unsafe extern "system" fn(*mut c_void, f64) -> i32 =
+                        transmute(vtable_slot(self.gamepad_info, 19));
+
+                    if put_buttons(self.gamepad_info, vals.buttons) < 0
+                        || put_lx(self.gamepad_info, vals.left_thumbstick_x) < 0
+                        || put_ly(self.gamepad_info, vals.left_thumbstick_y) < 0
+                        || put_lt(self.gamepad_info, vals.left_trigger) < 0
+                        || put_rx(self.gamepad_info, vals.right_thumbstick_x) < 0
+                        || put_ry(self.gamepad_info, vals.right_thumbstick_y) < 0
+                        || put_rt(self.gamepad_info, vals.right_trigger) < 0
+                    {
+                        return false;
+                    }
+
+                    let inject_fn: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
+                        transmute(vtable_slot(self.injector2, 7));
+                    inject_fn(self.injector2, self.gamepad_info) >= 0
+                }
+            }
+
+            fn close(self) {
+                let _ = self.inject(XusbReport::default());
+                unsafe {
+                    let uninit_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                        transmute(vtable_slot(self.injector2, 8));
+                    let _ = uninit_fn(self.injector2);
+                    com_release(self.gamepad_info);
+                    com_release(self.injector2);
+                }
+            }
+        }
+
+        pub struct WinRtGamepadManager {
+            slots: [Option<WinRtPad>; 4],
+            unavailable: bool,
+        }
+
+        impl Default for WinRtGamepadManager {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl WinRtGamepadManager {
+            pub fn new() -> Self {
+                Self {
+                    slots: [None, None, None, None],
+                    unavailable: false,
+                }
+            }
+
+            pub fn probe_available() -> bool {
+                let Some(api) = load_combase() else {
+                    return false;
+                };
+                unsafe {
+                    let Some(injector2) = create_injector2(api) else {
+                        return false;
+                    };
+                    let init_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                        transmute(vtable_slot(injector2, 6));
+                    let uninit_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                        transmute(vtable_slot(injector2, 8));
+                    let ok = init_fn(injector2) >= 0;
+                    if ok {
+                        let _ = uninit_fn(injector2);
+                    }
+                    com_release(injector2);
+                    ok
+                }
+            }
+
+            pub fn plug_slot(&mut self, slot: u8) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_some() {
+                    return true;
+                }
+                if self.unavailable {
+                    return false;
+                }
+                let Some(api) = load_combase() else {
+                    self.unavailable = true;
+                    return false;
+                };
+                unsafe {
+                    let Some(injector2) = create_injector2(api) else {
+                        self.unavailable = true;
+                        return false;
+                    };
+                    let init_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                        transmute(vtable_slot(injector2, 6));
+                    if init_fn(injector2) < 0 {
+                        com_release(injector2);
+                        self.unavailable = true;
+                        return false;
+                    }
+                    let Some(gamepad_info) = create_gamepad_info(api) else {
+                        let uninit_fn: unsafe extern "system" fn(*mut c_void) -> i32 =
+                            transmute(vtable_slot(injector2, 8));
+                        let _ = uninit_fn(injector2);
+                        com_release(injector2);
+                        self.unavailable = true;
+                        return false;
+                    };
+                    let pad = WinRtPad {
+                        injector2,
+                        gamepad_info,
+                    };
+                    let _ = pad.inject(XusbReport::default());
+                    self.slots[idx] = Some(pad);
+                    true
+                }
+            }
+
+            pub fn submit_slot(&mut self, slot: u8, report: XusbReport) -> bool {
+                if !(1..=4).contains(&slot) {
+                    return false;
+                }
+                let idx = (slot - 1) as usize;
+                if self.slots[idx].is_none() && !self.plug_slot(slot) {
+                    return false;
+                }
+                let Some(pad) = self.slots[idx].as_ref() else {
+                    return false;
+                };
+                pad.inject(report)
+            }
+
+            pub fn unplug_slot(&mut self, slot: u8) {
+                if !(1..=4).contains(&slot) {
+                    return;
+                }
+                if let Some(pad) = self.slots[(slot - 1) as usize].take() {
+                    pad.close();
+                }
+            }
+
+            pub fn unplug_all(&mut self) {
+                for slot in 1..=4 {
+                    self.unplug_slot(slot);
+                }
+            }
+        }
+
+        impl Drop for WinRtGamepadManager {
+            fn drop(&mut self) {
+                self.unplug_all();
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum ActivePadBackend {
+        WinUHid,
+        Vigem,
+        WinRt,
+    }
+
+    /// Multi-backend virtual gamepad dispatcher.
+    ///
+    /// Priority order on Windows:
+    /// 1. `win32_winuhid` (modern signed UMDF2/VHF Xbox One HID driver, HVCI safe)
+    /// 2. `win32_vigem` (legacy Xbox 360 kernel driver if already installed)
+    /// 3. `win32_winrt_injector` (zero-driver Windows 10/11 WinRT fallback)
+    pub struct GamepadDispatcher {
+        winuhid: winuhid::WinUHidManager,
+        vigem: vigem::VigemManager,
+        winrt: winrt_gamepad::WinRtGamepadManager,
+        slot_backend: [Option<ActivePadBackend>; 4],
+    }
+
+    impl Default for GamepadDispatcher {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl GamepadDispatcher {
+        pub fn new() -> Self {
+            Self {
+                winuhid: winuhid::WinUHidManager::new(),
+                vigem: vigem::VigemManager::new(),
+                winrt: winrt_gamepad::WinRtGamepadManager::new(),
+                slot_backend: [None; 4],
+            }
+        }
+
+        pub fn probe() -> (bool, &'static str) {
+            if winuhid::WinUHidManager::probe_available() {
+                (true, "win32_winuhid")
+            } else if vigem::VigemManager::probe_available() {
+                (true, "win32_vigem")
+            } else if winrt_gamepad::WinRtGamepadManager::probe_available() {
+                (true, "win32_winrt_injector")
+            } else {
+                (false, "none")
+            }
+        }
+
+        pub fn plug_slot(&mut self, slot: u8) -> bool {
+            if !(1..=4).contains(&slot) {
+                return false;
+            }
+            let idx = (slot - 1) as usize;
+            if self.slot_backend[idx].is_some() {
+                return true;
+            }
+            if self.winuhid.plug_slot(slot) {
+                self.slot_backend[idx] = Some(ActivePadBackend::WinUHid);
+                return true;
+            }
+            if self.vigem.plug_slot(slot) {
+                self.slot_backend[idx] = Some(ActivePadBackend::Vigem);
+                return true;
+            }
+            if self.winrt.plug_slot(slot) {
+                self.slot_backend[idx] = Some(ActivePadBackend::WinRt);
+                return true;
+            }
+            false
+        }
+
+        pub fn submit_slot(&mut self, slot: u8, report: vigem::XusbReport) -> bool {
+            if !(1..=4).contains(&slot) {
+                return false;
+            }
+            let idx = (slot - 1) as usize;
+            if self.slot_backend[idx].is_none() && !self.plug_slot(slot) {
+                return false;
+            }
+            match self.slot_backend[idx] {
+                Some(ActivePadBackend::WinUHid) => self.winuhid.submit_slot(slot, report),
+                Some(ActivePadBackend::Vigem) => self.vigem.submit_slot(slot, report),
+                Some(ActivePadBackend::WinRt) => self.winrt.submit_slot(slot, report),
+                None => false,
+            }
+        }
+
+        pub fn unplug_slot(&mut self, slot: u8) {
+            if !(1..=4).contains(&slot) {
+                return;
+            }
+            let idx = (slot - 1) as usize;
+            match self.slot_backend[idx].take() {
+                Some(ActivePadBackend::WinUHid) => self.winuhid.unplug_slot(slot),
+                Some(ActivePadBackend::Vigem) => self.vigem.unplug_slot(slot),
+                Some(ActivePadBackend::WinRt) => self.winrt.unplug_slot(slot),
+                None => {}
+            }
+        }
+
+        pub fn unplug_all(&mut self) {
+            for slot in 1..=4 {
+                self.unplug_slot(slot);
+            }
+        }
+    }
+
+    impl Drop for GamepadDispatcher {
+        fn drop(&mut self) {
+            self.unplug_all();
+        }
+    }
+
     fn enable_dpi_awareness() {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -787,7 +1969,7 @@ mod win_input {
         ))
     }
 
-    pub fn dispatch_line(line: &str, pads: &mut vigem::VigemManager) -> bool {
+    pub fn dispatch_line(line: &str, pads: &mut GamepadDispatcher) -> bool {
         let mut parts = line.split_whitespace();
         let Some(cmd) = parts.next() else {
             return true;
@@ -1039,8 +2221,7 @@ mod win_input {
 
     pub fn run() {
         if std::env::args().any(|a| a == "--probe") {
-            let gamepad = vigem::VigemManager::probe_available();
-            let backend = if gamepad { "win32_vigem" } else { "none" };
+            let (gamepad, backend) = GamepadDispatcher::probe();
             println!(
                 "{{\"mouseKeyboard\":true,\"gamepad\":{},\"gamepadBackend\":\"{}\"}}",
                 gamepad, backend
@@ -1052,7 +2233,7 @@ mod win_input {
             return;
         }
         enable_dpi_awareness();
-        let mut pads = vigem::VigemManager::new();
+        let mut pads = GamepadDispatcher::new();
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
             match line {
@@ -1074,7 +2255,7 @@ mod win_input {
 
         #[test]
         fn quit_and_noop_commands_parse_cleanly() {
-            let mut pads = vigem::VigemManager::new();
+            let mut pads = GamepadDispatcher::new();
             assert!(dispatch_line("READY", &mut pads));
             assert!(dispatch_line("PING", &mut pads));
             assert!(dispatch_line("", &mut pads));
@@ -1108,6 +2289,86 @@ mod win_input {
             assert_eq!(size_of::<vigem::XusbSubmitReport>(), 20);
             assert_eq!(size_of::<vigem::XusbGetUserIndex>(), 12);
             assert_eq!(align_of::<vigem::XusbSubmitReport>(), 4);
+        }
+
+        #[test]
+        fn winuhid_ioctl_codes_and_struct_layouts_match_public_h() {
+            assert_eq!(winuhid::IOCTL_WINUHID_SET_DEVICE_INFO, 0x0022_A000);
+            assert_eq!(winuhid::IOCTL_WINUHID_SET_REPORT_DESCRIPTOR, 0x0022_A004);
+            assert_eq!(winuhid::IOCTL_WINUHID_SET_INSTANCE_ID, 0x0022_A008);
+            assert_eq!(winuhid::IOCTL_WINUHID_SET_HARDWARE_IDS, 0x0022_A00C);
+            assert_eq!(winuhid::IOCTL_WINUHID_CREATE_DEVICE, 0x0022_A010);
+            assert_eq!(winuhid::IOCTL_WINUHID_START_DEVICE, 0x0022_A014);
+            assert_eq!(winuhid::IOCTL_WINUHID_GET_NEXT_EVENT, 0x0022_A018);
+            assert_eq!(winuhid::IOCTL_WINUHID_COMPLETE_WRITE_EVENT, 0x0022_A01C);
+            assert_eq!(winuhid::IOCTL_WINUHID_GET_INTERFACE_VERSION, 0x0022_2024);
+
+            assert_eq!(size_of::<winuhid::WinUHidDeviceInfo>(), 32);
+            assert_eq!(align_of::<winuhid::WinUHidDeviceInfo>(), 4);
+            assert_eq!(size_of::<winuhid::WinUHidWriteEventComplete>(), 8);
+            assert_eq!(size_of::<winuhid::WinUHidXOneInputReport>(), 17);
+        }
+
+        #[test]
+        fn converts_xusb_report_to_winuhid_xone_hid_report() {
+            let neutral = winuhid::xusb_to_xone_hid(vigem::XusbReport::default());
+            assert_eq!(neutral, winuhid::WinUHidXOneInputReport::default());
+
+            let report = vigem::XusbReport {
+                w_buttons: 0x1000 | 0x0010 | 0x0040 | 0x0400 | 0x0001 | 0x0008, // A + Start + LS + Guide + Up-Right
+                b_left_trigger: 255,
+                b_right_trigger: 128,
+                s_thumb_lx: -32768,
+                s_thumb_ly: 32767, // Full UP in XInput -> near 0 in HID Y
+                s_thumb_rx: 32767,
+                s_thumb_ry: -32768, // Full DOWN in XInput -> 0xFFFF in HID Y
+            };
+            let hid = winuhid::xusb_to_xone_hid(report);
+            let lx = hid.left_stick_x;
+            let ly = hid.left_stick_y;
+            let rx = hid.right_stick_x;
+            let ry = hid.right_stick_y;
+            let lt = hid.left_trigger;
+            let rt = hid.right_trigger;
+            assert_eq!(lx, 0x0000);
+            assert_eq!(ly, 0x0001);
+            assert_eq!(rx, 0xFFFF);
+            assert_eq!(ry, 0xFFFF);
+            assert_eq!(lt, 0x03FF);
+            assert_eq!(rt, (128u32 * 0x03FF / 0xFF) as u16);
+            assert_eq!(hid.buttons_low, 0x01 | 0x80); // A + Menu
+            assert_eq!(hid.buttons_high, 0x01); // LS
+            assert_eq!(hid.hat, 0x02); // Up-Right
+            assert_eq!(hid.home, 1); // Guide
+            assert_eq!(hid.battery_level, 0xFF);
+        }
+
+        #[test]
+        fn converts_xusb_report_to_winrt_gamepad_values() {
+            let neutral = winrt_gamepad::xusb_to_winrt_values(vigem::XusbReport::default());
+            assert_eq!(neutral.buttons, 0);
+            assert_eq!(neutral.left_thumbstick_x, 0.0);
+            assert_eq!(neutral.left_thumbstick_y, 0.0);
+            assert_eq!(neutral.left_trigger, 0.0);
+            assert_eq!(neutral.right_trigger, 0.0);
+
+            let report = vigem::XusbReport {
+                w_buttons: 0x0010 | 0x1000 | 0x0001 | 0x0100 | 0x0080, // Menu + A + DPadUp + LB + RS
+                b_left_trigger: 255,
+                b_right_trigger: 0,
+                s_thumb_lx: 32767,
+                s_thumb_ly: -32768,
+                s_thumb_rx: -32768,
+                s_thumb_ry: 32767,
+            };
+            let vals = winrt_gamepad::xusb_to_winrt_values(report);
+            assert_eq!(vals.buttons, 0x0001 | 0x0004 | 0x0040 | 0x0400 | 0x2000);
+            assert!((vals.left_thumbstick_x - 1.0).abs() < 1e-6);
+            assert!((vals.left_thumbstick_y - (-1.0)).abs() < 1e-6);
+            assert!((vals.right_thumbstick_x - (-1.0)).abs() < 1e-6);
+            assert!((vals.right_thumbstick_y - 1.0).abs() < 1e-6);
+            assert!((vals.left_trigger - 1.0).abs() < 1e-6);
+            assert_eq!(vals.right_trigger, 0.0);
         }
 
         #[test]

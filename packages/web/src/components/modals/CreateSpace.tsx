@@ -18,6 +18,7 @@ import { AVATAR_COLORS } from '@backspace/shared';
 import type { SpaceVisibility, AvatarColor } from '@backspace/shared';
 import { SPACE_GRADIENT_MAP, getSpaceGradient, pickInitialAvatarColor } from '../../utils/gradients';
 import { describeError } from '../../i18n/errors';
+import { sanitizeImageSrc } from '../../utils/safeUrl';
 import { useAvatarColorNames, useVisibilityOptions } from './spaceSettingsPanels/spaceOptions';
 
 const DESCRIPTION_MAX_LENGTH = 200;
@@ -135,6 +136,8 @@ export function CreateSpaceModal() {
     }
   };
 
+  const safeIconPreview = sanitizeImageSrc(iconPreview) ?? null;
+
   return (
     <>
     <Modal isOpen={isOpen} onClose={handleClose} title={t('spaces:create.title')} mobileStyle="sheet">
@@ -152,11 +155,11 @@ export function CreateSpaceModal() {
             onClick={() => fileInputRef.current?.click()}
             disabled={uploadingIcon}
             className="relative w-20 h-20 rounded-full border-2 border-dashed border-border-soft hover:border-accent-primary transition-colors flex items-center justify-center overflow-hidden group"
-            style={!iconPreview ? { background: getSpaceGradient(undefined, name || 'S', avatarColor).gradient } : undefined}
+            style={!safeIconPreview ? { background: getSpaceGradient(undefined, name || 'S', avatarColor).gradient } : undefined}
           >
-            {iconPreview ? (
+            {safeIconPreview ? (
               <>
-                <img src={iconPreview} alt={t('spaces:create.icon.previewAlt')} className="w-full h-full object-cover" />
+                <img src={safeIconPreview} alt={t('spaces:create.icon.previewAlt')} className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />

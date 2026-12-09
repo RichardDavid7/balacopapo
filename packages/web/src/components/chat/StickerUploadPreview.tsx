@@ -2,6 +2,7 @@ import { useId, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { MAX_STICKER_NAME_LENGTH } from '@backspace/shared/src/stickers';
+import { sanitizeImageSrc } from '../../utils/safeUrl';
 
 export interface UploadItem {
   id: string;
@@ -96,7 +97,7 @@ export function StickerUploadPreview({
             >
               <img
                 key={singleItem.preview}
-                src={singleItem.preview}
+                src={sanitizeImageSrc(singleItem.preview)}
                 alt={t('stickers.preview')}
                 className="h-36 w-full object-contain"
                 onLoad={() => markReady(singleItem.id, true)}
@@ -165,7 +166,7 @@ export function StickerUploadPreview({
                 <div key={item.id} className="flex items-center gap-2.5 rounded-lg border border-border-soft bg-surface-base/50 p-2">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border-soft bg-surface-elevated sticker-checkerboard">
                     <img
-                      src={item.preview}
+                      src={sanitizeImageSrc(item.preview)}
                       alt={t('stickers.preview')}
                       className="h-full w-full object-contain"
                       onLoad={() => markReady(item.id, true)}

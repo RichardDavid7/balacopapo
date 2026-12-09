@@ -640,7 +640,7 @@
     "revokeOne": "收回",
     "stopAllButton": "全部停止 (Ctrl+Alt+Esc)",
     "selectAtLeastOne": "请至少选择一种设备。",
-    "vigemHint": "在 Windows 上使用虚拟 Xbox 360 手柄（1–4）需要安装 ViGEmBus 驱动。",
+    "vigemHint": "在 Windows 上使用虚拟 Xbox 手柄（1–4）请安装 WinUHid 驱动（兼容 Windows 11；若已安装旧版 ViGEmBus 也可继续使用）。",
     "requestButton": "请求控制",
     "requestPending": "已请求… 取消",
     "cancelRequest": "取消控制请求",

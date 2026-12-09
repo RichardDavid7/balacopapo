@@ -21,6 +21,7 @@ import { AVATAR_COLORS, detachedHomeOf } from '@backspace/shared';
 import { PASSWORD_MIN_LENGTH } from '@backspace/shared/src/constants';
 import type { User, ChosenUserStatus, AvatarColor } from '@backspace/shared';
 import { describeError } from '../../../i18n/errors';
+import { sanitizeImageSrc } from '../../../utils/safeUrl';
 
 const BIO_MAX_LENGTH = 190;
 
@@ -168,13 +169,13 @@ export function AccountPanel() {
   const currentBannerUrl = user.banner
     ? (user.banner.startsWith('http') ? user.banner : api.uploads.url(user.banner))
     : null;
-  const displayBannerSrc = bannerPreview ?? (bannerFilename === '' ? null : currentBannerUrl);
+  const displayBannerSrc = sanitizeImageSrc(bannerPreview ?? (bannerFilename === '' ? null : currentBannerUrl)) ?? null;
 
   // Compute avatar display
   const currentAvatarSrc = user.avatar
     ? (user.avatar.startsWith('http') ? user.avatar : api.uploads.url(user.avatar))
     : null;
-  const displayAvatarSrc = avatarPreview ?? (avatarFilename === '' ? null : currentAvatarSrc);
+  const displayAvatarSrc = sanitizeImageSrc(avatarPreview ?? (avatarFilename === '' ? null : currentAvatarSrc)) ?? null;
 
   // Banner fallback: accent gradient or avatar gradient (alpha baked into gradient colors)
   const bannerFallback = effectiveAccent
@@ -381,14 +382,14 @@ export function AccountPanel() {
           <div
             className="h-[80px]"
             style={displayBannerSrc
-              ? { backgroundImage: `url(${displayBannerSrc})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+              ? { backgroundImage: `url("${displayBannerSrc}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
               : { background: bannerFallback }
             }
           />
           {/* Avatar + info */}
           <div className="px-4 pb-3">
             <Avatar
-              src={avatarPreview ?? (avatarFilename === '' ? null : user.avatar)}
+              src={displayAvatarSrc}
               name={effectiveDisplayName}
               size={56}
               userId={user.homeUserId ?? user.id}
