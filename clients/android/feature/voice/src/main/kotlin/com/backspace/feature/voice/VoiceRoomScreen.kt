@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.projection.MediaProjectionManager
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -2796,43 +2799,116 @@ private fun OutgoingRingingCard(
 }
 
 @Composable
+fun VoicePipOverlay(
+    voiceEngine: BackspaceVoiceEngine,
+) {
+    val colors = AetherTheme.colors
+    val state by voiceEngine.state.collectAsStateWithLifecycle()
+
+    val primaryTile = remember(state.videoTiles) {
+        state.videoTiles.firstOrNull { !it.isLocal && it.isScreenShare }
+            ?: state.videoTiles.firstOrNull { !it.isLocal }
+            ?: state.videoTiles.firstOrNull()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (primaryTile != null) {
+            key(primaryTile.id, primaryTile.videoTrack) {
+                LiveKitVideoBox(
+                    tile = primaryTile,
+                    voiceEngine = voiceEngine,
+                    scalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(12.dp),
+            ) {
+                AetherStatusDot(status = "online")
+                Text(
+                    text = state.channelName.ifBlank { "Balacopapo" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiveKitVideoBox(
     tile: VoiceVideoTile,
     voiceEngine: BackspaceVoiceEngine,
     scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
     modifier: Modifier = Modifier,
 ) {
-    val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
+    key(tile.videoTrack) {
+        val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
+        val appliedScalingHolder = remember { arrayOfNulls<RendererCommon.ScalingType>(1) }
 
-    DisposableEffect(tile.videoTrack) {
-        onDispose {
-            rendererHolder[0]?.let { r ->
-                runCatching { tile.videoTrack.removeRenderer(r) }
-                runCatching { r.release() }
+        DisposableEffect(tile.videoTrack) {
+            onDispose {
+                rendererHolder[0]?.let { r ->
+                    runCatching { tile.videoTrack.removeRenderer(r) }
+                    runCatching { r.release() }
+                }
+                rendererHolder[0] = null
+                appliedScalingHolder[0] = null
             }
-            rendererHolder[0] = null
         }
-    }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextureViewRenderer(ctx).also { renderer ->
-                voiceEngine.initVideoRenderer(renderer)
-                renderer.setEnableHardwareScaler(true)
-                renderer.setScalingType(scalingType)
-                tile.videoTrack.addRenderer(renderer)
-                rendererHolder[0] = renderer
-            }
-        },
-        update = { renderer ->
-            renderer.setEnableHardwareScaler(true)
-            renderer.setScalingType(scalingType)
-            if (rendererHolder[0] !== renderer) {
-                rendererHolder[0] = renderer
-            }
-        },
-    )
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                val container = FrameLayout(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                }
+                val renderer = TextureViewRenderer(ctx).also { r ->
+                    voiceEngine.initVideoRenderer(r)
+                    r.setEnableHardwareScaler(true)
+                    r.setScalingType(scalingType)
+                    val sizeMode = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FILL) {
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    } else {
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    }
+                    r.layoutParams = FrameLayout.LayoutParams(sizeMode, sizeMode, Gravity.CENTER)
+                    tile.videoTrack.addRenderer(r)
+                    rendererHolder[0] = r
+                    appliedScalingHolder[0] = scalingType
+                }
+                container.addView(renderer)
+                container
+            },
+            update = { container ->
+                val renderer = (container.getChildAt(0) as? TextureViewRenderer) ?: return@AndroidView
+                if (appliedScalingHolder[0] != scalingType) {
+                    renderer.setScalingType(scalingType)
+                    val sizeMode = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FILL) {
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    } else {
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    }
+                    renderer.layoutParams = FrameLayout.LayoutParams(sizeMode, sizeMode, Gravity.CENTER)
+                    renderer.requestLayout()
+                    appliedScalingHolder[0] = scalingType
+                }
+                if (rendererHolder[0] !== renderer) {
+                    rendererHolder[0] = renderer
+                }
+            },
+        )
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

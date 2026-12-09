@@ -3,6 +3,7 @@ package com.backspace.android
 import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.media.RingtoneManager
 import android.net.Uri
@@ -72,11 +73,13 @@ import com.backspace.feature.soundboard.SoundboardScreen
 import com.backspace.feature.spaces.SpacesScreen
 import com.backspace.feature.voice.GlobalVoiceMiniBar
 import com.backspace.feature.voice.IncomingCallScreen
+import com.backspace.feature.voice.VoicePipOverlay
 import com.backspace.feature.voice.VoiceRoomScreen
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val deepLinkUriState = mutableStateOf<Uri?>(null)
+    private val isInPipModeState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         deepLinkUriState.value = intent?.data
+        isInPipModeState.value = isInPictureInPictureMode
         val container = (application as BackspaceApplication).container
 
         setContent {
@@ -92,10 +96,24 @@ class MainActivity : ComponentActivity() {
                 BackspaceRootApp(
                     container = container,
                     deepLinkUri = deepLinkUriState.value,
+                    isInPipMode = isInPipModeState.value,
                     onConsumeDeepLink = { deepLinkUriState.value = null },
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isInPipModeState.value = isInPictureInPictureMode
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -109,11 +127,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val voiceState = (application as BackspaceApplication).container.voiceEngine.state.value
             if (voiceState.status == VoiceConnectionStatus.CONNECTED && voiceState.videoTiles.isNotEmpty()) {
+                isInPipModeState.value = true
                 runCatching {
                     val params = PictureInPictureParams.Builder()
                         .setAspectRatio(Rational(16, 9))
                         .build()
                     enterPictureInPictureMode(params)
+                }.onFailure {
+                    isInPipModeState.value = false
                 }
             }
         }
@@ -148,6 +169,7 @@ class MainActivity : ComponentActivity() {
 private fun BackspaceRootApp(
     container: AppContainer,
     deepLinkUri: Uri? = null,
+    isInPipMode: Boolean = false,
     onConsumeDeepLink: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -778,6 +800,10 @@ private fun BackspaceRootApp(
                 container.wsClient.sendDmCallReject(incomingCall.dmChannelId, incomingCall.federatedCallId)
             },
         )
+    }
+
+    if (isInPipMode) {
+        VoicePipOverlay(voiceEngine = container.voiceEngine)
     }
     }
 }
