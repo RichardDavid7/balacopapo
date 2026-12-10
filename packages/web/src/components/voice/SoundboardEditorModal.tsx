@@ -12,7 +12,6 @@ import {
   computeNormalizeGain,
   computeWaveformPeaks,
   DEFAULT_MAX_WAV_BYTES,
-  softLimitSample,
   trimAndNormalizeToWav,
 } from '../../utils/audioClipEditor';
 import { EmojiPicker } from '../chat/EmojiPicker';
@@ -276,32 +275,12 @@ export function SoundboardEditorModal({
       const ctx = audioManager.ensureContext();
 
       const source = ctx.createBufferSource();
-      let startOffset = startSec;
-      let playDuration = Math.max(0.05, endSec - startSec);
-
-      if (normalize) {
-        const sr = audioBuffer.sampleRate;
-        const startSample = Math.max(0, Math.min(audioBuffer.length - 1, Math.floor(startSec * sr)));
-        const endSample = Math.max(startSample + 1, Math.min(audioBuffer.length, Math.ceil(endSec * sr)));
-        const frameCount = endSample - startSample;
-        const numCh = Math.min(2, Math.max(1, audioBuffer.numberOfChannels));
-        const processed = ctx.createBuffer(numCh, frameCount, sr);
-        for (let ch = 0; ch < numCh; ch++) {
-          const src = audioBuffer.getChannelData(ch);
-          const dst = processed.getChannelData(ch);
-          for (let i = 0; i < frameCount; i++) {
-            dst[i] = softLimitSample((src[startSample + i] ?? 0) * normalizeGain);
-          }
-        }
-        source.buffer = processed;
-        startOffset = 0;
-        playDuration = frameCount / sr;
-      } else {
-        source.buffer = audioBuffer;
-      }
+      const startOffset = startSec;
+      const playDuration = Math.max(0.05, endSec - startSec);
+      source.buffer = audioBuffer;
 
       const gain = ctx.createGain();
-      gain.gain.value = 0.85;
+      gain.gain.value = 0.85 * (normalize ? normalizeGain : 1);
 
       source.connect(gain);
       gain.connect(audioManager.getMasterOutput());
@@ -643,7 +622,7 @@ export function SoundboardEditorModal({
                 const pct = ((idx + 0.5) / peaks.length) * 100;
                 const inRange = pct >= startPct && pct <= endPct;
                 const displayPeak = normalize && inRange
-                  ? Math.abs(softLimitSample(peak * normalizeGain))
+                  ? Math.min(1, peak * normalizeGain)
                   : peak;
                 const heightPct = Math.max(8, Math.min(100, Math.round(displayPeak * 100)));
                 return (

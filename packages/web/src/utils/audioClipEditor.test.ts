@@ -4,7 +4,7 @@ import {
   computeWaveformPeaks,
   DEFAULT_MAX_WAV_BYTES,
   findPeakAmplitude,
-  softLimitSample,
+  NORMALIZE_PEAK_CEILING,
   trimAndNormalizeToWav,
 } from './audioClipEditor';
 
@@ -75,7 +75,7 @@ describe('audioClipEditor', () => {
     expect(firstSample).toBeLessThan(7200);
   });
 
-  it('attenuates overly loud audio to target loudness and soft-limits peaks below -1 dBFS', async () => {
+  it('attenuates overly loud audio linearly without dynamic compression', async () => {
     // 1 second of 8kHz brickwalled loud signal (amplitude 0.95)
     const samples = new Array(8000).fill(0).map((_, i) => (i % 2 === 0 ? 0.95 : -0.95));
     const buf = makeFakeBuffer(samples, 8000);
@@ -90,10 +90,44 @@ describe('audioClipEditor', () => {
     // Attenuated down to ~0.20 * 32767 (~6553)
     expect(firstSample).toBeGreaterThan(6000);
     expect(firstSample).toBeLessThan(7200);
+  });
 
-    // Soft limiter caps extreme peaks strictly below 0.891 (-1 dBFS)
-    expect(Math.abs(softLimitSample(5.0))).toBeLessThanOrEqual(0.891);
-    expect(Math.abs(softLimitSample(-5.0))).toBeLessThanOrEqual(0.891);
+  it('caps linear gain by peak headroom (ReplayGain prevent-clipping) and preserves dynamic range without compression', async () => {
+    // 1s at 8 kHz: mostly quiet body at 0.05 with a sharp transient peak at 0.50 (10:1 crest ratio).
+    // Naive RMS gain would be 0.20 / 0.05 = 4x (pushing the 0.50 peak to 2.0 and compressing it).
+    // ReplayGain prevent-clipping caps linear gain to 0.891 / 0.50 = 1.782x so the 10:1 ratio stays exact.
+    const samples = new Array(8000).fill(0).map((_, i) => (i % 2 === 0 ? 0.05 : -0.05));
+    samples[1000] = 0.5;
+    const buf = makeFakeBuffer(samples, 8000);
+
+    const gain = computeNormalizeGain(buf, 0, 8000);
+    expect(gain).toBeCloseTo(NORMALIZE_PEAK_CEILING / 0.5, 2);
+
+    const { blob } = trimAndNormalizeToWav(buf, 0, 1, true);
+    const ab = await blob.arrayBuffer();
+    const view = new DataView(ab);
+    const bodyAmp = Math.abs(view.getInt16(44 + 100 * 2, true));
+    const peakAmp = Math.abs(view.getInt16(44 + 1000 * 2, true));
+
+    // Peak lands right at -1 dBFS (0.891 * 32767 ≈ 29195) without clipping or waveshaping
+    expect(peakAmp).toBeLessThanOrEqual(Math.ceil(NORMALIZE_PEAK_CEILING * 32767) + 1);
+    expect(peakAmp).toBeGreaterThan(28500);
+    // Exact 10:1 dynamic ratio between transient peak and body is preserved (no compression)
+    expect(peakAmp / bodyAmp).toBeCloseTo(10, 1);
+  });
+
+  it('uses relative -10 dB gating so quiet background tails do not inflate ReplayGain loudness', () => {
+    // First 0.2s loud main body at 0.20, remaining 0.8s quiet tail at 0.01 (above -46 dBFS, >10 dB below body).
+    const samples = new Array(8000).fill(0).map((_, i) => {
+      const amp = i < 1600 ? 0.2 : 0.01;
+      return i % 2 === 0 ? amp : -amp;
+    });
+    const buf = makeFakeBuffer(samples, 8000);
+
+    // Relative gating measures the 0.20 main body instead of being dragged down by the 0.01 tail -> gain ~1.0
+    const gain = computeNormalizeGain(buf, 0, 8000);
+    expect(gain).toBeGreaterThan(0.9);
+    expect(gain).toBeLessThan(1.1);
   });
 
   it('downmixes stereo to mono when mono fits within maxBytes without resampling', async () => {
