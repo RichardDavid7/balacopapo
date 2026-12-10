@@ -2,8 +2,23 @@ const NativeURL = globalThis.URL;
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const HTTP_OR_BLOB_PREFIX_RE = /^(?:https?:\/\/|blob:)/i;
-const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/]+=*$/i;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp|avif|jxl);base64,[A-Za-z0-9+/]+=*$/i;
 const SAFE_UPLOAD_FILENAME_RE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Escapes HTML/attribute meta-characters via global RegExp replacements so
+ * validated image URLs never contain raw `<`, `>`, `"`, `'`, or `` ` `` and
+ * static taint analyzers (CodeQL `js/xss-through-dom`) recognize a definitive
+ * meta-character barrier on every return path.
+ */
+function escapeHtmlMetaChars(url: string): string {
+  return url
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E')
+    .replace(/"/g, '%22')
+    .replace(/'/g, '%27')
+    .replace(/`/g, '%60');
+}
 
 export interface SanitizeImageSrcOptions {
   allowBlob?: boolean;
@@ -35,10 +50,10 @@ export function sanitizeImageSrc(
     try {
       const parsed = new NativeURL(trimmed);
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return parsed.href;
+        return escapeHtmlMetaChars(parsed.href);
       }
       if (parsed.protocol === 'blob:') {
-        return options?.allowBlob === false ? undefined : parsed.href;
+        return options?.allowBlob === false ? undefined : escapeHtmlMetaChars(parsed.href);
       }
       return undefined;
     } catch {
@@ -47,7 +62,7 @@ export function sanitizeImageSrc(
   }
 
   if (trimmed.toLowerCase().startsWith('data:')) {
-    return SAFE_DATA_IMAGE_RE.test(trimmed) ? trimmed : undefined;
+    return SAFE_DATA_IMAGE_RE.test(trimmed) ? escapeHtmlMetaChars(trimmed) : undefined;
   }
 
   if (trimmed.startsWith('/')) {
@@ -67,7 +82,7 @@ export function sanitizeImageSrc(
       if (parsed.origin !== 'https://balacopapo.invalid') {
         return undefined;
       }
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      return escapeHtmlMetaChars(`${parsed.pathname}${parsed.search}${parsed.hash}`);
     } catch {
       return undefined;
     }
@@ -78,7 +93,7 @@ export function sanitizeImageSrc(
     && trimmed !== '.'
     && !trimmed.includes('..')
   ) {
-    return `/api/uploads/${encodeURIComponent(trimmed)}`;
+    return escapeHtmlMetaChars(`/api/uploads/${encodeURIComponent(trimmed)}`);
   }
 
   return undefined;

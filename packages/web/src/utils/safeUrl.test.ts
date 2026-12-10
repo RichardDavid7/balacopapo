@@ -60,4 +60,13 @@ describe('sanitizeImageSrc', () => {
     expect(sanitizeImageSrc('https://example.com/a\n.png')).toBeUndefined();
     expect(sanitizeImageSrc('avatar\x00.png')).toBeUndefined();
   });
+
+  it('escapes HTML meta-characters in accepted URLs so raw <, >, ", \', and ` are never emitted', () => {
+    const out = sanitizeImageSrc("https://cdn.example.com/img.png?q='\"<>`");
+    expect(out).toBeDefined();
+    expect(out).not.toMatch(/[<>"'`]/);
+    const rel = sanitizeImageSrc("/api/federation/media?u='a'&x=`b`");
+    expect(rel).toBeDefined();
+    expect(rel).not.toMatch(/[<>"'`]/);
+  });
 });
