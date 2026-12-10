@@ -56,6 +56,8 @@ import type {
   AdminOidcUsersResponse,
   AdminOidcLinkRequest,
   AdminOidcLinkTokenResponse,
+  UserOidcStatusResponse,
+  SyncOidcAvatarResponse,
   AdminSpaceRetentionItem,
   AdminIpBan,
   AdminIpBanFeedInfo,
@@ -302,6 +304,8 @@ export class BackspaceApiClient {
     putFederationRegistry: (data: { registry: FederationRegistryEntry[]; updatedAt: number }) => Promise<{ ok: boolean; updatedAt: number }>;
     deleteFederationIdentity: (data: FederationIdentityDeleteRequest) => Promise<FederationIdentityDeleteResponse>;
     reattach: (data: ReattachRequest) => Promise<ReattachResponse>;
+    getOidcStatus: () => Promise<UserOidcStatusResponse>;
+    syncOidcAvatar: () => Promise<SyncOidcAvatarResponse>;
   };
 
   readonly spaceLayout: {
@@ -829,6 +833,10 @@ export class BackspaceApiClient {
         ),
       reattach: (data: ReattachRequest) =>
         request<ReattachResponse>('POST', '/users/@me/reattach', data),
+      getOidcStatus: () =>
+        request<UserOidcStatusResponse>('GET', '/users/@me/oidc'),
+      syncOidcAvatar: () =>
+        request<SyncOidcAvatarResponse>('POST', '/users/@me/oidc/sync-avatar', {}),
     };
 
     this.spaceLayout = {

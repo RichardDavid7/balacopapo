@@ -297,7 +297,21 @@
         "alt": "Your avatar",
         "change": "Change Avatar",
         "uploadFailed": "Failed to upload avatar",
-        "cropTitle": "Crop Avatar"
+        "cropTitle": "Crop Avatar",
+        "oidcSync": {
+          "label": "Sync photo ({{provider}})",
+          "enabledHint": "Updates automatically on sign-in",
+          "disabledHint": "Automatic sync disabled",
+          "syncNow": "Sync now",
+          "syncing": "Syncing…",
+          "enabledToast": "Avatar sync with {{provider}} enabled",
+          "disabledToast": "Avatar sync with {{provider}} disabled",
+          "updated": "Avatar synced from {{provider}}",
+          "unchanged": "Your avatar is already up to date with {{provider}}",
+          "reauthRequired": "Sign in again via {{provider}} to refresh your photo",
+          "noSource": "No profile photo available from {{provider}}",
+          "failed": "Failed to sync avatar from {{provider}}"
+        }
       },
       "banner": {
         "label": "Banner",

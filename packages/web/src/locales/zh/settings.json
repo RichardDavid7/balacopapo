@@ -297,7 +297,21 @@
         "alt": "您的头像",
         "change": "更改头像",
         "uploadFailed": "上传头像失败",
-        "cropTitle": "裁剪头像"
+        "cropTitle": "裁剪头像",
+        "oidcSync": {
+          "label": "同步头像 ({{provider}})",
+          "enabledHint": "登录时自动更新头像",
+          "disabledHint": "已关闭自动同步",
+          "syncNow": "立即同步",
+          "syncing": "同步中…",
+          "enabledToast": "已启用与 {{provider}} 的头像同步",
+          "disabledToast": "已禁用与 {{provider}} 的头像同步",
+          "updated": "已从 {{provider}} 同步头像",
+          "unchanged": "您的头像已与 {{provider}} 保持最新",
+          "reauthRequired": "请重新通过 {{provider}} 登录以更新头像",
+          "noSource": "未在 {{provider}} 中找到头像",
+          "failed": "无法从 {{provider}} 同步头像"
+        }
       },
       "banner": {
         "label": "横幅",

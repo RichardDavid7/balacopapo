@@ -297,7 +297,21 @@
         "alt": "Dein Avatar",
         "change": "Avatar ändern",
         "uploadFailed": "Avatar konnte nicht hochgeladen werden",
-        "cropTitle": "Avatar zuschneiden"
+        "cropTitle": "Avatar zuschneiden",
+        "oidcSync": {
+          "label": "Foto synchronisieren ({{provider}})",
+          "enabledHint": "Wird beim Anmelden automatisch aktualisiert",
+          "disabledHint": "Automatische Synchronisierung deaktiviert",
+          "syncNow": "Jetzt synchronisieren",
+          "syncing": "Synchronisiere…",
+          "enabledToast": "Avatar-Synchronisierung mit {{provider}} aktiviert",
+          "disabledToast": "Avatar-Synchronisierung mit {{provider}} deaktiviert",
+          "updated": "Avatar von {{provider}} synchronisiert",
+          "unchanged": "Dein Avatar ist bereits auf dem Stand von {{provider}}",
+          "reauthRequired": "Melde dich erneut über {{provider}} an, um das Foto zu aktualisieren",
+          "noSource": "Kein Profilfoto von {{provider}} verfügbar",
+          "failed": "Avatar konnte nicht von {{provider}} synchronisiert werden"
+        }
       },
       "banner": {
         "label": "Banner",

@@ -7,6 +7,7 @@ import { generateSnowflake } from '../utils/snowflake.js';
 import { sanitizeUser } from '../utils/sanitize.js';
 import { sendError } from '../utils/httpErrors.js';
 import { autoBanEvadingAccount, isUserSourceOfActiveIpBan } from '../utils/ipBans.js';
+import { collectProfileBroadcastTargetIds } from '../utils/userDeletion.js';
 import { connectionManager } from '../ws/handler.js';
 import {
   completeOidcHandoff,
@@ -39,6 +40,8 @@ import {
   type AdminOidcLinkTokenResponse,
   type AdminOidcUsersResponse,
   type AuthResponse,
+  type SyncOidcAvatarResponse,
+  type UserOidcStatusResponse,
 } from '@backspace/shared';
 
 function inferRequestOrigin(request: FastifyRequest): string | undefined {
@@ -353,6 +356,7 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
           lastSourceUrl: null,
           issuerUrl: discovery.issuer,
           accessToken: tokenData.access_token,
+          userSyncEnabled: targetUser.oidcAvatarSyncEnabled !== 0,
         });
 
         if (avatarSync.updated) {
@@ -411,6 +415,7 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
           lastSourceUrl: link?.lastAvatarSourceUrl ?? null,
           issuerUrl: discovery.issuer,
           accessToken: tokenData.access_token,
+          userSyncEnabled: user.oidcAvatarSyncEnabled !== 0,
         });
 
         if (avatarSync.updated) {
@@ -818,5 +823,138 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     db.delete(schema.userOidcLinks).where(eq(schema.userOidcLinks.userId, userId)).run();
     return reply.code(200).send({ success: true });
+  });
+
+  // ─── User OIDC Avatar Sync (Profile Settings) ────────────────────────────
+
+  function findPrimaryUserOidcLink(userId: string): typeof schema.userOidcLinks.$inferSelect | undefined {
+    const db = getDb();
+    const links = db.select()
+      .from(schema.userOidcLinks)
+      .where(eq(schema.userOidcLinks.userId, userId))
+      .all();
+    if (links.length === 0) return undefined;
+    const currentIssuer = config.oidc.issuerUrl ? normalizeIssuer(config.oidc.issuerUrl) : null;
+    if (currentIssuer) {
+      const exact = links.find((l) => normalizeIssuer(l.issuer) === currentIssuer);
+      if (exact) return exact;
+    }
+    return links[0];
+  }
+
+  app.get('/api/users/@me/oidc', {
+    preHandler: [authenticate],
+  }, async (request, reply) => {
+    const db = getDb();
+    const user = db.select().from(schema.users).where(eq(schema.users.id, request.userId)).get();
+    if (!user || user.isDeleted === 1) {
+      return sendError(reply, 401, 'account_deleted');
+    }
+
+    const link = findPrimaryUserOidcLink(user.id);
+    const hasAvatarSource = Boolean(
+      link?.lastAvatarSourceUrl
+      && link.lastAvatarSourceUrl.trim().length > 0
+      && link.lastAvatarSourceUrl !== 'data:image/inline',
+    );
+
+    const response: UserOidcStatusResponse = {
+      oidcEnabled: isOidcConfigured(),
+      providerName: config.oidc.displayName,
+      serverSyncEnabled: config.oidc.syncAvatar,
+      linked: Boolean(link),
+      hasAvatarSource,
+      syncAvatarEnabled: user.oidcAvatarSyncEnabled !== 0,
+    };
+    return reply.code(200).send(response);
+  });
+
+  app.post('/api/users/@me/oidc/sync-avatar', {
+    preHandler: [authenticate],
+    config: {
+      rateLimit: {
+        max: 10,
+        timeWindow: '1 minute',
+        keyGenerator: (request: FastifyRequest) => request.userId ?? request.ip,
+      },
+    },
+  }, async (request, reply) => {
+    const db = getDb();
+    const user = db.select().from(schema.users).where(eq(schema.users.id, request.userId)).get();
+    if (!user || user.isDeleted === 1) {
+      return sendError(reply, 401, 'account_deleted');
+    }
+
+    if (user.homeInstance && user.federationHomeOrphaned !== 1) {
+      return sendError(reply, 403, 'profile_managed_by_home');
+    }
+
+    const link = findPrimaryUserOidcLink(user.id);
+    if (!link) {
+      return reply.code(404).send({ error: 'oidc_not_linked' });
+    }
+
+    if (!link.lastAvatarSourceUrl || link.lastAvatarSourceUrl === 'data:image/inline') {
+      const response: SyncOidcAvatarResponse = {
+        synced: false,
+        updated: false,
+        reason: 'no_source',
+      };
+      return reply.code(200).send(response);
+    }
+
+    const avatarSync = await syncOidcAvatar({
+      userId: user.id,
+      pictureUrl: link.lastAvatarSourceUrl,
+      currentAvatar: user.avatar,
+      lastSourceUrl: link.lastAvatarSourceUrl,
+      issuerUrl: link.issuer,
+      manual: true,
+    });
+
+    if (avatarSync.updated) {
+      const now = Date.now();
+      db.update(schema.users)
+        .set({ avatar: avatarSync.avatar, profileUpdatedAt: now })
+        .where(eq(schema.users.id, user.id))
+        .run();
+
+      const refreshed = db.select().from(schema.users).where(eq(schema.users.id, user.id)).get();
+      if (refreshed) {
+        const selfUser = sanitizeUser(refreshed, true);
+        const publicUser = sanitizeUser(refreshed, false);
+        connectionManager.sendToUser(user.id, { type: 'user_updated', user: selfUser });
+        for (const targetId of collectProfileBroadcastTargetIds(user.id)) {
+          if (targetId !== user.id) {
+            connectionManager.sendToUser(targetId, { type: 'user_updated', user: publicUser });
+          }
+        }
+        const response: SyncOidcAvatarResponse = {
+          synced: true,
+          updated: true,
+          user: selfUser,
+        };
+        return reply.code(200).send(response);
+      }
+    }
+
+    if (avatarSync.reason === 'unchanged') {
+      const response: SyncOidcAvatarResponse = {
+        synced: true,
+        updated: false,
+        reason: 'unchanged',
+        user: sanitizeUser(user, true),
+      };
+      return reply.code(200).send(response);
+    }
+
+    const response: SyncOidcAvatarResponse = {
+      synced: false,
+      updated: false,
+      reason: avatarSync.reason === 'auth_required' || avatarSync.reason === 'no_source'
+        ? avatarSync.reason
+        : 'fetch_failed',
+    };
+    return reply.code(200).send(response);
   });
 }

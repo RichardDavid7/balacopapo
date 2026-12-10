@@ -472,6 +472,29 @@ export function sanitizeOidcUsername(raw: string): string {
   return `user_${cleaned || 'oidc'}`.slice(0, 26);
 }
 
+export type SyncOidcAvatarReason =
+  | 'disabled'
+  | 'no_source'
+  | 'auth_required'
+  | 'fetch_failed'
+  | 'unchanged';
+
+function resolveStoredPictureSourceUrl(pictureUrl: string | undefined, issuerUrl?: string): string | null {
+  if (!pictureUrl || typeof pictureUrl !== 'string') return null;
+  const trimmed = pictureUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('data:image/')) return 'data:image/inline';
+  try {
+    const parsed = issuerUrl ? new URL(trimmed, `${normalizeIssuer(issuerUrl)}/`) : new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return null;
+}
+
 export async function syncOidcAvatar(opts: {
   userId: string;
   pictureUrl: string | undefined;
@@ -479,10 +502,32 @@ export async function syncOidcAvatar(opts: {
   lastSourceUrl: string | null;
   issuerUrl?: string;
   accessToken?: string;
-}): Promise<{ avatar: string | null; lastAvatarSourceUrl: string | null; updated: boolean }> {
-  const { userId, pictureUrl, currentAvatar, lastSourceUrl, issuerUrl, accessToken } = opts;
-  if (!config.oidc.syncAvatar || !pictureUrl || typeof pictureUrl !== 'string' || !pictureUrl.trim()) {
-    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+  userSyncEnabled?: boolean;
+  manual?: boolean;
+}): Promise<{
+  avatar: string | null;
+  lastAvatarSourceUrl: string | null;
+  updated: boolean;
+  reason?: SyncOidcAvatarReason;
+}> {
+  const {
+    userId,
+    pictureUrl,
+    currentAvatar,
+    lastSourceUrl,
+    issuerUrl,
+    accessToken,
+    userSyncEnabled = true,
+    manual = false,
+  } = opts;
+
+  if (!manual && (!config.oidc.syncAvatar || !userSyncEnabled)) {
+    const preservedSource = resolveStoredPictureSourceUrl(pictureUrl, issuerUrl) ?? lastSourceUrl;
+    return { avatar: currentAvatar, lastAvatarSourceUrl: preservedSource, updated: false, reason: 'disabled' };
+  }
+
+  if (!pictureUrl || typeof pictureUrl !== 'string' || !pictureUrl.trim()) {
+    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'no_source' };
   }
 
   const trimmedUrl = pictureUrl.trim();
@@ -494,11 +539,11 @@ export async function syncOidcAvatar(opts: {
   if (trimmedUrl.startsWith('data:image/')) {
     const match = /^data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/.exec(trimmedUrl);
     if (!match?.[1]) {
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'no_source' };
     }
     rawBytes = Buffer.from(match[1], 'base64');
     if (rawBytes.byteLength === 0 || rawBytes.byteLength > MAX_AVATAR_BYTES) {
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
     }
     storedSourceUrl = 'data:image/inline';
   } else {
@@ -507,10 +552,10 @@ export async function syncOidcAvatar(opts: {
       parsedUrl = issuerUrl ? new URL(trimmedUrl, `${normalizeIssuer(issuerUrl)}/`) : new URL(trimmedUrl);
     } catch {
       console.warn('[OIDC] Invalid picture URL:', pictureUrl);
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'no_source' };
     }
     if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'no_source' };
     }
     storedSourceUrl = parsedUrl.toString();
 
@@ -609,37 +654,40 @@ export async function syncOidcAvatar(opts: {
       if (!res || !res.ok) {
         if (res) {
           console.warn('[OIDC] Avatar download returned HTTP status:', res.status);
+          if (res.status === 401 || res.status === 403) {
+            return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'auth_required' };
+          }
         }
-        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
       }
 
       const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
       // Reject obvious HTML/JSON error pages, but allow image/* and application/octet-stream (sharp validates actual image bytes).
       if (contentType.includes('text/html') || contentType.includes('application/json')) {
         console.warn(`[OIDC] Avatar endpoint returned non-image content-type "${contentType}"`);
-        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
       }
 
       const contentLength = Number(res.headers.get('content-length') ?? '0');
       if (contentLength > MAX_AVATAR_BYTES) {
-        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
       }
 
       const arrayBuf = await res.arrayBuffer();
       if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_AVATAR_BYTES) {
-        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
       }
       rawBytes = Buffer.from(arrayBuf);
     } catch (err) {
       console.warn('[OIDC] Avatar download failed (continuing login):', err);
-      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+      return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
     }
   }
 
   try {
     const webpBuffer = await sharp(rawBytes)
-      .resize(256, 256, { fit: 'cover', withoutEnlargement: true })
-      .webp({ quality: 86 })
+      .resize(512, 512, { fit: 'cover', withoutEnlargement: true })
+      .webp({ quality: 90 })
       .toBuffer();
 
     if (!fs.existsSync(config.uploadDir)) {
@@ -663,13 +711,15 @@ export async function syncOidcAvatar(opts: {
       deleteUploadFile(path.basename(normalizedCurrent));
     }
 
+    const updated = normalizedCurrent !== filename;
     return {
       avatar: filename,
       lastAvatarSourceUrl: storedSourceUrl,
-      updated: normalizedCurrent !== filename,
+      updated,
+      ...(updated ? {} : { reason: 'unchanged' as const }),
     };
   } catch (err) {
     console.warn('[OIDC] Avatar sync failed (continuing login):', err);
-    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
+    return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
   }
 }

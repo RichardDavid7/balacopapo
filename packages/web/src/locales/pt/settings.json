@@ -297,7 +297,21 @@
         "alt": "Seu avatar",
         "change": "Alterar avatar",
         "uploadFailed": "Falha ao enviar o avatar",
-        "cropTitle": "Recortar avatar"
+        "cropTitle": "Recortar avatar",
+        "oidcSync": {
+          "label": "Sincronizar foto ({{provider}})",
+          "enabledHint": "Atualiza automaticamente ao entrar",
+          "disabledHint": "Sincronização automática desativada",
+          "syncNow": "Sincronizar",
+          "syncing": "Sincronizando…",
+          "enabledToast": "Sincronização de foto com {{provider}} ativada",
+          "disabledToast": "Sincronização de foto com {{provider}} desativada",
+          "updated": "Foto sincronizada com {{provider}}",
+          "unchanged": "Sua foto já está atualizada com {{provider}}",
+          "reauthRequired": "Entre novamente via {{provider}} para atualizar a foto deste provedor",
+          "noSource": "Nenhuma foto encontrada no {{provider}}",
+          "failed": "Não foi possível sincronizar a foto com {{provider}}"
+        }
       },
       "banner": {
         "label": "Banner",

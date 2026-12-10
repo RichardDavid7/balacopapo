@@ -5,6 +5,7 @@ import { useUIStore } from '../../../stores/uiStore';
 import { useInstanceStore } from '../../../stores/instanceStore';
 import { useSpaceStore } from '../../../stores/spaceStore';
 import { Avatar } from '../../ui/Avatar';
+import { Toggle } from '../../ui/Toggle';
 import { ImageCropModal } from '../../ui/ImageCropModal';
 import { DeleteAccountModal } from '../DeleteAccountModal';
 import { api } from '../../../api/client';
@@ -19,7 +20,7 @@ import {
 import { getAvatarGradient, adjustColor, mutedGradient, AVATAR_GRADIENT_MAP, BANNER_COLOR_PRESETS } from '../../../utils/gradients';
 import { AVATAR_COLORS, detachedHomeOf } from '@backspace/shared';
 import { PASSWORD_MIN_LENGTH } from '@backspace/shared/src/constants';
-import type { User, ChosenUserStatus, AvatarColor } from '@backspace/shared';
+import type { User, ChosenUserStatus, AvatarColor, UserOidcStatusResponse } from '@backspace/shared';
 import { describeError } from '../../../i18n/errors';
 import { sanitizeImageSrc } from '../../../utils/safeUrl';
 
@@ -32,6 +33,7 @@ export function AccountPanel() {
   // page's account when it is a replicated row (utils/selfStatus.ts).
   const savedStatus: ChosenUserStatus = useAuthStore(selectMyChosenStatus) ?? 'online';
   const updateProfile = useAuthStore((s) => s.updateProfile);
+  const setUser = useAuthStore((s) => s.setUser);
 
   const [username, setUsername] = useState(user?.username ?? '');
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
@@ -48,6 +50,11 @@ export function AccountPanel() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarCropSrc, setAvatarCropSrc] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  // OIDC avatar sync state
+  const [oidcStatus, setOidcStatus] = useState<UserOidcStatusResponse | null>(null);
+  const [savingOidcSync, setSavingOidcSync] = useState(false);
+  const [syncingOidcAvatar, setSyncingOidcAvatar] = useState(false);
 
   // Banner upload state
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
@@ -79,6 +86,21 @@ export function AccountPanel() {
       setBannerFilename(null);
     }
   }, [user?.username, user?.displayName, user?.customStatus, savedStatus, user?.bio, user?.accentColor, user?.avatarColor, user?.avatar, user?.banner]);
+
+  useEffect(() => {
+    if (!user?.id || typeof api.users.getOidcStatus !== 'function') return;
+    let cancelled = false;
+    void api.users.getOidcStatus()
+      .then((statusData) => {
+        if (!cancelled) setOidcStatus(statusData);
+      })
+      .catch(() => {
+        if (!cancelled) setOidcStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -269,6 +291,93 @@ export function AccountPanel() {
     setAvatarFilename('');
   };
 
+  const handleToggleOidcAvatarSync = async (enabled: boolean) => {
+    if (!oidcStatus || savingOidcSync) return;
+    const prev = oidcStatus.syncAvatarEnabled;
+    setOidcStatus({ ...oidcStatus, syncAvatarEnabled: enabled });
+    setSavingOidcSync(true);
+    try {
+      const updated = await api.users.update({ oidcAvatarSyncEnabled: enabled });
+      setUser(updated);
+      addToast(
+        t(
+          enabled
+            ? 'settings:account.profile.avatar.oidcSync.enabledToast'
+            : 'settings:account.profile.avatar.oidcSync.disabledToast',
+          { provider: oidcStatus.providerName },
+        ),
+        'success',
+        2200,
+      );
+    } catch (err) {
+      setOidcStatus((cur) => (cur ? { ...cur, syncAvatarEnabled: prev } : cur));
+      addToast(
+        err instanceof Error
+          ? describeError(err)
+          : t('settings:account.save.failed'),
+        'warning',
+        3000,
+      );
+    } finally {
+      setSavingOidcSync(false);
+    }
+  };
+
+  const handleSyncOidcAvatarNow = async () => {
+    if (!oidcStatus || syncingOidcAvatar) return;
+    setSyncingOidcAvatar(true);
+    try {
+      const res = await api.users.syncOidcAvatar();
+      if (res.user) {
+        setUser(res.user);
+      }
+      if (res.updated) {
+        if (avatarPreview?.startsWith('blob:')) URL.revokeObjectURL(avatarPreview);
+        setAvatarPreview(null);
+        setAvatarFilename(null);
+        addToast(
+          t('settings:account.profile.avatar.oidcSync.updated', { provider: oidcStatus.providerName }),
+          'success',
+          2400,
+        );
+      } else if (res.synced && res.reason === 'unchanged') {
+        addToast(
+          t('settings:account.profile.avatar.oidcSync.unchanged', { provider: oidcStatus.providerName }),
+          'info',
+          2400,
+        );
+      } else if (res.reason === 'auth_required') {
+        addToast(
+          t('settings:account.profile.avatar.oidcSync.reauthRequired', { provider: oidcStatus.providerName }),
+          'warning',
+          3600,
+        );
+      } else if (res.reason === 'no_source') {
+        addToast(
+          t('settings:account.profile.avatar.oidcSync.noSource', { provider: oidcStatus.providerName }),
+          'warning',
+          3000,
+        );
+      } else {
+        addToast(
+          t('settings:account.profile.avatar.oidcSync.failed', { provider: oidcStatus.providerName }),
+          'warning',
+          3000,
+        );
+      }
+    } catch (err) {
+      addToast(
+        err instanceof Error
+          ? describeError(err)
+          : t('settings:account.profile.avatar.oidcSync.failed', { provider: oidcStatus.providerName }),
+        'warning',
+        3000,
+      );
+    } finally {
+      setSyncingOidcAvatar(false);
+    }
+  };
+
   const handleRemoveBanner = () => {
     if (bannerPreview?.startsWith('blob:')) URL.revokeObjectURL(bannerPreview);
     setBannerPreview(null);
@@ -416,60 +525,103 @@ export function AccountPanel() {
           {/* Avatar upload */}
           <div>
             <label className="block text-xs text-txt-secondary mb-1.5">{t('settings:account.profile.avatar.label')}</label>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => avatarInputRef.current?.click()}
-                disabled={uploadingAvatar}
-                className="relative group"
-              >
-                <div className="w-[64px] h-[64px] rounded-full overflow-hidden">
-                  {displayAvatarSrc ? (
-                    <img src={displayAvatarSrc} alt={t('settings:account.profile.avatar.alt')} className="w-full h-full object-cover" />
-                  ) : (
-                    <Avatar
-                      src={null}
-                      name={effectiveDisplayName}
-                      size={64}
-                      userId={user.homeUserId ?? user.id}
-                      user={{ ...user, avatarColor: effectiveAvatarColor } as User}
-                    />
-                  )}
-                </div>
-                <div className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                  <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                </div>
-                {uploadingAvatar && (
-                  <div className="absolute inset-0 rounded-full bg-black/60 flex items-center justify-center">
-                    <svg className="animate-spin w-5 h-5 text-white" viewBox="0 0 24 24" fill="none">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                  </div>
-                )}
-              </button>
-              <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => avatarInputRef.current?.click()}
                   disabled={uploadingAvatar}
-                  className="text-xs text-accent-primary hover:underline text-left"
+                  className="relative group"
                 >
-                  {t('settings:account.profile.avatar.change')}
+                  <div className="w-[64px] h-[64px] rounded-full overflow-hidden">
+                    {displayAvatarSrc ? (
+                      <img src={displayAvatarSrc} alt={t('settings:account.profile.avatar.alt')} className="w-full h-full object-cover" />
+                    ) : (
+                      <Avatar
+                        src={null}
+                        name={effectiveDisplayName}
+                        size={64}
+                        userId={user.homeUserId ?? user.id}
+                        user={{ ...user, avatarColor: effectiveAvatarColor } as User}
+                      />
+                    )}
+                  </div>
+                  <div className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                  </div>
+                  {uploadingAvatar && (
+                    <div className="absolute inset-0 rounded-full bg-black/60 flex items-center justify-center">
+                      <svg className="animate-spin w-5 h-5 text-white" viewBox="0 0 24 24" fill="none">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                      </svg>
+                    </div>
+                  )}
                 </button>
-                {(displayAvatarSrc || user.avatar) && avatarFilename !== '' && (
+                <div className="flex flex-col gap-1">
                   <button
                     type="button"
-                    onClick={handleRemoveAvatar}
-                    className="text-xs text-txt-danger hover:underline text-left"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    className="text-xs text-accent-primary hover:underline text-left"
                   >
-                    {t('common:actions.remove')}
+                    {t('settings:account.profile.avatar.change')}
                   </button>
-                )}
+                  {(displayAvatarSrc || user.avatar) && avatarFilename !== '' && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveAvatar}
+                      className="text-xs text-txt-danger hover:underline text-left"
+                    >
+                      {t('common:actions.remove')}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {oidcStatus?.linked && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-txt-primary">
+                      {t('settings:account.profile.avatar.oidcSync.label', { provider: oidcStatus.providerName })}
+                    </div>
+                    <div className="text-[11px] text-txt-tertiary">
+                      {oidcStatus.syncAvatarEnabled
+                        ? t('settings:account.profile.avatar.oidcSync.enabledHint')
+                        : t('settings:account.profile.avatar.oidcSync.disabledHint')}
+                    </div>
+                  </div>
+                  <Toggle
+                    enabled={oidcStatus.syncAvatarEnabled}
+                    disabled={savingOidcSync || syncingOidcAvatar}
+                    ariaLabel={t('settings:account.profile.avatar.oidcSync.label', { provider: oidcStatus.providerName })}
+                    onChange={(enabled) => void handleToggleOidcAvatarSync(enabled)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncOidcAvatarNow()}
+                    disabled={syncingOidcAvatar || uploadingAvatar}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-surface-elevated hover:bg-interactive-hover border border-border-soft text-txt-primary disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <svg
+                      className={`w-3.5 h-3.5 ${syncingOidcAvatar ? 'animate-spin' : ''}`}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    {syncingOidcAvatar
+                      ? t('settings:account.profile.avatar.oidcSync.syncing')
+                      : t('settings:account.profile.avatar.oidcSync.syncNow')}
+                  </button>
+                </div>
+              )}
             </div>
             <input
               ref={avatarInputRef}
@@ -492,7 +644,7 @@ export function AccountPanel() {
               <div
                 className="w-full h-full"
                 style={displayBannerSrc
-                  ? { backgroundImage: `url(${displayBannerSrc})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+                  ? { backgroundImage: `url("${displayBannerSrc}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
                   : { background: mutedGradient(
                       effectiveAccent ?? getAvatarGradient(user.homeUserId ?? user.id, effectiveDisplayName, effectiveAvatarColor).from,
                       effectiveAccent ? adjustColor(effectiveAccent, -40) : getAvatarGradient(user.homeUserId ?? user.id, effectiveDisplayName, effectiveAvatarColor).to,

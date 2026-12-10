@@ -43,6 +43,8 @@ export interface User {
   lastfmApiKeyPreview?: string | null;
   /** Self-view only: whether the user has a personal Last.fm API secret saved. */
   lastfmHasApiSecret?: boolean;
+  /** Self-view only: whether automatic avatar sync from OIDC on login is enabled (default true). */
+  oidcAvatarSyncEnabled?: boolean;
   /** Verified personal social links displayed on the user's profile (Connections tab). */
   socialConnections?: UserSocialConnection[];
   /** Self-view only: this federated account's home instance was reset/lost — it now operates as a sovereign local account (detach spec). */
@@ -1066,6 +1068,24 @@ export interface UpdateUserRequest {
   lastfmApiSecret?: string | null;
   /** Verified personal social links displayed on the user's profile (Connections tab). */
   socialConnections?: UserSocialConnection[];
+  /** Whether automatic avatar sync from OIDC on login is enabled (default true). */
+  oidcAvatarSyncEnabled?: boolean;
+}
+
+export interface UserOidcStatusResponse {
+  oidcEnabled: boolean;
+  providerName: string;
+  serverSyncEnabled: boolean;
+  linked: boolean;
+  hasAvatarSource: boolean;
+  syncAvatarEnabled: boolean;
+}
+
+export interface SyncOidcAvatarResponse {
+  synced: boolean;
+  updated: boolean;
+  reason?: 'unchanged' | 'no_source' | 'auth_required' | 'fetch_failed';
+  user?: User;
 }
 
 export interface UpdateMemberRequest {

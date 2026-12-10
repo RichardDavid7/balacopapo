@@ -282,7 +282,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.patch<{ Body: UpdateUserRequest }>('/api/users/@me', { preHandler: authenticate }, async (request, reply) => {
-    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, showActivityDetails, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections } = request.body;
+    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, showActivityDetails, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections, oidcAvatarSyncEnabled } = request.body;
     const db = getDb();
 
     const updateData: Record<string, string | null | undefined> = {};
@@ -564,6 +564,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 400, 'validation_failed', { field: 'showActivityDetails', reason: 'must be a boolean' });
       }
       (updateData as Record<string, unknown>).showActivityDetails = showActivityDetails ? 1 : 0;
+    }
+
+    if (oidcAvatarSyncEnabled !== undefined) {
+      if (typeof oidcAvatarSyncEnabled !== 'boolean') {
+        return sendError(reply, 400, 'validation_failed', { field: 'oidcAvatarSyncEnabled', reason: 'must be a boolean' });
+      }
+      (updateData as Record<string, unknown>).oidcAvatarSyncEnabled = oidcAvatarSyncEnabled ? 1 : 0;
     }
 
     let clearLastfmUserCache = false;
