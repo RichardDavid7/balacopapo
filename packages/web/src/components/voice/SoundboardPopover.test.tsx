@@ -689,6 +689,51 @@ describe('SoundboardPopover', () => {
       expect(mocks.create).not.toHaveBeenCalled();
     });
 
+    it('falls back to JSON { sourceSoundId } and then fetch+upload when local promote() returns 500 internal_error', async () => {
+      // Fallback 1: promote 500 -> create({ sourceSoundId }) succeeds
+      mocks.promote.mockRejectedValueOnce(new HttpError(500, 'Something went wrong on the server', null, 'internal_error'));
+      const cloned = makeSound({
+        id: 'inst-cloned-json',
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name: 'Applause',
+        emoji: '👏',
+        folder: null,
+      });
+      mocks.create.mockResolvedValueOnce(cloned);
+
+      const firstRes = await importSoundToInstance(SPACE_UNGROUPED, '');
+      expect(firstRes.id).toBe('inst-cloned-json');
+      expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+        sourceSoundId: SPACE_UNGROUPED.id,
+        scopeType: 'instance',
+      }));
+
+      // Fallback 2: both promote 500 and create({ sourceSoundId }) 500 -> fetch audio bytes & re-upload
+      mocks.promote.mockRejectedValueOnce(new HttpError(500, 'Something went wrong on the server', null, 'internal_error'));
+      mocks.create
+        .mockRejectedValueOnce(new HttpError(500, 'Something went wrong on the server', null, 'internal_error'))
+        .mockResolvedValueOnce(makeSound({
+          id: 'inst-reupload-fallback',
+          scopeType: 'instance',
+          scopeId: 'instance',
+          name: 'Applause',
+          emoji: '👏',
+          folder: null,
+        }));
+
+      const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+        new Response(wavBytes, { status: 200, headers: { 'content-type': 'audio/wav' } }),
+      ));
+
+      const secondRes = await importSoundToInstance(SPACE_UNGROUPED, '');
+      expect(secondRes.id).toBe('inst-reupload-fallback');
+      expect(mocks.create).toHaveBeenCalledTimes(3);
+      const thirdArg = mocks.create.mock.calls[2]![0];
+      expect(thirdArg).toBeInstanceOf(FormData);
+    });
+
     it('shrinks oversized (>900 KB) remote audio imports via OfflineAudioContext before uploading', async () => {
       const oversizedBytes = new Uint8Array(1_200_000).fill(0x11);
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(

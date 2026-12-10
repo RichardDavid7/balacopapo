@@ -10,7 +10,7 @@ import { getTokenForOrigin } from './crossStoreResolvers';
 import { waitForTransferAttachment } from './waitForTransfer';
 
 const SOUNDBOARD_TUS_CHUNK_BYTES = 512 * 1024;
-const MAX_JSON_BASE64_FALLBACK_BYTES = 700 * 1024;
+const MAX_JSON_BASE64_FALLBACK_BYTES = 2 * 1024 * 1024;
 
 export interface UploadSoundboardClipOptions {
   origin: string;

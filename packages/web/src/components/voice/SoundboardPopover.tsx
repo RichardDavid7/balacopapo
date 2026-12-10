@@ -105,15 +105,43 @@ export function isLocalSoundboardOrigin(origin: string): boolean {
   return !origin || (typeof window !== 'undefined' && origin === window.location.origin);
 }
 
+function shouldFallbackFromServerPromote(err: unknown): boolean {
+  return err instanceof HttpError && (err.status >= 500 || err.status === 405);
+}
+
 export async function importSoundToInstance(
   sound: SoundboardSound,
   origin: string,
 ): Promise<SoundboardSound> {
   if (isLocalSoundboardOrigin(origin)) {
-    return api.soundboard.promote(sound.id);
+    try {
+      return await api.soundboard.promote(sound.id);
+    } catch (promoteErr) {
+      if (!shouldFallbackFromServerPromote(promoteErr)) {
+        throw promoteErr;
+      }
+      // Fallback 1: server-side clone via the primary JSON POST /api/soundboard route.
+      try {
+        return await api.soundboard.create({
+          sourceSoundId: sound.id,
+          scopeType: 'instance',
+          name: sound.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound',
+          emoji: sound.emoji || '🔊',
+        });
+      } catch (cloneErr) {
+        if (
+          cloneErr instanceof HttpError
+          && (cloneErr.status === 401 || cloneErr.status === 403 || cloneErr.status === 404 || cloneErr.status === 413)
+        ) {
+          throw cloneErr;
+        }
+        // Fallback 2: fetch the playable audio bytes directly and upload as a fresh
+        // instance sound via TUS + JSON / base64 / multipart.
+      }
+    }
   }
 
-  const resolvedUrl = sound.fileUrl.startsWith('/')
+  const resolvedUrl = sound.fileUrl.startsWith('/') && origin
     ? `${origin}${sound.fileUrl}`
     : sound.fileUrl;
   const res = await fetch(resolvedUrl);

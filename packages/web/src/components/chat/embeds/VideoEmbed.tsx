@@ -37,7 +37,7 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
   const iframeSrc = (() => {
     const u = new URL(safeIframeBaseUrl);
     u.searchParams.set('autoplay', '1');
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)) {
       u.searchParams.set('origin', window.location.origin);
     }
     return u.toString();
@@ -59,7 +59,7 @@ export function VideoEmbed({ embed }: VideoEmbedProps) {
             title={embed.title ?? t('embed.videoTitle')}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
-            referrerPolicy="no-referrer"
+            referrerPolicy="strict-origin-when-cross-origin"
             allowFullScreen
           />
         ) : (

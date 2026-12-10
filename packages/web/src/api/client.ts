@@ -250,12 +250,13 @@ export class RateLimitError extends HttpError {
 }
 
 export interface SoundboardJsonCreateInput {
-  name: string;
+  name?: string;
   emoji?: string;
   folder?: string | null;
   scopeType?: SoundboardScopeType;
   scopeId?: string | null;
   durationMs?: number;
+  sourceSoundId?: string;
   attachmentId?: string;
   audioBase64?: string;
   fileMime?: string;
@@ -760,7 +761,7 @@ export class BackspaceApiClient {
         data instanceof FormData
           ? requestFormData<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data)
           : request<SoundboardSound>('PATCH', `/soundboard/${encodeURIComponent(id)}`, data),
-      promote: (id) => request<SoundboardSound>('POST', `/soundboard/${encodeURIComponent(id)}/promote`),
+      promote: (id) => request<SoundboardSound>('POST', `/soundboard/${encodeURIComponent(id)}/promote`, {}),
       reorder: (scopeType, scopeId, orderedIds) =>
         request<{ success: boolean }>('PUT', '/soundboard/reorder', { scopeType, scopeId, orderedIds }),
       renameFolder: (scopeType, scopeId, oldName, newName) =>

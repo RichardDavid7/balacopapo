@@ -468,4 +468,73 @@ describe('POST /api/soundboard/:id/promote', () => {
       expect(uploadRes.json().fileUrl).toMatch(new RegExp(`\\.${expectedExt}$`));
     }
   });
+
+  it('supports promoting a space sound via JSON POST /api/soundboard { sourceSoundId } and preserves shared files until last reference is deleted', async () => {
+    const srcPath = seedSoundFile('shared-clip.wav', 'SHARED_AUDIO_BYTES');
+    testDb.insert(schema.soundboardSounds).values({
+      id: 'snd-space-json-clone',
+      scopeType: 'space',
+      scopeId: SPACE_ID,
+      name: 'Clone Via JSON',
+      emoji: '📣',
+      folder: 'Effects',
+      fileName: 'shared-clip.wav',
+      mimeType: 'audio/wav',
+      durationMs: 1100,
+      position: 0,
+      uploadedBy: 'dj',
+      createdAt: now,
+    }).run();
+
+    currentUserId = 'admin';
+    const cloneRes = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        sourceSoundId: 'snd-space-json-clone',
+        scopeType: 'instance',
+      }),
+    });
+    expect(cloneRes.statusCode).toBe(201);
+    const cloned = cloneRes.json();
+    expect(cloned).toMatchObject({
+      scopeType: 'instance',
+      scopeId: 'instance',
+      name: 'Clone Via JSON',
+      emoji: '📣',
+      folder: null,
+      durationMs: 1100,
+    });
+    const clonedServe = await app.inject({ method: 'GET', url: cloned.fileUrl });
+    expect(clonedServe.statusCode).toBe(200);
+    expect(clonedServe.body).toBe('SHARED_AUDIO_BYTES');
+
+    // Reference-counted unlink: when two rows point to the same fileName, deleting
+    // the first keeps the file on disk until the second is deleted too.
+    testDb.insert(schema.soundboardSounds).values({
+      id: 'snd-inst-shared-ref',
+      scopeType: 'instance',
+      scopeId: 'instance',
+      name: 'Shared Ref Copy',
+      emoji: '🔁',
+      folder: null,
+      fileName: 'shared-clip.wav',
+      mimeType: 'audio/wav',
+      durationMs: 1100,
+      position: 1,
+      uploadedBy: 'admin',
+      createdAt: now,
+    }).run();
+
+    currentUserId = 'dj';
+    const delSpace = await app.inject({ method: 'DELETE', url: '/api/soundboard/snd-space-json-clone' });
+    expect(delSpace.statusCode).toBe(200);
+    expect(fs.existsSync(srcPath)).toBe(true);
+
+    currentUserId = 'admin';
+    const delSharedRef = await app.inject({ method: 'DELETE', url: '/api/soundboard/snd-inst-shared-ref' });
+    expect(delSharedRef.statusCode).toBe(200);
+    expect(fs.existsSync(srcPath)).toBe(false);
+  });
 });

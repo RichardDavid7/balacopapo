@@ -3,7 +3,7 @@ import multipart from '@fastify/multipart';
 import { and, asc, eq } from 'drizzle-orm';
 import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -70,6 +70,33 @@ const EXT_TO_MIME: Record<string, string> = {
 
 function soundboardDir(): string {
   return path.join(config.uploadDir, 'soundboard');
+}
+
+function nextSoundPosition(rows: ReadonlyArray<{ position: number }>): number {
+  let maxPos = -1;
+  for (const r of rows) {
+    if (typeof r.position === 'number' && Number.isFinite(r.position) && r.position > maxPos) {
+      maxPos = r.position;
+    }
+  }
+  return maxPos + 1;
+}
+
+async function unlinkSoundboardFileIfUnreferenced(
+  db: ReturnType<typeof getDb>,
+  fileName: string,
+): Promise<void> {
+  const remaining = db
+    .select({ id: schema.soundboardSounds.id })
+    .from(schema.soundboardSounds)
+    .where(eq(schema.soundboardSounds.fileName, fileName))
+    .get();
+  if (remaining) return;
+  const deleteBase = path.resolve(soundboardDir());
+  const deleteTarget = path.resolve(deleteBase, path.basename(fileName));
+  if (deleteTarget.startsWith(deleteBase + path.sep)) {
+    await unlink(deleteTarget).catch(() => {});
+  }
 }
 
 function rowToSound(
@@ -392,14 +419,31 @@ async function parseJsonSoundboardUpload(
     }
 
     let fileBuffer: Buffer;
+    let resolvedStagingPath = stagingPath;
     try {
       fileBuffer = await readFile(stagingPath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        sendError(reply, 404, 'not_found');
-        return null;
+        const sbRoot = path.resolve(soundboardDir());
+        const sbFallback = path.resolve(sbRoot, safeFileName);
+        if (sbFallback.startsWith(sbRoot + path.sep)) {
+          try {
+            fileBuffer = await readFile(sbFallback);
+            resolvedStagingPath = sbFallback;
+          } catch (sbErr) {
+            if ((sbErr as NodeJS.ErrnoException).code === 'ENOENT') {
+              sendError(reply, 404, 'not_found');
+              return null;
+            }
+            throw sbErr;
+          }
+        } else {
+          sendError(reply, 404, 'not_found');
+          return null;
+        }
+      } else {
+        throw err;
       }
-      throw err;
     }
 
     if (fileBuffer.length > MAX_SOUNDBOARD_BYTES) {
@@ -425,7 +469,7 @@ async function parseJsonSoundboardUpload(
       : (attachment.originalName || attachment.filename);
     result.cleanupAttachment = {
       id: attachment.id,
-      stagingPath,
+      stagingPath: resolvedStagingPath,
       thumbnailPath,
     };
     return result;
@@ -667,11 +711,199 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
-  // POST /api/soundboard — accepts multipart upload OR JSON ({ attachmentId } / { audioBase64 })
+  async function promoteSpaceSoundToInstance(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    sourceSoundId: string,
+  ): Promise<FastifyReply> {
+    if (!isInstanceAdmin(request.userId)) {
+      return sendError(reply, 403, 'forbidden');
+    }
+
+    const db = getDb();
+    const source = db
+      .select()
+      .from(schema.soundboardSounds)
+      .where(eq(schema.soundboardSounds.id, sourceSoundId))
+      .get();
+    if (!source) {
+      return sendError(reply, 404, 'not_found');
+    }
+    if (source.scopeType !== 'space') {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'scopeType',
+        reason: 'Only space sounds can be promoted to instance defaults',
+      });
+    }
+
+    const storedName = typeof source.fileName === 'string' ? source.fileName.trim() : '';
+    const rawFileName = storedName.startsWith('/api/soundboard/files/')
+      ? storedName.slice('/api/soundboard/files/'.length)
+      : storedName;
+    if (!rawFileName || rawFileName.includes('\0') || /[/\\]/.test(rawFileName)) {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Invalid source file name',
+      });
+    }
+
+    const baseName = path.basename(rawFileName);
+    if (!baseName || baseName === '.' || baseName === '..') {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Invalid source file name',
+      });
+    }
+
+    const baseDir = path.resolve(soundboardDir());
+    const srcPath = path.resolve(baseDir, baseName);
+    if (!srcPath.startsWith(baseDir + path.sep)) {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Source file path outside soundboard directory',
+      });
+    }
+
+    let sourceBytes: Buffer;
+    let sourceInSoundboardDir = true;
+    try {
+      sourceBytes = await readFile(srcPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        const uploadsRoot = path.resolve(config.uploadDir);
+        const fallbackSrc = path.resolve(uploadsRoot, baseName);
+        if (fallbackSrc.startsWith(uploadsRoot + path.sep)) {
+          try {
+            sourceBytes = await readFile(fallbackSrc);
+            sourceInSoundboardDir = false;
+          } catch (fallbackErr) {
+            if ((fallbackErr as NodeJS.ErrnoException).code === 'ENOENT') {
+              return sendError(reply, 404, 'not_found');
+            }
+            request.log.error({ err: fallbackErr, sourceSoundId, fallbackSrc }, 'soundboard promote fallback read failed');
+            return sendError(reply, 500, 'internal_error');
+          }
+        } else {
+          return sendError(reply, 404, 'not_found');
+        }
+      } else {
+        request.log.error({ err, sourceSoundId, srcPath }, 'soundboard promote read failed');
+        return sendError(reply, 500, 'internal_error');
+      }
+    }
+
+    let ext = path.extname(baseName).toLowerCase().replace(/^\./, '');
+    if ((!ext || !EXT_TO_MIME[ext]) && source.mimeType) {
+      const normalizedMime = source.mimeType.toLowerCase().split(';')[0]!.trim();
+      ext = MIME_TO_EXT[normalizedMime] ?? '';
+    }
+    if (!ext || !EXT_TO_MIME[ext]) {
+      ext = sniffAudioExtFromBuffer(sourceBytes) ?? '';
+    }
+    if (!ext || !EXT_TO_MIME[ext]) {
+      return sendError(reply, 400, 'validation_failed', {
+        field: 'fileName',
+        reason: 'Unsupported audio file extension',
+      });
+    }
+
+    let finalFileName = `${randomUUID()}.${ext}`;
+    const destPath = path.join(baseDir, finalFileName);
+    let wroteNewFile = false;
+
+    try {
+      try {
+        await mkdir(baseDir, { recursive: true });
+        await writeFile(destPath, sourceBytes);
+        wroteNewFile = true;
+      } catch (writeErr) {
+        // On hosts with restrictive bind-mount / ZFS ACLs where writing a duplicate
+        // file fails even though the original clip is already readable under
+        // soundboardDir, share the existing file safely (protected by
+        // reference-counted unlink on DELETE / PATCH).
+        if (sourceInSoundboardDir && SAFE_FILE_NAME.test(baseName)) {
+          request.log.warn(
+            { err: writeErr, sourceSoundId, baseName },
+            'soundboard promote write failed; falling back to shared file reference',
+          );
+          finalFileName = baseName;
+        } else {
+          throw writeErr;
+        }
+      }
+
+      const existingInstance = db
+        .select({ position: schema.soundboardSounds.position })
+        .from(schema.soundboardSounds)
+        .where(and(
+          eq(schema.soundboardSounds.scopeType, 'instance'),
+          eq(schema.soundboardSounds.scopeId, 'instance'),
+        ))
+        .all();
+      const nextPos = nextSoundPosition(existingInstance);
+
+      const id = generateSnowflake();
+      const name = (typeof source.name === 'string' ? source.name.trim() : '').slice(0, MAX_SOUNDBOARD_NAME) || 'Sound';
+      const emoji = typeof source.emoji === 'string' && source.emoji.trim()
+        ? source.emoji.trim().slice(0, MAX_SOUNDBOARD_EMOJI)
+        : '🔊';
+      const durationMs = typeof source.durationMs === 'number' && Number.isFinite(source.durationMs) && source.durationMs >= 0
+        ? Math.round(source.durationMs)
+        : 0;
+      const mimeType = EXT_TO_MIME[ext]
+        ?? (typeof source.mimeType === 'string' && source.mimeType.trim() ? source.mimeType.trim() : 'audio/wav');
+
+      db.insert(schema.soundboardSounds).values({
+        id,
+        scopeType: 'instance',
+        scopeId: 'instance',
+        name,
+        emoji,
+        folder: null,
+        fileName: finalFileName,
+        mimeType,
+        durationMs,
+        position: nextPos,
+        uploadedBy: request.userId,
+        createdAt: Date.now(),
+      }).run();
+
+      const created = db
+        .select()
+        .from(schema.soundboardSounds)
+        .where(eq(schema.soundboardSounds.id, id))
+        .get();
+      if (!created) {
+        if (wroteNewFile) {
+          await unlink(destPath).catch(() => {});
+        }
+        return sendError(reply, 500, 'internal_error');
+      }
+      return reply.code(201).send(rowToSound(created));
+    } catch (err) {
+      if (wroteNewFile) {
+        await unlink(destPath).catch(() => {});
+      }
+      request.log.error({ err, sourceSoundId, finalFileName }, 'soundboard promote failed');
+      return sendError(reply, 500, 'internal_error');
+    }
+  }
+
+  // POST /api/soundboard — accepts multipart upload OR JSON ({ sourceSoundId } / { attachmentId } / { audioBase64 })
   app.post('/api/soundboard', {
     preHandler: authenticate,
     bodyLimit: 8 * 1024 * 1024,
   }, async (request, reply) => {
+    if (!request.isMultipart()) {
+      const rawBody = (request.body ?? null) as Record<string, unknown> | null;
+      const sourceSoundId = rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody) && typeof rawBody.sourceSoundId === 'string'
+        ? rawBody.sourceSoundId.trim()
+        : '';
+      if (sourceSoundId) {
+        return promoteSpaceSoundToInstance(request, reply, sourceSoundId);
+      }
+    }
+
     const parsed = request.isMultipart()
       ? await consumeMultipartSoundboard(request, reply)
       : await parseJsonSoundboardUpload(request, reply);
@@ -740,7 +972,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
       fileWritten = true;
       const mimeType = EXT_TO_MIME[finalAudio.ext] ?? 'audio/wav';
       const durationMs = await resolveFinalDurationMs(destPath, mimeType, requestedDurationMs);
-      const nextPos = existing.length > 0 ? Math.max(...existing.map((r) => r.position)) + 1 : 0;
+      const nextPos = nextSoundPosition(existing);
 
       const row: typeof schema.soundboardSounds.$inferInsert = {
         id,
@@ -787,135 +1019,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     },
     preHandler: authenticate,
   }, async (request, reply) => {
-    if (!isInstanceAdmin(request.userId)) {
-      return sendError(reply, 403, 'forbidden');
-    }
-
-    const db = getDb();
-    const source = db
-      .select()
-      .from(schema.soundboardSounds)
-      .where(eq(schema.soundboardSounds.id, request.params.id))
-      .get();
-    if (!source) {
-      return sendError(reply, 404, 'not_found');
-    }
-    if (source.scopeType !== 'space') {
-      return sendError(reply, 400, 'validation_failed', {
-        field: 'scopeType',
-        reason: 'Only space sounds can be promoted to instance defaults',
-      });
-    }
-
-    const rawFileName = typeof source.fileName === 'string' ? source.fileName.trim() : '';
-    if (!rawFileName || rawFileName.includes('\0') || /[/\\]/.test(rawFileName)) {
-      return sendError(reply, 400, 'validation_failed', {
-        field: 'fileName',
-        reason: 'Invalid source file name',
-      });
-    }
-
-    const baseName = path.basename(rawFileName);
-    if (!baseName || baseName === '.' || baseName === '..') {
-      return sendError(reply, 400, 'validation_failed', {
-        field: 'fileName',
-        reason: 'Invalid source file name',
-      });
-    }
-
-    const baseDir = path.resolve(soundboardDir());
-    const srcPath = path.resolve(baseDir, baseName);
-    if (!srcPath.startsWith(baseDir + path.sep)) {
-      return sendError(reply, 400, 'validation_failed', {
-        field: 'fileName',
-        reason: 'Source file path outside soundboard directory',
-      });
-    }
-
-    let ext = path.extname(baseName).toLowerCase().replace(/^\./, '');
-    if ((!ext || !EXT_TO_MIME[ext]) && source.mimeType) {
-      const normalizedMime = source.mimeType.toLowerCase().split(';')[0]!.trim();
-      ext = MIME_TO_EXT[normalizedMime] ?? '';
-    }
-    if (!ext || !EXT_TO_MIME[ext]) {
-      return sendError(reply, 400, 'validation_failed', {
-        field: 'fileName',
-        reason: 'Unsupported audio file extension',
-      });
-    }
-
-    const newFileName = `${randomUUID()}.${ext}`;
-    const destPath = path.join(baseDir, newFileName);
-
-    try {
-      await mkdir(baseDir, { recursive: true });
-      try {
-        await copyFile(srcPath, destPath);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-          const uploadsRoot = path.resolve(config.uploadDir);
-          const fallbackSrc = path.resolve(uploadsRoot, baseName);
-          if (fallbackSrc.startsWith(uploadsRoot + path.sep)) {
-            try {
-              await copyFile(fallbackSrc, destPath);
-            } catch (fallbackErr) {
-              if ((fallbackErr as NodeJS.ErrnoException).code === 'ENOENT') {
-                return sendError(reply, 404, 'not_found');
-              }
-              throw fallbackErr;
-            }
-          } else {
-            return sendError(reply, 404, 'not_found');
-          }
-        } else {
-          throw err;
-        }
-      }
-
-      const existingInstance = db
-        .select({ position: schema.soundboardSounds.position })
-        .from(schema.soundboardSounds)
-        .where(and(
-          eq(schema.soundboardSounds.scopeType, 'instance'),
-          eq(schema.soundboardSounds.scopeId, 'instance'),
-        ))
-        .all();
-      const nextPos = existingInstance.length > 0
-        ? Math.max(...existingInstance.map((r) => r.position)) + 1
-        : 0;
-
-      const id = generateSnowflake();
-      const name = source.name.trim().slice(0, MAX_SOUNDBOARD_NAME) || 'Sound';
-      db.insert(schema.soundboardSounds).values({
-        id,
-        scopeType: 'instance',
-        scopeId: 'instance',
-        name,
-        emoji: source.emoji,
-        folder: null,
-        fileName: newFileName,
-        mimeType: EXT_TO_MIME[ext] ?? source.mimeType,
-        durationMs: source.durationMs,
-        position: nextPos,
-        uploadedBy: request.userId,
-        createdAt: Date.now(),
-      }).run();
-
-      const created = db
-        .select()
-        .from(schema.soundboardSounds)
-        .where(eq(schema.soundboardSounds.id, id))
-        .get();
-      if (!created) {
-        await unlink(destPath).catch(() => {});
-        return sendError(reply, 500, 'internal_error');
-      }
-      return reply.code(201).send(rowToSound(created));
-    } catch (err) {
-      await unlink(destPath).catch(() => {});
-      request.log.error({ err }, 'soundboard promote failed');
-      return sendError(reply, 500, 'internal_error');
-    }
+    return promoteSpaceSoundToInstance(request, reply, request.params.id);
   });
 
   // PATCH /api/soundboard/:id — edit name, emoji, and/or replace audio file (JSON or multipart)
@@ -1032,7 +1136,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 500, 'internal_error');
       }
       if (oldFileToRemove) {
-        await unlink(path.join(soundboardDir(), oldFileToRemove)).catch(() => {});
+        await unlinkSoundboardFileIfUnreferenced(db, oldFileToRemove);
       }
       await cleanupStagingAttachment(cleanupAttachment);
       return reply.code(200).send(rowToSound(updated));
@@ -1288,11 +1392,7 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
     }
 
     db.delete(schema.soundboardSounds).where(eq(schema.soundboardSounds.id, existing.id)).run();
-    const deleteBase = path.resolve(soundboardDir());
-    const deleteTarget = path.resolve(deleteBase, path.basename(existing.fileName));
-    if (deleteTarget.startsWith(deleteBase + path.sep)) {
-      await unlink(deleteTarget).catch(() => {});
-    }
+    await unlinkSoundboardFileIfUnreferenced(db, existing.fileName);
     return reply.code(200).send({ ok: true });
   });
 
