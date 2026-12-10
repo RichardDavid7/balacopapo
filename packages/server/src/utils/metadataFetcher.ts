@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { Parser } from 'htmlparser2';
 import { safeFetch } from './ssrf.js';
 
 export interface UrlMetadata {
@@ -13,6 +13,74 @@ export interface UrlMetadata {
   imageWidth?: number;
   /** Extracted from og:image:height — only present for HTML pages with OG tags */
   imageHeight?: number;
+}
+
+export function extractHtmlMetadata(html: string, url: string): UrlMetadata {
+  const metaByProperty = new Map<string, string>();
+  const metaByName = new Map<string, string>();
+  let titleText = '';
+  let inTitle = false;
+  let hasTitle = false;
+  let svgDepth = 0;
+
+  const parser = new Parser(
+    {
+      onopentag(name, attribs) {
+        if (name === 'svg') {
+          svgDepth += 1;
+          return;
+        }
+        if (name === 'title' && svgDepth === 0 && !hasTitle) {
+          inTitle = true;
+          return;
+        }
+        if (name === 'meta') {
+          const content = attribs.content;
+          if (content === undefined) return;
+          const prop = attribs.property;
+          if (prop && !metaByProperty.has(prop)) {
+            metaByProperty.set(prop, content);
+          }
+          const metaName = attribs.name;
+          if (metaName && !metaByName.has(metaName)) {
+            metaByName.set(metaName, content);
+          }
+        }
+      },
+      ontext(text) {
+        if (inTitle) {
+          titleText += text;
+        }
+      },
+      onclosetag(name) {
+        if (name === 'title' && inTitle) {
+          inTitle = false;
+          hasTitle = true;
+        } else if (name === 'svg' && svgDepth > 0) {
+          svgDepth -= 1;
+        }
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true },
+  );
+
+  parser.write(html);
+  parser.end();
+
+  const rawWidth = metaByProperty.get('og:image:width');
+  const rawHeight = metaByProperty.get('og:image:height');
+  const parsedWidth = rawWidth ? parseInt(rawWidth, 10) : NaN;
+  const parsedHeight = rawHeight ? parseInt(rawHeight, 10) : NaN;
+
+  return {
+    title: metaByProperty.get('og:title') || titleText || null,
+    description: metaByProperty.get('og:description') || metaByName.get('description') || null,
+    image: metaByProperty.get('og:image') || null,
+    siteName: metaByProperty.get('og:site_name') || null,
+    url,
+    imageWidth: Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined,
+    imageHeight: Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : undefined,
+  };
 }
 
 export async function fetchUrlMetadata(url: string): Promise<UrlMetadata | null> {
@@ -62,27 +130,7 @@ export async function fetchUrlMetadata(url: string): Promise<UrlMetadata | null>
     }
     html += decoder.decode(); // flush remaining
 
-    const $ = cheerio.load(html);
-
-    const rawWidth = $('meta[property="og:image:width"]').attr('content');
-    const rawHeight = $('meta[property="og:image:height"]').attr('content');
-    const parsedWidth = rawWidth ? parseInt(rawWidth, 10) : NaN;
-    const parsedHeight = rawHeight ? parseInt(rawHeight, 10) : NaN;
-
-    const metadata: UrlMetadata = {
-      title: $('meta[property="og:title"]').attr('content') || $('title').text() || null,
-      description:
-        $('meta[property="og:description"]').attr('content') ||
-        $('meta[name="description"]').attr('content') ||
-        null,
-      image: $('meta[property="og:image"]').attr('content') || null,
-      siteName: $('meta[property="og:site_name"]').attr('content') || null,
-      url,
-      imageWidth: Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : undefined,
-      imageHeight: Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : undefined,
-    };
-
-    return metadata;
+    return extractHtmlMetadata(html, url);
   } catch {
     return null;
   } finally {
