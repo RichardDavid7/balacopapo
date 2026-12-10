@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
   dbSelectGet: vi.fn(),
   dbSelectAll: vi.fn(),
   dbInsertRun: vi.fn(),
-  copyFile: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
   mkdir: vi.fn(),
 }));
 
@@ -63,7 +64,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...actual,
-    copyFile: (...args: Parameters<typeof actual.copyFile>) => mocks.copyFile(...args),
+    readFile: (...args: Parameters<typeof actual.readFile>) =>
+      mocks.readFile.getMockImplementation()
+        ? mocks.readFile(...args)
+        : actual.readFile(...args),
+    writeFile: (...args: Parameters<typeof actual.writeFile>) =>
+      mocks.writeFile.getMockImplementation()
+        ? mocks.writeFile(...args)
+        : actual.writeFile(...args),
     mkdir: (...args: Parameters<typeof actual.mkdir>) => mocks.mkdir(...args),
   };
 });
@@ -85,9 +93,10 @@ function makeWavHeaderBuffer(size = 64): Buffer {
 describe('soundboard route helpers & promote body handling', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.readFile.mockReset();
+    mocks.writeFile.mockReset();
     setWorkerId(0);
     mocks.checkFfmpeg.mockResolvedValue(true);
-    mocks.copyFile.mockResolvedValue(undefined);
     mocks.mkdir.mockResolvedValue(undefined);
   });
 
@@ -164,6 +173,9 @@ describe('soundboard route helpers & promote body handling', () => {
   });
 
   it('POST /api/soundboard/:id/promote accepts both {} JSON body and empty body', async () => {
+    mocks.readFile.mockResolvedValue(Buffer.from('OggS-applause'));
+    mocks.writeFile.mockResolvedValue(undefined);
+
     const app = Fastify();
     await app.register(soundboardRoutes);
 
@@ -219,6 +231,18 @@ describe('soundboard route helpers & promote body handling', () => {
     });
     expect(resEmpty.statusCode).toBe(201);
     expect(resEmpty.json().scopeType).toBe('instance');
+
+    // Case 3: Falls back to shared file reference when writeFile fails with EPERM
+    mocks.writeFile.mockRejectedValueOnce(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }));
+    setupDbForPromote();
+    const resFallback = await app.inject({
+      method: 'POST',
+      url: '/api/soundboard/space-snd-1/promote',
+      headers: { 'content-type': 'application/json' },
+      payload: '{}',
+    });
+    expect(resFallback.statusCode).toBe(201);
+    expect(resFallback.json().scopeType).toBe('instance');
 
     await app.close();
   });
