@@ -11,6 +11,7 @@ import com.backspace.core.model.AudioPolicyResolver
 import com.backspace.core.model.Channel
 import com.backspace.core.model.ChannelCategory
 import com.backspace.core.model.EffectiveAudioConfig
+import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.OpusFmtpParser
 import com.backspace.core.model.PermissionBits
@@ -158,6 +159,7 @@ data class VoiceSessionState(
     val isWiredHeadsetConnected: Boolean = false,
     val isBluetoothConnected: Boolean = false,
     val userPrefs: UserAudioPreferences = UserAudioPreferences(),
+    val streamingLimits: InstanceStreamingLimits = InstanceStreamingLimits(),
     val effectiveAudio: EffectiveAudioConfig = AudioPolicyResolver.resolveEffectiveConfig(
         policy = AudioPolicyResolver.resolvePolicy(),
         userPrefs = UserAudioPreferences(),
@@ -1247,6 +1249,12 @@ class BackspaceVoiceEngine(
                 isScreenSharing = true,
             )
             delay(200L)
+            val (captureDefaults, publishDefaults) = buildScreenShareDefaults(
+                prefs = _state.value.userPrefs,
+                limits = wsClient.snapshot.value.streamingLimits,
+            )
+            lkRoom.localParticipant.screenShareTrackCaptureDefaults = captureDefaults
+            lkRoom.localParticipant.screenShareTrackPublishDefaults = publishDefaults
             runCatching {
                 lkRoom.localParticipant.setScreenShareEnabled(
                     enabled = true,
@@ -1805,13 +1813,98 @@ class BackspaceVoiceEngine(
         scheduleIdleSuspendCheck()
     }
 
+    private fun buildScreenShareDefaults(
+        prefs: UserAudioPreferences,
+        limits: InstanceStreamingLimits,
+    ): Pair<LocalVideoTrackOptions, VideoTrackPublishDefaults> {
+        val dm = appContext.resources.displayMetrics
+        val nativeShort = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(480)
+        val nativeLong = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(854)
+        val isPortrait = dm.heightPixels > dm.widthPixels
+
+        val allowedResUpper = limits.maxResolution.coerceIn(480, 2160)
+        val wantsNative = prefs.screenShareResolution <= 0
+        val (targetWidth, targetHeight) = if (wantsNative) {
+            val scale = if (nativeShort > allowedResUpper && limits.allowedResolutions.none { it.equals("native", ignoreCase = true) }) {
+                allowedResUpper.toFloat() / nativeShort.toFloat()
+            } else {
+                1f
+            }
+            val w = (dm.widthPixels * scale).roundToInt().coerceAtLeast(480)
+            val h = (dm.heightPixels * scale).roundToInt().coerceAtLeast(480)
+            // Garante dimensões pares (exigido por encoders H.264/VP8/AV1 em hardware)
+            (w and 1.inv()) to (h and 1.inv())
+        } else {
+            val cappedShort = minOf(prefs.screenShareResolution, allowedResUpper).coerceAtLeast(480)
+            val aspect = nativeLong.toFloat() / nativeShort.toFloat()
+            val computedLong = (cappedShort * aspect).roundToInt().coerceAtLeast(cappedShort)
+            val w = if (isPortrait) cappedShort else computedLong
+            val h = if (isPortrait) computedLong else cappedShort
+            (w and 1.inv()) to (h and 1.inv())
+        }
+
+        val effectiveMaxFps = maxOf(
+            limits.maxFramerate,
+            limits.allowedFramerates.maxOrNull() ?: 0,
+        ).coerceIn(15, 120)
+        val targetFps = minOf(prefs.screenShareFps.coerceIn(15, 120), effectiveMaxFps)
+
+        val minKbps = limits.minBitrateKbps.coerceIn(250, 50000)
+        val maxKbps = limits.maxBitrateKbps.coerceIn(minKbps, 50000)
+        val shortSide = minOf(targetWidth, targetHeight)
+        val autoBitrateKbps = when {
+            shortSide <= 480 -> when {
+                targetFps >= 90 -> 3500
+                targetFps >= 60 -> 2200
+                else -> 1500
+            }
+            shortSide <= 720 -> when {
+                targetFps >= 90 -> 6500
+                targetFps >= 60 -> 4000
+                else -> 2500
+            }
+            shortSide <= 1080 -> when {
+                targetFps >= 90 -> 11000
+                targetFps >= 60 -> 7000
+                else -> 4500
+            }
+            shortSide <= 1440 -> when {
+                targetFps >= 90 -> 18000
+                targetFps >= 60 -> 12000
+                else -> 8000
+            }
+            else -> when {
+                targetFps >= 90 -> 30000
+                targetFps >= 60 -> 20000
+                else -> 14000
+            }
+        }
+        val chosenKbps = if (limits.allowCustomBitrate && prefs.screenShareBitrateKbps > 0) {
+            prefs.screenShareBitrateKbps.coerceIn(minKbps, maxKbps)
+        } else {
+            autoBitrateKbps.coerceIn(minKbps, maxKbps)
+        }
+
+        val captureDefaults = LocalVideoTrackOptions(
+            captureParams = VideoCaptureParameter(
+                width = targetWidth,
+                height = targetHeight,
+                maxFps = targetFps,
+            ),
+        )
+        val publishDefaults = VideoTrackPublishDefaults(
+            videoEncoding = VideoEncoding(
+                maxBitrate = chosenKbps * 1000,
+                maxFps = targetFps,
+            ),
+        )
+        return captureDefaults to publishDefaults
+    }
+
     private fun createConfiguredRoom(effective: EffectiveAudioConfig): Room {
         val prefs = _state.value.userPrefs
         val limits = wsClient.snapshot.value.streamingLimits
-        val maxHeight = minOf(prefs.screenShareResolution, limits.maxResolution).coerceAtLeast(480)
-        val width = if (maxHeight >= 1080) 1920 else 1280
-        val maxFps = minOf(prefs.screenShareFps, limits.maxFramerate).coerceIn(15, 60)
-        val maxVideoBitrate = limits.maxBitrateKbps.coerceIn(500, 10000) * 1000
+        val (screenCaptureDefaults, screenPublishDefaults) = buildScreenShareDefaults(prefs, limits)
 
         val options = RoomOptions(
             adaptiveStream = true,
@@ -1822,19 +1915,8 @@ class BackspaceVoiceEngine(
                 dtx = effective.dtx,
                 red = effective.red,
             ),
-            screenShareTrackCaptureDefaults = LocalVideoTrackOptions(
-                captureParams = VideoCaptureParameter(
-                    width = width,
-                    height = maxHeight,
-                    maxFps = maxFps,
-                ),
-            ),
-            screenShareTrackPublishDefaults = VideoTrackPublishDefaults(
-                videoEncoding = VideoEncoding(
-                    maxBitrate = maxVideoBitrate,
-                    maxFps = maxFps,
-                ),
-            ),
+            screenShareTrackCaptureDefaults = screenCaptureDefaults,
+            screenShareTrackPublishDefaults = screenPublishDefaults,
         )
         val overrides = LiveKitOverrides(
             audioOptions = AudioOptions(
@@ -2074,6 +2156,9 @@ class BackspaceVoiceEngine(
         policyObserverJob?.cancel()
         policyObserverJob = scope.launch {
             wsClient.snapshot.collect { snap ->
+                if (snap.streamingLimits != _state.value.streamingLimits) {
+                    _state.update { it.copy(streamingLimits = snap.streamingLimits) }
+                }
                 refreshSpaceContext(snap)
                 val spaceId = _state.value.spaceId ?: return@collect
                 val channelId = _state.value.channelId ?: return@collect

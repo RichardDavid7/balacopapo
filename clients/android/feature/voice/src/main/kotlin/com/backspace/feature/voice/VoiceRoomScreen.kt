@@ -137,6 +137,7 @@ import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.AudioMode
 import com.backspace.core.model.AudioOutputRoute
+import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.NoiseSuppressionMode
 import com.backspace.core.model.StreamPointerEvent
 import com.backspace.core.model.TransmissionMode
@@ -192,6 +193,7 @@ fun VoiceRoomScreen(
     var moveTargetParticipant by remember { mutableStateOf<VoiceParticipantUi?>(null) }
     var showAudioDialog by remember { mutableStateOf(false) }
     var showOutputRouteSheet by remember { mutableStateOf(false) }
+    var showScreenShareQualitySheet by remember { mutableStateOf(false) }
     var showP2PDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
     var statusDraft by remember { mutableStateOf("") }
@@ -265,6 +267,28 @@ fun VoiceRoomScreen(
                 showOutputRouteSheet = false
             },
             onDismiss = { showOutputRouteSheet = false },
+        )
+    }
+
+    if (showScreenShareQualitySheet) {
+        ScreenShareQualitySheet(
+            currentResolution = state.userPrefs.screenShareResolution,
+            currentFps = state.userPrefs.screenShareFps,
+            currentBitrateKbps = state.userPrefs.screenShareBitrateKbps,
+            limits = state.streamingLimits,
+            onStartShare = { res, fps, bitrateKbps ->
+                voiceEngine.updateUserAudioPreferences {
+                    it.copy(
+                        screenShareResolution = res,
+                        screenShareFps = fps,
+                        screenShareBitrateKbps = bitrateKbps,
+                    )
+                }
+                showScreenShareQualitySheet = false
+                val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+            },
+            onDismiss = { showScreenShareQualitySheet = false },
         )
     }
 
@@ -867,8 +891,7 @@ fun VoiceRoomScreen(
                                     if (state.isScreenSharing) {
                                         voiceEngine.stopScreenShare()
                                     } else {
-                                        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                        screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                                        showScreenShareQualitySheet = true
                                     }
                                 },
                             )
@@ -905,8 +928,7 @@ fun VoiceRoomScreen(
                 if (state.isScreenSharing) {
                     voiceEngine.stopScreenShare()
                 } else {
-                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                    showScreenShareQualitySheet = true
                 }
             },
             onHangUp = {
@@ -2005,8 +2027,7 @@ fun VoiceRoomScreen(
                                 if (state.isScreenSharing) {
                                     voiceEngine.stopScreenShare()
                                 } else {
-                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                    screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
+                                    showScreenShareQualitySheet = true
                                 }
                             },
                         )
@@ -3507,6 +3528,246 @@ private fun EasyModeActionTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScreenShareQualitySheet(
+    currentResolution: Int,
+    currentFps: Int,
+    currentBitrateKbps: Int,
+    limits: InstanceStreamingLimits,
+    onStartShare: (resolution: Int, fps: Int, bitrateKbps: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val maxRes = limits.maxResolution.coerceIn(480, 2160)
+    val effectiveMaxFps = maxOf(
+        limits.maxFramerate,
+        limits.allowedFramerates.maxOrNull() ?: 0,
+    ).coerceIn(15, 120)
+    val minKbps = limits.minBitrateKbps.coerceIn(250, 50000)
+    val maxKbps = limits.maxBitrateKbps.coerceIn(minKbps, 50000)
+    val stepKbps = limits.bitrateStepKbps.coerceAtLeast(250)
+    val allowedResSet = limits.allowedResolutions.map { it.trim().lowercase() }.toSet()
+    val allowedFpsSet = limits.allowedFramerates.toSet()
+
+    var selectedRes by remember(currentResolution) { mutableStateOf(currentResolution) }
+    var selectedFps by remember(currentFps) { mutableStateOf(currentFps.coerceIn(15, effectiveMaxFps)) }
+    var selectedBitrateKbps by remember(currentBitrateKbps) {
+        mutableStateOf(
+            if (currentBitrateKbps <= 0 || !limits.allowCustomBitrate) 0
+            else currentBitrateKbps.coerceIn(minKbps, maxKbps),
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.bgChannel,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ScreenShare,
+                    contentDescription = null,
+                    tint = colors.accentSky,
+                    modifier = Modifier.size(22.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Qualidade da transmissão",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Limite da instância: ${maxRes}p · ${effectiveMaxFps} FPS · até ${maxKbps / 1000} Mbps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textTertiary,
+                    )
+                }
+            }
+
+            // ── Resolução ──
+            Text(
+                text = "Resolução",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(480 to "480p", 720 to "720p", 1080 to "1080p").forEach { (res, label) ->
+                    val enabled = if (allowedResSet.isNotEmpty()) {
+                        res.toString() in allowedResSet && res <= maxRes
+                    } else {
+                        res <= maxRes
+                    }
+                    FilterChip(
+                        selected = selectedRes == res,
+                        enabled = enabled,
+                        onClick = { selectedRes = res },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(1440 to "1440p", 2160 to "4K", 0 to "Nativa").forEach { (res, label) ->
+                    val enabled = if (res == 0) {
+                        allowedResSet.isEmpty() || "native" in allowedResSet
+                    } else if (allowedResSet.isNotEmpty()) {
+                        res.toString() in allowedResSet && res <= maxRes
+                    } else {
+                        res <= maxRes
+                    }
+                    FilterChip(
+                        selected = selectedRes == res,
+                        enabled = enabled,
+                        onClick = { selectedRes = res },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            // ── Taxa de quadros (FPS / Hz) ──
+            Text(
+                text = "Taxa de quadros (FPS / Hz)",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(15, 30, 60).forEach { fps ->
+                    val enabled = if (allowedFpsSet.isNotEmpty()) {
+                        fps in allowedFpsSet && fps <= effectiveMaxFps
+                    } else {
+                        fps <= effectiveMaxFps
+                    }
+                    FilterChip(
+                        selected = selectedFps == fps,
+                        enabled = enabled,
+                        onClick = { selectedFps = fps },
+                        label = { Text("$fps FPS") },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(90, 120).forEach { fps ->
+                    val enabled = if (allowedFpsSet.isNotEmpty()) {
+                        fps in allowedFpsSet && fps <= effectiveMaxFps
+                    } else {
+                        fps <= effectiveMaxFps
+                    }
+                    FilterChip(
+                        selected = selectedFps == fps,
+                        enabled = enabled,
+                        onClick = { selectedFps = fps },
+                        label = { Text(if (fps == 120) "120 FPS (120Hz)" else "$fps FPS") },
+                    )
+                }
+            }
+            if (effectiveMaxFps < 120) {
+                Text(
+                    text = "Para liberar 90/120 Hz, aumente o FPS máximo em Admin da Instância → Transmissão.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textTertiary,
+                )
+            }
+
+            // ── Bitrate de vídeo ──
+            val isAuto = selectedBitrateKbps <= 0 || !limits.allowCustomBitrate
+            Text(
+                text = if (isAuto) {
+                    "Bitrate de vídeo: Automático"
+                } else {
+                    val mbps = selectedBitrateKbps / 1000f
+                    "Bitrate de vídeo: ${String.format(Locale.US, "%.1f", mbps)} Mbps ($selectedBitrateKbps kbps)"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = isAuto,
+                    onClick = { selectedBitrateKbps = 0 },
+                    label = { Text("Auto") },
+                )
+                if (limits.allowCustomBitrate) {
+                    listOf(4000, 8000, 15000).filter { it in minKbps..maxKbps }.forEach { kbps ->
+                        FilterChip(
+                            selected = !isAuto && selectedBitrateKbps == kbps,
+                            onClick = { selectedBitrateKbps = kbps },
+                            label = { Text("${kbps / 1000}M") },
+                        )
+                    }
+                }
+            }
+            if (limits.allowCustomBitrate && !isAuto && maxKbps > minKbps) {
+                AetherPurpleSlider(
+                    value = selectedBitrateKbps.toFloat().coerceIn(minKbps.toFloat(), maxKbps.toFloat()),
+                    onValueChange = { v ->
+                        selectedBitrateKbps = ((v / stepKbps).toInt() * stepKbps).coerceIn(minKbps, maxKbps)
+                    },
+                    valueRange = minKbps.toFloat()..maxKbps.toFloat(),
+                )
+            }
+
+            HorizontalDivider(color = colors.borderSoft)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
+                }
+                Button(
+                    onClick = { onStartShare(selectedRes, selectedFps, selectedBitrateKbps) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentPrimary,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier.weight(1.4f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenShare,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Iniciar transmissão")
+                }
+            }
         }
     }
 }

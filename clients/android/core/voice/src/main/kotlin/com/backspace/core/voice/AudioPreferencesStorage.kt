@@ -60,6 +60,7 @@ class AudioPreferencesStorage(context: Context) {
             hideNonVideoParticipants = prefs.getBoolean("hide_non_video", false),
             screenShareResolution = prefs.getInt("screen_share_res", 720),
             screenShareFps = prefs.getInt("screen_share_fps", 30),
+            screenShareBitrateKbps = prefs.getInt("screen_share_bitrate_kbps", 0).coerceIn(0, 50000),
             jitterBufferMs = prefs.getInt("jitter_buffer_ms", 0),
             p2pEnabled = prefs.getBoolean("p2p_enabled", true),
             easyModeEnabled = prefs.getBoolean("easy_mode_enabled", false),
@@ -90,6 +91,7 @@ class AudioPreferencesStorage(context: Context) {
             .putBoolean("hide_non_video", p.hideNonVideoParticipants)
             .putInt("screen_share_res", p.screenShareResolution)
             .putInt("screen_share_fps", p.screenShareFps)
+            .putInt("screen_share_bitrate_kbps", p.screenShareBitrateKbps.coerceIn(0, 50000))
             .putInt("jitter_buffer_ms", p.jitterBufferMs)
             .putBoolean("p2p_enabled", p.p2pEnabled)
             .putBoolean("easy_mode_enabled", p.easyModeEnabled)

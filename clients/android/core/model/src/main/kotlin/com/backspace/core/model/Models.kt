@@ -350,8 +350,9 @@ data class UserAudioPreferences(
     val idleSuspendEnabled: Boolean = true,
     val idleSuspendTimeoutSeconds: Int = 60,
     val hideNonVideoParticipants: Boolean = false,
-    val screenShareResolution: Int = 720, // 720 ou 1080
-    val screenShareFps: Int = 30, // 15, 30 ou 60
+    val screenShareResolution: Int = 720, // 0 = Nativa, 480, 720, 1080, 1440, 2160
+    val screenShareFps: Int = 30, // 15, 30, 60, 90 ou 120
+    val screenShareBitrateKbps: Int = 0, // 0 = Automático; > 0 = personalizado em kbps
     val jitterBufferMs: Int = 0, // 0 = Auto, 40, 80, 120
     val p2pEnabled: Boolean = true,
     val easyModeEnabled: Boolean = false,

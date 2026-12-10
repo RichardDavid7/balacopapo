@@ -843,8 +843,17 @@ fun VoiceVideoSettingsSubScreen(
             )
 
             Spacer(Modifier.height(8.dp))
+            val effectiveMaxFps = maxOf(
+                maxFps,
+                instanceLimits.allowedFramerates.maxOrNull() ?: 0,
+            ).coerceIn(15, 120)
+            val minVidKbps = instanceLimits.minBitrateKbps.coerceIn(250, 50000)
+            val maxVidKbps = instanceLimits.maxBitrateKbps.coerceIn(minVidKbps, 50000)
+            val allowedResSet = instanceLimits.allowedResolutions.map { it.trim().lowercase() }.toSet()
+            val allowedFpsSet = instanceLimits.allowedFramerates.toSet()
+
             Text(
-                text = "Qualidade do compartilhamento de tela (limite da instância: ${maxRes}p @ ${maxFps} FPS):",
+                text = "Qualidade do compartilhamento de tela (limite da instância: ${maxRes}p @ ${effectiveMaxFps} FPS · até ${maxVidKbps / 1000} Mbps):",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
             )
@@ -859,21 +868,35 @@ fun VoiceVideoSettingsSubScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(720, 1080).forEach { res ->
+                listOf(
+                    480 to "480p",
+                    720 to "720p",
+                    1080 to "1080p",
+                    1440 to "1440p",
+                    2160 to "4K",
+                    0 to "Nativa",
+                ).forEach { (res, label) ->
+                    val enabled = if (res == 0) {
+                        allowedResSet.isEmpty() || "native" in allowedResSet
+                    } else if (allowedResSet.isNotEmpty()) {
+                        res.toString() in allowedResSet && res <= maxRes
+                    } else {
+                        res <= maxRes
+                    }
                     FilterChip(
                         selected = prefs.screenShareResolution == res,
-                        enabled = res <= maxRes,
+                        enabled = enabled,
                         onClick = {
                             voiceEngine.updateUserAudioPreferences { it.copy(screenShareResolution = res) }
                         },
-                        label = { Text("${res}p") },
+                        label = { Text(label) },
                     )
                 }
             }
 
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Taxa de quadros (FPS)",
+                text = "Taxa de quadros (FPS / Hz)",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textTertiary,
             )
@@ -882,16 +905,77 @@ fun VoiceVideoSettingsSubScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(15, 30, 60).forEach { fps ->
+                listOf(15, 30, 60, 90, 120).forEach { fps ->
+                    val enabled = if (allowedFpsSet.isNotEmpty()) {
+                        fps in allowedFpsSet && fps <= effectiveMaxFps
+                    } else {
+                        fps <= effectiveMaxFps
+                    }
                     FilterChip(
                         selected = prefs.screenShareFps == fps,
-                        enabled = fps <= maxFps,
+                        enabled = enabled,
                         onClick = {
                             voiceEngine.updateUserAudioPreferences { it.copy(screenShareFps = fps) }
                         },
-                        label = { Text("$fps FPS") },
+                        label = { Text(if (fps == 120) "120 FPS (120Hz)" else "$fps FPS") },
                     )
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            val isAutoBitrate = prefs.screenShareBitrateKbps <= 0 || !instanceLimits.allowCustomBitrate
+            val currentBitrateKbps = if (isAutoBitrate) {
+                0
+            } else {
+                prefs.screenShareBitrateKbps.coerceIn(minVidKbps, maxVidKbps)
+            }
+            Text(
+                text = if (isAutoBitrate) {
+                    "Bitrate de vídeo: Automático (ajustado à resolução e FPS)"
+                } else {
+                    val mbps = currentBitrateKbps / 1000f
+                    "Bitrate de vídeo: ${String.format(java.util.Locale.US, "%.1f", mbps)} Mbps ($currentBitrateKbps kbps)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textTertiary,
+            )
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = isAutoBitrate,
+                    onClick = {
+                        voiceEngine.updateUserAudioPreferences { it.copy(screenShareBitrateKbps = 0) }
+                    },
+                    label = { Text("Automático") },
+                )
+                if (instanceLimits.allowCustomBitrate) {
+                    listOf(2500, 5000, 8000, 12000, 20000).filter { it in minVidKbps..maxVidKbps }.forEach { kbps ->
+                        FilterChip(
+                            selected = !isAutoBitrate && currentBitrateKbps == kbps,
+                            onClick = {
+                                voiceEngine.updateUserAudioPreferences { it.copy(screenShareBitrateKbps = kbps) }
+                            },
+                            label = {
+                                val label = if (kbps % 1000 == 0) "${kbps / 1000} Mbps" else "${kbps / 1000f} Mbps"
+                                Text(label)
+                            },
+                        )
+                    }
+                }
+            }
+            if (instanceLimits.allowCustomBitrate && !isAutoBitrate && maxVidKbps > minVidKbps) {
+                val step = instanceLimits.bitrateStepKbps.coerceAtLeast(250)
+                AetherPurpleSlider(
+                    value = currentBitrateKbps.toFloat().coerceIn(minVidKbps.toFloat(), maxVidKbps.toFloat()),
+                    onValueChange = { v ->
+                        val snapped = ((v / step).toInt() * step).coerceIn(minVidKbps, maxVidKbps)
+                        voiceEngine.updateUserAudioPreferences { it.copy(screenShareBitrateKbps = snapped) }
+                    },
+                    valueRange = minVidKbps.toFloat()..maxVidKbps.toFloat(),
+                )
             }
         }
 
