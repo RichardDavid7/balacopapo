@@ -55,7 +55,12 @@ export class OverlayManager {
   private userDisplayId: string | null = null;
   private shareDisplayId: string | null = null;
   private lastBounds: Electron.Rectangle | null = null;
+  private displayCache: { at: number; displays: Electron.Display[]; primary: Electron.Display } | null = null;
   private readonly nativePointer = new NativePointerOverlay();
+
+  invalidateDisplayCache(): void {
+    this.displayCache = null;
+  }
 
   isEnabled(): boolean {
     return this.config.enabled;
@@ -292,12 +297,19 @@ export class OverlayManager {
   }
 
   private findDisplayById(displayId: string | null): Electron.Display {
-    const displays = screen.getAllDisplays();
+    const now = Date.now();
+    if (!this.displayCache || now - this.displayCache.at >= 5_000) {
+      this.displayCache = {
+        at: now,
+        displays: screen.getAllDisplays(),
+        primary: screen.getPrimaryDisplay(),
+      };
+    }
     if (displayId) {
-      const match = displays.find((d) => String(d.id) === displayId);
+      const match = this.displayCache.displays.find((d) => String(d.id) === displayId);
       if (match) return match;
     }
-    return screen.getPrimaryDisplay();
+    return this.displayCache.primary;
   }
 
   private resolveTargetDisplay(): Electron.Display {

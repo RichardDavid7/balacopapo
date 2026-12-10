@@ -90,8 +90,13 @@ import {
   type UpdateSnapshot,
 } from './updateStatus';
 import {
+  createUpdateCheckScheduler,
+  type UpdateCheckScheduler,
+} from './updateScheduler';
+import {
   recoveryStore,
   attachRecoveryHandlers,
+  notifyGpuProcessRecoveryGrace,
   extractErrorCode,
   setAutoUpdater,
   setMainWindow,
@@ -162,6 +167,7 @@ let mainWindow: BrowserWindow | null = null;
 const keybindManager = new KeybindManager();
 const overlayManager = new OverlayManager();
 const remoteInputInjector = new RemoteInputInjector();
+let updateScheduler: UpdateCheckScheduler | null = null;
 let tray: Tray | null = null;
 let baseTrayIcon: Electron.NativeImage | null = null;
 let baseTrayBitmapCache: { width: number; height: number; scaleFactor: number; bitmap: Buffer } | null = null;
@@ -606,6 +612,15 @@ function createWindow(forceShow = false): void {
     }
   });
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    const loadedUrl = mainWindow?.webContents.getURL() ?? '';
+    if (loadedUrl.startsWith('http://') || loadedUrl.startsWith('https://')) {
+      // Reaching the instance over HTTP(S) confirms network/DNS are up — trigger
+      // an automatic update check if the early startup check failed or hasn't run.
+      updateScheduler?.onWindowLoaded();
+    }
+  });
+
   mainWindow.on('closed', () => {
     systemAudio.stop();
     winProcessAudio.stop();
@@ -1033,6 +1048,7 @@ function registerIpcHandlers(): void {
     }
     try {
       const autoUpdater = loadElectronUpdater();
+      updateScheduler?.onManualCheck();
       autoUpdater.checkForUpdates().catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         if (store.get().status.phase !== 'failed') {
@@ -1623,6 +1639,7 @@ function initAutoUpdater(): void {
           message,
           releaseUrl: releasesUrlForChannel(store.get().channel),
         });
+        updateScheduler?.onCheckFailed();
       }, DOWNLOAD_STALL_MS);
     };
 
@@ -1655,6 +1672,7 @@ function initAutoUpdater(): void {
       // In manual mode this is the end of the line, so this is the moment to
       // tell the user. In auto mode the notification waits for the download.
       if (capability === 'manual') {
+        updateScheduler?.onCheckSucceeded();
         notifyAboutUpdate(store.get());
       }
     });
@@ -1663,6 +1681,7 @@ function initAutoUpdater(): void {
       clearDownloadStallTimer();
       updateConfirmed = false;
       pendingVersion = null;
+      updateScheduler?.onCheckSucceeded();
       recoveryStore.update({ updateState: 'idle', lastCheckResult: 'up-to-date' });
       store.setStatus({ phase: 'up-to-date', checkedAt: Date.now() });
       setTimeout(() => {
@@ -1693,6 +1712,7 @@ function initAutoUpdater(): void {
       clearDownloadStallTimer();
       const version = info.version.slice(0, 32);
       pendingVersion = version;
+      updateScheduler?.onCheckSucceeded();
       recoveryStore.update({ updateState: 'downloaded', updateVersion: version });
       store.setStatus({ phase: 'ready', version });
       mainWindow?.webContents.send('update-downloaded', { version });
@@ -1723,6 +1743,7 @@ function initAutoUpdater(): void {
           releaseUrl: releasesUrlForChannel(store.get().channel),
         });
         notifyAboutUpdate(store.get());
+        updateScheduler?.onCheckFailed();
         return;
       }
 
@@ -1731,19 +1752,19 @@ function initAutoUpdater(): void {
       // toast (see shouldPromptForUpdate) while the settings panel and titlebar
       // pill still surface the failure reason clearly.
       store.setStatus({ phase: 'failed', version: null, message });
+      updateScheduler?.onCheckFailed();
     });
 
-    // Initial check shortly after startup so updates download silently in background
-    setTimeout(() => {
-      updateConfirmed = false;
-      autoUpdater.checkForUpdates().catch(() => {});
-    }, 3_000);
-
-    // Periodic check every 4 hours (existing behavior)
-    setInterval(() => {
-      updateConfirmed = false;
-      autoUpdater.checkForUpdates().catch(() => {});
-    }, 4 * 60 * 60 * 1000);
+    updateScheduler?.dispose();
+    updateScheduler = createUpdateCheckScheduler({
+      getPhase: () => store.get().status.phase,
+      runCheck: () => {
+        updateConfirmed = false;
+        autoUpdater.autoDownload = capability === 'auto';
+        autoUpdater.checkForUpdates().catch(() => {});
+      },
+    });
+    updateScheduler.start();
   } catch {
     // Auto-updater unavailable — recovery surface still functions, just
     // without update affordances. autoUpdaterRef stays null; recovery action
@@ -2117,6 +2138,54 @@ if (!gotTheLock) {
 
     initAutoUpdater();
 
+    // Keep cached display bounds fresh without polling Win32 EnumDisplayMonitors on hot paths.
+    const invalidateDisplays = () => {
+      remoteInputInjector.invalidateDisplayCache();
+      overlayManager.invalidateDisplayCache();
+    };
+    screen.on('display-added', invalidateDisplays);
+    screen.on('display-removed', invalidateDisplays);
+    screen.on('display-metrics-changed', invalidateDisplays);
+
+    // Re-check for updates after sleep/hibernation, and release any remote-held keys/pads
+    // on lock/suspend so UAC/lock-screen transitions never leave keys stuck.
+    powerMonitor.on('resume', () => {
+      invalidateDisplays();
+      updateScheduler?.onSystemResume();
+    });
+    powerMonitor.on('lock-screen', () => {
+      remoteInputInjector.releaseAllKeys();
+      remoteInputInjector.unplugGamepad();
+    });
+    powerMonitor.on('suspend', () => {
+      remoteInputInjector.releaseAllKeys();
+      remoteInputInjector.unplugGamepad();
+    });
+
+    // Recover gracefully from Windows GPU driver resets (TDR) during screen sharing /
+    // fullscreen games / elevated installers (e.g. Epic Games UAC): tear down the
+    // transparent overlay window so stale DWM surfaces don't cascade GPU crashes,
+    // release remote inputs, extend recovery grace, and repaint mainWindow cleanly
+    // without dropping active voice calls.
+    app.on('child-process-gone', (_event, details) => {
+      if (details.type !== 'GPU') return;
+      console.warn('[main] GPU process gone:', details.reason, 'exitCode=', details.exitCode);
+      notifyGpuProcessRecoveryGrace();
+      invalidateDisplays();
+      overlayManager.destroy();
+      remoteInputInjector.releaseAllKeys();
+      remoteInputInjector.unplugGamepad();
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          try {
+            mainWindow.webContents.invalidate();
+          } catch {
+            // ignore if window is closing
+          }
+        }
+      }, 500);
+    });
+
     // Activity detection (Steam/GOG/Flatpak/Wine/Launchers/games.json + Discord IPC + Manual bindings)
     // Intentionally excludes OS media players (browser videos/music) so videos never appear as games/apps.
     const emitGameActivities = () => {
@@ -2283,6 +2352,8 @@ if (!gotTheLock) {
     remoteInputInjector.destroy();
     overlayManager.destroy();
     isQuitting = true;
+    updateScheduler?.dispose();
+    updateScheduler = null;
     setVoicePowerSaveBlocker(false);
     backgroundUnload.dispose();
     stopRichPresenceIpcServer();

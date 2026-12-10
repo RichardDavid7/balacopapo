@@ -29,7 +29,7 @@ mod win_input {
     use std::io::{self, BufRead, Write};
     use std::mem::{size_of, zeroed};
     use std::sync::mpsc::{self, TryRecvError};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -1767,7 +1767,47 @@ mod win_input {
         }
     }
 
-    fn send_mouse_abs(abs_x: i32, abs_y: i32) {
+    /// Guards against flooding Windows' desktop input queue with blocked `SendInput`
+    /// calls when UIPI or a UAC Secure Desktop is active (e.g., an elevated game
+    /// updater). After 3 consecutive `SendInput == 0` failures, input dispatch backs
+    /// off for 250ms so physical keyboard/NumLock responsiveness never degrades.
+    #[derive(Default)]
+    pub struct InputBackoff {
+        consecutive_failures: u32,
+        backoff_until: Option<Instant>,
+    }
+
+    impl InputBackoff {
+        const FAILURE_THRESHOLD: u32 = 3;
+        const BACKOFF_DURATION: Duration = Duration::from_millis(250);
+
+        pub fn should_skip(&self, now: Instant) -> bool {
+            self.backoff_until.is_some_and(|until| now < until)
+        }
+
+        pub fn record(&mut self, sent: u32, now: Instant) {
+            if sent > 0 {
+                self.consecutive_failures = 0;
+                self.backoff_until = None;
+            } else {
+                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                if self.consecutive_failures >= Self::FAILURE_THRESHOLD {
+                    self.backoff_until = Some(now + Self::BACKOFF_DURATION);
+                }
+            }
+        }
+    }
+
+    fn dispatch_send_input(input: &INPUT, backoff: &mut InputBackoff) {
+        let now = Instant::now();
+        if backoff.should_skip(now) {
+            return;
+        }
+        let sent = unsafe { SendInput(1, input, size_of::<INPUT>() as i32) };
+        backoff.record(sent, now);
+    }
+
+    fn send_mouse_abs(abs_x: i32, abs_y: i32, backoff: &mut InputBackoff) {
         let mut input: INPUT = unsafe { zeroed() };
         input.r#type = INPUT_MOUSE;
         input.Anonymous = INPUT_0 {
@@ -1780,12 +1820,10 @@ mod win_input {
                 dwExtraInfo: 0,
             },
         };
-        unsafe {
-            let _ = SendInput(1, &input, size_of::<INPUT>() as i32);
-        }
+        dispatch_send_input(&input, backoff);
     }
 
-    fn send_mouse_rel(dx: i32, dy: i32) {
+    fn send_mouse_rel(dx: i32, dy: i32, backoff: &mut InputBackoff) {
         if dx == 0 && dy == 0 {
             return;
         }
@@ -1801,9 +1839,7 @@ mod win_input {
                 dwExtraInfo: 0,
             },
         };
-        unsafe {
-            let _ = SendInput(1, &input, size_of::<INPUT>() as i32);
-        }
+        dispatch_send_input(&input, backoff);
     }
 
     fn query_window_frame_rect(hwnd: HWND) -> Option<RECT> {
@@ -1833,7 +1869,10 @@ mod win_input {
 
     /// Maps normalized `[0..65535]` coordinates inside `hwnd`'s visible DWM frame
     /// to virtual-desktop `[0..65535]` coordinates and moves the cursor there.
-    fn send_mouse_window(hwnd_val: usize, norm_x: i32, norm_y: i32) -> bool {
+    fn send_mouse_window(hwnd_val: usize, norm_x: i32, norm_y: i32, backoff: &mut InputBackoff) -> bool {
+        if backoff.should_skip(Instant::now()) {
+            return false;
+        }
         let hwnd = hwnd_val as HWND;
         let Some(rect) = query_window_frame_rect(hwnd) else {
             return false;
@@ -1858,11 +1897,11 @@ mod win_input {
 
         let abs_x = (((px - vx) * 65535) / vw).clamp(0, 65535) as i32;
         let abs_y = (((py - vy) * 65535) / vh).clamp(0, 65535) as i32;
-        send_mouse_abs(abs_x, abs_y);
+        send_mouse_abs(abs_x, abs_y, backoff);
         true
     }
 
-    fn send_mouse_button(btn: i32, down: bool) {
+    fn send_mouse_button(btn: i32, down: bool, backoff: &mut InputBackoff) {
         let flag = match (btn, down) {
             (0, true) => MOUSEEVENTF_LEFTDOWN,
             (0, false) => MOUSEEVENTF_LEFTUP,
@@ -1884,12 +1923,10 @@ mod win_input {
                 dwExtraInfo: 0,
             },
         };
-        unsafe {
-            let _ = SendInput(1, &input, size_of::<INPUT>() as i32);
-        }
+        dispatch_send_input(&input, backoff);
     }
 
-    fn send_mouse_wheel(delta: i32) {
+    fn send_mouse_wheel(delta: i32, backoff: &mut InputBackoff) {
         if delta == 0 {
             return;
         }
@@ -1905,9 +1942,7 @@ mod win_input {
                 dwExtraInfo: 0,
             },
         };
-        unsafe {
-            let _ = SendInput(1, &input, size_of::<INPUT>() as i32);
-        }
+        dispatch_send_input(&input, backoff);
     }
 
     fn is_extended_vk(vk: u16) -> bool {
@@ -1917,7 +1952,7 @@ mod win_input {
         )
     }
 
-    fn send_key(vk: u16, down: bool) {
+    fn send_key(vk: u16, down: bool, backoff: &mut InputBackoff) {
         if vk == 0 {
             return;
         }
@@ -1938,9 +1973,7 @@ mod win_input {
                 dwExtraInfo: 0,
             },
         };
-        unsafe {
-            let _ = SendInput(1, &input, size_of::<INPUT>() as i32);
-        }
+        dispatch_send_input(&input, backoff);
     }
 
     pub fn parse_gamepad_command(parts: &mut std::str::SplitWhitespace<'_>) -> Option<(u8, vigem::XusbReport)> {
@@ -1969,7 +2002,7 @@ mod win_input {
         ))
     }
 
-    pub fn dispatch_line(line: &str, pads: &mut GamepadDispatcher) -> bool {
+    pub fn dispatch_line(line: &str, pads: &mut GamepadDispatcher, backoff: &mut InputBackoff) -> bool {
         let mut parts = line.split_whitespace();
         let Some(cmd) = parts.next() else {
             return true;
@@ -1983,14 +2016,14 @@ mod win_input {
             "M" => {
                 if let (Some(x), Some(y)) = (parts.next(), parts.next()) {
                     if let (Ok(ax), Ok(ay)) = (x.parse::<i32>(), y.parse::<i32>()) {
-                        send_mouse_abs(ax, ay);
+                        send_mouse_abs(ax, ay, backoff);
                     }
                 }
             }
             "MR" => {
                 if let (Some(dx), Some(dy)) = (parts.next(), parts.next()) {
                     if let (Ok(rx), Ok(ry)) = (dx.parse::<i32>(), dy.parse::<i32>()) {
-                        send_mouse_rel(rx, ry);
+                        send_mouse_rel(rx, ry, backoff);
                     }
                 }
             }
@@ -2001,28 +2034,28 @@ mod win_input {
                         nx.parse::<i32>(),
                         ny.parse::<i32>(),
                     ) {
-                        let _ = send_mouse_window(hwnd, ix, iy);
+                        let _ = send_mouse_window(hwnd, ix, iy, backoff);
                     }
                 }
             }
             "B" => {
                 if let (Some(b), Some(d)) = (parts.next(), parts.next()) {
                     if let Ok(btn) = b.parse::<i32>() {
-                        send_mouse_button(btn, d == "1");
+                        send_mouse_button(btn, d == "1", backoff);
                     }
                 }
             }
             "W" => {
                 if let Some(d) = parts.next() {
                     if let Ok(delta) = d.parse::<i32>() {
-                        send_mouse_wheel(delta);
+                        send_mouse_wheel(delta, backoff);
                     }
                 }
             }
             "K" => {
                 if let (Some(v), Some(d)) = (parts.next(), parts.next()) {
                     if let Ok(vk) = v.parse::<u16>() {
-                        send_key(vk, d == "1");
+                        send_key(vk, d == "1", backoff);
                     }
                 }
             }
@@ -2234,11 +2267,12 @@ mod win_input {
         }
         enable_dpi_awareness();
         let mut pads = GamepadDispatcher::new();
+        let mut backoff = InputBackoff::default();
         let stdin = io::stdin();
         for line in stdin.lock().lines() {
             match line {
                 Ok(text) => {
-                    if !dispatch_line(text.trim(), &mut pads) {
+                    if !dispatch_line(text.trim(), &mut pads, &mut backoff) {
                         break;
                     }
                 }
@@ -2256,12 +2290,28 @@ mod win_input {
         #[test]
         fn quit_and_noop_commands_parse_cleanly() {
             let mut pads = GamepadDispatcher::new();
-            assert!(dispatch_line("READY", &mut pads));
-            assert!(dispatch_line("PING", &mut pads));
-            assert!(dispatch_line("", &mut pads));
-            assert!(dispatch_line("GP_UNPLUG 2", &mut pads));
-            assert!(dispatch_line("GP_UNPLUG_ALL", &mut pads));
-            assert!(!dispatch_line("Q", &mut pads));
+            let mut backoff = InputBackoff::default();
+            assert!(dispatch_line("READY", &mut pads, &mut backoff));
+            assert!(dispatch_line("PING", &mut pads, &mut backoff));
+            assert!(dispatch_line("", &mut pads, &mut backoff));
+            assert!(dispatch_line("GP_UNPLUG 2", &mut pads, &mut backoff));
+            assert!(dispatch_line("GP_UNPLUG_ALL", &mut pads, &mut backoff));
+            assert!(!dispatch_line("Q", &mut pads, &mut backoff));
+        }
+
+        #[test]
+        fn input_backoff_opens_after_uac_failures_and_recovers() {
+            let mut backoff = InputBackoff::default();
+            let t0 = Instant::now();
+            assert!(!backoff.should_skip(t0));
+            backoff.record(0, t0);
+            backoff.record(0, t0);
+            assert!(!backoff.should_skip(t0));
+            backoff.record(0, t0);
+            assert!(backoff.should_skip(t0 + Duration::from_millis(100)));
+            assert!(!backoff.should_skip(t0 + Duration::from_millis(300)));
+            backoff.record(1, t0 + Duration::from_millis(300));
+            assert!(!backoff.should_skip(t0 + Duration::from_millis(301)));
         }
 
         #[test]

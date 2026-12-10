@@ -316,6 +316,11 @@ export class RemoteInputInjector {
   private linuxTool: 'xdotool' | 'none' | null = null;
   private cachedGamepadProbe: { at: number; available: boolean; backend: GamepadBackendKind } | null = null;
   private inflightGamepadProbe: Promise<{ available: boolean; backend: GamepadBackendKind }> | null = null;
+  private displayGeometryCache: {
+    at: number;
+    targetDisplayId: string | null;
+    value: { target: DisplayRect; virtualDesktop: DisplayRect };
+  } | null = null;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchdogMs: number;
   private readonly platform: NodeJS.Platform;
@@ -356,10 +361,15 @@ export class RemoteInputInjector {
   setTargetCaptureSource(displayId?: string | null, sourceId?: string | null): void {
     if (displayId !== undefined) {
       this.targetDisplayId = displayId && displayId.trim() ? displayId.trim() : null;
+      this.displayGeometryCache = null;
     }
     if (sourceId !== undefined) {
       this.targetWindowHwnd = sourceId ? parseHwndFromSourceId(sourceId) : null;
     }
+  }
+
+  invalidateDisplayCache(): void {
+    this.displayGeometryCache = null;
   }
 
   heartbeat(): void {
@@ -798,6 +808,14 @@ export class RemoteInputInjector {
   }
 
   private resolveDisplayGeometry(): { target: DisplayRect; virtualDesktop: DisplayRect } {
+    const now = Date.now();
+    if (
+      this.displayGeometryCache
+      && this.displayGeometryCache.targetDisplayId === this.targetDisplayId
+      && now - this.displayGeometryCache.at < 2_000
+    ) {
+      return this.displayGeometryCache.value;
+    }
     try {
       const all = screen.getAllDisplays();
       const rects: DisplayRect[] = all.map((d) => ({
@@ -818,7 +836,9 @@ export class RemoteInputInjector {
       };
       const target = matchIdx >= 0 ? rects[matchIdx]! : primaryRect;
       const virtualDesktop = computeVirtualDesktopBounds(rects.length > 0 ? rects : [primaryRect]);
-      return { target, virtualDesktop };
+      const value = { target, virtualDesktop };
+      this.displayGeometryCache = { at: now, targetDisplayId: this.targetDisplayId, value };
+      return value;
     } catch {
       const fallback = { x: 0, y: 0, width: 1920, height: 1080 };
       return { target: fallback, virtualDesktop: fallback };

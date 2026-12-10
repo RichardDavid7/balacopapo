@@ -12,6 +12,7 @@ import {
   getLinuxSteamRunningAppId,
   getSteamRoots,
   loadSteamIndex,
+  loadSteamIndexAsync,
   refreshWinSteamRegistryCache,
   type SteamGame,
 } from './steamGames';
@@ -682,6 +683,90 @@ function isObsStreamingCached(): boolean {
   const value = isObsStreaming();
   obsStreamingCache = { checkedAt: now, value };
   return value;
+}
+
+async function refreshObsStreamingCacheAsync(): Promise<void> {
+  const now = Date.now();
+  if (now - obsStreamingCache.checkedAt < OBS_STREAMING_CACHE_TTL_MS) return;
+  try {
+    const candidateDirs: string[] = [];
+    if (process.platform === 'win32') {
+      if (process.env.APPDATA) {
+        candidateDirs.push(path.join(process.env.APPDATA, 'obs-studio', 'logs'));
+        candidateDirs.push(path.join(process.env.APPDATA, 'slobs-client', 'node-obs', 'logs'));
+      }
+      const home = os.homedir();
+      candidateDirs.push(path.join(home, 'AppData', 'Roaming', 'obs-studio', 'logs'));
+      candidateDirs.push(path.join(home, 'AppData', 'Roaming', 'slobs-client', 'node-obs', 'logs'));
+    }
+
+    let streaming = false;
+    const seen = new Set<string>();
+    for (const dir of candidateDirs) {
+      if (!dir) continue;
+      const norm = dir.toLowerCase();
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+
+      let names: string[];
+      try {
+        names = (await fs.promises.readdir(dir)).filter((f) => f.endsWith('.txt') || f.endsWith('.log'));
+      } catch {
+        continue;
+      }
+      if (names.length === 0) continue;
+      // OBS filenames are timestamped (YYYY-MM-DD HH-MM-SS.txt); check only the newest 8 alphabetically
+      // plus stat to avoid stat-ing hundreds of archived logs on the main thread.
+      names.sort();
+      const recent = names.slice(-8);
+      let latestFile = '';
+      let latestMtime = 0;
+      for (const file of recent) {
+        const fullPath = path.join(dir, file);
+        try {
+          const st = await fs.promises.stat(fullPath);
+          if (st.mtimeMs > latestMtime) {
+            latestMtime = st.mtimeMs;
+            latestFile = fullPath;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!latestFile || now - latestMtime > 24 * 60 * 60 * 1000) continue;
+
+      try {
+        const fh = await fs.promises.open(latestFile, 'r');
+        try {
+          const st = await fh.stat();
+          const maxBytes = 64 * 1024;
+          const readLen = Math.min(st.size, maxBytes);
+          const buf = Buffer.allocUnsafe(readLen);
+          await fh.read(buf, 0, readLen, Math.max(0, st.size - readLen));
+          const content = buf.toString('utf-8');
+          const startIdx = Math.max(
+            content.lastIndexOf('==== Streaming Start ='),
+            content.lastIndexOf('Stream output started'),
+          );
+          const stopIdx = Math.max(
+            content.lastIndexOf('==== Streaming Stop ='),
+            content.lastIndexOf('Stream output stopped'),
+          );
+          if (startIdx !== -1 && startIdx > stopIdx) {
+            streaming = true;
+            break;
+          }
+        } finally {
+          await fh.close();
+        }
+      } catch {
+        continue;
+      }
+    }
+    obsStreamingCache = { checkedAt: Date.now(), value: streaming };
+  } catch {
+    obsStreamingCache = { checkedAt: Date.now(), value: false };
+  }
 }
 
 export function matchesProcessName(entry: GameEntry, procName: string, cmdline: string, winExes?: readonly string[]): boolean {
@@ -1765,30 +1850,40 @@ function pollWin32Async(): void {
   });
 
   void Promise.all([tasklistPromise, refreshWinSteamRegistryCache()])
-    .then(([tasklistResult]) => {
-      isPolling = false;
-      if (tasklistResult.error) {
-        if (!hasErrored) {
-          console.warn('[ActivityDetector] tasklist execFile failed:', tasklistResult.error.message, '— stopping detection');
-          hasErrored = true;
-          stopActivityDetection();
+    .then(async ([tasklistResult]) => {
+      try {
+        if (tasklistResult.error) {
+          if (!hasErrored) {
+            console.warn('[ActivityDetector] tasklist execFile failed:', tasklistResult.error.message, '— stopping detection');
+            hasErrored = true;
+            stopActivityDetection();
+          }
+          return;
         }
-        return;
-      }
 
-      const rawString = typeof tasklistResult.stdout === 'string'
-        ? tasklistResult.stdout
-        : decodeWin32Output(tasklistResult.stdout);
-      const infos = parseWinTasklistInfos(rawString);
-      const steamRunning = infos.some((i) => i.name.toLowerCase() === 'steam.exe');
-      const runningAppIds = steamRunning ? getCachedWinRunningAppIds() : [];
-      const steamGames = runningAppIds.length > 0 ? loadSteamIndex() : [];
-      const detected = appendRunningSteamApps(
-        detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings),
-        runningAppIds,
-        steamGames,
-      );
-      applyDetectedGames(detected, infos, runningAppIds);
+        const rawString = typeof tasklistResult.stdout === 'string'
+          ? tasklistResult.stdout
+          : decodeWin32Output(tasklistResult.stdout);
+        const infos = parseWinTasklistInfos(rawString);
+        const steamRunning = infos.some((i) => i.name.toLowerCase() === 'steam.exe');
+        const runningAppIds = steamRunning ? getCachedWinRunningAppIds() : [];
+        const hasObs = infos.some((i) => {
+          const lower = i.name.toLowerCase();
+          return lower === 'obs64.exe' || lower === 'obs32.exe' || lower === 'streamlabs obs.exe';
+        });
+        const [steamGames] = await Promise.all([
+          runningAppIds.length > 0 ? loadSteamIndexAsync() : Promise.resolve([]),
+          hasObs ? refreshObsStreamingCacheAsync() : Promise.resolve(),
+        ]);
+        const detected = appendRunningSteamApps(
+          detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings),
+          runningAppIds,
+          steamGames,
+        );
+        applyDetectedGames(detected, infos, runningAppIds);
+      } finally {
+        isPolling = false;
+      }
     })
     .catch((err) => {
       isPolling = false;

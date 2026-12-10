@@ -527,7 +527,17 @@ export function handleRecoveryAction(action: RecoveryAction): void {
 // function call so each window attachment gets its own independent instance.
 // ---------------------------------------------------------------------------
 
-const UNRESPONSIVE_GRACE_MS = 10_000;
+// Windows GPU TDR resets (black screen + driver recovery + Chromium GPU process
+// respawn during screen share / fullscreen games) routinely pause compositing
+// for 10–15s while WebRTC voice keeps running. Giving 25s (and extending once
+// when a GPU process crash is reported) avoids needlessly replacing the SPA
+// with recovery.html and dropping active voice calls.
+const UNRESPONSIVE_GRACE_MS = 25_000;
+let lastGpuResetAt = 0;
+
+export function notifyGpuProcessRecoveryGrace(): void {
+  lastGpuResetAt = Date.now();
+}
 
 export function attachRecoveryHandlers(win: BrowserWindow): void {
   let pendingArm = false;
@@ -569,14 +579,24 @@ export function attachRecoveryHandlers(win: BrowserWindow): void {
   });
 
   // unresponsive grace period — Chrome's own pattern. Renderers often recover
-  // from a long sync op or GC pause within seconds; only enter recovery if
-  // the renderer stays stuck for the full grace window.
+  // from a long sync op, GC pause, or Windows GPU driver reset (TDR) within
+  // seconds; only enter recovery if the renderer stays stuck for the full grace window.
   win.webContents.on('unresponsive', () => {
     if (unresponsiveTimer) return;
-    unresponsiveTimer = setTimeout(() => {
-      unresponsiveTimer = null;
-      enterRecoveryMode({ code: 'unresponsive', detail: `main thread blocked >${UNRESPONSIVE_GRACE_MS}ms` });
-    }, UNRESPONSIVE_GRACE_MS);
+    const arm = () => {
+      unresponsiveTimer = setTimeout(() => {
+        unresponsiveTimer = null;
+        if (Date.now() - lastGpuResetAt < UNRESPONSIVE_GRACE_MS) {
+          // A GPU process reset occurred during this grace window — give Chromium
+          // one extra window to recreate its GPU swapchain before dropping the SPA.
+          lastGpuResetAt = 0;
+          arm();
+          return;
+        }
+        enterRecoveryMode({ code: 'unresponsive', detail: `main thread blocked >${UNRESPONSIVE_GRACE_MS}ms` });
+      }, UNRESPONSIVE_GRACE_MS);
+    };
+    arm();
   });
 
   win.webContents.on('responsive', () => {

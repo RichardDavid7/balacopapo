@@ -103,12 +103,32 @@ function rowOffset(container: HTMLElement, row: HTMLElement): number {
 }
 
 /** The first row with a server id whose bottom edge is below the viewport's top edge. */
-function topmostVisibleRow(container: HTMLElement): HTMLElement | null {
+function topmostVisibleRow(container: HTMLElement, contentEl?: HTMLElement | null): HTMLElement | null {
   const top = container.getBoundingClientRect().top;
-  const allRows = container.querySelectorAll<HTMLElement>('[id^="msg-"]');
   const rows: HTMLElement[] = [];
-  for (const row of allRows) {
-    if (ANCHORABLE_ROW.test(row.id)) rows.push(row);
+  // Scan direct children of the message list content container (~50–150 nodes)
+  // instead of calling querySelectorAll('[id^="msg-"]') over 10,000+ nested nodes
+  // on every native scroll event.
+  if (contentEl && contentEl.children.length > 0) {
+    const children = contentEl.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i] as HTMLElement;
+      if (child.id && ANCHORABLE_ROW.test(child.id)) {
+        rows.push(child);
+      } else {
+        const inner = child.firstElementChild as HTMLElement | null;
+        if (inner?.id && ANCHORABLE_ROW.test(inner.id)) {
+          rows.push(inner);
+        }
+      }
+    }
+  }
+  if (rows.length === 0) {
+    const allRows = container.querySelectorAll<HTMLElement>('[id^="msg-"]');
+    for (let i = 0; i < allRows.length; i++) {
+      const row = allRows[i]!;
+      if (ANCHORABLE_ROW.test(row.id)) rows.push(row);
+    }
   }
   if (rows.length === 0) return null;
 
@@ -346,7 +366,7 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
   const anchorFromLayout = useCallback((container: HTMLElement): ScrollAnchor => {
     const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
     if (distanceFromBottom < AT_BOTTOM_THRESHOLD_PX && bottomIsPresent()) return BOTTOM_ANCHOR;
-    const row = topmostVisibleRow(container);
+    const row = topmostVisibleRow(container, contentRef.current);
     if (!row) return BOTTOM_ANCHOR;
     return { kind: 'message', messageId: row.id.slice(4), offsetPx: rowOffset(container, row) };
   }, [bottomIsPresent]);

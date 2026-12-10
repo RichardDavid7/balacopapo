@@ -30,6 +30,7 @@ export interface SteamGame {
 const INDEX_TTL_MS = 60_000;
 
 let indexCache: { at: number; games: SteamGame[] } | null = null;
+let inflightIndexPromise: Promise<SteamGame[]> | null = null;
 let rootsCache: { at: number; roots: string[] } | null = null;
 let accountIdCache: { at: number; accountId: string | null } | null = null;
 
@@ -479,8 +480,107 @@ function readManifests(lib: string): SteamGame[] {
 /** Drop the index cache (test hook; also used after library changes). */
 export function resetSteamIndexCache(): void {
   indexCache = null;
+  inflightIndexPromise = null;
   rootsCache = null;
   accountIdCache = null;
+}
+
+async function libraryPathsForRootAsync(root: string): Promise<string[]> {
+  const vdfPath = path.join(root, 'steamapps', 'libraryfolders.vdf');
+  let libs: string[] = [];
+  try {
+    libs = parseLibraryFoldersVdf(await fs.promises.readFile(vdfPath, 'utf-8'));
+  } catch {
+    // No vdf — the root is the only library
+  }
+
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const lib of [...libs, root]) {
+    let real: string;
+    try {
+      real = await fs.promises.realpath(lib);
+    } catch {
+      continue;
+    }
+    if (!seen.has(real)) {
+      seen.add(real);
+      resolved.push(real);
+    }
+  }
+  return resolved;
+}
+
+async function readManifestsAsync(lib: string): Promise<SteamGame[]> {
+  const appsDir = path.join(lib, 'steamapps');
+  let files: string[];
+  try {
+    files = await fs.promises.readdir(appsDir);
+  } catch {
+    return [];
+  }
+
+  const acfFiles = files.filter((f) => f.startsWith('appmanifest_') && f.endsWith('.acf'));
+  const games: SteamGame[] = [];
+  for (const file of acfFiles) {
+    let text: string;
+    try {
+      text = await fs.promises.readFile(path.join(appsDir, file), 'utf-8');
+    } catch {
+      continue;
+    }
+    const manifest = parseAppManifest(text);
+    if (!manifest || !manifest.fullyInstalled) continue;
+    if (isSteamToolApp(manifest.name, manifest.installdir)) continue;
+    games.push({
+      appId: manifest.appId,
+      name: manifest.name,
+      installDir: path.join(appsDir, 'common', manifest.installdir),
+    });
+  }
+  return games;
+}
+
+/**
+ * Non-blocking version of `loadSteamIndex` for periodic polling on the Electron
+ * main thread so reading dozens/hundreds of Steam `.acf` manifests never freezes
+ * UI input or window compositing.
+ */
+export async function loadSteamIndexAsync(roots?: string[], force = false): Promise<SteamGame[]> {
+  if (!force && indexCache && Date.now() - indexCache.at < INDEX_TTL_MS) {
+    return indexCache.games;
+  }
+  if (!roots && !force && inflightIndexPromise) {
+    return inflightIndexPromise;
+  }
+
+  const work = (async (): Promise<SteamGame[]> => {
+    const effectiveRoots = roots ?? getSteamRoots();
+    const games: SteamGame[] = [];
+    const seenAppIds = new Set<number>();
+    for (const root of effectiveRoots) {
+      const libs = await libraryPathsForRootAsync(root);
+      for (const lib of libs) {
+        const manifests = await readManifestsAsync(lib);
+        for (const game of manifests) {
+          if (seenAppIds.has(game.appId)) continue;
+          seenAppIds.add(game.appId);
+          games.push(game);
+        }
+      }
+    }
+    indexCache = { at: Date.now(), games };
+    return games;
+  })();
+
+  if (!roots && !force) {
+    inflightIndexPromise = work;
+    work.finally(() => {
+      if (inflightIndexPromise === work) inflightIndexPromise = null;
+    });
+  }
+
+  return work;
 }
 
 /**
