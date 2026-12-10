@@ -27,6 +27,12 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
 
 const SCREEN_CTRL_CHANNEL_LABEL = 'balacopapo-screen-ctrl';
 const STATS_POLL_INTERVAL_MS = 2_000;
+/**
+ * Cap simultaneous outbound P2P video encoder sessions alongside the LiveKit SFU
+ * publication so consumer GPUs (NVENC/AMF VCN session limits) never exhaust hardware
+ * encoders or trigger Windows DXGI TDR black screens in larger voice calls.
+ */
+const MAX_P2P_OUTBOUND_SESSIONS = 2;
 const P2P_DEFAULT_MIN_BITRATE_BPS = 8_000_000;   // 8 Mbps floor for crisp text/HUD over P2P
 const P2P_DEFAULT_MAX_BITRATE_BPS = 25_000_000;  // 25 Mbps default high-sharpness target
 const P2P_ABSOLUTE_MAX_BITRATE_BPS = 50_000_000; // 50 Mbps hard cap
@@ -275,9 +281,11 @@ export class P2PScreenShareManager {
       }
     }
 
-    // If currently hosting, offer P2P screen stream to any newly joined peers
+    // If currently hosting, offer P2P screen stream to newly joined peers up to
+    // MAX_P2P_OUTBOUND_SESSIONS so we never saturate GPU hardware encoder limits.
     if (this.hostingVideoTrack && this.hostingVideoTrack.readyState === 'live' && this.canUseP2PInChannel(this.activeChannelId)) {
       for (const peerId of filtered) {
+        if (this.outboundSessions.size >= MAX_P2P_OUTBOUND_SESSIONS) break;
         if (!this.outboundSessions.has(peerId)) {
           void this.startOutboundToViewer(peerId);
         }
@@ -304,22 +312,12 @@ export class P2PScreenShareManager {
     this.activeRoomKey = roomKey;
     useP2PScreenShareStore.getState().setActiveRoomKey(roomKey);
 
-    try {
-      this.hostingVideoTrack = videoTrack.clone();
-      this.hostingVideoTrack.contentHint = 'detail';
-    } catch {
-      this.hostingVideoTrack = videoTrack;
-    }
-
-    if (audioTrack && audioTrack.readyState === 'live') {
-      try {
-        this.hostingAudioTrack = audioTrack.clone();
-      } catch {
-        this.hostingAudioTrack = audioTrack;
-      }
-    } else {
-      this.hostingAudioTrack = null;
-    }
+    // Share the existing MediaStreamTrack directly instead of calling `.clone()`
+    // on a WGC/DXGI desktop capture track (which duplicates GPU capture surfaces
+    // on Windows and increases D3D11/DXGI TDR risk). LiveKit/screenShare owns
+    // stopping the track when sharing ends.
+    this.hostingVideoTrack = videoTrack;
+    this.hostingAudioTrack = audioTrack && audioTrack.readyState === 'live' ? audioTrack : null;
 
     useP2PScreenShareStore.getState().setIsHosting(true);
 
@@ -348,6 +346,7 @@ export class P2PScreenShareManager {
     }
 
     for (const peerId of this.roomPeerUserIds) {
+      if (this.outboundSessions.size >= MAX_P2P_OUTBOUND_SESSIONS) break;
       void this.startOutboundToViewer(peerId);
     }
   }
@@ -366,14 +365,10 @@ export class P2PScreenShareManager {
     for (const viewerId of Array.from(this.outboundSessions.keys())) {
       this.closeOutboundSession(viewerId, true);
     }
-    if (this.hostingVideoTrack) {
-      try { this.hostingVideoTrack.stop(); } catch { /* ignore */ }
-      this.hostingVideoTrack = null;
-    }
-    if (this.hostingAudioTrack) {
-      try { this.hostingAudioTrack.stop(); } catch { /* ignore */ }
-      this.hostingAudioTrack = null;
-    }
+    // Never stop `hostingVideoTrack` / `hostingAudioTrack` here — they are shared
+    // references owned by `screenShare.ts` / LiveKit.
+    this.hostingVideoTrack = null;
+    this.hostingAudioTrack = null;
     useP2PScreenShareStore.getState().clearOutboundPeers();
   }
 

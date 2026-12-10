@@ -66,17 +66,22 @@ export const useManualPresenceStore = create<ManualPresenceState>()(
 
       setDetectedActivities: (activities) =>
         set((state) => {
-          const nextOrder = [...state.gameOrder];
+          const sameActivities =
+            state.detectedActivities.length === activities.length
+            && JSON.stringify(state.detectedActivities) === JSON.stringify(activities);
+          let nextOrder: string[] | null = null;
           for (const act of activities) {
             const lower = act.name.trim().toLowerCase();
-            if (lower && !nextOrder.some((g) => g.toLowerCase() === lower)) {
+            if (lower && !(nextOrder ?? state.gameOrder).some((g) => g.toLowerCase() === lower)) {
+              nextOrder ??= [...state.gameOrder];
               nextOrder.push(act.name.trim());
             }
           }
+          if (sameActivities && !nextOrder) return state;
           return {
             detectedActivities: activities,
             detectedActivity: activities[0] ?? null,
-            gameOrder: nextOrder,
+            ...(nextOrder ? { gameOrder: nextOrder } : {}),
           };
         }),
 
@@ -85,7 +90,18 @@ export const useManualPresenceStore = create<ManualPresenceState>()(
       },
 
       setManual: (manual) => set({ manual }),
-      setLastfmActivity: (lastfmActivity) => set({ lastfmActivity }),
+      setLastfmActivity: (lastfmActivity) =>
+        set((state) => {
+          if (state.lastfmActivity === lastfmActivity) return state;
+          if (
+            state.lastfmActivity !== null
+            && lastfmActivity !== null
+            && JSON.stringify(state.lastfmActivity) === JSON.stringify(lastfmActivity)
+          ) {
+            return state;
+          }
+          return { lastfmActivity };
+        }),
 
       hideGame: (name) => {
         const trimmed = name.trim();

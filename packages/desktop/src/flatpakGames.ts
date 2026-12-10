@@ -163,14 +163,18 @@ export function resetFlatpakIndexCache(): void {
  * All installed Flatpak games (Game category, launchers excluded), cached
  * for 60 seconds. force=true bypasses the cache.
  */
-export function loadFlatpakIndex(installDirs: string[] = getFlatpakInstallDirs(), force = false): FlatpakGame[] {
+export function loadFlatpakIndex(installDirs?: string[], force = false): FlatpakGame[] {
+  if (!installDirs && process.platform !== 'linux') {
+    return [];
+  }
   if (!force && indexCache && Date.now() - indexCache.at < INDEX_TTL_MS) {
     return indexCache.games;
   }
 
+  const effectiveDirs = installDirs ?? getFlatpakInstallDirs();
   const games: FlatpakGame[] = [];
   const seen = new Set<string>();
-  for (const installDir of installDirs) {
+  for (const installDir of effectiveDirs) {
     for (const game of readGamesFromInstall(installDir)) {
       if (seen.has(game.appId)) continue;
       seen.add(game.appId);
@@ -184,13 +188,20 @@ export function loadFlatpakIndex(installDirs: string[] = getFlatpakInstallDirs()
 
 /** The Flatpak game whose sandbox files dir contains the running exe. */
 export function findFlatpakGameForProcess(exe: string | null, games: FlatpakGame[]): FlatpakGame | null {
-  if (!exe) return null;
+  if (!exe || games.length === 0) return null;
   const lower = exe.toLowerCase();
   for (const game of games) {
     const dir = game.filesDir.toLowerCase();
     if (lower === dir || lower.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)) return game;
+  }
+  let realExe: string;
+  try {
+    realExe = fs.realpathSync(exe).toLowerCase();
+  } catch {
+    return null;
+  }
+  for (const game of games) {
     try {
-      const realExe = fs.realpathSync(exe).toLowerCase();
       const realDir = fs.realpathSync(game.filesDir).toLowerCase();
       if (realExe === realDir || realExe.startsWith(realDir.endsWith(path.sep) ? realDir : realDir + path.sep)) return game;
     } catch {

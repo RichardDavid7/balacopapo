@@ -191,16 +191,12 @@ export function RemoteControlViewerPopover({
 }: RemoteControlViewerPopoverProps) {
   const { t } = useTranslation(['voice', 'common']);
   const [gamepadLabel, setGamepadLabel] = useState<string | null>(() => detectFirstConnectedGamepadLabel());
-  const [draft, setDraft] = useState<RemoteControlPermissions>(() => {
-    const hasPad = detectFirstConnectedGamepadLabel() !== null;
-    const freeSlot = GAMEPAD_SLOTS.find((s) => !occupiedSlots.includes(s)) ?? 1;
-    return {
-      mouse: true,
-      keyboard: true,
-      gamepad: hasPad,
-      gamepadSlot: hasPad ? freeSlot : null,
-    };
-  });
+  const [draft, setDraft] = useState<RemoteControlPermissions>(() => ({
+    mouse: false,
+    keyboard: false,
+    gamepad: false,
+    gamepadSlot: null,
+  }));
 
   useEffect(() => {
     const refresh = () => setGamepadLabel(detectFirstConnectedGamepadLabel());
@@ -298,25 +294,89 @@ export function RemoteControlViewerPopover({
   );
 }
 
+const EMPTY_REMOTE_CONTROL_PERMISSIONS: RemoteControlPermissions = {
+  mouse: false,
+  keyboard: false,
+  gamepad: false,
+  gamepadSlot: null,
+};
+
 function WatcherQuickGrantRow({
   participant,
+  occupiedSlots,
   onGrant,
 }: {
   participant: ParticipantInfo;
-  onGrant: (userId: string, displayName: string) => void;
+  occupiedSlots: GamepadSlot[];
+  onGrant: (userId: string, displayName: string, permissions: RemoteControlPermissions) => void;
 }) {
-  const { t } = useTranslation(['voice']);
+  const { t } = useTranslation(['voice', 'common']);
   const { displayName } = useVoiceParticipantMeta(participant);
+  const [configuring, setConfiguring] = useState(false);
+  const [draft, setDraft] = useState<RemoteControlPermissions>(() => ({
+    ...EMPTY_REMOTE_CONTROL_PERMISSIONS,
+  }));
+
+  const canConfirm = hasAnyRemoteControlPermission(draft);
+
   return (
-    <div className="flex items-center justify-between gap-2 py-1 px-1.5 rounded-lg bg-surface-channel/60">
-      <span className="text-[11px] font-medium text-txt-primary truncate">{displayName}</span>
-      <button
-        type="button"
-        onClick={() => onGrant(participant.userId, displayName)}
-        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-accent-primary hover:bg-accent-primary/85 text-white transition-colors cursor-pointer shrink-0"
-      >
-        {t('voice:remoteControl.grantButton')}
-      </button>
+    <div className="py-1.5 px-2 rounded-lg bg-surface-channel/60 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-txt-primary truncate">{displayName}</span>
+        {!configuring ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft({ ...EMPTY_REMOTE_CONTROL_PERMISSIONS });
+              setConfiguring(true);
+            }}
+            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-accent-primary hover:bg-accent-primary/85 text-white transition-colors cursor-pointer shrink-0"
+          >
+            {t('voice:remoteControl.grantButton')}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setConfiguring(false);
+              setDraft({ ...EMPTY_REMOTE_CONTROL_PERMISSIONS });
+            }}
+            className="px-2 py-0.5 rounded text-[10px] font-semibold bg-surface-elevated hover:bg-interactive-hover border border-border-soft text-txt-secondary transition-colors cursor-pointer shrink-0"
+          >
+            {t('common:actions.cancel')}
+          </button>
+        )}
+      </div>
+
+      {configuring && (
+        <div className="space-y-1.5 pt-1 border-t border-border-hard">
+          <PermissionChipsSelector
+            compact
+            value={draft}
+            onChange={setDraft}
+            occupiedSlots={occupiedSlots}
+          />
+          {!canConfirm && (
+            <div className="text-[10px] text-accent-amber">
+              {t('voice:remoteControl.selectAtLeastOne')}
+            </div>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={!canConfirm}
+              onClick={() => {
+                onGrant(participant.userId, displayName, draft);
+                setConfiguring(false);
+                setDraft({ ...EMPTY_REMOTE_CONTROL_PERMISSIONS });
+              }}
+              className="px-2.5 py-1 rounded text-[10px] font-semibold bg-accent-primary hover:bg-accent-primary/85 text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {t('voice:remoteControl.grantButton')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -361,18 +421,14 @@ export function RemoteControlHostPopover({
     (w) => !w.isLocal && !(w.userId in activeControllersMap),
   );
 
-  const handleQuickGrant = (viewerUserId: string, viewerName: string) => {
-    const store = useRemoteControlStore.getState();
-    const hasExisting = Object.keys(store.activeControllers).length > 0;
-    const freeSlot = store.firstFreeGamepadSlot(viewerUserId);
-    // First person gets mouse + keyboard; additional players default to next free gamepad slot (1..4)
-    remoteControlManager.grantDirectControl(
-      viewerUserId,
-      viewerName,
-      hasExisting
-        ? { mouse: false, keyboard: false, gamepad: true, gamepadSlot: freeSlot }
-        : { mouse: true, keyboard: true, gamepad: false, gamepadSlot: null },
-    );
+  const occupiedSlots = useRemoteControlStore.getState().getOccupiedGamepadSlots();
+
+  const handleQuickGrant = (
+    viewerUserId: string,
+    viewerName: string,
+    permissions: RemoteControlPermissions,
+  ) => {
+    remoteControlManager.grantDirectControl(viewerUserId, viewerName, permissions);
   };
 
   return (
@@ -476,11 +532,12 @@ export function RemoteControlHostPopover({
           <div className="text-[10px] font-semibold uppercase tracking-wider text-txt-tertiary">
             {t('voice:remoteControl.grantToViewersHeading')}
           </div>
-          <div className="space-y-1 max-h-32 overflow-y-auto scrollbar-thin">
+          <div className="space-y-1 max-h-56 overflow-y-auto scrollbar-thin">
             {grantableWatchers.map((w) => (
               <WatcherQuickGrantRow
                 key={w.identity}
                 participant={w}
+                occupiedSlots={occupiedSlots}
                 onGrant={handleQuickGrant}
               />
             ))}

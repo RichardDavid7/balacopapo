@@ -56,10 +56,20 @@ export class OverlayManager {
   private shareDisplayId: string | null = null;
   private lastBounds: Electron.Rectangle | null = null;
   private displayCache: { at: number; displays: Electron.Display[]; primary: Electron.Display } | null = null;
+  private gpuCrashSuspendedUntil = 0;
   private readonly nativePointer = new NativePointerOverlay();
 
   invalidateDisplayCache(): void {
     this.displayCache = null;
+  }
+
+  /**
+   * Tears down the transparent Chromium overlay window and prevents immediate
+   * recreation while the GPU process finishes recovering from a driver TDR reset.
+   */
+  suspendAfterGpuCrash(durationMs = 10_000): void {
+    this.gpuCrashSuspendedUntil = Date.now() + Math.max(0, durationMs);
+    this.destroy();
   }
 
   isEnabled(): boolean {
@@ -263,6 +273,10 @@ export class OverlayManager {
       }
     }
 
+    if (Date.now() < this.gpuCrashSuspendedUntil) {
+      return;
+    }
+
     this.ensureWindow();
     if (!this.ready) {
       this.pendingEvents.push(sanitized);
@@ -318,13 +332,31 @@ export class OverlayManager {
 
   private resolveTargetBounds(): Electron.Rectangle {
     const b = this.resolveTargetDisplay().bounds;
+    const maxHeight = Math.max(1, b.height - 1);
+    // When the native Rust pointer overlay handles full-screen pointer pings,
+    // the Chromium overlay BrowserWindow only renders the corner HUD stack
+    // (speakers, soundboard, toasts). Sizing it to a compact corner box instead
+    // of a full-monitor transparent swapchain avoids disabling Windows MPO and
+    // cuts transparent DWM GPU overdraw by >90% during screen capture.
+    if (this.nativePointer.isAvailable()) {
+      const width = Math.min(480, Math.max(1, b.width));
+      const height = Math.min(440, maxHeight);
+      const isRight = this.config.corner === 'top-right' || this.config.corner === 'bottom-right';
+      const isBottom = this.config.corner === 'bottom-left' || this.config.corner === 'bottom-right';
+      return {
+        x: isRight ? b.x + (b.width - width) : b.x,
+        y: isBottom ? b.y + (maxHeight - height) : b.y,
+        width,
+        height,
+      };
+    }
     // Keeping height 1px shy of the exact full monitor prevents Windows 11 Focus Assist
     // ("Do Not Disturb when using a full-screen app") from activating whenever the overlay shows.
     return {
       x: b.x,
       y: b.y,
       width: b.width,
-      height: Math.max(1, b.height - 1),
+      height: maxHeight,
     };
   }
 

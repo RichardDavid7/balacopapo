@@ -98,7 +98,7 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
     remoteControlManager.setTransportForTest(null);
   });
 
-  it('lets a viewer choose Mouse/Keyboard/Controller + slot 3 and submit a request', async () => {
+  it('starts with no devices selected by default and lets a viewer choose Keyboard + Controller slot 3', async () => {
     const user = userEvent.setup({ delay: null });
     const onClose = vi.fn();
 
@@ -112,11 +112,22 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
       />,
     );
 
-    // Disable mouse, enable controller, pick slot 3
-    await user.click(screen.getByRole('button', { name: /mouse/i }));
-    await user.click(screen.getByRole('button', { name: /controller|controle/i }));
+    const mouseBtn = screen.getByRole('button', { name: /mouse/i });
+    const keyboardBtn = screen.getByRole('button', { name: /keyboard|teclado/i });
+    const gamepadBtn = screen.getByRole('button', { name: /controller|controle/i });
+    const sendBtn = screen.getByRole('button', { name: /send request|enviar pedido/i });
+
+    // Nothing selected by default; send button disabled until at least one device is chosen
+    expect(mouseBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(keyboardBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(gamepadBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(sendBtn.hasAttribute('disabled')).toBe(true);
+
+    // Enable keyboard + controller, pick slot 3
+    await user.click(keyboardBtn);
+    await user.click(gamepadBtn);
     await user.click(screen.getByRole('button', { name: /3/ }));
-    await user.click(screen.getByRole('button', { name: /send request|enviar pedido/i }));
+    await user.click(sendBtn);
 
     expect(onClose).toHaveBeenCalledOnce();
     expect(sent).toContainEqual({
@@ -193,6 +204,55 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
 
     await user.click(screen.getByRole('button', { name: /revoke|revogar/i }));
     expect(useRemoteControlStore.getState().activeControllers.p2).toBeUndefined();
+  });
+
+  it('leaves all devices unselected by default when host grants control to a watcher', async () => {
+    const user = userEvent.setup({ delay: null });
+    const watcher: ParticipantInfo = {
+      identity: 'viewer-2:Ana',
+      userId: 'viewer-2',
+      username: 'Ana',
+      homeUserId: null,
+      isLocal: false,
+      isMuted: false,
+      isDeafened: false,
+      isCameraOn: false,
+      isScreenSharing: false,
+      audioTrack: null,
+      videoTrack: null,
+      screenTrack: null,
+      screenAudioTrack: null,
+      lkVideoTrack: null,
+      lkScreenTrack: null,
+      cachedUser: null,
+    };
+
+    render(<RemoteControlHostPopover watchers={[watcher]} onClose={vi.fn()} />);
+
+    // Open device selection for Ana — nothing is granted or pre-selected yet
+    await user.click(screen.getByRole('button', { name: /grant|permitir/i }));
+    expect(useRemoteControlStore.getState().activeControllers['viewer-2']).toBeUndefined();
+
+    const mouseBtn = screen.getByRole('button', { name: /mouse/i });
+    const keyboardBtn = screen.getByRole('button', { name: /keyboard|teclado/i });
+    const gamepadBtn = screen.getByRole('button', { name: /controller|controle/i });
+    const confirmBtn = screen.getByRole('button', { name: /grant|permitir/i });
+
+    expect(mouseBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(keyboardBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(gamepadBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(confirmBtn.hasAttribute('disabled')).toBe(true);
+
+    // Host chooses ONLY gamepad (slot 1) and confirms
+    await user.click(gamepadBtn);
+    await user.click(confirmBtn);
+
+    expect(useRemoteControlStore.getState().activeControllers['viewer-2']?.permissions).toEqual({
+      mouse: false,
+      keyboard: false,
+      gamepad: true,
+      gamepadSlot: 1,
+    });
   });
 
   it('renders immersive floating HUD, hides stream/grid chrome, isolates video clicks, and supports exiting/re-entering immersive mode', async () => {

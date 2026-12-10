@@ -346,22 +346,23 @@ describe('OverlayManager (M4a)', () => {
   it('separates userDisplayId and shareDisplayId for live setBounds and native pointer priority', () => {
     const mgr = new OverlayManager();
 
-    // Screen share starts on display 2; userDisplayId is null -> HUD and native pointer use display 2
+    // Screen share starts on display 2; userDisplayId is null -> compact corner HUD on display 2
+    // (because nativePointer handles full-screen pings), while native pointer uses full display 2
     mgr.setTargetDisplayId('2');
     mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
     const win = mockState.windows[0]!;
     win.triggerReady();
 
-    expect(win.bounds).toEqual({ x: 1920, y: 0, width: 2560, height: 1439 });
+    expect(win.bounds).toEqual({ x: 1920, y: 0, width: 480, height: 440 });
     expect(mockState.nativePointer.updateState).toHaveBeenLastCalledWith(
       true,
       expect.objectContaining({ x: 2400, width: 3200, scaleFactor: 1.25 }),
     );
 
-    // User pins HUD to display 1 via setConfig -> immediate setBounds to display 1,
+    // User pins HUD to display 1 via setConfig -> immediate setBounds to display 1 corner,
     // while native pointer stays on shareDisplayId (display 2)!
-    mgr.setConfig({ displayId: '1' });
-    expect(win.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1920, height: 1079 });
+    mgr.setConfig({ displayId: '1', corner: 'bottom-right' });
+    expect(win.setBounds).toHaveBeenLastCalledWith({ x: 1440, y: 639, width: 480, height: 440 });
     expect(mockState.nativePointer.updateState).toHaveBeenLastCalledWith(
       true,
       expect.objectContaining({ x: 2400, width: 3200, scaleFactor: 1.25 }),
@@ -369,11 +370,37 @@ describe('OverlayManager (M4a)', () => {
 
     // Subsequent screen share target update must NOT override userDisplayId on the HUD
     mgr.setTargetDisplayId('2');
-    expect(win.bounds).toEqual({ x: 0, y: 0, width: 1920, height: 1079 });
+    expect(win.bounds).toEqual({ x: 1440, y: 639, width: 480, height: 440 });
 
     // Setting displayId back to null falls back HUD to shareDisplayId (display 2)
-    mgr.setConfig({ displayId: null });
+    mgr.setConfig({ displayId: null, corner: 'top-left' });
+    expect(win.setBounds).toHaveBeenLastCalledWith({ x: 1920, y: 0, width: 480, height: 440 });
+
+    // Without native pointer helper, overlay uses full monitor bounds (1px shy of height)
+    mockState.nativePointer.available = false;
+    mgr.setConfig({ corner: 'top-right' });
     expect(win.setBounds).toHaveBeenLastCalledWith({ x: 1920, y: 0, width: 2560, height: 1439 });
+    mgr.destroy();
+  });
+
+  it('suspends Chromium overlay window recreation during GPU TDR recovery grace window', () => {
+    const mgr = new OverlayManager();
+    mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+    expect(mockState.windows).toHaveLength(1);
+    const firstWin = mockState.windows[0]!;
+    firstWin.triggerReady();
+
+    mgr.suspendAfterGpuCrash(10_000);
+    expect(firstWin.destroy).toHaveBeenCalledTimes(1);
+
+    // Dispatches during the cooldown must not respawn a transparent BrowserWindow
+    mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(2)] });
+    expect(mockState.windows).toHaveLength(1);
+
+    // After cooldown expires, overlay resumes normally
+    vi.advanceTimersByTime(10_001);
+    mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(3)] });
+    expect(mockState.windows).toHaveLength(2);
     mgr.destroy();
   });
 

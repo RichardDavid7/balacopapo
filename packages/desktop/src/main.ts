@@ -1794,14 +1794,19 @@ function handleDeepLink(url: string): void {
 }
 
 
-// Enable hardware H.265 / HEVC WebRTC send & receive (NVENC/NVDEC, AMF, QuickSync, VideoToolbox)
-// so Auto codec negotiation can stream HEVC natively when every call participant supports it.
+// Enable hardware H.265 / HEVC WebRTC receive (NVDEC, AMF, QuickSync, VideoToolbox).
+// On Windows, experimental MediaFoundation HEVC *send* (`WebRtcAllowH265Send` +
+// `PlatformHEVCEncoderSupport`) is known to trigger DXGI_ERROR_DEVICE_HUNG / GPU TDR
+// black screens during WGC/DXGI screen capture on NVIDIA/AMD drivers, so keep HEVC
+// send off by default on win32 (Auto codec negotiation cleanly uses rock-solid HW
+// H.264 NVENC/AMF/QSV or HW AV1 instead; opt-in via BALACOPAPO_ENABLE_WIN_H265_ENCODE=1).
 const chromiumEnabledFeatures: string[] = [
-  'WebRtcAllowH265Send',
   'WebRtcAllowH265Receive',
-  'PlatformHEVCEncoderSupport',
   'PlatformHEVCDecoderSupport',
 ];
+if (process.platform !== 'win32' || process.env.BALACOPAPO_ENABLE_WIN_H265_ENCODE === '1') {
+  chromiumEnabledFeatures.push('WebRtcAllowH265Send', 'PlatformHEVCEncoderSupport');
+}
 
 // Electron 36+ defaults to GTK 4 on GNOME, which crashes if GTK 2/3
 // libraries are loaded in the same process. Force GTK 3 for compatibility.
@@ -2172,7 +2177,7 @@ if (!gotTheLock) {
       console.warn('[main] GPU process gone:', details.reason, 'exitCode=', details.exitCode);
       notifyGpuProcessRecoveryGrace();
       invalidateDisplays();
-      overlayManager.destroy();
+      overlayManager.suspendAfterGpuCrash(10_000);
       remoteInputInjector.releaseAllKeys();
       remoteInputInjector.unplugGamepad();
       setTimeout(() => {

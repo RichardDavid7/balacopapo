@@ -483,6 +483,7 @@ export function resetSteamIndexCache(): void {
   inflightIndexPromise = null;
   rootsCache = null;
   accountIdCache = null;
+  realpathCache.clear();
 }
 
 async function libraryPathsForRootAsync(root: string): Promise<string[]> {
@@ -570,6 +571,7 @@ export async function loadSteamIndexAsync(roots?: string[], force = false): Prom
       }
     }
     indexCache = { at: Date.now(), games };
+    await primeSteamRealpathCacheAsync(games.map((g) => g.installDir));
     return games;
   })();
 
@@ -613,27 +615,76 @@ export function loadSteamIndex(roots?: string[], force = false): SteamGame[] {
 
 // ─── Matching ───────────────────────────────────────────────────────────────
 
+const REALPATH_CACHE_TTL_MS = 60_000;
+const MAX_REALPATH_CACHE_ENTRIES = 1024;
+const realpathCache = new Map<string, { at: number; real: string | null }>();
+
 function normalizePathForPrefix(p: string): string {
   const slashed = p.replace(/\\/g, '/').toLowerCase();
   return slashed.length > 1 ? slashed.replace(/\/+$/, '') : slashed;
 }
 
-function isUnder(exe: string, dir: string): boolean {
-  const e = normalizePathForPrefix(exe);
-  const d = normalizePathForPrefix(dir);
-  if (d.length > 0 && (e === d || e.startsWith(d === '/' ? '/' : `${d}/`))) {
-    return true;
+function writeRealpathCache(key: string, real: string | null, now: number): void {
+  if (realpathCache.size >= MAX_REALPATH_CACHE_ENTRIES && !realpathCache.has(key)) {
+    const oldestKey = realpathCache.keys().next().value;
+    if (oldestKey !== undefined) realpathCache.delete(oldestKey);
   }
+  realpathCache.set(key, { at: now, real });
+}
+
+function cachedRealpath(p: string): string | null {
+  const now = Date.now();
+  const hit = realpathCache.get(p);
+  if (hit && now - hit.at < REALPATH_CACHE_TTL_MS) {
+    return hit.real;
+  }
+  let real: string | null = null;
   try {
-    const realExe = normalizePathForPrefix(fs.realpathSync(exe));
-    const realDir = normalizePathForPrefix(fs.realpathSync(dir));
-    return (
-      realDir.length > 0 &&
-      (realExe === realDir || realExe.startsWith(realDir === '/' ? '/' : `${realDir}/`))
-    );
+    real = normalizePathForPrefix(fs.realpathSync(p));
   } catch {
-    return false;
+    real = null;
   }
+  writeRealpathCache(p, real, now);
+  return real;
+}
+
+/**
+ * Asynchronously warms the `realpath` cache for a batch of paths (game install
+ * dirs and running process executables) so `findSteamGameForProcess` never
+ * executes synchronous `fs.realpathSync` syscalls on the Electron main thread.
+ */
+export async function primeSteamRealpathCacheAsync(paths: readonly string[]): Promise<void> {
+  const now = Date.now();
+  const pending: string[] = [];
+  const seen = new Set<string>();
+  for (const p of paths) {
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    const hit = realpathCache.get(p);
+    if (hit && now - hit.at < REALPATH_CACHE_TTL_MS) continue;
+    pending.push(p);
+  }
+  if (pending.length === 0) return;
+
+  const CHUNK_SIZE = 24;
+  for (let i = 0; i < pending.length; i += CHUNK_SIZE) {
+    const chunk = pending.slice(i, i + CHUNK_SIZE);
+    await Promise.all(
+      chunk.map(async (p) => {
+        let real: string | null = null;
+        try {
+          real = normalizePathForPrefix(await fs.promises.realpath(p));
+        } catch {
+          real = null;
+        }
+        writeRealpathCache(p, real, Date.now());
+      }),
+    );
+  }
+}
+
+function isPrefixMatch(normExe: string, normDir: string): boolean {
+  return normDir.length > 0 && (normExe === normDir || normExe.startsWith(normDir === '/' ? '/' : `${normDir}/`));
 }
 
 /**
@@ -642,9 +693,22 @@ function isUnder(exe: string, dir: string): boolean {
  * path is unavailable or belongs to no install directory.
  */
 export function findSteamGameForProcess(exe: string | null, games: SteamGame[]): SteamGame | null {
-  if (!exe) return null;
+  if (!exe || games.length === 0) return null;
+  const normExe = normalizePathForPrefix(exe);
   for (const game of games) {
-    if (isUnder(exe, game.installDir)) return game;
+    if (isPrefixMatch(normExe, normalizePathForPrefix(game.installDir))) {
+      return game;
+    }
+  }
+  // Symlink / junction fallback: resolve `exe` at most ONCE across all games,
+  // hitting the async-warmed TTL cache so steady-state polls do zero syscalls.
+  const realExe = cachedRealpath(exe);
+  if (!realExe) return null;
+  for (const game of games) {
+    const realDir = cachedRealpath(game.installDir);
+    if (realDir && isPrefixMatch(realExe, realDir)) {
+      return game;
+    }
   }
   return null;
 }

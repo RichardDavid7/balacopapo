@@ -55,6 +55,56 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { AudioManager, attachFirstGestureAudioUnlock } from '../../audio/AudioManager';
 import { isAppSystemAudioSource, userDevicesSignature } from '../../utils/systemAudioSource';
 
+/**
+ * Headless runtime controllers mounted as a memoized leaf inside AppLayout so
+ * high-frequency subscriptions (LiveKit voiceUserStates, WebSocket status,
+ * Rich Presence / Last.fm polls, keybinds, federation toasts) never re-render
+ * the entire AppLayout tree (sidebars, chat, and 30+ modals).
+ */
+const AppRuntimeControllers = React.memo(function AppRuntimeControllers() {
+  const {
+    connect: connectVoice,
+    disconnect: disconnectVoice,
+  } = useLiveKit();
+
+  // Register connect/disconnect refs in voiceStore so click handlers can access them
+  // without calling useLiveKit() (which would create duplicate Room instances).
+  useEffect(() => {
+    useVoiceStore.getState().setConnectFn(connectVoice);
+    useVoiceStore.getState().setDisconnectFn(disconnectVoice);
+    return () => {
+      useVoiceStore.getState().setConnectFn(null);
+      useVoiceStore.getState().setDisconnectFn(null);
+    };
+  }, [connectVoice, disconnectVoice]);
+
+  // Initialize WebSocket
+  useWebSocket();
+
+  // Federation toast notifications for remote instance connection state changes
+  useFederationToasts();
+
+  // Keybinds handler
+  useKeybinds();
+
+  // Deep link handler for Electron (backspace:// protocol)
+  useDeepLinkHandler();
+
+  // Resume any pending status-revert timer across both desktop and mobile shells
+  useStatusRevertBootstrap();
+
+  // Keep Rich Presence synced across both desktop and mobile shells
+  useRichPresenceSync();
+
+  // Electron activity detection bridge (game/app process scanning → activityStore)
+  useEffect(() => {
+    initActivityBridge();
+    return () => teardownActivityBridge();
+  }, []);
+
+  return null;
+});
+
 export function AppLayout() {
   const { t } = useTranslation('common');
   const { spaceId, channelId } = useParams<{ spaceId?: string; channelId?: string }>();
@@ -307,46 +357,6 @@ export function AppLayout() {
     return s.channels.some((c) => c.id === channelId);
   });
 
-  const {
-    connect: connectVoice,
-    disconnect: disconnectVoice,
-  } = useLiveKit();
-
-  // Register connect/disconnect refs in voiceStore so click handlers can access them
-  // without calling useLiveKit() (which would create duplicate Room instances).
-  useEffect(() => {
-    useVoiceStore.getState().setConnectFn(connectVoice);
-    useVoiceStore.getState().setDisconnectFn(disconnectVoice);
-    return () => {
-      useVoiceStore.getState().setConnectFn(null);
-      useVoiceStore.getState().setDisconnectFn(null);
-    };
-  }, [connectVoice, disconnectVoice]);
-
-  // Initialize WebSocket
-  useWebSocket();
-
-  // Federation toast notifications for remote instance connection state changes
-  useFederationToasts();
-
-  // Keybinds handler
-  useKeybinds();
-
-  // Deep link handler for Electron (backspace:// protocol)
-  useDeepLinkHandler();
-
-  // Resume any pending status-revert timer across both desktop and mobile shells
-  useStatusRevertBootstrap();
-
-  // Keep Rich Presence synced across both desktop and mobile shells
-  useRichPresenceSync();
-
-  // Electron activity detection bridge (game/app process scanning → activityStore)
-  useEffect(() => {
-    initActivityBridge();
-    return () => teardownActivityBridge();
-  }, []);
-
   // Responsive detection
   useEffect(() => {
     const checkMobile = () => setIsMobile(isMobileViewport());
@@ -416,7 +426,9 @@ export function AppLayout() {
 
   if (!user || showBootSkeleton) {
     return (
-      <div className="h-full flex bg-surface-base" role="status" aria-label={t('app.loading')}>
+      <>
+        <AppRuntimeControllers />
+        <div className="h-full flex bg-surface-base" role="status" aria-label={t('app.loading')}>
         {/* Space strip */}
         <div className="w-[72px] hidden desktop:flex flex-col items-center gap-3 pt-4 bg-surface-base flex-shrink-0">
           {Array.from({ length: 5 }, (_, i) => (
@@ -460,7 +472,8 @@ export function AppLayout() {
             ))}
           </div>
         </div>
-      </div>
+        </div>
+      </>
     );
   }
 
@@ -468,6 +481,7 @@ export function AppLayout() {
   if (isMobile) {
     return (
       <>
+        <AppRuntimeControllers />
         <MobileShell />
         {/* Modals still render globally for both mobile and desktop */}
         <CreateSpaceModal />
@@ -512,7 +526,9 @@ export function AppLayout() {
 
   // ── Desktop layout ──
   return (
-    <div className="h-full flex flex-col desktop:grid desktop:grid-cols-[312px_1fr] desktop:grid-rows-[minmax(0,1fr)] bg-surface-base overflow-hidden">
+    <>
+      <AppRuntimeControllers />
+      <div className="h-full flex flex-col desktop:grid desktop:grid-cols-[312px_1fr] desktop:grid-rows-[minmax(0,1fr)] bg-surface-base overflow-hidden">
       {/* Space sidebar - always visible on desktop */}
       <div className={`fixed inset-y-0 left-0 z-40 flex w-[312px] transition-transform duration-200 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full desktop:translate-x-0'} desktop:static desktop:z-auto desktop:w-auto desktop:transform-none`}>
         <SpaceSidebar />
@@ -562,5 +578,6 @@ export function AppLayout() {
       <ToastContainer />
       <ContextMenuRenderer />
     </div>
+    </>
   );
 }

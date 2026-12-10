@@ -13,6 +13,7 @@ import {
   getSteamRoots,
   loadSteamIndex,
   loadSteamIndexAsync,
+  primeSteamRealpathCacheAsync,
   refreshWinSteamRegistryCache,
   type SteamGame,
 } from './steamGames';
@@ -331,6 +332,7 @@ function triggerAsyncWinPathRefresh(): void {
       try {
         const raw = JSON.parse(stdout.trim()) as unknown;
         const rows = Array.isArray(raw) ? raw : [raw];
+        const resolvedKeys = new Set<string>();
         for (const item of rows) {
           if (!item || typeof item !== 'object') continue;
           const row = item as { ProcessName?: unknown; Path?: unknown };
@@ -339,6 +341,21 @@ function triggerAsyncWinPathRefresh(): void {
           if (!procBase || !exePath) continue;
           const key = (procBase.toLowerCase().endsWith('.exe') ? procBase : `${procBase}.exe`).toLowerCase();
           winExePathCache.set(key, exePath);
+          resolvedKeys.add(key);
+        }
+        // Cache `null` for elevated/protected processes whose Path isn't readable so
+        // they don't keep `hasUncached = true` and respawn powershell.exe every 60s.
+        for (const info of lastWinProcessSnapshot.values()) {
+          const key = info.name.toLowerCase();
+          if (!resolvedKeys.has(key) && !winExePathCache.has(key)) {
+            winExePathCache.set(key, null);
+          }
+        }
+        if (winExePathCache.size > 512) {
+          for (const key of winExePathCache.keys()) {
+            if (winExePathCache.size <= 384) break;
+            winExePathCache.delete(key);
+          }
         }
       } catch {
         // ignore malformed output
@@ -1109,10 +1126,54 @@ export function detectActivitiesWithInfo(
     }
   }
 
+  // Pre-index running processes by exact lowercased name so dictionary matching
+  // is O(E + P) instead of O(E² + E*P) on every poll.
+  const infosByExactName = new Map<string, ProcessInfo[]>();
+  const infosWithLongOrCmd: ProcessInfo[] = [];
+  for (const info of infos) {
+    const candidates = info.winExes ? [info.name, ...info.winExes] : [info.name];
+    let hasTruncated = false;
+    for (const candidate of candidates) {
+      const lower = candidate.toLowerCase();
+      let bucket = infosByExactName.get(lower);
+      if (!bucket) {
+        bucket = [];
+        infosByExactName.set(lower, bucket);
+      }
+      if (!bucket.includes(info)) bucket.push(info);
+      if (lower.length === COMM_MAX) hasTruncated = true;
+    }
+    if (hasTruncated || info.cmdline) {
+      infosWithLongOrCmd.push(info);
+    }
+  }
+
   for (const entry of entries) {
-    const info = matchInfoFor(entry.id, infos, entries);
+    if (ids.has(entry.id)) continue;
+    let info: ProcessInfo | null = null;
+    for (const proc of entry.processes) {
+      const p = proc.toLowerCase();
+      const bucket = infosByExactName.get(p);
+      if (bucket) {
+        for (const candidate of bucket) {
+          if (matchesProcessName(entry, candidate.name, candidate.cmdline, candidate.winExes)) {
+            info = candidate;
+            break;
+          }
+        }
+        if (info) break;
+      }
+    }
+    if (!info && (entry.cmdlinePatterns?.length || entry.processes.some((p) => p.length > COMM_MAX))) {
+      for (const candidate of infosWithLongOrCmd) {
+        if (matchesProcessName(entry, candidate.name, candidate.cmdline, candidate.winExes)) {
+          info = candidate;
+          break;
+        }
+      }
+    }
     if (info && info.pid > 0 && claimedPids.has(info.pid)) continue;
-    if (info && !ids.has(entry.id)) {
+    if (info) {
       add({ id: entry.id, name: entry.name, type: entry.type ?? 'playing' }, info);
     }
   }
@@ -1872,11 +1933,21 @@ function pollWin32Async(): void {
           return lower === 'obs64.exe' || lower === 'obs32.exe' || lower === 'streamlabs obs.exe';
         });
         const [steamGames] = await Promise.all([
-          runningAppIds.length > 0 ? loadSteamIndexAsync() : Promise.resolve([]),
+          loadSteamIndexAsync(),
           hasObs ? refreshObsStreamingCacheAsync() : Promise.resolve(),
         ]);
+        const uniqueExes = infos.map((i) => i.exe).filter((p): p is string => Boolean(p));
+        if (steamGames.length > 0 && uniqueExes.length > 0) {
+          await primeSteamRealpathCacheAsync(uniqueExes);
+        }
+        // On Windows, pass only the async-loaded Steam source detector so
+        // detectActivitiesWithInfo never falls back to synchronous disk scans
+        // (loadSteamIndex / Linux-only Flatpak, Heroic/Bottles/Lutris, ~/GOG Games).
+        const winSources: SourceDetector[] = steamGames.length > 0
+          ? [createSteamSourceDetector(() => steamGames)]
+          : [];
         const detected = appendRunningSteamApps(
-          detectActivitiesWithInfo(infos, gameEntries, undefined, undefined, manualBindings),
+          detectActivitiesWithInfo(infos, gameEntries, winSources, undefined, manualBindings),
           runningAppIds,
           steamGames,
         );
