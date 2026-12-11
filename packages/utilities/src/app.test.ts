@@ -352,7 +352,20 @@ describe('ui server', () => {
     expect(UI_HTML).toContain('endingGen');
     expect(UI_HTML).toContain('this.audio.load()');
     expect(UI_HTML).toContain('refreshSeq');
+    expect(UI_HTML).toContain('id="updateToast"');
+    expect(UI_HTML).toContain('id="btnToastApply"');
+    expect(UI_HTML).toContain('id="btnToastLater"');
     expect(UI_HTML).not.toMatch(/servidor/i);
+
+    // Inno Setup Windows installer must include Maintenance Mode (Update / Repair / Uninstall) & clean upgrade hooks
+    const issPath = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../packaging/windows/balacopapo-utilidades.iss');
+    const issContent = await fs.readFile(issPath, 'utf8');
+    expect(issContent).toContain('Atualizar instalação (Recomendado)');
+    expect(issContent).toContain('Reparar instalação (Reinstalar arquivos e atalhos)');
+    expect(issContent).toContain('Desinstalar o {#MyAppName}');
+    expect(issContent).toContain('[InstallDelete]');
+    expect(issContent).toContain('PrepareToInstall');
+    expect(issContent).toContain('ShouldAutoLaunchAfterSilentUpdate');
 
     // Extract and syntax-check BRIDGE_WORKLET_SOURCE as standalone JS too
     const ctx = vm.createContext({});

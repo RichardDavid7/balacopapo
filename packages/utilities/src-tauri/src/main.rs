@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -415,6 +417,50 @@ fn verify_update_manifest(raw: &str, default_exe_name: Option<&str>) -> Option<(
     Some((extracted_dir, staged_exe))
 }
 
+fn app_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.trim().is_empty() {
+                return Some(PathBuf::from(appdata).join("Balacopapo Utilidades"));
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.trim().is_empty() {
+                return Some(PathBuf::from(xdg).join("balacopapo-utilidades"));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return Some(
+                    PathBuf::from(home)
+                        .join(".config")
+                        .join("balacopapo-utilidades"),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn log_update(msg: &str) {
+    let Some(dir) = app_data_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    let log_path = dir.join("update.log");
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
+        let _ = writeln!(file, "[{ts}] {msg}");
+    }
+}
+
 /// Se existir `<exe_dir>/.apply-update.json`, valida e aplica a atualização pendente
 /// (substituindo `app/`, `runtime/` e o próprio executável com rollback completo em caso de erro),
 /// reiniciando o app em seguida.
@@ -430,13 +476,20 @@ fn apply_pending_update_if_any(from_runtime: bool) {
         return;
     }
 
+    log_update(&format!(
+        "Aplicando atualização pendente (from_runtime={from_runtime}) em {}",
+        exe_dir.display()
+    ));
+
     let Ok(raw) = fs::read_to_string(&marker) else {
+        log_update("Falha ao ler .apply-update.json; removendo marcador.");
         let _ = fs::remove_file(&marker);
         return;
     };
 
     let default_exe_name = current_exe.file_name().and_then(|s| s.to_str());
     let Some((extracted_dir, staged_exe)) = verify_update_manifest(&raw, default_exe_name) else {
+        log_update("Manifesto de atualização inválido ou SHA-256 divergente; abortando.");
         let _ = fs::remove_file(&marker);
         return;
     };
@@ -451,7 +504,8 @@ fn apply_pending_update_if_any(from_runtime: bool) {
     if staged_app.is_dir() {
         match SwappedDir::swap(&staged_app, &exe_dir.join("app")) {
             Ok(swapped) => swapped_dirs.push(swapped),
-            Err(_) => {
+            Err(err) => {
+                log_update(&format!("Falha ao trocar app/: {err}; executando rollback."));
                 rollback_all(&swapped_dirs);
                 return;
             }
@@ -462,7 +516,10 @@ fn apply_pending_update_if_any(from_runtime: bool) {
     if staged_runtime.is_dir() {
         match SwappedDir::swap(&staged_runtime, &exe_dir.join("runtime")) {
             Ok(swapped) => swapped_dirs.push(swapped),
-            Err(_) => {
+            Err(err) => {
+                log_update(&format!(
+                    "Falha ao trocar runtime/: {err}; executando rollback."
+                ));
                 rollback_all(&swapped_dirs);
                 return;
             }
@@ -474,12 +531,18 @@ fn apply_pending_update_if_any(from_runtime: bool) {
         return;
     };
     let _ = fs::remove_file(&backup_exe);
-    if fs::rename(&current_exe, &backup_exe).is_err() {
+    if let Err(err) = fs::rename(&current_exe, &backup_exe) {
+        log_update(&format!(
+            "Falha ao renomear executável atual: {err}; executando rollback."
+        ));
         rollback_all(&swapped_dirs);
         return;
     }
 
-    if fs::copy(&staged_exe, &current_exe).is_err() {
+    if let Err(err) = fs::copy(&staged_exe, &current_exe) {
+        log_update(&format!(
+            "Falha ao copiar novo executável: {err}; executando rollback."
+        ));
         let _ = fs::rename(&backup_exe, &current_exe);
         rollback_all(&swapped_dirs);
         return;
@@ -496,7 +559,7 @@ fn apply_pending_update_if_any(from_runtime: bool) {
         dir.commit();
     }
 
-    // Limpa a pasta `staged-extracted` após cópia bem-sucedida.
+    // Limpa a pasta `staged-extracted` e `ready.json` após cópia bem-sucedida.
     if let Some(parent) = extracted_dir.parent() {
         if parent.file_name().and_then(|s| s.to_str()) == Some("staged-extracted") {
             let _ = fs::remove_dir_all(parent);
@@ -506,7 +569,11 @@ fn apply_pending_update_if_any(from_runtime: bool) {
     } else {
         let _ = fs::remove_dir_all(&extracted_dir);
     }
+    if let Some(data_dir) = app_data_dir() {
+        let _ = fs::remove_file(data_dir.join("updates").join("ready.json"));
+    }
 
+    log_update("Atualização aplicada com sucesso; reiniciando aplicativo.");
     let mut relaunch = Command::new(&current_exe);
     if from_runtime {
         relaunch.arg(POST_UPDATE_ARG);
@@ -584,8 +651,8 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn main() {
     if std::env::args().any(|a| a == POST_UPDATE_ARG) {
-        // Aguarda brevemente o encerramento da instância anterior (trava single-instance e `.old`).
-        std::thread::sleep(Duration::from_millis(800));
+        // Aguarda brevemente o encerramento completo da instância anterior e liberação do `.old`.
+        std::thread::sleep(Duration::from_millis(500));
     }
 
     cleanup_old_binary();
@@ -593,45 +660,51 @@ fn main() {
 
     let port = pick_port();
     let worker_cell = Arc::new(Mutex::new(spawn_worker(port)));
+    let update_requested = Arc::new(AtomicBool::new(false));
 
-    // Monitora a saída do worker Node: código 42 solicita aplicação imediata da atualização.
     let watcher_cell = Arc::clone(&worker_cell);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(300));
-        let exit_code = {
-            let Ok(mut guard) = watcher_cell.lock() else {
-                return;
-            };
-            let Some(child) = guard.as_mut() else {
-                return;
-            };
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    let code = status.code();
-                    *guard = None;
-                    Some(code)
-                }
-                Ok(None) => None,
-                Err(_) => {
-                    *guard = None;
-                    return;
-                }
-            }
-        };
-        if let Some(code) = exit_code {
-            if code == Some(UPDATE_RESTART_EXIT_CODE) {
-                apply_pending_update_if_any(true);
-            }
-            return;
-        }
-    });
+    let watcher_update_flag = Arc::clone(&update_requested);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(WorkerState(worker_cell))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
         .setup(move |app| {
+            // Monitora a saída do worker Node: código 42 solicita encerramento limpo do Tauri
+            // (liberando WebView2 e trava single-instance) antes de aplicar a atualização.
+            let watcher_handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let exit_code = {
+                    let Ok(mut guard) = watcher_cell.lock() else {
+                        return;
+                    };
+                    let Some(child) = guard.as_mut() else {
+                        return;
+                    };
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            let code = status.code();
+                            *guard = None;
+                            Some(code)
+                        }
+                        Ok(None) => None,
+                        Err(_) => {
+                            *guard = None;
+                            return;
+                        }
+                    }
+                };
+                if let Some(code) = exit_code {
+                    if code == Some(UPDATE_RESTART_EXIT_CODE) {
+                        watcher_update_flag.store(true, Ordering::SeqCst);
+                        watcher_handle.exit(0);
+                    }
+                    return;
+                }
+            });
+
             // Bandeja do sistema (System Tray)
             let open_i = MenuItem::with_id(
                 app,
@@ -698,12 +771,26 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("erro ao iniciar Balacopapo Utilidades")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app.state::<WorkerState>().kill();
-            }
-        });
+        .expect("erro ao iniciar Balacopapo Utilidades");
+
+    let exit_code = app.run_return(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            app.state::<WorkerState>().kill();
+        }
+    });
+
+    if update_requested.load(Ordering::SeqCst) {
+        apply_pending_update_if_any(true);
+        // Se a troca falhou e foi revertida por rollback, reabre o executável atual para não deixar o app morto.
+        if let Ok(current_exe) = std::env::current_exe() {
+            let _ = Command::new(current_exe).arg(POST_UPDATE_ARG).spawn();
+        }
+        return;
+    }
+
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
 }
 
 #[cfg(test)]

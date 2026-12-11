@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AutoUpdater,
+  detectUpdateCapability,
   hasValidExecutableMagic,
   isNewerSemver,
   isTrustedGithubAssetUrl,
@@ -488,5 +489,47 @@ describe('AutoUpdater (integração com fetch mockado)', () => {
     expect(manifest.exeName).toBe(exeName);
     expect(manifest.exeSha256).toBe(expectedExeSha);
     expect(manifest.version).toBe('utilities-v9.9.9');
+  });
+
+  it('expõe installerAsset em utilities-edge e detecta capacidade auto/installer/manual', async () => {
+    const edgeRelease: GithubRelease = {
+      tag_name: 'utilities-edge',
+      name: 'Balacopapo Utilidades (Edge — abc1234)',
+      prerelease: true,
+      target_commitish: 'abc1234567890',
+      html_url: 'https://github.com/RichardDavid7/balacopapo/releases/tag/utilities-edge',
+      assets: [
+        {
+          name: 'balacopapo-utilidades-windows-x64.zip',
+          browser_download_url:
+            'https://github.com/RichardDavid7/balacopapo/releases/download/utilities-edge/balacopapo-utilidades-windows-x64.zip',
+        },
+        {
+          name: 'Balacopapo-Utilidades-Setup-windows-x64.exe',
+          browser_download_url:
+            'https://github.com/RichardDavid7/balacopapo/releases/download/utilities-edge/Balacopapo-Utilidades-Setup-windows-x64.exe',
+        },
+      ],
+    };
+
+    const cand = selectUpdateCandidate([edgeRelease], '1.3.0', 'old9999', 'alpha', 'win32');
+    expect(cand).not.toBeNull();
+    expect(cand?.installerAsset?.name).toBe('Balacopapo-Utilidades-Setup-windows-x64.exe');
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'bp-util-cap-'));
+    try {
+      vi.stubEnv('BALACOPAPO_UTIL_TAURI', '1');
+      vi.stubEnv('BALACOPAPO_UTIL_INSTALL_DIR', tmp);
+      expect(detectUpdateCapability('win32').capability).toBe('auto');
+
+      vi.stubEnv('BALACOPAPO_UTIL_INSTALL_DIR', path.join(tmp, 'does-not-exist-readonly'));
+      expect(detectUpdateCapability('win32').capability).toBe('installer');
+      expect(detectUpdateCapability('linux').capability).toBe('manual');
+
+      vi.stubEnv('BALACOPAPO_UTIL_TAURI', '0');
+      expect(detectUpdateCapability('win32').capability).toBe('manual');
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+    }
   });
 });

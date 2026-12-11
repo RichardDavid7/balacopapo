@@ -98,6 +98,8 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
 .crumb-btn:hover{text-decoration:underline;background:transparent}
 .speaker-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .update-foot-btn{width:100%;margin-top:8px;padding:6px 8px;font-size:11px;text-align:center;display:none}
+.update-toast{display:none;max-width:820px;margin-bottom:14px;padding:12px 14px;border-radius:12px;background:rgba(34,160,107,.12);border:1px solid rgba(34,160,107,.38);align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.update-toast.manual{background:rgba(124,92,255,.14);border-color:rgba(124,92,255,.4)}
 .link-inline{color:var(--accent-hover);text-decoration:underline}
 @media (max-width:760px){.grid-2{grid-template-columns:1fr}}
 </style>
@@ -129,6 +131,18 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
   </aside>
 
   <main class="main">
+    <div id="updateToast" class="update-toast">
+      <div>
+        <b id="updToastTitle">Atualização pronta</b>
+        <div id="updToastSub" class="muted" style="margin-top:2px">Reinicie para concluir a atualização.</div>
+      </div>
+      <div class="row">
+        <button class="ok-btn sm" id="btnToastApply" style="display:none">Reiniciar e atualizar</button>
+        <a id="updToastManualLink" class="link-inline" href="#" target="_blank" rel="noopener noreferrer" style="display:none;font-size:12px">Baixar release</a>
+        <button class="sec sm" id="btnToastLater">Depois</button>
+      </div>
+    </div>
+
     <!-- TAB: PLAYER -->
     <section id="tab-player" class="tab active">
       <div class="row-between" style="margin-bottom:14px">
@@ -513,7 +527,7 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
           <div>
             <b>Atualizações Automáticas</b>
             <div class="muted" style="margin-top:2px">
-              Versão atual: <code id="updCurrentVersion">—</code> <span id="updCurrentCommit" class="muted"></span>
+              Versão atual: <code id="updCurrentVersion">—</code> <span id="updCurrentCommit" class="muted"></span> · <span id="updCapabilityText" class="muted">Modo: verificando…</span>
             </div>
           </div>
           <span id="updPhasePill" class="pill">Aguardando</span>
@@ -1711,10 +1725,19 @@ function activeChannelObj() {
   return chs.find(c => c.id === selectedChannelId) || chs[0];
 }
 
+let dismissedUpdateVersion = '';
+let lastUpdateVersion = '';
+
 function renderUpdateStatus(u) {
   if (!u) return;
   $('updCurrentVersion').textContent = 'v' + (u.currentVersion || '1.3.0');
   $('updCurrentCommit').textContent = u.currentCommit ? ('(' + String(u.currentCommit).slice(0, 7) + ')') : '';
+  const capLabels = {
+    auto: 'Atualização automática no lugar',
+    installer: 'Atualização via instalador Windows',
+    manual: 'Download manual',
+  };
+  $('updCapabilityText').textContent = capLabels[u.capability] || (u.canAutoApply ? capLabels.auto : capLabels.manual);
   if (document.activeElement !== $('updChannel')) {
     $('updChannel').value = u.channel === 'alpha' ? 'alpha' : 'stable';
   }
@@ -1725,10 +1748,21 @@ function renderUpdateStatus(u) {
   const footBtn = $('btnUpdateReady');
   const manualWrap = $('updManualWrap');
   const manualLink = $('updManualLink');
+  const toast = $('updateToast');
+  const toastTitle = $('updToastTitle');
+  const toastSub = $('updToastSub');
+  const toastApply = $('btnToastApply');
+  const toastManual = $('updToastManualLink');
 
   manualWrap.style.display = 'none';
   applyBtn.style.display = 'none';
   footBtn.style.display = 'none';
+  toast.style.display = 'none';
+  toast.classList.remove('manual');
+  toastApply.style.display = 'none';
+  toastManual.style.display = 'none';
+
+  lastUpdateVersion = u.version || '';
 
   if (u.phase === 'checking') {
     phasePill.textContent = 'Verificando…';
@@ -1742,10 +1776,23 @@ function renderUpdateStatus(u) {
   } else if (u.phase === 'ready') {
     phasePill.textContent = 'Pronta para aplicar';
     phasePill.className = 'pill ok';
-    statusText.textContent = 'Atualização ' + (u.version || '') + ' baixada e verificada por SHA-256. Reinicie para aplicar.';
+    const isInstaller = u.capability === 'installer';
+    statusText.textContent = isInstaller
+      ? ('Instalador ' + (u.version || '') + ' baixado e verificado por SHA-256. Clique para atualizar.')
+      : ('Atualização ' + (u.version || '') + ' baixada e verificada por SHA-256. Reinicie para aplicar (ou será aplicada ao reabrir).');
+    applyBtn.textContent = isInstaller ? 'Atualizar com instalador' : 'Reiniciar e aplicar';
     applyBtn.style.display = 'inline-flex';
     footBtn.style.display = 'block';
-    footBtn.textContent = '↑ Atualizar ' + (u.version || '') + ' — Reiniciar';
+    footBtn.textContent = '↑ Atualizar ' + (u.version || '') + (isInstaller ? '' : ' — Reiniciar');
+    if (lastUpdateVersion !== dismissedUpdateVersion) {
+      toastTitle.textContent = 'Nova atualização pronta (' + (u.version || 'nova versão') + ')';
+      toastSub.textContent = isInstaller
+        ? 'Verificada por SHA-256. O instalador atualizará mantendo seus perfis e chaves.'
+        : 'Baixada e verificada por SHA-256. Reinicie agora ou ao fechar o aplicativo.';
+      toastApply.textContent = isInstaller ? 'Atualizar agora' : 'Reiniciar e atualizar';
+      toastApply.style.display = 'inline-flex';
+      toast.style.display = 'flex';
+    }
   } else if (u.phase === 'up-to-date') {
     phasePill.textContent = 'Atualizado';
     phasePill.className = 'pill ok';
@@ -1757,6 +1804,14 @@ function renderUpdateStatus(u) {
     if (u.releaseUrl && /^https?:\\/\\//i.test(u.releaseUrl)) {
       manualLink.href = u.releaseUrl;
       manualWrap.style.display = 'block';
+      if (lastUpdateVersion && lastUpdateVersion !== dismissedUpdateVersion) {
+        toast.classList.add('manual');
+        toastTitle.textContent = 'Nova versão disponível (' + u.version + ')';
+        toastSub.textContent = u.message || 'Baixe pela página de releases do GitHub.';
+        toastManual.href = u.releaseUrl;
+        toastManual.style.display = 'inline';
+        toast.style.display = 'flex';
+      }
     }
   } else if (u.phase === 'failed') {
     phasePill.textContent = 'Falhou';
@@ -2259,6 +2314,11 @@ async function applyPendingUpdate() {
 }
 $('btnApplyUpdate').onclick = applyPendingUpdate;
 $('btnUpdateReady').onclick = applyPendingUpdate;
+$('btnToastApply').onclick = applyPendingUpdate;
+$('btnToastLater').onclick = () => {
+  dismissedUpdateVersion = lastUpdateVersion || '__dismissed__';
+  $('updateToast').style.display = 'none';
+};
 
 // ─── Ponte Discord Handlers ───────────────────────────────────────────────────
 async function loadDiscordChannels(guildId, silent) {

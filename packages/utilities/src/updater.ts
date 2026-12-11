@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 export type UpdateChannel = 'stable' | 'alpha';
 
+export type UpdateCapability = 'auto' | 'installer' | 'manual';
+
 export type UpdatePhase =
   | 'idle'
   | 'checking'
@@ -28,6 +30,7 @@ export interface UpdateSnapshot {
   currentVersion: string;
   currentCommit: string | null;
   channel: UpdateChannel;
+  capability: UpdateCapability;
   checkedAt: number | null;
   version: string | null;
   percent: number | null;
@@ -57,15 +60,18 @@ export interface UpdateCandidate {
   release: GithubRelease;
   version: string;
   asset: GithubAsset | null;
+  installerAsset?: GithubAsset | null;
   releaseUrl: string;
 }
 
 interface ReadyMetadata {
+  mode?: 'in-place' | 'installer';
   version: string;
   extractedDir: string;
   exeName: string;
   exeSha256: string;
   archiveSha256: string;
+  installerPath?: string;
   releaseUrl: string;
   stagedAt: number;
 }
@@ -220,12 +226,24 @@ function expectedAssetName(platform: NodeJS.Platform): string | null {
   return null;
 }
 
+function expectedInstallerAssetName(platform: NodeJS.Platform): string | null {
+  if (platform === 'win32') return 'Balacopapo-Utilidades-Setup-windows-x64.exe';
+  return null;
+}
+
 function expectedExecutableName(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'Balacopapo-Utilidades.exe' : 'balacopapo-utilidades';
 }
 
 function findPlatformAsset(assets: GithubAsset[], platform: NodeJS.Platform): GithubAsset | null {
   const expected = expectedAssetName(platform);
+  if (!expected) return null;
+  const expectedLower = expected.toLowerCase();
+  return assets.find((a) => a.name.toLowerCase() === expectedLower) ?? null;
+}
+
+function findInstallerAsset(assets: GithubAsset[], platform: NodeJS.Platform): GithubAsset | null {
+  const expected = expectedInstallerAssetName(platform);
   if (!expected) return null;
   const expectedLower = expected.toLowerCase();
   return assets.find((a) => a.name.toLowerCase() === expectedLower) ?? null;
@@ -277,12 +295,14 @@ export function selectUpdateCandidate(
     const tagLower = rel.tag_name.toLowerCase();
     const releaseUrl = rel.html_url?.trim() || DEFAULT_RELEASES_PAGE;
     const asset = findPlatformAsset(rel.assets ?? [], platform);
+    const installerAsset = findInstallerAsset(rel.assets ?? [], platform);
 
     if (isNewerSemver(currentVersion, rel.tag_name)) {
       const cand: UpdateCandidate = {
         release: rel,
         version: rel.tag_name,
         asset,
+        installerAsset,
         releaseUrl,
       };
       if (!bestSemver || isNewerSemver(bestSemver.candidate.version, rel.tag_name)) {
@@ -300,6 +320,7 @@ export function selectUpdateCandidate(
             release: rel,
             version: (rel.name ?? '').trim() || rel.tag_name,
             asset,
+            installerAsset,
             releaseUrl,
           },
           index: i,
@@ -457,12 +478,9 @@ async function resolveExpectedSha256(
   return null;
 }
 
-async function extractArchive(archivePath: string, targetDir: string): Promise<void> {
-  await fs.rm(targetDir, { recursive: true, force: true });
-  await fs.mkdir(targetDir, { recursive: true });
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn('tar', ['-xf', archivePath, '-C', targetDir], {
+function runExtractorProcess(command: string, args: string[]): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, {
       stdio: 'ignore',
       windowsHide: true,
     });
@@ -479,9 +497,35 @@ async function extractArchive(archivePath: string, targetDir: string): Promise<v
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(`Falha ao extrair atualização (tar saiu com código ${code ?? -1}).`));
+      else reject(new Error(`Falha ao extrair atualização (${command} saiu com código ${code ?? -1}).`));
     });
   });
+}
+
+async function extractArchive(archivePath: string, targetDir: string): Promise<void> {
+  await fs.rm(targetDir, { recursive: true, force: true });
+  await fs.mkdir(targetDir, { recursive: true });
+
+  try {
+    await runExtractorProcess('tar', ['-xf', archivePath, '-C', targetDir]);
+  } catch (tarErr) {
+    if (process.platform === 'win32' && archivePath.toLowerCase().endsWith('.zip')) {
+      await fs.rm(targetDir, { recursive: true, force: true });
+      await fs.mkdir(targetDir, { recursive: true });
+      const escapedArchive = archivePath.replace(/'/g, "''");
+      const escapedTarget = targetDir.replace(/'/g, "''");
+      await runExtractorProcess('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedTarget}' -Force`,
+      ]);
+      return;
+    }
+    throw tarErr;
+  }
 }
 
 async function locateExtractedRoot(
@@ -541,8 +585,37 @@ function isSafeSingleFileName(name: string): boolean {
   );
 }
 
-function canAutoApplyNow(): boolean {
-  return process.env.BALACOPAPO_UTIL_TAURI === '1';
+function isDirectoryWritable(dirPath: string): boolean {
+  if (!dirPath) return false;
+  try {
+    if (!fsSync.existsSync(dirPath) || !fsSync.statSync(dirPath).isDirectory()) return false;
+    const probe = path.join(dirPath, `.bp-write-probe-${process.pid}-${Date.now()}`);
+    fsSync.writeFileSync(probe, 'ok', 'utf8');
+    fsSync.rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function detectUpdateCapability(platform: NodeJS.Platform = process.platform): {
+  capability: UpdateCapability;
+  installDir: string;
+  writable: boolean;
+} {
+  const inTauri = process.env.BALACOPAPO_UTIL_TAURI === '1';
+  const installDir = process.env.BALACOPAPO_UTIL_INSTALL_DIR?.trim() || '';
+  if (!inTauri) {
+    return { capability: 'manual', installDir, writable: false };
+  }
+  const writable = isDirectoryWritable(installDir);
+  if (writable) {
+    return { capability: 'auto', installDir, writable: true };
+  }
+  if (platform === 'win32') {
+    return { capability: 'installer', installDir, writable: false };
+  }
+  return { capability: 'manual', installDir, writable: false };
 }
 
 export class AutoUpdater {
@@ -560,17 +633,19 @@ export class AutoUpdater {
     this.log = log ?? (() => undefined);
     this.buildInfo = readBuildInfo();
     this.channel = initialChannel ?? this.buildInfo.channel;
+    const cap = detectUpdateCapability();
     this.snapshot = {
       phase: 'idle',
       currentVersion: this.buildInfo.version,
       currentCommit: this.buildInfo.commit,
       channel: this.channel,
+      capability: cap.capability,
       checkedAt: null,
       version: null,
       percent: null,
       releaseUrl: null,
       message: null,
-      canAutoApply: canAutoApplyNow(),
+      canAutoApply: cap.capability === 'auto' || cap.capability === 'installer',
     };
   }
 
@@ -591,7 +666,12 @@ export class AutoUpdater {
   }
 
   getSnapshot(): UpdateSnapshot {
-    return { ...this.snapshot, canAutoApply: canAutoApplyNow() };
+    const cap = detectUpdateCapability();
+    return {
+      ...this.snapshot,
+      capability: cap.capability,
+      canAutoApply: cap.capability === 'auto' || cap.capability === 'installer',
+    };
   }
 
   setChannel(channel: UpdateChannel): void {
@@ -644,25 +724,47 @@ export class AutoUpdater {
   }
 
   private setSnapshot(patch: Partial<UpdateSnapshot>): UpdateSnapshot {
+    const cap = detectUpdateCapability();
     this.snapshot = {
       ...this.snapshot,
       ...patch,
       channel: this.channel,
-      canAutoApply: canAutoApplyNow(),
+      capability: cap.capability,
+      canAutoApply: cap.capability === 'auto' || cap.capability === 'installer',
     };
     return this.getSnapshot();
+  }
+
+  private async writePendingApplyManifest(ready: ReadyMetadata): Promise<boolean> {
+    const installDir = process.env.BALACOPAPO_UTIL_INSTALL_DIR?.trim() || '';
+    if (!isDirectoryWritable(installDir) || ready.mode === 'installer') return false;
+    try {
+      const applyManifest = {
+        extractedDir: ready.extractedDir,
+        exeName: ready.exeName,
+        exeSha256: ready.exeSha256,
+        version: ready.version,
+      };
+      const applyFile = path.join(installDir, '.apply-update.json');
+      await fs.writeFile(applyFile, JSON.stringify(applyManifest, null, 2), 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async hasValidStagedReady(
     version: string,
     archiveSha256: string,
+    mode: 'in-place' | 'installer' = 'in-place',
   ): Promise<ReadyMetadata | null> {
     try {
       const raw = JSON.parse(await fs.readFile(this.readyFilePath(), 'utf8')) as Partial<ReadyMetadata>;
+      const rawMode = raw.mode === 'installer' ? 'installer' : 'in-place';
       if (
+        rawMode !== mode ||
         raw.version !== version ||
         raw.archiveSha256 !== archiveSha256 ||
-        typeof raw.extractedDir !== 'string' ||
         typeof raw.exeName !== 'string' ||
         typeof raw.exeSha256 !== 'string' ||
         !isSafeSingleFileName(raw.exeName) ||
@@ -670,6 +772,13 @@ export class AutoUpdater {
       ) {
         return null;
       }
+      if (mode === 'installer') {
+        if (typeof raw.installerPath !== 'string' || !fsSync.existsSync(raw.installerPath)) return null;
+        const { validMagic, sha256 } = await inspectExecutableFile(raw.installerPath);
+        if (!validMagic || sha256 !== raw.exeSha256.toLowerCase()) return null;
+        return raw as ReadyMetadata;
+      }
+      if (typeof raw.extractedDir !== 'string') return null;
       const exePath = path.join(raw.extractedDir, raw.exeName);
       if (!fsSync.existsSync(exePath)) return null;
       const { validMagic, sha256 } = await inspectExecutableFile(exePath);
@@ -737,7 +846,11 @@ export class AutoUpdater {
       });
     }
 
-    if (!candidate.asset) {
+    const cap = detectUpdateCapability();
+    const useInstallerMode = cap.capability === 'installer' && Boolean(candidate.installerAsset);
+    const chosenAsset = useInstallerMode ? candidate.installerAsset! : candidate.asset;
+
+    if (!chosenAsset) {
       return this.setSnapshot({
         phase: 'manual',
         version: candidate.version,
@@ -747,7 +860,7 @@ export class AutoUpdater {
       });
     }
 
-    if (!isTrustedGithubAssetUrl(candidate.asset.browser_download_url)) {
+    if (!isTrustedGithubAssetUrl(chosenAsset.browser_download_url)) {
       return this.setSnapshot({
         phase: 'manual',
         version: candidate.version,
@@ -758,7 +871,7 @@ export class AutoUpdater {
     }
 
     const expectedSha256 = await resolveExpectedSha256(
-      candidate.asset,
+      chosenAsset,
       candidate.release.assets ?? [],
       userAgent,
     );
@@ -772,8 +885,12 @@ export class AutoUpdater {
       });
     }
 
-    const alreadyReady = await this.hasValidStagedReady(candidate.version, expectedSha256);
+    const stageMode: 'in-place' | 'installer' = useInstallerMode ? 'installer' : 'in-place';
+    const alreadyReady = await this.hasValidStagedReady(candidate.version, expectedSha256, stageMode);
     if (alreadyReady) {
+      if (stageMode === 'in-place') {
+        await this.writePendingApplyManifest(alreadyReady);
+      }
       return this.setSnapshot({
         phase: 'ready',
         version: candidate.version,
@@ -783,7 +900,7 @@ export class AutoUpdater {
       });
     }
 
-    if (!isSafeSingleFileName(candidate.asset.name)) {
+    if (!isSafeSingleFileName(chosenAsset.name)) {
       return this.setSnapshot({
         phase: 'manual',
         version: candidate.version,
@@ -802,11 +919,11 @@ export class AutoUpdater {
       message: null,
     });
 
-    const archivePath = path.join(this.stagedDir(), candidate.asset.name);
+    const archivePath = path.join(this.stagedDir(), chosenAsset.name);
     try {
       await fs.mkdir(this.stagedDir(), { recursive: true });
       const actualSha = await this.downloadAndHash(
-        candidate.asset.browser_download_url,
+        chosenAsset.browser_download_url,
         archivePath,
         userAgent,
       );
@@ -819,6 +936,43 @@ export class AutoUpdater {
           percent: null,
           releaseUrl: candidate.releaseUrl,
           message: 'Verificação SHA-256 do pacote baixado falhou.',
+        });
+      }
+
+      if (stageMode === 'installer') {
+        const { validMagic, sha256: installerSha } = await inspectExecutableFile(archivePath);
+        if (!validMagic || installerSha !== expectedSha256) {
+          await fs.rm(archivePath, { force: true });
+          return this.setSnapshot({
+            phase: 'failed',
+            version: candidate.version,
+            percent: null,
+            releaseUrl: candidate.releaseUrl,
+            message: 'Instalador baixado inválido ou corrompido.',
+          });
+        }
+
+        const ready: ReadyMetadata = {
+          mode: 'installer',
+          version: candidate.version,
+          extractedDir: this.stagedDir(),
+          exeName: chosenAsset.name,
+          exeSha256: installerSha,
+          archiveSha256: expectedSha256,
+          installerPath: archivePath,
+          releaseUrl: candidate.releaseUrl,
+          stagedAt: Date.now(),
+        };
+        await fs.mkdir(this.updatesDir(), { recursive: true });
+        await fs.writeFile(this.readyFilePath(), JSON.stringify(ready, null, 2), 'utf8');
+
+        this.log(`Instalador ${candidate.version} verificado e pronto para atualizar.`);
+        return this.setSnapshot({
+          phase: 'ready',
+          version: candidate.version,
+          percent: 100,
+          releaseUrl: candidate.releaseUrl,
+          message: null,
         });
       }
 
@@ -852,6 +1006,7 @@ export class AutoUpdater {
       }
 
       const ready: ReadyMetadata = {
+        mode: 'in-place',
         version: candidate.version,
         extractedDir,
         exeName,
@@ -862,6 +1017,7 @@ export class AutoUpdater {
       };
       await fs.mkdir(this.updatesDir(), { recursive: true });
       await fs.writeFile(this.readyFilePath(), JSON.stringify(ready, null, 2), 'utf8');
+      await this.writePendingApplyManifest(ready);
 
       this.log(`Atualização ${candidate.version} pronta para reiniciar e aplicar.`);
       return this.setSnapshot({
@@ -994,6 +1150,40 @@ export class AutoUpdater {
       throw new Error('Nenhuma atualização pronta para aplicar.');
     }
 
+    if (ready.mode === 'installer') {
+      if (typeof ready.installerPath !== 'string' || !fsSync.existsSync(ready.installerPath)) {
+        await fs.rm(this.readyFilePath(), { force: true }).catch(() => undefined);
+        throw new Error('Instalador preparado não encontrado.');
+      }
+      const realStagedDir = await fs.realpath(this.stagedDir());
+      const realInstaller = await fs.realpath(ready.installerPath);
+      if (!realInstaller.startsWith(`${realStagedDir}${path.sep}`)) {
+        await fs.rm(this.readyFilePath(), { force: true }).catch(() => undefined);
+        throw new Error('Instalador fora da área segura.');
+      }
+      const { validMagic, sha256 } = await inspectExecutableFile(realInstaller);
+      if (!validMagic || sha256 !== ready.exeSha256.toLowerCase()) {
+        await fs.rm(this.readyFilePath(), { force: true }).catch(() => undefined);
+        throw new Error('Integridade SHA-256 do instalador preparado falhou.');
+      }
+      await fs.rm(this.readyFilePath(), { force: true }).catch(() => undefined);
+      if (process.platform === 'win32') {
+        this.log(`Iniciando instalador oficial ${ready.version} para atualizar...`);
+        const child = spawn(realInstaller, ['/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LAUNCH=1'], {
+          stdio: 'ignore',
+          detached: true,
+        });
+        child.unref();
+        if (process.env.BALACOPAPO_UTIL_TAURI === '1') {
+          setTimeout(() => {
+            process.exit(0);
+          }, 250);
+          return { ok: true, restarting: true };
+        }
+      }
+      return { ok: true, restarting: false, manualRestart: true };
+    }
+
     const realExtractedBase = await fs.realpath(this.extractedBaseDir());
     const realExtractedDir = await fs.realpath(ready.extractedDir);
     if (
@@ -1011,24 +1201,14 @@ export class AutoUpdater {
       throw new Error('Integridade SHA-256 do executável preparado falhou.');
     }
 
-    const installDir = process.env.BALACOPAPO_UTIL_INSTALL_DIR?.trim() || '';
-    const installDirExists =
-      installDir.length > 0 &&
-      fsSync.existsSync(installDir) &&
-      fsSync.statSync(installDir).isDirectory();
+    const cap = detectUpdateCapability();
+    const manifestWritten = await this.writePendingApplyManifest({
+      ...ready,
+      extractedDir: realExtractedDir,
+      exeSha256: sha256,
+    });
 
-    if (installDirExists) {
-      const applyManifest = {
-        extractedDir: realExtractedDir,
-        exeName: ready.exeName,
-        exeSha256: sha256,
-        version: ready.version,
-      };
-      const applyFile = path.join(installDir, '.apply-update.json');
-      await fs.writeFile(applyFile, JSON.stringify(applyManifest, null, 2), 'utf8');
-    }
-
-    if (process.env.BALACOPAPO_UTIL_TAURI === '1' && installDirExists) {
+    if (cap.capability === 'auto' && manifestWritten) {
       this.log(`Reiniciando para aplicar atualização ${ready.version}...`);
       setTimeout(() => {
         process.exit(UPDATE_RESTART_EXIT_CODE);
