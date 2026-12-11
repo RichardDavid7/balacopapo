@@ -561,8 +561,13 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
             <b>Ferramentas &amp; Cache local</b>
             <div id="toolsInfo" class="muted" style="margin-top:4px">Verificando cache...</div>
           </div>
-          <button class="sec" id="btnClearCache">Limpar cache</button>
+          <div class="row">
+            <button class="sec" id="btnUpdateYtdlp">Atualizar yt-dlp</button>
+            <button class="sec" id="btnClearCache">Limpar cache</button>
+          </div>
         </div>
+        <div id="toolsErr" class="err-box"></div>
+        <div id="toolsOk" class="ok-box"></div>
       </div>
     </section>
 
@@ -1714,7 +1719,8 @@ async function loadCache() {
     const c = await api('/api/cache');
     const mb = (c.bytes / (1024 * 1024)).toFixed(1);
     const t = lastStatus?.tools;
-    const toolsTxt = t ? ' · yt-dlp e ffmpeg prontos' : '';
+    const ytVer = t?.ytdlpVersion ? ('yt-dlp ' + t.ytdlpVersion) : 'yt-dlp';
+    const toolsTxt = t ? (' · ' + ytVer + ' e ffmpeg prontos') : '';
     $('toolsInfo').textContent = c.files + ' arquivo(s) em cache (' + mb + ' MB)' + toolsTxt;
   } catch {}
 }
@@ -2272,6 +2278,26 @@ $('quickToggle').onclick = async () => {
   refresh();
 };
 $('btnClearCache').onclick = async () => { await api('/api/cache/clear', { method: 'POST' }); loadCache(); };
+$('btnUpdateYtdlp').onclick = async () => {
+  showBox('toolsErr', ''); showBox('toolsOk', '');
+  $('btnUpdateYtdlp').disabled = true;
+  try {
+    const r = await api('/api/tools/update-ytdlp', { method: 'POST' });
+    if (r.updated) {
+      showBox('toolsOk', 'yt-dlp atualizado: ' + (r.previousVersion || 'novo') + ' → ' + (r.currentVersion || 'mais recente') + '.');
+    } else if (r.currentVersion) {
+      showBox('toolsOk', 'yt-dlp já está na versão mais recente (' + r.currentVersion + ').');
+    } else {
+      showBox('toolsErr', 'Não foi possível verificar ou baixar o yt-dlp.');
+    }
+    await refresh();
+    await loadCache();
+  } catch (e) {
+    showBox('toolsErr', e.message);
+  } finally {
+    $('btnUpdateYtdlp').disabled = false;
+  }
+};
 $('btnClearLogs').onclick = async () => { await api('/api/logs/clear', { method: 'POST' }); refresh(); };
 $('btnCopyLogs').onclick = () => navigator.clipboard?.writeText($('logsBox').textContent || '');
 

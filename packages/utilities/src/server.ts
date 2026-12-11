@@ -111,6 +111,10 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       if (req.method === 'POST' && url === '/api/cache/clear') {
         return send(res, 200, { removed: await controller.clearCache() });
       }
+      if (req.method === 'POST' && url === '/api/tools/update-ytdlp') {
+        const result = await controller.updateYtdlpNow(true);
+        return send(res, 200, { ok: true, ...result });
+      }
       if (req.method === 'POST' && url === '/api/logs/clear') {
         controller.clearLogs();
         return send(res, 200, { ok: true });

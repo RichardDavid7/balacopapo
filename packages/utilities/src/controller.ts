@@ -17,7 +17,7 @@ import { appDataDir, cacheDir, settingsFile } from './paths.js';
 import { ChannelPlayer } from './player.js';
 import { TrackResolver } from './resolver.js';
 import { buildConfig, isMaskedSecret, type Settings } from './settings.js';
-import { ensureTools, type ToolPaths } from './tools.js';
+import { ensureTools, updateYtdlp, type ToolPaths, type YtdlpUpdateResult } from './tools.js';
 import { AutoUpdater, type UpdateChannel } from './updater.js';
 
 export type RunState = 'stopped' | 'starting' | 'running' | 'error';
@@ -99,6 +99,7 @@ export class Controller {
   private lifecycleToken = 0;
   private lifecycleChain: Promise<void> = Promise.resolve();
   private bridgeOccupiedError: string | null = null;
+  private ytdlpTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly home = appDataDir(), initialUpdateChannel?: UpdateChannel) {
     this.cache = new AudioCache(cacheDir(home), 2048 * 1024 * 1024);
@@ -158,6 +159,22 @@ export class Controller {
     const n = await this.cache.clear();
     this.log(`Cache limpo (${n} arquivo(s) removido(s))`);
     return n;
+  }
+
+  async updateYtdlpNow(force = true): Promise<YtdlpUpdateResult> {
+    const res = await updateYtdlp(this.home, this.log, {
+      force,
+      respectCooldown: !force,
+    });
+    if (res.currentVersion) {
+      if (this.tools) {
+        this.tools = { ...this.tools, ytdlpPath: res.ytdlpPath, ytdlpVersion: res.currentVersion };
+      }
+      if (this.currentCfg) {
+        this.currentCfg.ytdlpPath = res.ytdlpPath;
+      }
+    }
+    return res;
   }
 
   /** Testa URL + chave sem iniciar o worker. Requer escopo "music" ou "voice_bridge". */
@@ -228,7 +245,16 @@ export class Controller {
           this.state = 'stopped';
           return;
         }
-        const resolver = new TrackResolver(cfg, this.cache, this.dlna);
+        const resolver = new TrackResolver(cfg, this.cache, this.dlna, async () => {
+          const res = await this.updateYtdlpNow(false);
+          return res.updated ? res.ytdlpPath : null;
+        });
+
+        if (this.ytdlpTimer) clearInterval(this.ytdlpTimer);
+        this.ytdlpTimer = setInterval(() => {
+          void this.updateYtdlpNow(false).catch(() => undefined);
+        }, 12 * 60 * 60 * 1000);
+        this.ytdlpTimer.unref?.();
 
         const channels = this.info.voiceChannels.filter(
           (c) => cfg.channelIds.length === 0 || cfg.channelIds.includes(c.id),
@@ -275,6 +301,10 @@ export class Controller {
 
   private async stopLocked(): Promise<void> {
     this.loopToken++;
+    if (this.ytdlpTimer) {
+      clearInterval(this.ytdlpTimer);
+      this.ytdlpTimer = null;
+    }
     const api = this.currentApi;
     const players = [...this.players.values()];
     const bridgeChId = this.discordBridge.getStatus().balacopapoChannelId;

@@ -125,6 +125,7 @@ export class TrackResolver {
     private readonly cfg: UtilitiesConfig,
     private readonly cache: AudioCache,
     private readonly dlna?: DlnaRegistry,
+    private readonly onYtdlpFailure?: () => Promise<string | null>,
   ) {}
 
   private buildAllowedOrigins(): Set<string> | null {
@@ -229,7 +230,16 @@ export class TrackResolver {
       '--',
       url,
     ];
-    const json = await run(this.cfg.ytdlpPath, args, signal);
+    let json: string;
+    try {
+      json = await run(this.cfg.ytdlpPath, args, signal);
+    } catch (firstErr) {
+      if (signal?.aborted || !this.onYtdlpFailure) throw firstErr;
+      const updatedPath = await this.onYtdlpFailure().catch(() => null);
+      if (!updatedPath) throw firstErr;
+      this.cfg.ytdlpPath = updatedPath;
+      json = await run(this.cfg.ytdlpPath, args, signal);
+    }
     const file = await this.cache.find(key);
     if (!file) throw new Error('yt-dlp não gerou arquivo de áudio');
     const meta = parseYtdlpMeta(json);

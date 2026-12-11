@@ -107,9 +107,9 @@ jobs:
           NODE_NAME="node-v${NODE_VERSION}-${{ matrix.node-os }}-x64"
           curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_NAME}.${{ matrix.node-ext }}" -o node-archive
           if [ "${{ matrix.node-ext }}" = "zip" ]; then
-            unzip -q node-archive -d node-extract
+            mkdir -p node-extract && 7z x -y -onode-extract node-archive > /dev/null
           else
-            mkdir node-extract && tar -xf node-archive -C node-extract
+            mkdir -p node-extract && tar -xf node-archive -C node-extract
           fi
           cp -r node-extract/${NODE_NAME}/* dist/pkg/runtime/
 
