@@ -89,10 +89,12 @@ class BalacopapoBackgroundService : Service() {
     }
 
     override fun onTimeout(startId: Int) {
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
 
