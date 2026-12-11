@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.backspace.core.network.WsConnectionState
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,7 +21,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 class BalacopapoBackgroundService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+    )
     private lateinit var notificationManager: BalacopapoNotificationManager
     private var notificationsJob: Job? = null
 
@@ -30,33 +33,67 @@ class BalacopapoBackgroundService : Service() {
         notificationManager = BalacopapoNotificationManager(applicationContext)
 
         val container = (application as BackspaceApplication).container
-        ensureWebSocketConnected(container)
+        runCatching { ensureWebSocketConnected(container) }
 
         notificationsJob?.cancel()
         notificationsJob = serviceScope.launch {
             container.wsClient.notifications.collect { event ->
-                notificationManager.showNotification(event)
+                runCatching { notificationManager.showNotification(event) }
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Se o sistema reiniciou o serviço em segundo plano sem Intent explícito, encerra limpo
+        // em vez de tentar startForeground() em background (evita loop de ForegroundServiceStartNotAllowedException).
+        if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
         ensureNotificationChannel()
         val notification = buildSilentNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val startedForeground = runCatching {
+            when {
+                // Android 14/15+: remoteMessaging não tem o timeout fatal de 6h do dataSync
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
+                    )
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                    )
+                }
+                else -> {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!startedForeground) {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
         val container = (application as BackspaceApplication).container
-        ensureWebSocketConnected(container)
+        runCatching { ensureWebSocketConnected(container) }
 
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

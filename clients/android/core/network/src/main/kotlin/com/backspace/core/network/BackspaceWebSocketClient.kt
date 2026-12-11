@@ -27,6 +27,7 @@ import com.backspace.core.model.User
 import com.backspace.core.model.VoiceUserState
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,7 +123,9 @@ class BackspaceWebSocketClient(
     private val okHttpClient: OkHttpClient = restClient.okHttpClient,
     private val json: Json = restClient.json,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> },
+    )
     private val _snapshot = MutableStateFlow(RealtimeSnapshot())
     val snapshot: StateFlow<RealtimeSnapshot> = _snapshot.asStateFlow()
 

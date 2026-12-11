@@ -1,5 +1,6 @@
 package com.backspace.core.voice
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,11 +8,13 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 object VoiceServiceActions {
     const val ACTION_START = "com.backspace.voice.ACTION_START"
@@ -50,28 +53,33 @@ class VoiceForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        when (intent.action) {
             VoiceServiceActions.ACTION_TOGGLE_MUTE -> {
-                VoiceServiceControllerBridge.onToggleMute?.invoke()
-                return START_STICKY
+                runCatching { VoiceServiceControllerBridge.onToggleMute?.invoke() }
+                return START_NOT_STICKY
             }
             VoiceServiceActions.ACTION_TOGGLE_DEAFEN -> {
-                VoiceServiceControllerBridge.onToggleDeafen?.invoke()
-                return START_STICKY
+                runCatching { VoiceServiceControllerBridge.onToggleDeafen?.invoke() }
+                return START_NOT_STICKY
             }
             VoiceServiceActions.ACTION_DISCONNECT -> {
-                VoiceServiceControllerBridge.onDisconnect?.invoke()
-                stopSelf()
+                runCatching { VoiceServiceControllerBridge.onDisconnect?.invoke() }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
 
-        val channelName = intent?.getStringExtra(VoiceServiceActions.EXTRA_CHANNEL_NAME) ?: "Voz"
-        val spaceName = intent?.getStringExtra(VoiceServiceActions.EXTRA_SPACE_NAME) ?: "Balacopapo"
-        val isMuted = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_MUTED, false) ?: false
-        val isDeafened = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_DEAFENED, false) ?: false
-        val isScreenSharing = intent?.getBooleanExtra(VoiceServiceActions.EXTRA_IS_SCREEN_SHARING, false) ?: false
-        val bitrateKbps = intent?.getIntExtra(VoiceServiceActions.EXTRA_BITRATE_KBPS, 64) ?: 64
+        val channelName = intent.getStringExtra(VoiceServiceActions.EXTRA_CHANNEL_NAME) ?: "Voz"
+        val spaceName = intent.getStringExtra(VoiceServiceActions.EXTRA_SPACE_NAME) ?: "Balacopapo"
+        val isMuted = intent.getBooleanExtra(VoiceServiceActions.EXTRA_IS_MUTED, false)
+        val isDeafened = intent.getBooleanExtra(VoiceServiceActions.EXTRA_IS_DEAFENED, false)
+        val isScreenSharing = intent.getBooleanExtra(VoiceServiceActions.EXTRA_IS_SCREEN_SHARING, false)
+        val bitrateKbps = intent.getIntExtra(VoiceServiceActions.EXTRA_BITRATE_KBPS, 64)
 
         val notification = buildNotification(
             spaceName = spaceName,
@@ -81,18 +89,40 @@ class VoiceForegroundService : Service() {
             bitrateKbps = bitrateKbps,
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            var serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            if (isScreenSharing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        val startedForeground = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val hasMicPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                var serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                if (hasMicPerm) {
+                    serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                if (isScreenSharing && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                }
+                startForeground(NOTIFICATION_ID, notification, serviceTypes)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
             }
-            startForeground(NOTIFICATION_ID, notification, serviceTypes)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+
+        if (!startedForeground) {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -213,15 +243,19 @@ class VoiceForegroundService : Service() {
                 putExtra(VoiceServiceActions.EXTRA_IS_SCREEN_SHARING, isScreenSharing)
                 putExtra(VoiceServiceActions.EXTRA_BITRATE_KBPS, bitrateKbps)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, VoiceForegroundService::class.java))
+            runCatching {
+                context.stopService(Intent(context, VoiceForegroundService::class.java))
+            }
         }
     }
 }

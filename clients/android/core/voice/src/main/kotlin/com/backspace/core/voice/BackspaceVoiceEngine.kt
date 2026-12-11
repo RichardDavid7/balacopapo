@@ -61,6 +61,7 @@ import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -556,7 +557,9 @@ class BackspaceVoiceEngine(
     private val restClient: BackspaceRestClient,
     private val wsClient: BackspaceWebSocketClient,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> },
+    )
     private val audioRouter = VoiceAudioRouter(appContext)
     private val prefsStorage = AudioPreferencesStorage(appContext)
     private val uiSounds = VoiceUiSoundPlayer(appContext)
