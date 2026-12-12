@@ -57,7 +57,12 @@ export async function probeRemoteImageDimensions(
     const metadata = await sharp(buffer).metadata();
 
     if (metadata.width && metadata.height && metadata.width > 0 && metadata.height > 0) {
-      return { width: metadata.width, height: metadata.height };
+      const swapsAxes = typeof metadata.orientation === 'number'
+        && metadata.orientation >= 5
+        && metadata.orientation <= 8;
+      return swapsAxes
+        ? { width: metadata.height, height: metadata.width }
+        : { width: metadata.width, height: metadata.height };
     }
     return null;
   } catch {

@@ -22,6 +22,22 @@ let ffmpegCodecsCache: FfmpegCodecs | null = null;
 
 export const PROFILE_LIMITS = { avatar: 1024, icon: 1024, banner: 1920 } as const;
 
+/**
+ * Resolve display dimensions accounting for EXIF Orientation tags 5–8, which swap
+ * width and height (90° / 270° rotations and transposed/transverse mirrors).
+ */
+export function getOrientedDimensions(
+  metadata: { width?: number; height?: number; pageHeight?: number; orientation?: number },
+): { width: number; height: number } | null {
+  const rawW = metadata.width;
+  const rawH = metadata.pageHeight ?? metadata.height;
+  if (!rawW || !rawH) return null;
+  const swapsAxes = typeof metadata.orientation === 'number'
+    && metadata.orientation >= 5
+    && metadata.orientation <= 8;
+  return swapsAxes ? { width: rawH, height: rawW } : { width: rawW, height: rawH };
+}
+
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Detect whether a PNG file is an animated PNG (contains an `acTL` chunk before `IDAT`). */
@@ -126,10 +142,12 @@ export async function resizeProfileImage(
       return;
     }
 
+    const oriented = getOrientedDimensions(metadata) ?? { width, height: frameHeight };
+    const hasExifRotation = typeof metadata.orientation === 'number' && metadata.orientation > 1;
     const needsResize = type === 'banner'
-      ? width > maxDim
-      : (width > maxDim || frameHeight > maxDim);
-    if (!needsResize) return;
+      ? oriented.width > maxDim
+      : (oriented.width > maxDim || oriented.height > maxDim);
+    if (!needsResize && !hasExifRotation) return;
 
     const staticPipeline = type === 'banner'
       ? sharp(inputBuf).rotate().resize({ width: maxDim, withoutEnlargement: true })
@@ -469,9 +487,10 @@ export async function generateThumbnail(
   try {
     const image = sharp(originalPath);
     const metadata = await image.metadata();
+    const oriented = getOrientedDimensions(metadata);
 
     // Skip if the original is already small enough
-    if (!metadata.width || metadata.width <= THUMBNAIL_MAX_WIDTH) {
+    if (!oriented || oriented.width <= THUMBNAIL_MAX_WIDTH) {
       return null;
     }
 
@@ -484,7 +503,11 @@ export async function generateThumbnail(
     const thumbName = thumbFilename(originalFilename);
     const thumbPath = path.join(uploadDir, thumbName);
 
+    // Auto-orient pixels from EXIF Orientation before resizing, because Sharp
+    // strips EXIF metadata when writing WebP — without .rotate(), portrait
+    // camera photos render sideways in chat previews until opened full-size.
     await sharp(originalPath)
+      .rotate()
       .resize({ width: THUMBNAIL_MAX_WIDTH, withoutEnlargement: true })
       .webp(WEBP_THUMBNAIL_OPTIONS)
       .toFile(thumbPath);
@@ -552,10 +575,7 @@ export async function probeImageDimensions(
 
   try {
     const metadata = await sharp(filepath).metadata();
-    if (metadata.width && metadata.height) {
-      return { width: metadata.width, height: metadata.height };
-    }
-    return null;
+    return getOrientedDimensions(metadata);
   } catch {
     return null;
   }
