@@ -396,10 +396,39 @@ export function RemoteControlHostPopover({
   const allowRequests = useRemoteControlStore((s) => s.allowRequests);
   const activeControllersMap = useRemoteControlStore((s) => s.activeControllers);
   const activeControllers = Object.values(activeControllersMap);
-  const [gamepadCap, setGamepadCap] = useState<{ checked: boolean; available: boolean }>({
+  const [gamepadCap, setGamepadCap] = useState<{
+    checked: boolean;
+    available: boolean;
+    canInstallDriver: boolean;
+  }>({
     checked: false,
     available: true,
+    canInstallDriver: false,
   });
+  const [installingDriver, setInstallingDriver] = useState(false);
+  const [driverNotice, setDriverNotice] = useState<string | null>(null);
+
+  const probeGamepad = (forceRefresh = false) => {
+    if (!window.backspace?.getRemoteInputCapability) return;
+    void window.backspace
+      .getRemoteInputCapability(forceRefresh ? { forceRefresh: true } : undefined)
+      .then((cap) => {
+        if (cap) {
+          const isWindows = cap.platform === 'win32'
+            || cap.backend === 'win32_sendinput'
+            || (cap.platform === undefined && typeof window.backspace?.installVirtualGamepadDriver === 'function');
+          setGamepadCap({
+            checked: true,
+            available: cap.gamepadAvailable !== false,
+            canInstallDriver: isWindows && typeof window.backspace?.installVirtualGamepadDriver === 'function',
+          });
+          if (cap.gamepadAvailable !== false) {
+            setDriverNotice(null);
+          }
+        }
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -408,7 +437,14 @@ export function RemoteControlHostPopover({
       .getRemoteInputCapability()
       .then((cap) => {
         if (!cancelled && cap) {
-          setGamepadCap({ checked: true, available: cap.gamepadAvailable !== false });
+          const isWindows = cap.platform === 'win32'
+            || cap.backend === 'win32_sendinput'
+            || (cap.platform === undefined && typeof window.backspace?.installVirtualGamepadDriver === 'function');
+          setGamepadCap({
+            checked: true,
+            available: cap.gamepadAvailable !== false,
+            canInstallDriver: isWindows && typeof window.backspace?.installVirtualGamepadDriver === 'function',
+          });
         }
       })
       .catch(() => {});
@@ -416,6 +452,25 @@ export function RemoteControlHostPopover({
       cancelled = true;
     };
   }, []);
+
+  const handleInstallDriver = async () => {
+    const fn = window.backspace?.installVirtualGamepadDriver;
+    if (typeof fn !== 'function' || installingDriver) return;
+    setInstallingDriver(true);
+    setDriverNotice(null);
+    try {
+      const res = await fn();
+      if (res.ok) {
+        setDriverNotice(t('voice:remoteControl.driverInstallerLaunched'));
+      } else {
+        setDriverNotice(res.message || t('voice:remoteControl.driverInstallFailed'));
+      }
+    } catch {
+      setDriverNotice(t('voice:remoteControl.driverInstallFailed'));
+    } finally {
+      setInstallingDriver(false);
+    }
+  };
 
   const grantableWatchers = watchers.filter(
     (w) => !w.isLocal && !(w.userId in activeControllersMap),
@@ -473,8 +528,32 @@ export function RemoteControlHostPopover({
       </div>
 
       {gamepadCap.checked && !gamepadCap.available && (
-        <div className="text-[10px] text-txt-secondary bg-surface-channel border border-border-soft rounded-lg px-2.5 py-1.5 leading-snug">
-          {t('voice:remoteControl.vigemHint')}
+        <div className="text-[10px] text-txt-secondary bg-surface-channel border border-border-soft rounded-lg px-2.5 py-2 leading-snug space-y-1.5">
+          <div>{t('voice:remoteControl.vigemHint')}</div>
+          {gamepadCap.canInstallDriver && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={installingDriver}
+                onClick={() => { void handleInstallDriver(); }}
+                className="px-2 py-0.5 rounded text-[10px] font-semibold bg-accent-primary hover:bg-accent-primary/85 text-white transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {installingDriver
+                  ? t('voice:remoteControl.downloadingDriver')
+                  : t('voice:remoteControl.installDriverButton')}
+              </button>
+              <button
+                type="button"
+                onClick={() => probeGamepad(true)}
+                className="px-2 py-0.5 rounded text-[10px] font-semibold bg-surface-elevated hover:bg-interactive-hover border border-border-soft text-txt-secondary transition-colors cursor-pointer"
+              >
+                {t('voice:remoteControl.recheckDriverButton')}
+              </button>
+            </div>
+          )}
+          {driverNotice && (
+            <div className="text-[10px] text-accent-mint leading-snug">{driverNotice}</div>
+          )}
         </div>
       )}
 

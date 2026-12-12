@@ -94,4 +94,50 @@ describe('DesktopPanel auto-launch capability', () => {
       status: { phase: 'idle' },
     };
   });
+
+  it('renders virtual gamepad helper card, launches verified ViGEmBus installer, and rechecks driver status', async () => {
+    const getRemoteInputCapability = vi.fn()
+      .mockResolvedValueOnce({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: false,
+        gamepadBackend: 'none',
+        helperBinaryFound: true,
+        platform: 'win32',
+      })
+      .mockResolvedValueOnce({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: 'win32_vigem',
+        helperBinaryFound: true,
+        platform: 'win32',
+      });
+    const installVirtualGamepadDriver = vi.fn().mockResolvedValue({ ok: true, launched: true, version: '1.22.0' });
+    const openVirtualGamepadDriverPage = vi.fn().mockResolvedValue(undefined);
+
+    installHost(false);
+    Object.assign(window.backspace as unknown as Record<string, unknown>, {
+      getRemoteInputCapability,
+      installVirtualGamepadDriver,
+      openVirtualGamepadDriverPage,
+    });
+
+    render(<DesktopPanel />);
+
+    expect(await screen.findByText('Remote Control & Virtual Gamepads')).toBeInTheDocument();
+    expect(await screen.findByText('Driver required')).toBeInTheDocument();
+
+    const installBtn = screen.getByRole('button', { name: 'Download & install ViGEmBus 1.22.0' });
+    installBtn.click();
+
+    await waitFor(() => expect(installVirtualGamepadDriver).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/Official installer opened/i)).toBeInTheDocument();
+
+    const recheckBtn = screen.getByRole('button', { name: 'Check again' });
+    recheckBtn.click();
+
+    await waitFor(() => expect(getRemoteInputCapability).toHaveBeenCalledWith({ forceRefresh: true }));
+    expect(await screen.findByText('Active driver: ViGEmBus')).toBeInTheDocument();
+  });
 });

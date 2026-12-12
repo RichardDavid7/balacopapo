@@ -771,6 +771,28 @@
       "scaleLabel": "Overlay-Größe",
       "alertDurationLabel": "Dauer der Kurzhinweise",
       "alertDurationSeconds": "{{value}} Sek."
+    },
+    "remoteControl": {
+      "title": "Fernsteuerung & virtuelle Controller",
+      "description": "Maus, Tastatur und bis zu 4 virtuelle Xbox-Controller bei Bildschirmfreigaben teilen.",
+      "recheck": "Erneut prüfen",
+      "checking": "Wird geprüft…",
+      "mouseKeyboardLabel": "Maus & Tastatur",
+      "gamepadLabel": "Virtuelle Xbox-Controller (1–4)",
+      "activeDriver": "Aktiver Treiber: {{driver}}",
+      "statusReady": "Bereit",
+      "statusDriverRequired": "Treiber erforderlich",
+      "statusUnavailable": "Nicht verfügbar",
+      "driverHintWindows": "Für virtuelle Xbox-Controller (1–4) ist der signierte Treiber ViGEmBus 1.22.0 (WHQL, Windows 10/11 & Kernisolierung kompatibel) erforderlich. Ein bereits installiertes WinUHid wird ebenfalls automatisch erkannt.",
+      "driverHintOtherOs": "Virtuelle Xbox-Controller werden derzeit nur unter Windows unterstützt.",
+      "installDriver": "ViGEmBus 1.22.0 herunterladen & installieren",
+      "downloadingDriver": "Verifiziertes Installationsprogramm wird heruntergeladen…",
+      "openReleasePage": "Offizielle Seite öffnen",
+      "installerLaunched": "Installationsprogramm gestartet. Schließe die Einrichtung in Windows ab und klicke dann auf „Erneut prüfen“.",
+      "installError": "Installationsprogramm konnte nicht automatisch gestartet werden: {{reason}}. Öffne alternativ die offizielle Seite.",
+      "errorDownload": "Download fehlgeschlagen",
+      "errorIntegrity": "Prüfsummenprüfung fehlgeschlagen",
+      "uacNote": "Hinweis: Spiele, die als Administrator laufen, blockieren Eingaben normaler Apps unter Windows (UIPI). Drücke jederzeit Strg+Alt+Esc zum Beenden der Fernsteuerung."
     }
   },
   "desktopDownload": {

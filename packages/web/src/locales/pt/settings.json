@@ -772,6 +772,28 @@
       "scaleLabel": "Tamanho da sobreposição",
       "alertDurationLabel": "Duração dos avisos rápidos",
       "alertDurationSeconds": "{{value}} seg"
+    },
+    "remoteControl": {
+      "title": "Controle Remoto e Controles Virtuais",
+      "description": "Permite compartilhar mouse, teclado e até 4 controles virtuais Xbox durante transmissões de tela.",
+      "recheck": "Verificar novamente",
+      "checking": "Verificando…",
+      "mouseKeyboardLabel": "Mouse e teclado",
+      "gamepadLabel": "Controles virtuais Xbox (1–4)",
+      "activeDriver": "Driver ativo: {{driver}}",
+      "statusReady": "Pronto",
+      "statusDriverRequired": "Driver necessário",
+      "statusUnavailable": "Indisponível",
+      "driverHintWindows": "Controles virtuais Xbox (1–4) precisam do driver assinado ViGEmBus 1.22.0 (WHQL, compatível com Windows 10/11 e Isolamento de Núcleo). Se o WinUHid já estiver instalado, ele também é reconhecido automaticamente.",
+      "driverHintOtherOs": "Controles virtuais Xbox estão disponíveis atualmente para hosts no Windows.",
+      "installDriver": "Baixar e instalar ViGEmBus 1.22.0",
+      "downloadingDriver": "Baixando instalador verificado…",
+      "openReleasePage": "Abrir página oficial",
+      "installerLaunched": "Instalador oficial aberto! Conclua a instalação no Windows e clique em \"Verificar novamente\".",
+      "installError": "Não foi possível executar o instalador automaticamente: {{reason}}. Você pode abrir a página oficial.",
+      "errorDownload": "Falha no download",
+      "errorIntegrity": "Falha na verificação de integridade (SHA-256)",
+      "uacNote": "Dica: jogos executados como Administrador bloqueiam entrada de apps comuns no Windows (UIPI). Pressione Ctrl+Alt+Esc a qualquer momento para encerrar o controle remoto."
     }
   },
   "desktopDownload": {

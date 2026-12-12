@@ -42,6 +42,10 @@ import {
   type RemoteMouseInputEvent,
 } from './remoteInputInjector';
 import {
+  downloadAndLaunchViGEmBusInstaller,
+  VIGEMBUS_RELEASE_PAGE_URL,
+} from './gamepadDriverSetup';
+import {
   buildTaskbarOverlayPng,
   compositeBgraStatusDots,
   formatTrayTooltip,
@@ -1221,9 +1225,37 @@ function registerIpcHandlers(): void {
   });
 
   // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow mainFrame + OS confirmation)
-  ipcMain.handle('remote-input:capability', (event) => {
-    if (!isTrustedMainFrame(event)) return { available: false, backend: 'none' };
-    return remoteInputInjector.probeCapabilityAsync();
+  let gamepadDriverInstallInFlight = false;
+  ipcMain.handle('remote-input:capability', (event, opts?: { forceRefresh?: boolean }) => {
+    if (!isTrustedMainFrame(event)) {
+      return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
+    }
+    return remoteInputInjector.probeCapabilityAsync(Boolean(opts?.forceRefresh));
+  });
+  ipcMain.handle('remote-input:install-gamepad-driver', async (event) => {
+    if (!isTrustedMainFrame(event)) {
+      return { ok: false, errorCode: 'launch_failed', message: 'Untrusted frame' };
+    }
+    if (gamepadDriverInstallInFlight) {
+      return { ok: false, errorCode: 'already_in_progress', message: 'Installer download already in progress' };
+    }
+    gamepadDriverInstallInFlight = true;
+    try {
+      const result = await downloadAndLaunchViGEmBusInstaller({
+        tempDir: app.getPath('temp'),
+        openPathFn: (filePath) => shell.openPath(filePath),
+      });
+      if (result.ok) {
+        remoteInputInjector.invalidateGamepadProbeCache();
+      }
+      return result;
+    } finally {
+      gamepadDriverInstallInFlight = false;
+    }
+  });
+  ipcMain.handle('remote-input:open-gamepad-driver-page', async (event) => {
+    if (!isTrustedMainFrame(event)) return;
+    await shell.openExternal(VIGEMBUS_RELEASE_PAGE_URL);
   });
   ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null, sourceId?: string | null) => {
     if (!isTrustedMainFrame(event)) return;

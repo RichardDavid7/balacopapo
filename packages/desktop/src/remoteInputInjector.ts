@@ -50,6 +50,8 @@ export interface RemoteInputCapability {
   backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
   gamepadAvailable?: boolean;
   gamepadBackend?: GamepadBackendKind;
+  helperBinaryFound?: boolean;
+  platform?: NodeJS.Platform;
 }
 
 export interface DisplayRect {
@@ -372,6 +374,10 @@ export class RemoteInputInjector {
     this.displayGeometryCache = null;
   }
 
+  invalidateGamepadProbeCache(): void {
+    this.cachedGamepadProbe = null;
+  }
+
   heartbeat(): void {
     if (!this.armed) return;
     this.refreshKeyWatchdog();
@@ -393,6 +399,8 @@ export class RemoteInputInjector {
         backend: 'win32_sendinput',
         gamepadAvailable: gp.available,
         gamepadBackend: gp.backend,
+        helperBinaryFound: this.findRustBinaryFn() !== null,
+        platform: this.platform,
       };
     }
     if (this.platform === 'linux') {
@@ -403,19 +411,31 @@ export class RemoteInputInjector {
           backend: 'linux_xdotool',
           gamepadAvailable: false,
           gamepadBackend: 'none',
+          platform: this.platform,
         };
       }
     }
-    return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
+    return {
+      available: false,
+      backend: 'none',
+      gamepadAvailable: false,
+      gamepadBackend: 'none',
+      platform: this.platform,
+    };
   }
 
-  async probeCapabilityAsync(): Promise<RemoteInputCapability> {
+  async probeCapabilityAsync(forceRefresh = false): Promise<RemoteInputCapability> {
+    if (forceRefresh) {
+      this.cachedGamepadProbe = null;
+    }
     if (this.customBackend) {
       return {
         available: true,
         backend: 'win32_sendinput',
         gamepadAvailable: true,
         gamepadBackend: 'win32_vigem',
+        helperBinaryFound: true,
+        platform: this.platform,
       };
     }
     if (this.platform === 'win32') {
@@ -425,6 +445,8 @@ export class RemoteInputInjector {
         backend: 'win32_sendinput',
         gamepadAvailable: gp.available,
         gamepadBackend: gp.backend,
+        helperBinaryFound: this.findRustBinaryFn() !== null,
+        platform: this.platform,
       };
     }
     if (this.platform === 'linux') {
@@ -435,10 +457,17 @@ export class RemoteInputInjector {
           backend: 'linux_xdotool',
           gamepadAvailable: false,
           gamepadBackend: 'none',
+          platform: this.platform,
         };
       }
     }
-    return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
+    return {
+      available: false,
+      backend: 'none',
+      gamepadAvailable: false,
+      gamepadBackend: 'none',
+      platform: this.platform,
+    };
   }
 
   private parseGamepadProbeOutput(stdout: string): { available: boolean; backend: GamepadBackendKind } {

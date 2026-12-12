@@ -771,6 +771,28 @@
       "scaleLabel": "Overlay size",
       "alertDurationLabel": "Quick alert duration",
       "alertDurationSeconds": "{{value}} s"
+    },
+    "remoteControl": {
+      "title": "Remote Control & Virtual Gamepads",
+      "description": "Share mouse, keyboard, and up to 4 virtual Xbox controllers during screen shares.",
+      "recheck": "Check again",
+      "checking": "Checking…",
+      "mouseKeyboardLabel": "Mouse & keyboard",
+      "gamepadLabel": "Virtual Xbox controllers (1–4)",
+      "activeDriver": "Active driver: {{driver}}",
+      "statusReady": "Ready",
+      "statusDriverRequired": "Driver required",
+      "statusUnavailable": "Unavailable",
+      "driverHintWindows": "Virtual Xbox controllers (1–4) require the signed ViGEmBus 1.22.0 driver (WHQL, Windows 10/11 & Core Isolation compatible). WinUHid is also supported automatically if already installed.",
+      "driverHintOtherOs": "Virtual Xbox controllers are currently supported on Windows hosts.",
+      "installDriver": "Download & install ViGEmBus 1.22.0",
+      "downloadingDriver": "Downloading verified installer…",
+      "openReleasePage": "Open official page",
+      "installerLaunched": "Official installer opened. Finish setup in Windows, then click \"Check again\".",
+      "installError": "Could not run the installer automatically: {{reason}}. You can open the official page instead.",
+      "errorDownload": "Download failed",
+      "errorIntegrity": "Checksum verification failed",
+      "uacNote": "Tip: games running as Administrator block input from standard apps on Windows (UIPI). Press Ctrl+Alt+Esc anytime to stop remote control."
     }
   },
   "desktopDownload": {

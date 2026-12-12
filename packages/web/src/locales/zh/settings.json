@@ -770,6 +770,28 @@
       "scaleLabel": "悬浮层大小",
       "alertDurationLabel": "提示持续时间",
       "alertDurationSeconds": "{{value}} 秒"
+    },
+    "remoteControl": {
+      "title": "远程控制与虚拟手柄",
+      "description": "在屏幕共享期间共享鼠标、键盘以及最多 4 个虚拟 Xbox 手柄。",
+      "recheck": "重新检测",
+      "checking": "检测中…",
+      "mouseKeyboardLabel": "鼠标与键盘",
+      "gamepadLabel": "虚拟 Xbox 手柄（1–4）",
+      "activeDriver": "当前驱动：{{driver}}",
+      "statusReady": "就绪",
+      "statusDriverRequired": "需要驱动",
+      "statusUnavailable": "不可用",
+      "driverHintWindows": "虚拟 Xbox 手柄（1–4）需要已签名的 ViGEmBus 1.22.0 驱动（WHQL 签名，兼容 Windows 10/11 与内核隔离）。若已安装 WinUHid 也会自动识别。",
+      "driverHintOtherOs": "虚拟 Xbox 手柄目前仅支持 Windows 主机。",
+      "installDriver": "下载并安装 ViGEmBus 1.22.0",
+      "downloadingDriver": "正在下载已校验的安装程序…",
+      "openReleasePage": "打开官方页面",
+      "installerLaunched": "已启动官方安装程序。请在 Windows 中完成安装，然后点击“重新检测”。",
+      "installError": "无法自动启动安装程序：{{reason}}。您也可以打开官方页面手动下载。",
+      "errorDownload": "下载失败",
+      "errorIntegrity": "校验和验证失败",
+      "uacNote": "提示：以管理员身份运行的游戏在 Windows 中会拦截普通应用的输入（UIPI）。随时可按 Ctrl+Alt+Esc 立即停止远程控制。"
     }
   },
   "desktopDownload": {

@@ -263,12 +263,23 @@ interface BackspaceElectronAPI {
   stopNativeStreamEngine?: (role?: 'host' | 'viewer' | 'all') => Promise<void>;
 
   // Phase 8C: Native Remote Input Injection (strictly opt-in & gated by armed state)
-  getRemoteInputCapability?: () => Promise<{
+  getRemoteInputCapability?: (opts?: { forceRefresh?: boolean }) => Promise<{
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
     gamepadAvailable?: boolean;
     gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
+    helperBinaryFound?: boolean;
+    platform?: string;
   }>;
+  installVirtualGamepadDriver?: () => Promise<{
+    ok: boolean;
+    launched?: boolean;
+    version?: string;
+    filePath?: string;
+    errorCode?: 'unsupported_platform' | 'already_in_progress' | 'download_failed' | 'integrity_mismatch' | 'launch_failed';
+    message?: string;
+  }>;
+  openVirtualGamepadDriverPage?: () => Promise<void>;
   setRemoteInputArmed?: (armed: boolean, displayId?: string | null, sourceId?: string | null) => void;
   injectRemoteMouse?: (payload: {
     x: number;

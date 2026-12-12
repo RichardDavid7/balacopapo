@@ -257,13 +257,21 @@ contextBridge.exposeInMainWorld('backspace', {
   },
 
   // Phase 8C: Native Remote Input Injection (strictly opt-in & gated by main-process armed state)
-  getRemoteInputCapability: (): Promise<{
+  getRemoteInputCapability: (opts?: { forceRefresh?: boolean }): Promise<{
     available: boolean;
     backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
     gamepadAvailable?: boolean;
     gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
+    helperBinaryFound?: boolean;
+    platform?: string;
   }> => {
-    return ipcRenderer.invoke('remote-input:capability');
+    return ipcRenderer.invoke('remote-input:capability', opts);
+  },
+  installVirtualGamepadDriver: (): Promise<import('./gamepadDriverSetup').GamepadDriverInstallResult> => {
+    return ipcRenderer.invoke('remote-input:install-gamepad-driver');
+  },
+  openVirtualGamepadDriverPage: (): Promise<void> => {
+    return ipcRenderer.invoke('remote-input:open-gamepad-driver-page');
   },
   setRemoteInputArmed: (armed: boolean, displayId?: string | null, sourceId?: string | null): void => {
     ipcRenderer.send('remote-input:arm', armed === true, displayId, sourceId);

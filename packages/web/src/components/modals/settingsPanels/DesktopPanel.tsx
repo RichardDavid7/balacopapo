@@ -16,11 +16,21 @@ interface OverlayDisplayOption {
   isPrimary: boolean;
 }
 
+interface RemoteInputCapabilityState {
+  available: boolean;
+  backend: 'win32_sendinput' | 'linux_xdotool' | 'linux_ydotool' | 'none';
+  gamepadAvailable?: boolean;
+  gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
+  helperBinaryFound?: boolean;
+  platform?: string;
+}
+
 interface DesktopHostCache {
   sandboxed?: boolean;
   autoLaunch?: { openAtLogin: boolean; startMinimized: boolean };
   backgroundUnload?: boolean;
   overlayDisplays?: OverlayDisplayOption[];
+  remoteInputCapability?: RemoteInputCapabilityState;
 }
 
 // Per-bridge cache so revisiting the Desktop settings tab renders immediately
@@ -767,6 +777,233 @@ function BackgroundUnloadSettings() {
   );
 }
 
+function formatGamepadBackendName(
+  backend: RemoteInputCapabilityState['gamepadBackend'],
+): string {
+  switch (backend) {
+    case 'win32_vigem':
+      return 'ViGEmBus';
+    case 'win32_winuhid':
+      return 'WinUHid';
+    case 'win32_winrt_injector':
+      return 'WinRT InputInjector';
+    default:
+      return '';
+  }
+}
+
+function RemoteControlSettings() {
+  const { t } = useTranslation('settings');
+  const hasProbe = typeof window.backspace?.getRemoteInputCapability === 'function';
+  const [cap, setCap] = useState<RemoteInputCapabilityState | null>(
+    () => readDesktopCache()?.remoteInputCapability ?? null,
+  );
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installNotice, setInstallNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+
+  const probe = async (forceRefresh = false) => {
+    const fn = window.backspace?.getRemoteInputCapability;
+    if (typeof fn !== 'function') return;
+    setChecking(true);
+    try {
+      const next = await fn(forceRefresh ? { forceRefresh: true } : undefined);
+      if (next) {
+        writeDesktopCache({ remoteInputCapability: next });
+        setCap(next);
+        if (next.gamepadAvailable) {
+          setInstallNotice(null);
+        }
+      }
+    } catch {
+      // ignore probe failure
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!hasProbe) return;
+    void probe(false);
+  }, [hasProbe]);
+
+  if (!hasProbe) return null;
+
+  const isWindows = cap?.platform === 'win32'
+    || cap?.backend === 'win32_sendinput'
+    || (cap?.platform === undefined && typeof window.backspace?.installVirtualGamepadDriver === 'function');
+  const canDownloadDriver = isWindows && typeof window.backspace?.installVirtualGamepadDriver === 'function';
+  const canOpenReleasePage = typeof window.backspace?.openVirtualGamepadDriverPage === 'function';
+
+  const handleInstallDriver = async () => {
+    const fn = window.backspace?.installVirtualGamepadDriver;
+    if (typeof fn !== 'function' || installing) return;
+    setInstalling(true);
+    setInstallNotice(null);
+    try {
+      const res = await fn();
+      if (res.ok) {
+        setInstallNotice({
+          kind: 'success',
+          text: t('desktop.remoteControl.installerLaunched'),
+        });
+      } else {
+        const reason = res.errorCode === 'integrity_mismatch'
+          ? t('desktop.remoteControl.errorIntegrity')
+          : res.message || t('desktop.remoteControl.errorDownload');
+        setInstallNotice({
+          kind: 'error',
+          text: t('desktop.remoteControl.installError', { reason }),
+        });
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t('desktop.remoteControl.errorDownload');
+      setInstallNotice({
+        kind: 'error',
+        text: t('desktop.remoteControl.installError', { reason }),
+      });
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const backendLabel = cap?.backend === 'win32_sendinput'
+    ? 'Windows SendInput'
+    : cap?.backend === 'linux_xdotool'
+      ? 'Linux xdotool'
+      : cap?.backend === 'linux_ydotool'
+        ? 'Linux ydotool'
+        : null;
+  const gamepadBackendLabel = formatGamepadBackendName(cap?.gamepadBackend);
+
+  return (
+    <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm font-medium text-txt-primary">{t('desktop.remoteControl.title')}</div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('desktop.remoteControl.description')}</div>
+        </div>
+        <button
+          type="button"
+          disabled={checking}
+          onClick={() => { void probe(true); }}
+          className="px-3 py-1.5 text-xs font-medium text-txt-secondary hover:text-txt-primary bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-40 shrink-0 cursor-pointer"
+        >
+          {checking ? t('desktop.remoteControl.checking') : t('desktop.remoteControl.recheck')}
+        </button>
+      </div>
+
+      <div className="border-t border-white/[0.04]" />
+
+      {/* Mouse & Keyboard status */}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-sm text-txt-primary">{t('desktop.remoteControl.mouseKeyboardLabel')}</div>
+          {backendLabel && (
+            <div className="text-xs text-txt-tertiary mt-0.5">{backendLabel}</div>
+          )}
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+            cap === null
+              ? 'bg-white/[0.04] border-white/[0.08] text-txt-tertiary'
+              : cap.available
+                ? 'bg-accent-mint/15 border-accent-mint/30 text-accent-mint'
+                : 'bg-accent-amber/15 border-accent-amber/30 text-accent-amber'
+          }`}
+        >
+          {cap === null
+            ? t('desktop.remoteControl.checking')
+            : cap.available
+              ? t('desktop.remoteControl.statusReady')
+              : t('desktop.remoteControl.statusUnavailable')}
+        </span>
+      </div>
+
+      {/* Virtual Gamepad (1–4) status */}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-sm text-txt-primary">{t('desktop.remoteControl.gamepadLabel')}</div>
+          {cap?.gamepadAvailable && gamepadBackendLabel && (
+            <div className="text-xs text-txt-tertiary mt-0.5">
+              {t('desktop.remoteControl.activeDriver', { driver: gamepadBackendLabel })}
+            </div>
+          )}
+        </div>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+            cap === null
+              ? 'bg-white/[0.04] border-white/[0.08] text-txt-tertiary'
+              : cap.gamepadAvailable
+                ? 'bg-accent-mint/15 border-accent-mint/30 text-accent-mint'
+                : 'bg-accent-amber/15 border-accent-amber/30 text-accent-amber'
+          }`}
+        >
+          {cap === null
+            ? t('desktop.remoteControl.checking')
+            : cap.gamepadAvailable
+              ? t('desktop.remoteControl.statusReady')
+              : isWindows
+                ? t('desktop.remoteControl.statusDriverRequired')
+                : t('desktop.remoteControl.statusUnavailable')}
+        </span>
+      </div>
+
+      {cap !== null && !cap.gamepadAvailable && (
+        <div className="rounded-lg bg-surface-channel/70 border border-white/[0.06] p-3 space-y-2.5">
+          <p className="text-xs text-txt-secondary leading-relaxed">
+            {isWindows
+              ? t('desktop.remoteControl.driverHintWindows')
+              : t('desktop.remoteControl.driverHintOtherOs')}
+          </p>
+
+          {(canDownloadDriver || canOpenReleasePage) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canDownloadDriver && (
+                <button
+                  type="button"
+                  disabled={installing}
+                  onClick={() => { void handleInstallDriver(); }}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-accent-primary hover:bg-accent-primary/85 rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {installing
+                    ? t('desktop.remoteControl.downloadingDriver')
+                    : t('desktop.remoteControl.installDriver')}
+                </button>
+              )}
+              {canOpenReleasePage && (
+                <button
+                  type="button"
+                  onClick={() => { void window.backspace?.openVirtualGamepadDriverPage?.(); }}
+                  className="px-3 py-1.5 text-xs font-medium text-txt-secondary hover:text-txt-primary bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors cursor-pointer"
+                >
+                  {t('desktop.remoteControl.openReleasePage')}
+                </button>
+              )}
+            </div>
+          )}
+
+          {installNotice && (
+            <p
+              className={`text-xs leading-relaxed ${
+                installNotice.kind === 'success' ? 'text-accent-mint' : 'text-accent-amber'
+              }`}
+            >
+              {installNotice.text}
+            </p>
+          )}
+        </div>
+      )}
+
+      {isWindows && (
+        <p className="text-[11px] text-txt-tertiary leading-relaxed">
+          {t('desktop.remoteControl.uacNote')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function DesktopPanel() {
   const { t } = useTranslation('settings');
   const initialize = useUpdateStore((s) => s.initialize);
@@ -822,6 +1059,7 @@ export function DesktopPanel() {
           </button>
         </div>
       </div>
+      <RemoteControlSettings />
       <OverlaySettings />
     </div>
   );

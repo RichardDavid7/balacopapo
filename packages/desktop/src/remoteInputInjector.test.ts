@@ -443,6 +443,8 @@ describe('remoteInputInjector (Phase 8C)', () => {
         backend: 'win32_sendinput',
         gamepadAvailable: true,
         gamepadBackend: 'win32_vigem',
+        helperBinaryFound: true,
+        platform: 'win32',
       });
       expect(r2).toEqual(r1);
 
@@ -468,6 +470,25 @@ describe('remoteInputInjector (Phase 8C)', () => {
         backend: 'win32_sendinput',
         gamepadAvailable: false,
         gamepadBackend: 'none',
+        helperBinaryFound: true,
+        platform: 'win32',
+      });
+
+      // forceRefresh bypasses the 60s cache immediately (used after driver installation)
+      const p4 = injector.probeCapabilityAsync(true);
+      expect(execFileFn).toHaveBeenCalledTimes(3);
+      pendingCallbacks.shift()!(
+        null,
+        '{"mouseKeyboard":true,"gamepad":true,"gamepadBackend":"win32_vigem"}\n',
+        '',
+      );
+      expect(await p4).toEqual({
+        available: true,
+        backend: 'win32_sendinput',
+        gamepadAvailable: true,
+        gamepadBackend: 'win32_vigem',
+        helperBinaryFound: true,
+        platform: 'win32',
       });
     } finally {
       vi.useRealTimers();
@@ -500,6 +521,8 @@ describe('remoteInputInjector (Phase 8C)', () => {
         backend: 'win32_sendinput',
         gamepadAvailable: true,
         gamepadBackend: expectedBackend,
+        helperBinaryFound: true,
+        platform: 'win32',
       });
     }
   });
