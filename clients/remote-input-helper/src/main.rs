@@ -114,21 +114,26 @@ mod win_input {
             METHOD_BUFFERED,
             FILE_WRITE_DATA,
         );
-        pub const IOCTL_XUSB_SUBMIT_REPORT: u32 = ctl_code(
+        pub const IOCTL_VIGEM_WAIT_DEVICE_READY: u32 = ctl_code(
             FILE_DEVICE_BUSENUM,
-            IOCTL_VIGEM_BASE + 0x005,
+            IOCTL_VIGEM_BASE + 0x003,
             METHOD_BUFFERED,
             FILE_WRITE_DATA,
         );
-        pub const IOCTL_VIGEM_WAIT_DEVICE_READY: u32 = ctl_code(
+        // Target-specific ViGEmBus IOCTLs start at IOCTL_VIGEM_BASE + 0x200 (0xA01):
+        //   +0x200: IOCTL_XUSB_REQUEST_NOTIFICATION
+        //   +0x201: IOCTL_DS4_REQUEST_NOTIFICATION
+        //   +0x202: IOCTL_XUSB_SUBMIT_REPORT (0x002AA80C)
+        //   +0x206: IOCTL_XUSB_GET_USER_INDEX (0x002AE81C)
+        pub const IOCTL_XUSB_SUBMIT_REPORT: u32 = ctl_code(
             FILE_DEVICE_BUSENUM,
-            IOCTL_VIGEM_BASE + 0x007,
+            IOCTL_VIGEM_BASE + 0x202,
             METHOD_BUFFERED,
             FILE_WRITE_DATA,
         );
         pub const IOCTL_XUSB_GET_USER_INDEX: u32 = ctl_code(
             FILE_DEVICE_BUSENUM,
-            IOCTL_VIGEM_BASE + 0x008,
+            IOCTL_VIGEM_BASE + 0x206,
             METHOD_BUFFERED,
             FILE_READ_DATA | FILE_WRITE_DATA,
         );
@@ -414,7 +419,7 @@ mod win_input {
                     size_of::<VigemWaitDeviceReady>() as u32,
                     null_mut(),
                     0,
-                    400,
+                    2000,
                 );
                 true
             }
@@ -2327,9 +2332,9 @@ mod win_input {
             assert_eq!(vigem::IOCTL_VIGEM_PLUGIN_TARGET, 0x002A_A004);
             assert_eq!(vigem::IOCTL_VIGEM_UNPLUG_TARGET, 0x002A_A008);
             assert_eq!(vigem::IOCTL_VIGEM_CHECK_VERSION, 0x002A_A00C);
-            assert_eq!(vigem::IOCTL_XUSB_SUBMIT_REPORT, 0x002A_A018);
-            assert_eq!(vigem::IOCTL_VIGEM_WAIT_DEVICE_READY, 0x002A_A020);
-            assert_eq!(vigem::IOCTL_XUSB_GET_USER_INDEX, 0x002A_E024);
+            assert_eq!(vigem::IOCTL_VIGEM_WAIT_DEVICE_READY, 0x002A_A010);
+            assert_eq!(vigem::IOCTL_XUSB_SUBMIT_REPORT, 0x002A_A80C);
+            assert_eq!(vigem::IOCTL_XUSB_GET_USER_INDEX, 0x002A_E81C);
 
             assert_eq!(size_of::<vigem::VigemCheckVersion>(), 8);
             assert_eq!(size_of::<vigem::VigemPluginTarget>(), 16);
