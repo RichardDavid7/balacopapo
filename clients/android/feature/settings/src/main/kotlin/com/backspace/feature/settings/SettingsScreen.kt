@@ -111,6 +111,8 @@ fun SettingsScreen(
     LaunchedEffect(instanceUrl, jwtToken) {
         runCatching { restClient.getStreamingLimits(instanceUrl, jwtToken) }
             .onSuccess { instanceLimits = it }
+        runCatching { restClient.getCurrentUser(instanceUrl, jwtToken) }
+            .onSuccess { me -> wsClient.updateCurrentUserLocal(me) }
     }
 
     // Se abrir o menu de Instância, ele gerencia seu próprio TopAppBar e BackHandler

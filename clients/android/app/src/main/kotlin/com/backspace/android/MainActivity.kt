@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.KeyEvent
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        setIncomingCallLockScreenAccess(false)
         deepLinkUriState.value = intent?.data
         isInPipModeState.value = isInPictureInPictureMode
         val container = (application as BackspaceApplication).container
@@ -106,6 +108,22 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isInPipModeState.value = isInPictureInPictureMode
+    }
+
+    fun setIncomingCallLockScreenAccess(active: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(active)
+            setTurnScreenOn(active)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (active) {
+                window.addFlags(flags)
+            } else {
+                window.clearFlags(flags)
+            }
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -288,6 +306,17 @@ private fun BackspaceRootApp(
     val startDestination = if (session != null) "home" else "auth"
     val rootSnapshot by container.wsClient.snapshot.collectAsStateWithLifecycle()
     val incomingCall = rootSnapshot.incomingCall
+
+    // Só permite exibir sobre a tela de bloqueio enquanto uma chamada recebida estiver tocando
+    val hasActiveIncomingCall = incomingCall != null && session != null
+    LaunchedEffect(hasActiveIncomingCall) {
+        (context as? MainActivity)?.setIncomingCallLockScreenAccess(hasActiveIncomingCall)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            (context as? MainActivity)?.setIncomingCallLockScreenAccess(false)
+        }
+    }
 
     val inviteCodeToConfirm = pendingDeepLinkInviteCode
     val activeSessionForInvite = session

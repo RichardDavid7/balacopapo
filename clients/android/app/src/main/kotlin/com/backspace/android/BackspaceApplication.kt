@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.BackspaceWebSocketClient
 import com.backspace.core.network.SecureSessionStorage
@@ -28,9 +29,29 @@ class BackspaceApplication : Application(), ImageLoaderFactory {
         container = AppContainer(this)
     }
 
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this)
-            .okHttpClient(container.restClient.okHttpClient)
+    override fun newImageLoader(): ImageLoader {
+        val imageHttpClient = container.restClient.okHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val builder = original.newBuilder()
+                if (original.header("Accept").isNullOrBlank()) {
+                    builder.header("Accept", "image/webp, image/avif, image/png, image/jpeg, */*")
+                }
+                if (original.header("Authorization").isNullOrBlank()) {
+                    val session = container.sessionStorage.load()
+                    if (session != null &&
+                        session.token.isNotBlank() &&
+                        UploadUrlResolver.isSameOriginAsInstance(original.url.toString(), session.instanceUrl)
+                    ) {
+                        builder.header("Authorization", "Bearer ${session.token}")
+                    }
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+
+        return ImageLoader.Builder(this)
+            .okHttpClient(imageHttpClient)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.20)
@@ -44,4 +65,5 @@ class BackspaceApplication : Application(), ImageLoaderFactory {
             }
             .crossfade(true)
             .build()
+    }
 }

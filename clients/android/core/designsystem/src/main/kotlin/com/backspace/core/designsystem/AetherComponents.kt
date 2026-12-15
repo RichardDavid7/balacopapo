@@ -111,18 +111,17 @@ fun AetherAvatar(
                 .background(colors.bgElevated),
             contentAlignment = Alignment.Center,
         ) {
+            Text(
+                text = initial,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accentPrimary,
+            )
             if (!imageUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = imageUrl,
                     contentDescription = fallbackLabel,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = initial,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.accentPrimary,
                 )
             }
         }

@@ -165,11 +165,30 @@ data class User(
     val socialConnections: List<UserSocialConnection> = emptyList(),
     val lastfmUsername: String? = null,
     val lastfmShowNowPlaying: Boolean = true,
+    val oidcAvatarSyncEnabled: Boolean = true,
 ) {
     val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
     fun avatarUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, avatar)
     fun bannerUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, banner)
 }
+
+@Serializable
+data class UserOidcStatusResponse(
+    val oidcEnabled: Boolean = false,
+    val providerName: String = "OIDC",
+    val serverSyncEnabled: Boolean = true,
+    val linked: Boolean = false,
+    val hasAvatarSource: Boolean = false,
+    val syncAvatarEnabled: Boolean = true,
+)
+
+@Serializable
+data class SyncOidcAvatarResponse(
+    val synced: Boolean = false,
+    val updated: Boolean = false,
+    val reason: String? = null,
+    val user: User? = null,
+)
 
 @Serializable
 data class Space(

@@ -2880,7 +2880,10 @@ fun ChatChannelScreen(
                                                 .widthIn(max = bubbleMaxWidth)
                                                 .combinedClickable(
                                                     onClick = {},
-                                                    onLongClick = { selectedMessageForActions = msg },
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        selectedMessageForActions = msg
+                                                    },
                                                 ),
                                         ) {
                                             Column(
@@ -2982,6 +2985,10 @@ fun ChatChannelScreen(
                                                         text = msg.safeContent,
                                                         edited = msg.editedAt != null,
                                                         roleNamesById = roleNamesById,
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            selectedMessageForActions = msg
+                                                        },
                                                     )
 
                                                     val inviteMatch = Regex("""https?://[^\s]+/invite/([a-zA-Z0-9_-]+)""").find(msg.safeContent)

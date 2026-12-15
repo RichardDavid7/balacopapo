@@ -88,6 +88,8 @@ import com.backspace.core.model.SpaceLayoutFolderInput
 import com.backspace.core.model.SpaceLayoutItem
 import com.backspace.core.model.StickerItem
 import com.backspace.core.model.StorageCleanupResult
+import com.backspace.core.model.SyncOidcAvatarResponse
+import com.backspace.core.model.UserOidcStatusResponse
 import com.backspace.core.model.StorageStatsResponse
 import com.backspace.core.model.UploadUrlResolver
 import com.backspace.core.model.User
@@ -1389,6 +1391,7 @@ class BackspaceRestClient(
         lastfmUsername: String? = null,
         clearLastfmUsername: Boolean = false,
         lastfmShowNowPlaying: Boolean? = null,
+        oidcAvatarSyncEnabled: Boolean? = null,
     ): User {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val effectiveAccent = accentColor ?: bannerColor
@@ -1429,6 +1432,9 @@ class BackspaceRestClient(
             if (lastfmShowNowPlaying != null) {
                 put("lastfmShowNowPlaying", JsonPrimitive(lastfmShowNowPlaying))
             }
+            if (oidcAvatarSyncEnabled != null) {
+                put("oidcAvatarSyncEnabled", JsonPrimitive(oidcAvatarSyncEnabled))
+            }
         }.toString()
         return executePatch(
             url = "$base/api/users/@me",
@@ -1456,6 +1462,7 @@ class BackspaceRestClient(
         lastfmUsername: String? = null,
         clearLastfmUsername: Boolean = false,
         lastfmShowNowPlaying: Boolean? = null,
+        oidcAvatarSyncEnabled: Boolean? = null,
     ): User = updateMyStatus(
         instanceUrl = instanceUrl,
         token = token,
@@ -1475,9 +1482,38 @@ class BackspaceRestClient(
         lastfmUsername = lastfmUsername,
         clearLastfmUsername = clearLastfmUsername,
         lastfmShowNowPlaying = lastfmShowNowPlaying,
+        oidcAvatarSyncEnabled = oidcAvatarSyncEnabled,
     )
 
     // ── Conta (@me) ──
+
+    suspend fun getCurrentUser(
+        instanceUrl: String,
+        token: String,
+    ): User {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/users/@me", token = token)
+    }
+
+    suspend fun getMyOidcStatus(
+        instanceUrl: String,
+        token: String,
+    ): UserOidcStatusResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executeGet("$base/api/users/@me/oidc", token = token)
+    }
+
+    suspend fun syncMyOidcAvatar(
+        instanceUrl: String,
+        token: String,
+    ): SyncOidcAvatarResponse {
+        val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
+        return executePost(
+            url = "$base/api/users/@me/oidc/sync-avatar",
+            body = "{}",
+            token = token,
+        )
+    }
 
     suspend fun changePassword(
         instanceUrl: String,

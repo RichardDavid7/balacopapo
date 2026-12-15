@@ -1092,6 +1092,12 @@ class BackspaceWebSocketClient(
                         _snapshot.update { it.copy(notificationSettings = list) }
                     }
             }
+            scope.launch {
+                runCatching { restClient.getCurrentUser(instUrl, jwt) }
+                    .onSuccess { me ->
+                        _snapshot.update { it.copy(currentUser = me) }
+                    }
+            }
         }
         if (_snapshot.value.queuedMessages.isNotEmpty()) {
             flushMessageQueue()

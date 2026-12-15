@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +69,7 @@ import com.backspace.core.designsystem.AetherStatusDot
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.User
+import com.backspace.core.model.UserOidcStatusResponse
 import com.backspace.core.model.UserSocialConnection
 import com.backspace.core.network.BackspaceRestClient
 import java.util.UUID
@@ -167,6 +170,30 @@ fun AccountSettingsSubScreen(
     var isSavingProfile by remember { mutableStateOf(false) }
     var isUploadingMedia by remember { mutableStateOf(false) }
     var profileFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    // Sincronização de foto de perfil via OIDC
+    var oidcStatus by remember { mutableStateOf<UserOidcStatusResponse?>(null) }
+    var oidcAvatarSyncEnabled by remember(currentUser?.oidcAvatarSyncEnabled) {
+        mutableStateOf(currentUser?.oidcAvatarSyncEnabled ?: true)
+    }
+    var isUpdatingOidcSync by remember { mutableStateOf(false) }
+    var isSyncingOidcAvatar by remember { mutableStateOf(false) }
+    var oidcSyncFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    LaunchedEffect(instanceUrl, token) {
+        runCatching { restClient.getCurrentUser(instanceUrl, token) }
+            .onSuccess { fresh ->
+                avatarUrlOverride = fresh.avatarUrl(instanceUrl)
+                bannerUrlOverride = fresh.bannerUrl(instanceUrl)
+                oidcAvatarSyncEnabled = fresh.oidcAvatarSyncEnabled
+                onProfileSaved(fresh)
+            }
+        runCatching { restClient.getMyOidcStatus(instanceUrl, token) }
+            .onSuccess { status ->
+                oidcStatus = status
+                oidcAvatarSyncEnabled = status.syncAvatarEnabled
+            }
+    }
 
     // Links e Conexões no Perfil
     val socialConnections = currentUser?.socialConnections.orEmpty()
@@ -420,6 +447,115 @@ fun AccountSettingsSubScreen(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Remover foto", color = colors.accentPeach)
+                }
+            }
+
+            val currentOidc = oidcStatus
+            if (currentOidc != null && currentOidc.oidcEnabled && currentOidc.linked) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(color = colors.glassBorder)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Sincronizar foto com ${currentOidc.providerName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            text = if (currentOidc.serverSyncEnabled) {
+                                "Atualiza sua foto de perfil automaticamente ao entrar via ${currentOidc.providerName}."
+                            } else {
+                                "A sincronização automática de avatar está desativada pelo administrador desta instância."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = oidcAvatarSyncEnabled && currentOidc.serverSyncEnabled,
+                        enabled = currentOidc.serverSyncEnabled && !isUpdatingOidcSync,
+                        onCheckedChange = { next ->
+                            scope.launch {
+                                isUpdatingOidcSync = true
+                                oidcSyncFeedback = null
+                                runCatching {
+                                    restClient.updateProfile(
+                                        instanceUrl = instanceUrl,
+                                        token = token,
+                                        oidcAvatarSyncEnabled = next,
+                                    )
+                                }.onSuccess { updated ->
+                                    oidcAvatarSyncEnabled = updated.oidcAvatarSyncEnabled
+                                    oidcStatus = currentOidc.copy(syncAvatarEnabled = updated.oidcAvatarSyncEnabled)
+                                    onProfileSaved(updated)
+                                    oidcSyncFeedback = (
+                                        if (updated.oidcAvatarSyncEnabled) {
+                                            "Sincronização automática ativada."
+                                        } else {
+                                            "Sincronização automática desativada."
+                                        }
+                                        ) to true
+                                }.onFailure { err ->
+                                    oidcSyncFeedback = (err.message ?: "Erro ao salvar preferência OIDC") to false
+                                }
+                                isUpdatingOidcSync = false
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isSyncingOidcAvatar = true
+                            oidcSyncFeedback = null
+                            runCatching {
+                                restClient.syncMyOidcAvatar(instanceUrl, token)
+                            }.onSuccess { resp ->
+                                val updatedUser = resp.user
+                                if (updatedUser != null) {
+                                    avatarUrlOverride = updatedUser.avatarUrl(instanceUrl)
+                                    onProfileSaved(updatedUser)
+                                }
+                                oidcSyncFeedback = when {
+                                    resp.updated -> "Foto sincronizada com ${currentOidc.providerName}!" to true
+                                    resp.reason == "unchanged" -> "Sua foto já está atualizada com ${currentOidc.providerName}." to true
+                                    resp.reason == "no_source" -> "${currentOidc.providerName} não forneceu uma foto de perfil." to false
+                                    resp.reason == "auth_required" -> "Faça login novamente via ${currentOidc.providerName} para sincronizar a foto." to false
+                                    resp.reason == "fetch_failed" -> "Não foi possível baixar a foto de ${currentOidc.providerName}." to false
+                                    else -> "Sincronização concluída." to true
+                                }
+                            }.onFailure { err ->
+                                oidcSyncFeedback = (err.message ?: "Falha ao sincronizar foto via ${currentOidc.providerName}") to false
+                            }
+                            isSyncingOidcAvatar = false
+                        }
+                    },
+                    enabled = !isSyncingOidcAvatar && !isUploadingMedia,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (isSyncingOidcAvatar) {
+                            "Sincronizando foto..."
+                        } else {
+                            "Sincronizar foto do ${currentOidc.providerName} agora"
+                        },
+                        color = colors.accentSky,
+                    )
+                }
+                oidcSyncFeedback?.let { (msg, ok) ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) colors.accentMint else colors.accentPeach,
+                    )
                 }
             }
 
