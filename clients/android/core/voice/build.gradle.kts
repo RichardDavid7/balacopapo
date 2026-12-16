@@ -8,6 +8,29 @@ android {
     namespace = "com.backspace.core.voice"
     compileSdk = 35
 
+    // Usa o NDK já pré-instalado no runner/SDK local (evita download de 1GB e falhas de ZIP no CI)
+    val preinstalledNdk = sequenceOf(
+        System.getenv("ANDROID_NDK_LATEST_HOME"),
+        System.getenv("ANDROID_NDK_HOME"),
+        System.getenv("ANDROID_NDK_ROOT"),
+    ).filterNotNull()
+        .map { file(it) }
+        .firstOrNull { it.isDirectory && it.resolve("source.properties").exists() }
+        ?.name
+        ?: sequenceOf(
+            System.getenv("ANDROID_HOME"),
+            System.getenv("ANDROID_SDK_ROOT"),
+        ).filterNotNull()
+            .map { file(it).resolve("ndk") }
+            .firstOrNull { it.isDirectory }
+            ?.listFiles()
+            ?.filter { it.isDirectory && it.resolve("source.properties").exists() }
+            ?.maxByOrNull { it.name }
+            ?.name
+    if (!preinstalledNdk.isNullOrBlank()) {
+        ndkVersion = preinstalledNdk
+    }
+
     defaultConfig {
         minSdk = 26
         externalNativeBuild {
