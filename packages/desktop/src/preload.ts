@@ -312,6 +312,29 @@ contextBridge.exposeInMainWorld('backspace', {
   heartbeatRemoteInput: (): void => {
     ipcRenderer.send('remote-input:heartbeat');
   },
+  listLocalGamepads: (): Promise<import('./localGamepadWatcher').LocalGamepadDevice[]> => {
+    return ipcRenderer.invoke('remote-input:list-local-gamepads');
+  },
+  startLocalGamepadWatch: (selectedIndex?: number | null): void => {
+    ipcRenderer.send('remote-input:start-local-gamepad-watch', selectedIndex ?? null);
+  },
+  stopLocalGamepadWatch: (): void => {
+    ipcRenderer.send('remote-input:stop-local-gamepad-watch');
+  },
+  onLocalGamepadPads: (cb: (pads: import('./localGamepadWatcher').LocalGamepadDevice[]) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, pads: import('./localGamepadWatcher').LocalGamepadDevice[]) => {
+      cb(pads);
+    };
+    ipcRenderer.on('local-gamepad-pads', listener);
+    return () => ipcRenderer.removeListener('local-gamepad-pads', listener);
+  },
+  onLocalGamepadState: (cb: (state: import('./localGamepadWatcher').LocalGamepadStateEvent) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: import('./localGamepadWatcher').LocalGamepadStateEvent) => {
+      cb(state);
+    };
+    ipcRenderer.on('local-gamepad-state', listener);
+    return () => ipcRenderer.removeListener('local-gamepad-state', listener);
+  },
 
   // Native UVC hardware camera controller (DirectShow Kernel Streaming / V4L2)
   probeCameraUvc: (): Promise<import('./cameraUvc').CameraUvcProbeResult> => {

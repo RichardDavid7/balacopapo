@@ -199,12 +199,40 @@ export function RemoteControlViewerPopover({
   }));
 
   useEffect(() => {
-    const refresh = () => setGamepadLabel(detectFirstConnectedGamepadLabel());
+    let cancelled = false;
+    const refresh = () => {
+      const browserLabel = detectFirstConnectedGamepadLabel();
+      if (browserLabel) {
+        if (!cancelled) setGamepadLabel(browserLabel);
+        return;
+      }
+      const listNative = window.backspace?.listLocalGamepads;
+      if (typeof listNative === 'function') {
+        void listNative()
+          .then((pads) => {
+            if (cancelled) return;
+            const first = pads[0];
+            setGamepadLabel(first ? first.name : detectFirstConnectedGamepadLabel());
+          })
+          .catch(() => {
+            if (!cancelled) setGamepadLabel(detectFirstConnectedGamepadLabel());
+          });
+      } else if (!cancelled) {
+        setGamepadLabel(null);
+      }
+    };
+
+    refresh();
     window.addEventListener('gamepadconnected', refresh);
     window.addEventListener('gamepaddisconnected', refresh);
+    // Chromium/Electron often only populates navigator.getGamepads() after a button press,
+    // and on Windows native XInput/DirectInput hot-plugs are discovered via listLocalGamepads().
+    const pollId = window.setInterval(refresh, 500);
     return () => {
+      cancelled = true;
       window.removeEventListener('gamepadconnected', refresh);
       window.removeEventListener('gamepaddisconnected', refresh);
+      window.clearInterval(pollId);
     };
   }, []);
 

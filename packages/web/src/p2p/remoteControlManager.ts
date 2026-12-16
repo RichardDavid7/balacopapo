@@ -241,6 +241,9 @@ class RemoteControlManager {
   private viewerGamepadTimer: ReturnType<typeof setInterval> | null = null;
   private lastSentGamepadState: GamepadReportState | null = null;
   private lastSentGamepadAt = 0;
+  private nativeGamepadState: GamepadReportState | null = null;
+  private nativeGamepadUpdatedAt = 0;
+  private unsubNativeGamepadState: (() => void) | null = null;
   private viewerKbGamepadCodes = new Set<string>();
   private captureTarget: { displayId: string | null; sourceId: string | null } = {
     displayId: null,
@@ -357,16 +360,40 @@ class RemoteControlManager {
   }
 
   private syncViewerGamepadPoller(): void {
-    const controlling = useRemoteControlStore.getState().controllingHost;
+    const state = useRemoteControlStore.getState();
+    const controlling = state.controllingHost;
     const shouldPoll = Boolean(controlling?.permissions.gamepad);
     if (!shouldPoll) {
       if (this.viewerGamepadTimer !== null) {
         clearInterval(this.viewerGamepadTimer);
         this.viewerGamepadTimer = null;
       }
+      if (this.unsubNativeGamepadState) {
+        this.unsubNativeGamepadState();
+        this.unsubNativeGamepadState = null;
+      }
+      window.backspace?.stopLocalGamepadWatch?.();
+      this.nativeGamepadState = null;
+      this.nativeGamepadUpdatedAt = 0;
       this.lastSentGamepadState = null;
       this.viewerKbGamepadCodes.clear();
       return;
+    }
+    if (!this.unsubNativeGamepadState && typeof window.backspace?.onLocalGamepadState === 'function') {
+      this.unsubNativeGamepadState = window.backspace.onLocalGamepadState((nativeState) => {
+        this.nativeGamepadState = {
+          buttons: nativeState.buttons,
+          lt: nativeState.lt,
+          rt: nativeState.rt,
+          lx: nativeState.lx,
+          ly: nativeState.ly,
+          rx: nativeState.rx,
+          ry: nativeState.ry,
+        };
+        this.nativeGamepadUpdatedAt = Date.now();
+        this.pollLocalGamepadOnce();
+      });
+      window.backspace?.startLocalGamepadWatch?.(state.selectedLocalGamepadIndex);
     }
     if (this.viewerGamepadTimer !== null) return;
     this.viewerGamepadTimer = setInterval(() => {
@@ -396,6 +423,12 @@ class RemoteControlManager {
       } catch {
         // ignore browser Gamepad API permission errors
       }
+    }
+
+    // Fallback to native Windows XInput/DirectInput watcher when Chromium's Gamepad API
+    // doesn't expose the physical controller (or while window is unfocused).
+    if (!report && this.nativeGamepadState && Date.now() - this.nativeGamepadUpdatedAt < 2000) {
+      report = this.nativeGamepadState;
     }
 
     // Merge optional keyboard->gamepad emulation when enabled by viewer

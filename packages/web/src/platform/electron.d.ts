@@ -305,6 +305,28 @@ interface BackspaceElectronAPI {
   unplugRemoteGamepad?: (slot?: 1 | 2 | 3 | 4) => void;
   releaseRemoteKeys?: (codes?: string[]) => void;
   heartbeatRemoteInput?: () => void;
+  listLocalGamepads?: () => Promise<Array<{
+    index: number;
+    name: string;
+    backend: 'xinput' | 'winmm';
+  }>>;
+  startLocalGamepadWatch?: (selectedIndex?: number | null) => void;
+  stopLocalGamepadWatch?: () => void;
+  onLocalGamepadPads?: (cb: (pads: Array<{
+    index: number;
+    name: string;
+    backend: 'xinput' | 'winmm';
+  }>) => void) => () => void;
+  onLocalGamepadState?: (cb: (state: {
+    index: number;
+    buttons: number;
+    lt: number;
+    rt: number;
+    lx: number;
+    ly: number;
+    rx: number;
+    ry: number;
+  }) => void) => () => void;
 
   // Native UVC hardware camera controller (DirectShow Kernel Streaming / V4L2)
   probeCameraUvc?: () => Promise<{

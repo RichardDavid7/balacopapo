@@ -42,6 +42,11 @@ import {
   type RemoteMouseInputEvent,
 } from './remoteInputInjector';
 import {
+  LocalGamepadWatcher,
+  type LocalGamepadDevice,
+  type LocalGamepadStateEvent,
+} from './localGamepadWatcher';
+import {
   downloadAndLaunchViGEmBusInstaller,
   VIGEMBUS_RELEASE_PAGE_URL,
 } from './gamepadDriverSetup';
@@ -171,6 +176,7 @@ let mainWindow: BrowserWindow | null = null;
 const keybindManager = new KeybindManager();
 const overlayManager = new OverlayManager();
 const remoteInputInjector = new RemoteInputInjector();
+const localGamepadWatcher = new LocalGamepadWatcher();
 let updateScheduler: UpdateCheckScheduler | null = null;
 let tray: Tray | null = null;
 let baseTrayIcon: Electron.NativeImage | null = null;
@@ -599,6 +605,7 @@ function createWindow(forceShow = false): void {
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
     remoteInputInjector.destroy();
+    localGamepadWatcher.stop();
     trayIndicatorState.unreadCount = 0;
     trayIndicatorState.voiceState = 'none';
     refreshAppIconIndicators();
@@ -630,6 +637,7 @@ function createWindow(forceShow = false): void {
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
     remoteInputInjector.destroy();
+    localGamepadWatcher.stop();
     setMainWindow(null);
     mainWindow = null;
     // Clear recovery state so macOS dock-activate (which calls createWindow again)
@@ -1341,6 +1349,35 @@ function registerIpcHandlers(): void {
   ipcMain.on('remote-input:heartbeat', (event) => {
     if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
     remoteInputInjector.heartbeat();
+  });
+  ipcMain.handle('remote-input:list-local-gamepads', (event): Promise<LocalGamepadDevice[]> => {
+    if (!isTrustedMainFrame(event)) return Promise.resolve([]);
+    return localGamepadWatcher.probeLocalGamepadsAsync();
+  });
+  ipcMain.on('remote-input:start-local-gamepad-watch', (event, selectedIndex?: number | null) => {
+    if (!isTrustedMainFrame(event)) return;
+    const safeIdx = typeof selectedIndex === 'number' && Number.isInteger(selectedIndex) && selectedIndex >= 0
+      ? selectedIndex
+      : null;
+    localGamepadWatcher.start(
+      {
+        onPads: (pads: LocalGamepadDevice[]) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('local-gamepad-pads', pads);
+          }
+        },
+        onState: (state: LocalGamepadStateEvent) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('local-gamepad-state', state);
+          }
+        },
+      },
+      safeIdx,
+    );
+  });
+  ipcMain.on('remote-input:stop-local-gamepad-watch', (event) => {
+    if (!isTrustedMainFrame(event)) return;
+    localGamepadWatcher.stop();
   });
   // handle, not on: the renderer awaits this before calling getDisplayMedia(),
   // so the selection is guaranteed to be armed when the display-media handler
@@ -2404,6 +2441,7 @@ if (!gotTheLock) {
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
     remoteInputInjector.destroy();
+    localGamepadWatcher.stop();
     overlayManager.destroy();
     isQuitting = true;
     updateScheduler?.dispose();

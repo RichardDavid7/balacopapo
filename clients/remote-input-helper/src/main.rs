@@ -16,8 +16,16 @@ fn main() {
         println!("{{\"mouseKeyboard\":false,\"gamepad\":false,\"gamepadBackend\":\"none\"}}");
         return;
     }
+    if std::env::args().any(|a| a == "--probe-local-gamepads") {
+        println!("{{\"pads\":[]}}");
+        return;
+    }
     if std::env::args().any(|a| a == "--keywatch") {
         eprintln!("balacopapo-remote-input --keywatch only runs on Windows.");
+        std::process::exit(1);
+    }
+    if std::env::args().any(|a| a == "--gamepad-watch") {
+        eprintln!("balacopapo-remote-input --gamepad-watch only runs on Windows.");
         std::process::exit(1);
     }
     eprintln!("balacopapo-remote-input only runs on Windows.");
@@ -2257,6 +2265,440 @@ mod win_input {
         }
     }
 
+    pub mod local_gamepad {
+        use std::ffi::c_void;
+        use std::io::{self, BufRead, Write};
+        use std::mem::{size_of, transmute, zeroed};
+        use std::sync::mpsc::{self, TryRecvError};
+        use std::sync::OnceLock;
+        use std::time::{Duration, Instant};
+
+        use super::vigem::XusbReport;
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+            fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct XInputGamepad {
+            w_buttons: u16,
+            b_left_trigger: u8,
+            b_right_trigger: u8,
+            s_thumb_lx: i16,
+            s_thumb_ly: i16,
+            s_thumb_rx: i16,
+            s_thumb_ry: i16,
+        }
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct XInputState {
+            dw_packet_number: u32,
+            gamepad: XInputGamepad,
+        }
+
+        type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        pub struct JoyInfoEx {
+            pub dw_size: u32,
+            pub dw_flags: u32,
+            pub dw_xpos: u32,
+            pub dw_ypos: u32,
+            pub dw_zpos: u32,
+            pub dw_rpos: u32,
+            pub dw_upos: u32,
+            pub dw_vpos: u32,
+            pub dw_buttons: u32,
+            pub dw_button_number: u32,
+            pub dw_pov: u32,
+            pub dw_reserved1: u32,
+            pub dw_reserved2: u32,
+        }
+
+        const JOY_RETURNALL: u32 = 0x0000_00FF;
+        const JOY_POVCENTERED: u32 = 0xFFFF;
+
+        type JoyGetNumDevsFn = unsafe extern "system" fn() -> u32;
+        type JoyGetPosExFn = unsafe extern "system" fn(u32, *mut JoyInfoEx) -> u32;
+        type JoyGetDevCapsWFn = unsafe extern "system" fn(usize, *mut u8, u32) -> u32;
+
+        #[derive(Clone, Copy)]
+        struct WinmmApi {
+            get_num_devs: JoyGetNumDevsFn,
+            get_pos_ex: JoyGetPosExFn,
+            get_dev_caps_w: JoyGetDevCapsWFn,
+        }
+
+        unsafe impl Send for WinmmApi {}
+        unsafe impl Sync for WinmmApi {}
+
+        static XINPUT_GET_STATE: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
+        static WINMM_API: OnceLock<Option<WinmmApi>> = OnceLock::new();
+
+        fn load_xinput() -> Option<XInputGetStateFn> {
+            *XINPUT_GET_STATE.get_or_init(|| unsafe {
+                for dll in ["xinput1_4.dll\0", "xinput1_3.dll\0", "xinput9_1_0.dll\0"] {
+                    let wide: Vec<u16> = dll.encode_utf16().collect();
+                    let module = LoadLibraryW(wide.as_ptr());
+                    if module.is_null() {
+                        continue;
+                    }
+                    let proc = GetProcAddress(module, b"XInputGetState\0".as_ptr());
+                    if !proc.is_null() {
+                        return Some(transmute::<*mut c_void, XInputGetStateFn>(proc));
+                    }
+                }
+                None
+            })
+        }
+
+        fn load_winmm() -> Option<WinmmApi> {
+            *WINMM_API.get_or_init(|| unsafe {
+                let wide: Vec<u16> = "winmm.dll\0".encode_utf16().collect();
+                let module = LoadLibraryW(wide.as_ptr());
+                if module.is_null() {
+                    return None;
+                }
+                let p_num = GetProcAddress(module, b"joyGetNumDevs\0".as_ptr());
+                let p_pos = GetProcAddress(module, b"joyGetPosEx\0".as_ptr());
+                let p_caps = GetProcAddress(module, b"joyGetDevCapsW\0".as_ptr());
+                if p_num.is_null() || p_pos.is_null() || p_caps.is_null() {
+                    return None;
+                }
+                Some(WinmmApi {
+                    get_num_devs: transmute::<*mut c_void, JoyGetNumDevsFn>(p_num),
+                    get_pos_ex: transmute::<*mut c_void, JoyGetPosExFn>(p_pos),
+                    get_dev_caps_w: transmute::<*mut c_void, JoyGetDevCapsWFn>(p_caps),
+                })
+            })
+        }
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct LocalGamepadInfo {
+            pub index: u32,
+            pub name: String,
+            pub backend: &'static str,
+        }
+
+        fn json_escape(s: &str) -> String {
+            let mut out = String::with_capacity(s.len());
+            for ch in s.chars() {
+                match ch {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if (c as u32) < 0x20 => {}
+                    c => out.push(c),
+                }
+            }
+            out
+        }
+
+        pub fn format_pads_json(pads: &[LocalGamepadInfo]) -> String {
+            let mut out = String::from("[");
+            for (i, pad) in pads.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&format!(
+                    "{{\"index\":{},\"name\":\"{}\",\"backend\":\"{}\"}}",
+                    pad.index,
+                    json_escape(&pad.name),
+                    pad.backend
+                ));
+            }
+            out.push(']');
+            out
+        }
+
+        fn apply_stick_deadzone(v: i16, threshold: i16) -> i16 {
+            if v > -threshold && v < threshold {
+                0
+            } else {
+                v
+            }
+        }
+
+        pub fn u16_axis_to_i16(raw: u32, invert: bool) -> i16 {
+            let clamped = raw.min(65535) as i32;
+            let centered = clamped - 32768;
+            let val = if invert { -centered - 1 } else { centered };
+            val.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+        }
+
+        pub fn joyinfoex_to_xusb(ji: &JoyInfoEx) -> XusbReport {
+            let b = ji.dw_buttons;
+            let mut w_buttons: u16 = 0;
+
+            // Standard DirectInput / generic USB gamepad button mapping
+            if (b & (1 << 0)) != 0 {
+                w_buttons |= 0x1000; // A
+            }
+            if (b & (1 << 1)) != 0 {
+                w_buttons |= 0x2000; // B
+            }
+            if (b & (1 << 2)) != 0 {
+                w_buttons |= 0x4000; // X
+            }
+            if (b & (1 << 3)) != 0 {
+                w_buttons |= 0x8000; // Y
+            }
+            if (b & (1 << 4)) != 0 {
+                w_buttons |= 0x0100; // LB
+            }
+            if (b & (1 << 5)) != 0 {
+                w_buttons |= 0x0200; // RB
+            }
+            if (b & (1 << 8)) != 0 {
+                w_buttons |= 0x0020; // Back / View
+            }
+            if (b & (1 << 9)) != 0 {
+                w_buttons |= 0x0010; // Start / Menu
+            }
+            if (b & (1 << 10)) != 0 {
+                w_buttons |= 0x0040; // Left Thumb
+            }
+            if (b & (1 << 11)) != 0 {
+                w_buttons |= 0x0080; // Right Thumb
+            }
+
+            // POV hat (0 = up, 9000 = right, 18000 = down, 27000 = left, 65535 = centered)
+            if ji.dw_pov != JOY_POVCENTERED && ji.dw_pov < 36000 {
+                let deg = ji.dw_pov;
+                if deg >= 31500 || deg <= 4500 {
+                    w_buttons |= 0x0001; // DPad Up
+                }
+                if (4500..=13500).contains(&deg) {
+                    w_buttons |= 0x0008; // DPad Right
+                }
+                if (13500..=22500).contains(&deg) {
+                    w_buttons |= 0x0002; // DPad Down
+                }
+                if (22500..=31500).contains(&deg) {
+                    w_buttons |= 0x0004; // DPad Left
+                }
+            }
+
+            let lt = if (b & (1 << 6)) != 0 { 255 } else { 0 };
+            let rt = if (b & (1 << 7)) != 0 { 255 } else { 0 };
+
+            XusbReport {
+                w_buttons,
+                b_left_trigger: lt,
+                b_right_trigger: rt,
+                s_thumb_lx: apply_stick_deadzone(u16_axis_to_i16(ji.dw_xpos, false), 1500),
+                s_thumb_ly: apply_stick_deadzone(u16_axis_to_i16(ji.dw_ypos, true), 1500),
+                s_thumb_rx: apply_stick_deadzone(u16_axis_to_i16(ji.dw_zpos, false), 1500),
+                s_thumb_ry: apply_stick_deadzone(u16_axis_to_i16(ji.dw_rpos, true), 1500),
+            }
+        }
+
+        fn read_winmm_device_name(api: WinmmApi, joy_id: u32) -> String {
+            // JOYCAPSW is 728 bytes on Windows; szPname[32] (UTF-16) starts at byte offset 4.
+            let mut buf = [0u8; 728];
+            let res = unsafe { (api.get_dev_caps_w)(joy_id as usize, buf.as_mut_ptr(), buf.len() as u32) };
+            if res == 0 {
+                let mut wide = [0u16; 32];
+                for i in 0..32 {
+                    let off = 4 + i * 2;
+                    wide[i] = u16::from_le_bytes([buf[off], buf[off + 1]]);
+                }
+                let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+                let name = String::from_utf16_lossy(&wide[..len]).trim().to_string();
+                if !name.is_empty() && name != "Microsoft PC-joystick driver" {
+                    return name;
+                }
+            }
+            format!("DirectInput Controller #{}", joy_id + 1)
+        }
+
+        pub fn list_connected_pads() -> Vec<LocalGamepadInfo> {
+            let mut pads = Vec::new();
+            if let Some(get_state) = load_xinput() {
+                for slot in 0u32..4u32 {
+                    let mut st: XInputState = unsafe { zeroed() };
+                    let rc = unsafe { get_state(slot, &mut st) };
+                    if rc == 0 {
+                        pads.push(LocalGamepadInfo {
+                            index: slot,
+                            name: format!("Xbox Controller (XInput #{})", slot + 1),
+                            backend: "xinput",
+                        });
+                    }
+                }
+            }
+            if !pads.is_empty() {
+                return pads;
+            }
+            if let Some(api) = load_winmm() {
+                let count = unsafe { (api.get_num_devs)() }.min(16);
+                for joy_id in 0..count {
+                    let mut ji = JoyInfoEx {
+                        dw_size: size_of::<JoyInfoEx>() as u32,
+                        dw_flags: JOY_RETURNALL,
+                        ..Default::default()
+                    };
+                    let rc = unsafe { (api.get_pos_ex)(joy_id, &mut ji) };
+                    if rc == 0 {
+                        pads.push(LocalGamepadInfo {
+                            index: joy_id,
+                            name: read_winmm_device_name(api, joy_id),
+                            backend: "winmm",
+                        });
+                    }
+                }
+            }
+            pads
+        }
+
+        fn read_pad_report(pad: &LocalGamepadInfo) -> Option<XusbReport> {
+            if pad.backend == "xinput" {
+                let get_state = load_xinput()?;
+                let mut st: XInputState = unsafe { zeroed() };
+                if unsafe { get_state(pad.index, &mut st) } != 0 {
+                    return None;
+                }
+                let g = st.gamepad;
+                return Some(XusbReport {
+                    w_buttons: g.w_buttons,
+                    b_left_trigger: if g.b_left_trigger < 10 { 0 } else { g.b_left_trigger },
+                    b_right_trigger: if g.b_right_trigger < 10 { 0 } else { g.b_right_trigger },
+                    s_thumb_lx: apply_stick_deadzone(g.s_thumb_lx, 1500),
+                    s_thumb_ly: apply_stick_deadzone(g.s_thumb_ly, 1500),
+                    s_thumb_rx: apply_stick_deadzone(g.s_thumb_rx, 1500),
+                    s_thumb_ry: apply_stick_deadzone(g.s_thumb_ry, 1500),
+                });
+            }
+            if pad.backend == "winmm" {
+                let api = load_winmm()?;
+                let mut ji = JoyInfoEx {
+                    dw_size: size_of::<JoyInfoEx>() as u32,
+                    dw_flags: JOY_RETURNALL,
+                    ..Default::default()
+                };
+                if unsafe { (api.get_pos_ex)(pad.index, &mut ji) } != 0 {
+                    return None;
+                }
+                return Some(joyinfoex_to_xusb(&ji));
+            }
+            None
+        }
+
+        pub fn run_probe() {
+            let pads = list_connected_pads();
+            println!("{{\"pads\":{}}}", format_pads_json(&pads));
+        }
+
+        enum WatchCmd {
+            Select(Option<u32>),
+            Quit,
+        }
+
+        pub fn run_watch() {
+            let (tx, rx) = mpsc::channel::<WatchCmd>();
+            std::thread::spawn(move || {
+                let stdin = io::stdin();
+                for line in stdin.lock().lines() {
+                    let Ok(text) = line else {
+                        break;
+                    };
+                    let trimmed = text.trim();
+                    if trimmed == "Q" {
+                        let _ = tx.send(WatchCmd::Quit);
+                        break;
+                    }
+                    if let Some(rest) = trimmed.strip_prefix("SELECT ") {
+                        let idx = rest.trim().parse::<u32>().ok();
+                        let _ = tx.send(WatchCmd::Select(idx));
+                    } else if trimmed == "SELECT_AUTO" {
+                        let _ = tx.send(WatchCmd::Select(None));
+                    }
+                }
+                let _ = tx.send(WatchCmd::Quit);
+            });
+
+            let stdout = io::stdout();
+            let mut out = stdout.lock();
+            let mut selected_idx: Option<u32> = None;
+            let mut last_pads: Vec<LocalGamepadInfo> = Vec::new();
+            let mut last_report: Option<XusbReport> = None;
+            let mut last_sent_at = Instant::now() - Duration::from_secs(1);
+            let mut last_probe_at = Instant::now() - Duration::from_secs(1);
+
+            loop {
+                loop {
+                    match rx.try_recv() {
+                        Ok(WatchCmd::Select(idx)) => {
+                            selected_idx = idx;
+                            last_report = None;
+                        }
+                        Ok(WatchCmd::Quit) | Err(TryRecvError::Disconnected) => return,
+                        Err(TryRecvError::Empty) => break,
+                    }
+                }
+
+                let now = Instant::now();
+                // Re-enumerate connected pads every 250ms (or immediately on startup)
+                if now.duration_since(last_probe_at) >= Duration::from_millis(250) {
+                    last_probe_at = now;
+                    let pads = list_connected_pads();
+                    if pads != last_pads {
+                        if writeln!(out, "PADS {}", format_pads_json(&pads)).is_err()
+                            || out.flush().is_err()
+                        {
+                            return;
+                        }
+                        if pads.is_empty() && last_report.is_some() {
+                            last_report = None;
+                        }
+                        last_pads = pads;
+                    }
+                }
+
+                let active_pad = selected_idx
+                    .and_then(|idx| last_pads.iter().find(|p| p.index == idx))
+                    .or_else(|| last_pads.first());
+
+                if let Some(pad) = active_pad {
+                    if let Some(report) = read_pad_report(pad) {
+                        let changed = last_report != Some(report);
+                        let keepalive_due = now.duration_since(last_sent_at) >= Duration::from_millis(500);
+                        if changed || keepalive_due {
+                            if writeln!(
+                                out,
+                                "GP_STATE {} {} {} {} {} {} {} {}",
+                                pad.index,
+                                report.w_buttons,
+                                report.b_left_trigger,
+                                report.b_right_trigger,
+                                report.s_thumb_lx,
+                                report.s_thumb_ly,
+                                report.s_thumb_rx,
+                                report.s_thumb_ry
+                            )
+                            .is_err()
+                                || out.flush().is_err()
+                            {
+                                return;
+                            }
+                            last_report = Some(report);
+                            last_sent_at = now;
+                        }
+                    }
+                }
+
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        }
+    }
+
     pub fn run() {
         if std::env::args().any(|a| a == "--probe") {
             let (gamepad, backend) = GamepadDispatcher::probe();
@@ -2266,8 +2708,16 @@ mod win_input {
             );
             return;
         }
+        if std::env::args().any(|a| a == "--probe-local-gamepads") {
+            local_gamepad::run_probe();
+            return;
+        }
         if std::env::args().any(|a| a == "--keywatch") {
             run_keywatch();
+            return;
+        }
+        if std::env::args().any(|a| a == "--gamepad-watch") {
+            local_gamepad::run_watch();
             return;
         }
         enable_dpi_awareness();
@@ -2523,6 +2973,43 @@ mod win_input {
             apply_watch_update(&mut watched, &mut down, vec![162, 164, 27]);
             assert!(poll_keywatch_tick(&watched, &mut down, |vk| vk == 162, &mut out).unwrap());
             assert_eq!(String::from_utf8(out).unwrap(), "KD 162\n");
+        }
+
+        #[test]
+        fn converts_directinput_joyinfoex_to_xusb_and_formats_json() {
+            assert_eq!(local_gamepad::u16_axis_to_i16(32768, false), 0);
+            assert_eq!(local_gamepad::u16_axis_to_i16(65535, false), 32767);
+            assert_eq!(local_gamepad::u16_axis_to_i16(0, false), -32768);
+            assert_eq!(local_gamepad::u16_axis_to_i16(0, true), 32767);
+            assert_eq!(local_gamepad::u16_axis_to_i16(65535, true), -32768);
+
+            let ji = local_gamepad::JoyInfoEx {
+                dw_xpos: 65535,
+                dw_ypos: 0,
+                dw_zpos: 32768,
+                dw_rpos: 32768,
+                dw_buttons: (1 << 0) | (1 << 4) | (1 << 7) | (1 << 9),
+                dw_pov: 4500, // Up + Right
+                ..Default::default()
+            };
+            let report = local_gamepad::joyinfoex_to_xusb(&ji);
+            assert_eq!(report.w_buttons, 0x1000 | 0x0100 | 0x0010 | 0x0001 | 0x0008);
+            assert_eq!(report.b_left_trigger, 0);
+            assert_eq!(report.b_right_trigger, 255);
+            assert_eq!(report.s_thumb_lx, 32767);
+            assert_eq!(report.s_thumb_ly, 32767);
+            assert_eq!(report.s_thumb_rx, 0);
+            assert_eq!(report.s_thumb_ry, 0);
+
+            let json = local_gamepad::format_pads_json(&[local_gamepad::LocalGamepadInfo {
+                index: 0,
+                name: "Xbox \"Series\" Controller".to_string(),
+                backend: "xinput",
+            }]);
+            assert_eq!(
+                json,
+                "[{\"index\":0,\"name\":\"Xbox \\\"Series\\\" Controller\",\"backend\":\"xinput\"}]"
+            );
         }
     }
 }
