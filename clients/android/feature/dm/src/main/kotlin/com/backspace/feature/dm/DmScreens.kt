@@ -1196,9 +1196,20 @@ fun DmListScreen(
             val outgoingRequests = requests.filter {
                 it.fromId == myId || it.fromUserId == myId
             }
-            val onlineFriends = remember(friends) { friends.filter { it.resolvedUser.status != "offline" } }
-            val activeFriends = remember(friends) {
-                friends.filter {
+            val liveFriends = remember(friends, snapshot.userStatuses) {
+                friends.map { f ->
+                    val u = f.resolvedUser
+                    val liveStatus = snapshot.userStatuses[u.id]
+                    if (liveStatus != null && liveStatus != u.status) {
+                        f.copy(user = u.copy(status = liveStatus))
+                    } else {
+                        f
+                    }
+                }
+            }
+            val onlineFriends = remember(liveFriends) { liveFriends.filter { it.resolvedUser.status != "offline" } }
+            val activeFriends = remember(liveFriends) {
+                liveFriends.filter {
                     val u = it.resolvedUser
                     u.status != "offline" && (!u.customStatus.isNullOrBlank() || (!u.lastfmUsername.isNullOrBlank() && u.lastfmShowNowPlaying))
                 }
@@ -1552,7 +1563,10 @@ fun DmListScreen(
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(displayedFriends, key = { "fr:${it.targetUserId}" }) { friend ->
-                                val resolved = friend.resolvedUser
+                                val resolved = friend.resolvedUser.let { u ->
+                                    val liveStatus = snapshot.userStatuses[u.id]
+                                    if (liveStatus != null && liveStatus != u.status) u.copy(status = liveStatus) else u
+                                }
                                 AetherSurfaceCard(
                                     modifier = Modifier.clickable {
                                         scope.launch {

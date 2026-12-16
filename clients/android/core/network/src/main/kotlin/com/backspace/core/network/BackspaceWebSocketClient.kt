@@ -115,6 +115,7 @@ data class RealtimeSnapshot(
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
     val activeDmCallIds: Set<String> = emptySet(),
+    val userStatuses: Map<String, String> = emptyMap(),
     val p2pPeerLastSeenMs: Map<String, Long> = emptyMap(),
     val pollsById: Map<String, PollSummary> = emptyMap(),
     val musicStateByChannel: Map<String, String> = emptyMap(),
@@ -1202,12 +1203,27 @@ class BackspaceWebSocketClient(
             runCatching { json.decodeFromJsonElement<List<SpaceFolder>>(it) }.getOrNull()
         } ?: emptyList()
 
+        val initialStatuses = buildMap<String, String> {
+            user?.let { put(it.id, it.status) }
+            spaces.forEach { sp ->
+                sp.members.forEach { m ->
+                    m.user?.let { put(it.id, it.status) }
+                }
+            }
+            dmChannels.forEach { dm ->
+                dm.members.forEach { m ->
+                    put(m.id, m.status)
+                }
+            }
+        }
+
         _snapshot.update {
             it.copy(
                 connectionState = WsConnectionState.AUTHENTICATED,
                 currentUser = user,
                 spaces = spaces,
                 dmChannels = dmChannels,
+                userStatuses = it.userStatuses + initialStatuses,
                 spaceLayout = spaceLayout,
                 spaceFolders = spaceFolders,
                 voiceStates = voiceStates,
@@ -1767,7 +1783,23 @@ class BackspaceWebSocketClient(
                     },
                 )
             }
-            current.copy(currentUser = updatedMe, spaces = updatedSpaces)
+            val updatedDms = current.dmChannels.map { dm ->
+                if (dm.members.any { it.id == userId }) {
+                    dm.copy(
+                        members = dm.members.map { m ->
+                            if (m.id == userId) m.copy(status = status) else m
+                        },
+                    )
+                } else {
+                    dm
+                }
+            }
+            current.copy(
+                currentUser = updatedMe,
+                spaces = updatedSpaces,
+                dmChannels = updatedDms,
+                userStatuses = current.userStatuses + (userId to status),
+            )
         }
     }
 

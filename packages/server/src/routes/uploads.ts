@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { sendError } from '../utils/httpErrors.js';
 import { getDb, schema } from '../db/index.js';
-import { thumbFilename } from '../utils/thumbnail.js';
+import { thumbFilename, finalizeProfileImage } from '../utils/thumbnail.js';
 import { eq } from 'drizzle-orm';
 import fs from 'fs';
 import path from 'path';
@@ -67,6 +67,9 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
         )
       ) {
         const compatPath = path.join(config.uploadDir, thumbFilename(safeName));
+        if (!fs.existsSync(compatPath)) {
+          await finalizeProfileImage(safeName, 'banner', config.uploadDir).catch(() => { /* non-fatal */ });
+        }
         if (fs.existsSync(compatPath)) {
           servePath = compatPath;
           serveMimetype = 'image/webp';

@@ -2938,9 +2938,13 @@ private fun LiveKitVideoBox(
     scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FIT,
     modifier: Modifier = Modifier,
 ) {
+    val engineState by voiceEngine.state.collectAsStateWithLifecycle()
+    val shouldMirror = tile.isLocal && !tile.isScreenShare && engineState.isFrontCamera
+
     key(tile.videoTrack) {
         val rendererHolder = remember { arrayOfNulls<TextureViewRenderer>(1) }
         val appliedScalingHolder = remember { arrayOfNulls<RendererCommon.ScalingType>(1) }
+        val appliedMirrorHolder = remember { arrayOfNulls<Boolean>(1) }
 
         DisposableEffect(tile.videoTrack) {
             onDispose {
@@ -2950,6 +2954,7 @@ private fun LiveKitVideoBox(
                 }
                 rendererHolder[0] = null
                 appliedScalingHolder[0] = null
+                appliedMirrorHolder[0] = null
             }
         }
 
@@ -2963,6 +2968,7 @@ private fun LiveKitVideoBox(
                     voiceEngine.initVideoRenderer(r)
                     r.setEnableHardwareScaler(true)
                     r.setScalingType(scalingType)
+                    r.setMirror(shouldMirror)
                     val sizeMode = if (scalingType == RendererCommon.ScalingType.SCALE_ASPECT_FILL) {
                         ViewGroup.LayoutParams.MATCH_PARENT
                     } else {
@@ -2972,6 +2978,7 @@ private fun LiveKitVideoBox(
                     tile.videoTrack.addRenderer(r)
                     rendererHolder[0] = r
                     appliedScalingHolder[0] = scalingType
+                    appliedMirrorHolder[0] = shouldMirror
                 }
                 container.addView(renderer)
                 container
@@ -2988,6 +2995,10 @@ private fun LiveKitVideoBox(
                     renderer.layoutParams = FrameLayout.LayoutParams(sizeMode, sizeMode, Gravity.CENTER)
                     renderer.requestLayout()
                     appliedScalingHolder[0] = scalingType
+                }
+                if (appliedMirrorHolder[0] != shouldMirror) {
+                    renderer.setMirror(shouldMirror)
+                    appliedMirrorHolder[0] = shouldMirror
                 }
                 if (rendererHolder[0] !== renderer) {
                     rendererHolder[0] = renderer

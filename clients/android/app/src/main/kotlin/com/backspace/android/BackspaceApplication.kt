@@ -59,7 +59,7 @@ class BackspaceApplication : Application(), ImageLoaderFactory {
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache"))
+                    .directory(cacheDir.resolve("image_cache_v2"))
                     .maxSizeBytes(100L * 1024L * 1024L)
                     .build()
             }

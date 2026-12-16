@@ -150,6 +150,7 @@ data class VoiceSessionState(
     val isPttPressed: Boolean = false,
     val isVadGateOpen: Boolean = false,
     val isCameraOn: Boolean = false,
+    val isFrontCamera: Boolean = true,
     val isScreenSharing: Boolean = false,
     val isIdleSuspended: Boolean = false,
     val micInputLevel: Float = 0f,
@@ -1214,7 +1215,12 @@ class BackspaceVoiceEngine(
             runCatching {
                 lkRoom.localParticipant.setCameraEnabled(nextCamera)
             }.onSuccess {
-                _state.update { it.copy(isCameraOn = nextCamera) }
+                _state.update {
+                    it.copy(
+                        isCameraOn = nextCamera,
+                        isFrontCamera = if (nextCamera) true else it.isFrontCamera,
+                    )
+                }
                 wsClient.sendVoiceStatus(
                     isMuted = _state.value.isMuted,
                     isDeafened = _state.value.isDeafened,
@@ -1235,6 +1241,11 @@ class BackspaceVoiceEngine(
                 .firstOrNull { (pub, _) -> pub.source == Track.Source.CAMERA }
                 ?.second as? LocalVideoTrack
             runCatching { camTrack?.switchCamera() }
+                .onSuccess {
+                    if (camTrack != null) {
+                        _state.update { it.copy(isFrontCamera = !it.isFrontCamera) }
+                    }
+                }
         }
     }
 

@@ -117,8 +117,13 @@ fun AetherAvatar(
                 color = colors.accentPrimary,
             )
             if (!imageUrl.isNullOrBlank()) {
+                val resolvedModel = if (imageUrl.endsWith(".jxl", ignoreCase = true) && !imageUrl.contains('?')) {
+                    "$imageUrl?fmt=webp"
+                } else {
+                    imageUrl
+                }
                 AsyncImage(
-                    model = imageUrl,
+                    model = resolvedModel,
                     contentDescription = fallbackLabel,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
