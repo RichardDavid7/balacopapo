@@ -46,6 +46,7 @@ import { useWebSocket } from '../../hooks/useWebSocket';
 import { useFederationToasts } from '../../hooks/useFederationToasts';
 import { useLiveKit } from '../../hooks/useLiveKit';
 import { useKeybinds } from '../../hooks/useKeybinds';
+import { useClientActivityReporter } from '../../hooks/useClientActivityReporter';
 import { useDeepLinkHandler } from '../../platform/deepLink';
 import { initActivityBridge, teardownActivityBridge } from '../../platform/activityBridge';
 import { useSpaceStore } from '../../stores/spaceStore';
@@ -95,6 +96,9 @@ const AppRuntimeControllers = React.memo(function AppRuntimeControllers() {
 
   // Keep Rich Presence synced across both desktop and mobile shells
   useRichPresenceSync();
+
+  // Report focus/activity state for Discord-style cross-device notification priority
+  useClientActivityReporter();
 
   // Electron activity detection bridge (game/app process scanning → activityStore)
   useEffect(() => {

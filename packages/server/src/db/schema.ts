@@ -33,6 +33,7 @@ export const users = sqliteTable('users', {
   showActivity: integer('show_activity').notNull().default(1),
   showActivityDetails: integer('show_activity_details').notNull().default(1),
   oidcAvatarSyncEnabled: integer('oidc_avatar_sync_enabled').notNull().default(1),
+  notificationPriorityDelaySeconds: integer('notification_priority_delay_seconds').notNull().default(60),
   lastfmUsername: text('lastfm_username'),
   lastfmShowNowPlaying: integer('lastfm_show_now_playing').notNull().default(1),
   lastfmApiKey: text('lastfm_api_key'),

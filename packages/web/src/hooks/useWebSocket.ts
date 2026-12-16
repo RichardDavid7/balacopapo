@@ -31,6 +31,7 @@ import { useDiscoverStore } from '../stores/discoverStore';
 import { useFederationStore } from '../stores/federationStore';
 import { notePendingOriginReady } from '../stores/pendingMessageRehydrate';
 import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
+import { useNotificationPriorityStore } from '../stores/notificationPriorityStore';
 import { usePollStore } from '../stores/pollStore';
 import { detectClientKind } from '../platform/clientKind';
 import { ConnectionState as LiveKitConnectionState } from 'livekit-client';
@@ -1518,6 +1519,16 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       break;
     }
 
+    case 'notification_priority': {
+      useNotificationPriorityStore.getState().setPriority(origin, {
+        isPrimary: event.isPrimary,
+        delayMs: event.delayMs,
+        primaryClient: event.primaryClient,
+        activeSessions: event.activeSessions,
+      });
+      break;
+    }
+
     case 'space_layout_updated': {
       // LWW: only accept if incoming timestamp >= current
       const incomingTs = event.updatedAt ?? 0;
@@ -1736,6 +1747,7 @@ export function connectInstance(origin: string, token: string): void {
 
 /** Disconnect from a remote instance's WebSocket. Called by instanceStore. */
 export function disconnectInstance(origin: string): void {
+  useNotificationPriorityStore.getState().clearOrigin(origin);
   disconnectFromOrigin(origin);
 }
 
@@ -1743,9 +1755,18 @@ export function disconnectInstance(origin: string): void {
 export function disconnectAllRemote(): void {
   for (const origin of [...connections.keys()]) {
     if (origin !== HOME_ORIGIN) {
+      useNotificationPriorityStore.getState().clearOrigin(origin);
       disconnectFromOrigin(origin);
     }
   }
+}
+
+/** Subscribe to home WebSocket open/close transitions. */
+export function onHomeConnectionChange(cb: (connected: boolean) => void): () => void {
+  homeConnectionListeners.add(cb);
+  return () => {
+    homeConnectionListeners.delete(cb);
+  };
 }
 
 /** Read-only home WS connection status — safe to call from any component without managing lifecycle. */

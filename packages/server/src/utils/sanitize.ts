@@ -82,6 +82,7 @@ export function sanitizeUser(row: typeof schema.users.$inferSelect, isSelf = fal
           lastfmApiKeyPreview: maskLastFmApiKey(decryptedLastfmApiKey),
           lastfmHasApiSecret: Boolean(decryptedLastfmApiSecret),
           oidcAvatarSyncEnabled: row.oidcAvatarSyncEnabled !== 0,
+          notificationPriorityDelaySeconds: row.notificationPriorityDelaySeconds ?? 60,
         }
       : {}),
   };

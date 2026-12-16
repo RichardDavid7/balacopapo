@@ -49,9 +49,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -79,6 +81,13 @@ data class IncomingNotificationEvent(
     val body: String,
 )
 
+data class NotificationPriorityState(
+    val isPrimary: Boolean = true,
+    val delayMs: Long = 0L,
+    val primaryClient: String? = null,
+    val activeSessions: Int = 1,
+)
+
 data class VoiceMovedEvent(
     val spaceId: String,
     val channelId: String,
@@ -102,6 +111,7 @@ data class RealtimeSnapshot(
     val spaceLayout: List<SpaceLayoutItem> = emptyList(),
     val spaceFolders: List<SpaceFolder> = emptyList(),
     val notificationSettings: List<NotificationSetting> = emptyList(),
+    val notificationPriority: NotificationPriorityState = NotificationPriorityState(),
     val queuedMessages: List<QueuedOutgoingMessage> = emptyList(),
     val incomingCall: IncomingCallEvent? = null,
     val activeDmCallIds: Set<String> = emptySet(),
@@ -145,7 +155,15 @@ class BackspaceWebSocketClient(
     @Volatile private var activeInstanceUrl: String? = null
     @Volatile private var activeToken: String? = null
     @Volatile private var activeOpenChannelId: String? = null
+    @Volatile private var appInForeground: Boolean = false
     @Volatile private var shouldReconnect: Boolean = false
+    private data class DeferredNotificationEntry(
+        val channelId: String,
+        val messageId: String,
+        val event: IncomingNotificationEvent,
+        val job: Job,
+    )
+    private val deferredNotifications = ConcurrentHashMap<String, DeferredNotificationEntry>()
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
     private var statusRevertJob: Job? = null
@@ -172,11 +190,120 @@ class BackspaceWebSocketClient(
         shouldReconnect = false
         heartbeatJob?.cancel()
         reconnectJob?.cancel()
+        clearAllDeferredNotifications()
         p2pHelloReplyLastMs.clear()
         dmTypingLabelByKey.clear()
         webSocket?.close(1000, "client_disconnect")
         webSocket = null
         _snapshot.value = RealtimeSnapshot(connectionState = WsConnectionState.DISCONNECTED)
+    }
+
+    fun setAppForegroundState(inForeground: Boolean) {
+        val changed = appInForeground != inForeground
+        appInForeground = inForeground
+        if (inForeground) {
+            activeOpenChannelId?.let { cancelDeferredNotification(it, null) }
+        }
+        if (changed && _snapshot.value.connectionState == WsConnectionState.AUTHENTICATED) {
+            sendClientActivity()
+        }
+    }
+
+    private fun sendClientActivity() {
+        val inFg = appInForeground
+        val openCh = if (inFg) activeOpenChannelId else null
+        sendJson(
+            buildJsonObject {
+                put("type", "client_activity")
+                put("focused", inFg)
+                put("active", inFg)
+                if (inFg) put("idleSeconds", 0)
+                if (openCh != null) put("activeChannelId", openCh)
+            },
+        )
+    }
+
+    private fun isMessageIdAtLeast(candidateId: String?, targetId: String): Boolean {
+        if (candidateId.isNullOrBlank()) return false
+        if (candidateId == targetId) return true
+        val cNum = candidateId.toBigIntegerOrNull()
+        val tNum = targetId.toBigIntegerOrNull()
+        return cNum != null && tNum != null && cNum >= tNum
+    }
+
+    private fun emitOrDeferNotification(
+        channelId: String,
+        messageId: String,
+        event: IncomingNotificationEvent,
+    ) {
+        val priority = _snapshot.value.notificationPriority
+        if (priority.isPrimary || priority.delayMs <= 0L) {
+            cancelDeferredNotification(channelId, null)
+            _notifications.tryEmit(event)
+            return
+        }
+
+        val existing = deferredNotifications[channelId]
+        if (existing != null) {
+            // Keep original delay countdown running while refreshing preview to newest message
+            val newestId = if (isMessageIdAtLeast(messageId, existing.messageId)) messageId else existing.messageId
+            deferredNotifications[channelId] = existing.copy(messageId = newestId, event = event)
+            return
+        }
+
+        val delayMs = priority.delayMs
+        val job = scope.launch {
+            delay(delayMs)
+            val entry = deferredNotifications.remove(channelId) ?: return@launch
+            val snap = _snapshot.value
+            val me = snap.currentUser ?: return@launch
+            if (me.status == "dnd") return@launch
+            if (appInForeground && activeOpenChannelId == channelId) return@launch
+            _notifications.tryEmit(entry.event)
+        }
+        deferredNotifications[channelId] = DeferredNotificationEntry(
+            channelId = channelId,
+            messageId = messageId,
+            event = event,
+            job = job,
+        )
+    }
+
+    private fun cancelDeferredNotification(channelId: String, upToMessageId: String?) {
+        val entry = deferredNotifications[channelId] ?: return
+        if (upToMessageId != null && !isMessageIdAtLeast(upToMessageId, entry.messageId)) {
+            return
+        }
+        if (deferredNotifications.remove(channelId, entry)) {
+            entry.job.cancel()
+        }
+    }
+
+    private fun cancelDeferredNotificationIfMessage(channelId: String, messageId: String) {
+        val entry = deferredNotifications[channelId] ?: return
+        if (entry.messageId != messageId) return
+        if (deferredNotifications.remove(channelId, entry)) {
+            entry.job.cancel()
+        }
+    }
+
+    private fun flushDeferredNotifications() {
+        val keys = deferredNotifications.keys.toList()
+        val me = _snapshot.value.currentUser
+        for (channelId in keys) {
+            val entry = deferredNotifications.remove(channelId) ?: continue
+            entry.job.cancel()
+            if (me != null && me.status != "dnd" && !(appInForeground && activeOpenChannelId == channelId)) {
+                _notifications.tryEmit(entry.event)
+            }
+        }
+    }
+
+    private fun clearAllDeferredNotifications() {
+        val keys = deferredNotifications.keys.toList()
+        for (channelId in keys) {
+            deferredNotifications.remove(channelId)?.job?.cancel()
+        }
     }
 
     fun sendP2PSignal(
@@ -446,6 +573,7 @@ class BackspaceWebSocketClient(
     fun setActiveOpenChannel(channelId: String?) {
         activeOpenChannelId = channelId
         if (channelId != null) {
+            cancelDeferredNotification(channelId, null)
             _snapshot.update { cur ->
                 cur.copy(
                     unreadDmCounts = cur.unreadDmCounts - channelId,
@@ -453,6 +581,9 @@ class BackspaceWebSocketClient(
                     channelUnreadCounts = cur.channelUnreadCounts - channelId,
                 )
             }
+        }
+        if (appInForeground && _snapshot.value.connectionState == WsConnectionState.AUTHENTICATED) {
+            sendClientActivity()
         }
     }
 
@@ -470,6 +601,7 @@ class BackspaceWebSocketClient(
                 ?.takeIf { numericIdRegex.matches(it) }
 
         if (resolvedMsgId != null) {
+            cancelDeferredNotification(channelId, resolvedMsgId)
             sendJson(
                 buildJsonObject {
                     put("type", "channel_ack")
@@ -838,12 +970,15 @@ class BackspaceWebSocketClient(
             "channel_poke" -> handleChannelPoke(obj)
             "space_layout_updated" -> handleSpaceLayoutUpdated(obj)
             "notification_settings_updated" -> handleNotificationSettingsUpdated(obj)
+            "notification_priority" -> handleNotificationPriority(obj)
             "p2p_signal" -> handleP2PSignal(obj)
         }
     }
 
     private fun handleChannelAck(obj: JsonObject) {
         val channelId = (obj["channelId"] as? JsonPrimitive)?.contentOrNull ?: return
+        val messageId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull
+        cancelDeferredNotification(channelId, messageId)
         _snapshot.update { cur ->
             cur.copy(
                 unreadDmCounts = cur.unreadDmCounts - channelId,
@@ -1101,6 +1236,26 @@ class BackspaceWebSocketClient(
         }
         if (_snapshot.value.queuedMessages.isNotEmpty()) {
             flushMessageQueue()
+        }
+        sendClientActivity()
+    }
+
+    private fun handleNotificationPriority(obj: JsonObject) {
+        val isPrimary = (obj["isPrimary"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val delayMs = (obj["delayMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val primaryClient = (obj["primaryClient"] as? JsonPrimitive)?.contentOrNull
+        val activeSessions = (obj["activeSessions"] as? JsonPrimitive)?.intOrNull ?: 1
+        val prev = _snapshot.value.notificationPriority
+        val next = NotificationPriorityState(
+            isPrimary = isPrimary,
+            delayMs = delayMs.coerceAtLeast(0L),
+            primaryClient = primaryClient,
+            activeSessions = activeSessions.coerceAtLeast(1),
+        )
+        _snapshot.update { it.copy(notificationPriority = next) }
+        val becameImmediate = (!prev.isPrimary && prev.delayMs > 0L) && (next.isPrimary || next.delayMs <= 0L)
+        if (becameImmediate) {
+            flushDeferredNotifications()
         }
     }
 
@@ -1671,8 +1826,10 @@ class BackspaceWebSocketClient(
             if (allowedByPolicy && me.status != "dnd") {
                 val channelName = parentChannel?.name?.takeIf { it.isNotBlank() } ?: "canal"
                 val authorName = msg.authorLabel.ifBlank { "Alguém" }
-                _notifications.tryEmit(
-                    IncomingNotificationEvent(
+                emitOrDeferNotification(
+                    channelId = msg.channelId,
+                    messageId = msg.id,
+                    event = IncomingNotificationEvent(
                         kind = NotificationKind.SPACE_MENTION,
                         targetId = msg.channelId,
                         title = "#$channelName · $authorName",
@@ -1702,6 +1859,7 @@ class BackspaceWebSocketClient(
     private fun handleMessageDelete(obj: JsonObject) {
         val channelId = obj["channelId"]?.jsonPrimitive?.contentOrNull ?: return
         val messageId = obj["messageId"]?.jsonPrimitive?.contentOrNull ?: return
+        cancelDeferredNotificationIfMessage(channelId, messageId)
         removeLocalMessage(channelId, messageId)
     }
 
@@ -1912,8 +2070,10 @@ class BackspaceWebSocketClient(
                 val dmChannel = snapshotNow.dmChannels.firstOrNull { it.id == dmMsg.dmChannelId }
                 val title = dmChannel?.displayTitle(myId)?.takeIf { it.isNotBlank() }
                     ?: dmMsg.authorLabel.ifBlank { "Nova mensagem" }
-                _notifications.tryEmit(
-                    IncomingNotificationEvent(
+                emitOrDeferNotification(
+                    channelId = dmMsg.dmChannelId,
+                    messageId = dmMsg.id,
+                    event = IncomingNotificationEvent(
                         kind = NotificationKind.DM_MESSAGE,
                         targetId = dmMsg.dmChannelId,
                         title = title,
@@ -1962,6 +2122,7 @@ class BackspaceWebSocketClient(
     private fun handleDmMessageDeleted(obj: JsonObject) {
         val dmId = (obj["dmChannelId"] as? JsonPrimitive)?.contentOrNull ?: return
         val msgId = (obj["messageId"] as? JsonPrimitive)?.contentOrNull ?: return
+        cancelDeferredNotificationIfMessage(dmId, msgId)
         removeLocalMessage(dmId, msgId)
     }
 

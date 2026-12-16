@@ -6,6 +6,15 @@ export * from './socialConnections.js';
 
 export const MAX_MESSAGE_LENGTH = 4000;
 
+/**
+ * Presets (in seconds) for cross-device notification priority delay (Discord-style):
+ * 0 = disabled (notify all devices immediately); > 0 = notify the currently active
+ * device first, then escalate unread alerts to other devices after this many seconds.
+ */
+export const NOTIFICATION_PRIORITY_DELAY_PRESETS = [0, 30, 60, 120, 300, 600] as const;
+export const DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS = 60;
+export const MAX_NOTIFICATION_PRIORITY_DELAY_SECONDS = 600;
+
 // ─── User Types ─────────────────────────────────────────────────────────────
 
 export const AVATAR_COLORS = ['mint', 'sky', 'lavender', 'coral', 'rose', 'teal', 'amber'] as const;
@@ -45,6 +54,12 @@ export interface User {
   lastfmHasApiSecret?: boolean;
   /** Self-view only: whether automatic avatar sync from OIDC on login is enabled (default true). */
   oidcAvatarSyncEnabled?: boolean;
+  /**
+   * Self-view only: seconds to wait before escalating unread notifications to
+   * inactive/secondary devices when another device is actively in use.
+   * `0` disables prioritization (notify every device immediately). Default: 60.
+   */
+  notificationPriorityDelaySeconds?: number;
   /** Verified personal social links displayed on the user's profile (Connections tab). */
   socialConnections?: UserSocialConnection[];
   /** Self-view only: this federated account's home instance was reset/lost — it now operates as a sovereign local account (detach spec). */
@@ -825,6 +840,7 @@ export type ClientEvent =
   | { type: 'voice_move'; userId: string; targetChannelId: string }
   | { type: 'voice_disconnect'; userId: string }
   | { type: 'activity_update'; activities: Activity[] }
+  | { type: 'client_activity'; focused: boolean; active: boolean; idleSeconds?: number; activeChannelId?: string | null }
   | { type: 'ping' };
 
 /**
@@ -911,6 +927,14 @@ export type ServerEvent =
   // any of their sessions here). A setting with level null and not muted was
   // cleared. See docs/systems/websocket.md.
   | { type: 'notification_settings_updated'; setting: NotificationSetting }
+  /**
+   * Per-connection notification routing decision for cross-device priority:
+   * when another session of this user is actively in use and their preference
+   * is > 0s, secondary connections receive `isPrimary: false` with `delayMs`
+   * so they wait before alerting (cancelling automatically if `channel_ack`
+   * arrives in the meantime).
+   */
+  | { type: 'notification_priority'; isPrimary: boolean; delayMs: number; primaryClient: ClientKind | null; activeSessions: number }
   | { type: 'mark_unread'; channelId: string; messageId: string }
   | { type: 'embeds_resolved'; messageId: string; channelId: string; embeds: Embed[] }
   | { type: 'dm_embeds_resolved'; messageId: string; dmChannelId: string; embeds: Embed[] }
@@ -1070,6 +1094,8 @@ export interface UpdateUserRequest {
   socialConnections?: UserSocialConnection[];
   /** Whether automatic avatar sync from OIDC on login is enabled (default true). */
   oidcAvatarSyncEnabled?: boolean;
+  /** Cross-device notification priority delay in seconds (0 = immediate on all devices, max 600). */
+  notificationPriorityDelaySeconds?: number;
 }
 
 export interface UserOidcStatusResponse {

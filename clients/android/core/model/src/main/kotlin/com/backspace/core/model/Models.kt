@@ -166,6 +166,7 @@ data class User(
     val lastfmUsername: String? = null,
     val lastfmShowNowPlaying: Boolean = true,
     val oidcAvatarSyncEnabled: Boolean = true,
+    val notificationPriorityDelaySeconds: Int = 60,
 ) {
     val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
     fun avatarUrl(instanceUrl: String): String? = UploadUrlResolver.resolve(instanceUrl, avatar)

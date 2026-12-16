@@ -10,6 +10,10 @@ import { usePendingMessageStore } from './pendingMessageStore';
 import { useUIStore } from './uiStore';
 import { describeError } from '../i18n/errors';
 import type { ScrollAnchor } from '../components/chat/scrollAnchor';
+import {
+  cancelDeferredAlertForMessage,
+  cancelDeferredAlertsForChannel,
+} from '../utils/notificationPriorityQueue';
 
 const MAX_MESSAGES_PER_CHANNEL = 200;
 
@@ -973,6 +977,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   removeMessage: (messageId: string, channelId: string) => {
+    cancelDeferredAlertForMessage(channelId, messageId);
     set((state) => {
       const detachedChannels = mapHeldMessage(state.detachedChannels, messageId, () => null);
       // A reply to a removed message could only be refused by the server.
@@ -1232,6 +1237,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // Read positions only move forward.
     if (!isNewerId(messageId, get().readStates.get(channelId))) return;
     const ackedId = messageId;
+    cancelDeferredAlertsForChannel(channelId, ackedId);
 
     // Update local state immediately
     set((state) => {
@@ -1253,6 +1259,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   onChannelAck: (channelId: string, messageId: string) => {
+    cancelDeferredAlertsForChannel(channelId, messageId);
     set((state) => {
       // The server echoes the id it was sent even when it kept a newer one;
       // an older echo changes nothing here either.

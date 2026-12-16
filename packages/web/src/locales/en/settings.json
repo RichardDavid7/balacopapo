@@ -101,6 +101,32 @@
         "description": "Off (default): only DMs and messages that mention you. On: every channel."
       }
     },
+    "notificationPriority": {
+      "sectionTitle": "Notification Priority",
+      "label": "Notify active device first",
+      "description": "Alerts the device you are actively using first, and only notifies your other devices after this timeout if the message is still unread.",
+      "presets": {
+        "immediate": "Immediate",
+        "s30": "30s",
+        "m1": "1 min",
+        "m2": "2 min",
+        "m5": "5 min",
+        "m10": "10 min"
+      },
+      "status": {
+        "disabled": "Disabled — every connected device notifies at the same time.",
+        "singleDevice": "Only this device is currently connected.",
+        "activeHere": "This device currently has priority ({{sessions}} connected devices).",
+        "deferredByOther": "Another device ({{device}}) is active — this device will wait {{delay}} before alerting."
+      },
+      "deviceKinds": {
+        "desktop": "Desktop",
+        "web": "Web",
+        "mobile": "Mobile",
+        "other": "another device"
+      },
+      "saveError": "Could not save notification priority."
+    },
     "pip": {
       "sectionTitle": "Floating Window",
       "showOnSwitch": {

@@ -108,6 +108,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isInPipModeState.value = isInPictureInPictureMode
+        (application as BackspaceApplication).container.wsClient.setAppForegroundState(true)
+    }
+
+    override fun onPause() {
+        (application as BackspaceApplication).container.wsClient.setAppForegroundState(false)
+        super.onPause()
     }
 
     fun setIncomingCallLockScreenAccess(active: Boolean) {

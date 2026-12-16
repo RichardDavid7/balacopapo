@@ -10,6 +10,11 @@ import { selectVoiceStateSound } from '../../utils/voiceSoundTransitions';
 import { getSfxVolume } from '../../utils/sfx';
 import { alertsAllowed, messageAlertsUser, playAlertSound } from '../../utils/alerts';
 import type { ParticipantInfo } from '../../hooks/useLiveKit';
+import { getNotificationDelayForOrigin } from '../../stores/notificationPriorityStore';
+import {
+  isMessageIdAtLeast,
+  scheduleDeferredAlert,
+} from '../../utils/notificationPriorityQueue';
 
 /**
  * Replicates the `useLiveKit` effective-mute formula on demand. Returns whether
@@ -302,7 +307,27 @@ export function SoundController() {
       const newEvents = addedRealtimeMessageEvents(prevState.realtimeMessageEvents, state.realtimeMessageEvents);
       if (newEvents.length === 0) return;
       const everyMessage = useVoiceStore.getState().messageSoundAllChannels;
-      if (newEvents.some((event) => messageAlertsUser(event, { everyMessage }))) {
+      const alerting = newEvents.find((event) => messageAlertsUser(event, { everyMessage }));
+      if (!alerting) return;
+
+      const origin = getChannelOrigin(alerting.channelId);
+      const delayMs = getNotificationDelayForOrigin(origin);
+      if (delayMs > 0) {
+        scheduleDeferredAlert({
+          kind: 'sound',
+          origin,
+          channelId: alerting.channelId,
+          messageId: alerting.message.id,
+          delayMs,
+          onFire: () => {
+            const lastReadId = useChatStore.getState().readStates.get(alerting.channelId);
+            if (isMessageIdAtLeast(lastReadId, alerting.message.id)) return;
+            const latestEveryMessage = useVoiceStore.getState().messageSoundAllChannels;
+            if (!messageAlertsUser(alerting, { everyMessage: latestEveryMessage })) return;
+            void playAlertSound('message');
+          },
+        });
+      } else {
         void playAlertSound('message');
       }
     });

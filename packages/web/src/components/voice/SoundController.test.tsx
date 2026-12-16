@@ -13,6 +13,8 @@ import { useChatStore } from '../../stores/chatStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { notificationSettingKey, useNotificationSettingsStore } from '../../stores/notificationSettingsStore';
+import { useNotificationPriorityStore } from '../../stores/notificationPriorityStore';
+import { clearAllDeferredAlerts } from '../../utils/notificationPriorityQueue';
 
 function loopSource() {
   return { stop: vi.fn() } as unknown as AudioBufferSourceNode;
@@ -52,6 +54,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearAllDeferredAlerts();
+  useNotificationPriorityStore.getState().reset();
+  useChatStore.setState({ readStates: new Map() });
   useAuthStore.setState({ myRowIds: new Map() });
   vi.useRealTimers();
 });
@@ -299,5 +304,42 @@ describe('SoundController across a LiveKit reconnect', () => {
     act(() => useVoiceStore.setState({ participants: [], voiceConnectionStatus: 'disconnected' }));
 
     expect(soundsPlayed()).toEqual(['disconnect']);
+  });
+});
+
+describe('SoundController cross-device notification priority', () => {
+  it('defers message sound on secondary device and cancels if acked in time', () => {
+    useNotificationPriorityStore.getState().setPriority('', {
+      isPrimary: false,
+      delayMs: 30_000,
+      primaryClient: 'desktop',
+      activeSessions: 2,
+    });
+    mountAs('online');
+
+    act(() => useChatStore.setState({ realtimeMessageEvents: [incoming('5001')] }));
+    expect(soundsPlayed()).toEqual([]);
+
+    act(() => {
+      useChatStore.getState().onChannelAck('dm', '5001');
+      vi.advanceTimersByTime(35_000);
+    });
+    expect(soundsPlayed()).toEqual([]);
+  });
+
+  it('plays deferred message sound once delay elapses without read ack', () => {
+    useNotificationPriorityStore.getState().setPriority('', {
+      isPrimary: false,
+      delayMs: 30_000,
+      primaryClient: 'desktop',
+      activeSessions: 2,
+    });
+    mountAs('online');
+
+    act(() => useChatStore.setState({ realtimeMessageEvents: [incoming('5002')] }));
+    expect(soundsPlayed()).toEqual([]);
+
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(soundsPlayed()).toEqual(['message']);
   });
 });

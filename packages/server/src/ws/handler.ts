@@ -23,7 +23,17 @@ import type {
   ActiveCallInfo,
   Activity,
   PresenceIdentity,
+  ClientKind,
 } from '@backspace/shared';
+import { DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS } from '@backspace/shared';
+import {
+  clampNotificationPriorityDelaySeconds,
+  computeNotificationPriorities,
+  samePriorityDecision,
+  type DeviceSessionActivity,
+  type NotificationPriorityDecision,
+  type SessionActivityEntry,
+} from './notificationPriority.js';
 import { sanitizeUser } from '../utils/sanitize.js';
 import { batchInArray } from '../utils/sqlBatch.js';
 import { loadOpenDmChannels } from '../utils/dmChannelWire.js';
@@ -184,12 +194,28 @@ class ConnectionManager implements ReplicaSessionHost {
   // userId → timestamp of last activity_update (rate limiting)
   private lastActivityUpdate: Map<string, number> = new Map();
 
-  addConnection(userId: string, ws: WebSocket): void {
+  // ─── Cross-Device Notification Priority ──────────────────────────────────
+  // Per-socket device activity state for Discord-style notification routing
+  private wsDeviceActivity: Map<WebSocket, DeviceSessionActivity> = new Map();
+  // Last sent notification_priority decision per socket (prevents redundant sends)
+  private wsLastPriorityDecision: WeakMap<WebSocket, NotificationPriorityDecision> = new WeakMap();
+  // Cached user preference (seconds; 0 = disabled, default 60)
+  private userNotificationPriorityDelaySeconds: Map<string, number> = new Map();
+
+  addConnection(userId: string, ws: WebSocket, clientKind: ClientKind | null = null): void {
     if (!this.connections.has(userId)) {
       this.connections.set(userId, new Set());
     }
     this.connections.get(userId)!.add(ws);
     this.wsToUser.set(ws, userId);
+    this.wsDeviceActivity.set(ws, {
+      clientKind,
+      focused: false,
+      active: true,
+      lastInteractionAt: Date.now(),
+      activeChannelId: null,
+      inVoiceCall: false,
+    });
 
     // If they were pending offline, cancel it!
     this.cancelDisconnect(userId);
@@ -200,6 +226,8 @@ class ConnectionManager implements ReplicaSessionHost {
     if (!userId) return undefined;
 
     this.wsToUser.delete(ws);
+    this.wsDeviceActivity.delete(ws);
+    this.wsLastPriorityDecision.delete(ws);
     const hadWsActivities = this.wsActivities.delete(ws);
     const userConnections = this.connections.get(userId);
     if (userConnections) {
@@ -214,25 +242,31 @@ class ConnectionManager implements ReplicaSessionHost {
 
       if (userConnections.size === 0) {
         this.connections.delete(userId);
+        this.userNotificationPriorityDelaySeconds.delete(userId);
         // Presence and voice have independent grace periods.
         this.scheduleDisconnect(userId);
-      } else if (hadWsActivities) {
-        // Another session (e.g. browser/mobile) remains online after the socket
-        // that owned Rich Presence closed: recompute and broadcast immediately.
-        const prevJson = JSON.stringify(this.getUserActivities(userId));
-        const nextActivities = this.recomputeSocketActivities(userId);
-        if (JSON.stringify(nextActivities) !== prevJson) {
-          const status = this.getUserStatus(userId);
-          const payload = presenceUpdateFor(userId, status, nextActivities);
-          for (const uid of collectProfileBroadcastTargetIds(userId)) this.sendToUser(uid, payload);
-          this.sendToUser(userId, payload);
-          void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
-            try {
-              queuePresenceRelay(userId, status as 'online' | 'idle' | 'dnd' | 'offline', nextActivities);
-            } catch (e) {
-              console.warn('[ws] queuePresenceRelay(socket-activity-clear) failed', e);
-            }
-          });
+      } else {
+        // Re-evaluate device notification priority so remaining sessions get
+        // promoted immediately when the active device disconnects.
+        this.syncNotificationPriority(userId);
+        if (hadWsActivities) {
+          // Another session (e.g. browser/mobile) remains online after the socket
+          // that owned Rich Presence closed: recompute and broadcast immediately.
+          const prevJson = JSON.stringify(this.getUserActivities(userId));
+          const nextActivities = this.recomputeSocketActivities(userId);
+          if (JSON.stringify(nextActivities) !== prevJson) {
+            const status = this.getUserStatus(userId);
+            const payload = presenceUpdateFor(userId, status, nextActivities);
+            for (const uid of collectProfileBroadcastTargetIds(userId)) this.sendToUser(uid, payload);
+            this.sendToUser(userId, payload);
+            void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
+              try {
+                queuePresenceRelay(userId, status as 'online' | 'idle' | 'dnd' | 'offline', nextActivities);
+              } catch (e) {
+                console.warn('[ws] queuePresenceRelay(socket-activity-clear) failed', e);
+              }
+            });
+          }
         }
       }
     }
@@ -1351,6 +1385,7 @@ class ConnectionManager implements ReplicaSessionHost {
   setVoiceWs(userId: string, ws: WebSocket): void {
     this.cancelVoiceDisconnect(userId);
     this.voiceWs.set(userId, ws);
+    this.syncNotificationPriority(userId);
   }
 
   /** Get the voice-owning ws for this user. */
@@ -1361,7 +1396,113 @@ class ConnectionManager implements ReplicaSessionHost {
   /** Clear the voice ws binding for this user. */
   clearVoiceWs(userId: string): void {
     this.cancelVoiceDisconnect(userId);
-    this.voiceWs.delete(userId);
+    const had = this.voiceWs.delete(userId);
+    if (had) this.syncNotificationPriority(userId);
+  }
+
+  // ─── Cross-Device Notification Priority ───────────────────────────────────
+
+  setUserNotificationPriorityDelaySeconds(userId: string, seconds: number, broadcast = true): void {
+    const clamped = clampNotificationPriorityDelaySeconds(seconds);
+    this.userNotificationPriorityDelaySeconds.set(userId, clamped);
+    if (broadcast) this.syncNotificationPriority(userId);
+  }
+
+  getUserNotificationPriorityDelaySeconds(userId: string): number {
+    return this.userNotificationPriorityDelaySeconds.get(userId) ?? DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS;
+  }
+
+  updateSocketActivity(
+    userId: string,
+    ws: WebSocket,
+    update: {
+      focused: boolean;
+      active: boolean;
+      idleSeconds?: number;
+      activeChannelId?: string | null;
+    },
+    now = Date.now(),
+  ): void {
+    const existing = this.wsDeviceActivity.get(ws);
+    if (!existing) return;
+
+    let lastInteractionAt = existing.lastInteractionAt;
+    if (update.active) {
+      if (typeof update.idleSeconds === 'number' && Number.isFinite(update.idleSeconds) && update.idleSeconds >= 0) {
+        lastInteractionAt = Math.max(0, now - Math.round(update.idleSeconds * 1000));
+      } else {
+        lastInteractionAt = now;
+      }
+    }
+
+    this.wsDeviceActivity.set(ws, {
+      ...existing,
+      focused: update.focused,
+      active: update.active,
+      lastInteractionAt,
+      activeChannelId: update.activeChannelId !== undefined ? update.activeChannelId : existing.activeChannelId,
+    });
+    this.syncNotificationPriority(userId, now);
+  }
+
+  noteSocketInteraction(userId: string, ws: WebSocket, activeChannelId?: string | null, now = Date.now()): void {
+    const existing = this.wsDeviceActivity.get(ws);
+    if (!existing) return;
+    this.wsDeviceActivity.set(ws, {
+      ...existing,
+      active: true,
+      lastInteractionAt: now,
+      activeChannelId: activeChannelId !== undefined ? activeChannelId : existing.activeChannelId,
+    });
+    this.syncNotificationPriority(userId, now);
+  }
+
+  syncNotificationPriority(userId: string, now = Date.now()): void {
+    const conns = this.connections.get(userId);
+    if (!conns || conns.size === 0) return;
+
+    const voiceOwner = this.voiceWs.get(userId);
+    const entries: SessionActivityEntry<WebSocket>[] = [];
+    for (const ws of conns) {
+      if (ws.readyState !== 1) continue;
+      const base = this.wsDeviceActivity.get(ws) ?? {
+        clientKind: null,
+        focused: false,
+        active: false,
+        lastInteractionAt: 0,
+        activeChannelId: null,
+        inVoiceCall: false,
+      };
+      entries.push({
+        ...base,
+        id: ws,
+        inVoiceCall: voiceOwner === ws,
+      });
+    }
+    if (entries.length === 0) return;
+
+    const delaySeconds = this.getUserNotificationPriorityDelaySeconds(userId);
+    const decisions = computeNotificationPriorities(entries, delaySeconds, now);
+    for (const [ws, decision] of decisions) {
+      const prev = this.wsLastPriorityDecision.get(ws);
+      if (samePriorityDecision(prev, decision)) continue;
+      this.wsLastPriorityDecision.set(ws, decision);
+      this.sendToWs(ws, {
+        type: 'notification_priority',
+        isPrimary: decision.isPrimary,
+        delayMs: decision.delayMs,
+        primaryClient: decision.primaryClient,
+        activeSessions: decision.activeSessions,
+      });
+    }
+  }
+
+  sweepStaleNotificationPriorities(now = Date.now()): void {
+    for (const [userId, conns] of this.connections) {
+      if (conns.size > 1) {
+        this.syncNotificationPriority(userId, now);
+      }
+    }
   }
 
   setSpaceMuted(spaceId: string, userId: string, muted: boolean): void {
@@ -1568,6 +1709,7 @@ class ConnectionManager implements ReplicaSessionHost {
     this.userShowActivityDetails.delete(userId);
     this.userStatuses.delete(userId);
     this.lastActivityUpdate.delete(userId);
+    this.userNotificationPriorityDelaySeconds.delete(userId);
 
     // Close all WebSocket connections
     const connections = this.connections.get(userId);
@@ -1575,6 +1717,8 @@ class ConnectionManager implements ReplicaSessionHost {
       for (const ws of connections) {
         this.wsToUser.delete(ws);
         this.wsActivities.delete(ws);
+        this.wsDeviceActivity.delete(ws);
+        this.wsLastPriorityDecision.delete(ws);
         try { ws.close(4001, 'Account deleted'); } catch { /* ignore */ }
       }
       this.connections.delete(userId);
@@ -1741,9 +1885,14 @@ export function buildReadyPayload(userId: string): {
   const user = sanitizeUser(userRow, true);
   const isFederated = !!userRow.homeInstance;
 
-  // Cache showActivity, showActivityDetails, and status for Rich Presence
+  // Cache showActivity, showActivityDetails, notification priority delay, and status
   connectionManager.setUserShowActivity(userId, userRow.showActivity !== 0);
   connectionManager.setUserShowActivityDetails(userId, userRow.showActivityDetails !== 0);
+  connectionManager.setUserNotificationPriorityDelaySeconds(
+    userId,
+    userRow.notificationPriorityDelaySeconds ?? DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS,
+    false,
+  );
   connectionManager.setUserStatus(userId, (userRow.status ?? 'offline') as string);
 
   // Get user's space memberships
@@ -2328,7 +2477,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           const connectStatus = connectionManager.publishConnectStatus(userRow);
 
           // Add connection
-          connectionManager.addConnection(userId, ws);
+          connectionManager.addConnection(userId, ws, parseClientKind(parsed.client));
 
           // Captured for the pong closure: `userId` is a mutable outer binding, so
           // its narrowing to a string does not survive into the callback.
@@ -2350,6 +2499,8 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
             type: 'ready',
             ...readyData,
           }));
+          // Notify this and sibling connections of the current device priority routing
+          connectionManager.syncNotificationPriority(userId);
 
           // Broadcast the connect status to friends + DM co-members + space co-members.
           const connectPayload = presenceUpdateFor(userId, connectStatus);
@@ -2435,6 +2586,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
         if (ws.readyState === 1) ws.ping();
       }
     }
+    connectionManager.sweepStaleNotificationPriorities();
   }, HEARTBEAT_INTERVAL_MS);
 
   app.addHook('onClose', async () => {

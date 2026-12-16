@@ -10,6 +10,8 @@ import { useSpaceStore } from '../stores/spaceStore';
 import { useChatStore } from '../stores/chatStore';
 import { useUIStore } from '../stores/uiStore';
 import { useVoiceStore } from '../stores/voiceStore';
+import { useNotificationPriorityStore } from '../stores/notificationPriorityStore';
+import { clearAllDeferredAlerts } from '../utils/notificationPriorityQueue';
 import { setLanguage } from '../i18n';
 
 vi.mock('../audio/AudioManager', () => ({ AudioManager: { getInstance: () => ({}) } }));
@@ -54,6 +56,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearAllDeferredAlerts();
+  useNotificationPriorityStore.getState().reset();
+  useChatStore.setState({ readStates: new Map() });
   useAuthStore.setState({ myRowIds: new Map() });
   delete window.backspace;
   vi.useRealTimers();
@@ -473,5 +478,94 @@ describe('notification text follows the selected language', () => {
       ['Eingehender Anruf', 'Olle ruft dich an'],
     ]);
     act(() => useVoiceStore.setState({ incomingCall: null }));
+  });
+});
+
+describe('cross-device notification priority (Discord-style)', () => {
+  it('defers OS notification on a secondary device and delivers after delayMs if unread', () => {
+    useAuthStore.setState({ user: { id: 'me', status: 'online' } as User });
+    useNotificationPriorityStore.getState().setPriority('', {
+      isPrimary: false,
+      delayMs: 60_000,
+      primaryClient: 'desktop',
+      activeSessions: 2,
+    });
+    mount();
+    act(() => vi.advanceTimersByTime(1000));
+
+    act(() => useChatStore.setState({
+      realtimeMessageEvents: [{
+        channelId: 'dm',
+        message: { id: '1001', channelId: 'dm', userId: 'other', content: 'Oi!' } as MessageWithUser,
+      }],
+    }));
+
+    // Deferred while primary device is active
+    expect(BrowserNotification.instances).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(BrowserNotification.instances).toHaveLength(0);
+
+    // Fires once delay expires without an ack
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(BrowserNotification.instances).toHaveLength(1);
+    expect(BrowserNotification.instances[0]!.body).toBe('Oi!');
+  });
+
+  it('cancels deferred OS notification when channel_ack arrives from the active device', () => {
+    useAuthStore.setState({ user: { id: 'me', status: 'online' } as User });
+    useNotificationPriorityStore.getState().setPriority('', {
+      isPrimary: false,
+      delayMs: 60_000,
+      primaryClient: 'desktop',
+      activeSessions: 2,
+    });
+    mount();
+    act(() => vi.advanceTimersByTime(1000));
+
+    act(() => useChatStore.setState({
+      realtimeMessageEvents: [{
+        channelId: 'dm',
+        message: { id: '2001', channelId: 'dm', userId: 'other', content: 'Já viu?' } as MessageWithUser,
+      }],
+    }));
+    expect(BrowserNotification.instances).toHaveLength(0);
+
+    // User reads on the primary device -> server echoes channel_ack
+    act(() => {
+      useChatStore.getState().onChannelAck('dm', '2001');
+      vi.advanceTimersByTime(65_000);
+    });
+    expect(BrowserNotification.instances).toHaveLength(0);
+  });
+
+  it('flushes deferred OS notification immediately if this device is promoted to primary', () => {
+    useAuthStore.setState({ user: { id: 'me', status: 'online' } as User });
+    useNotificationPriorityStore.getState().setPriority('', {
+      isPrimary: false,
+      delayMs: 60_000,
+      primaryClient: 'desktop',
+      activeSessions: 2,
+    });
+    mount();
+    act(() => vi.advanceTimersByTime(1000));
+
+    act(() => useChatStore.setState({
+      realtimeMessageEvents: [{
+        channelId: 'dm',
+        message: { id: '3001', channelId: 'dm', userId: 'other', content: 'Alô?' } as MessageWithUser,
+      }],
+    }));
+    expect(BrowserNotification.instances).toHaveLength(0);
+
+    // Primary device disconnects or goes idle -> promoted to primary
+    act(() => {
+      useNotificationPriorityStore.getState().setPriority('', {
+        isPrimary: true,
+        delayMs: 0,
+        primaryClient: null,
+        activeSessions: 1,
+      });
+    });
+    expect(BrowserNotification.instances).toHaveLength(1);
   });
 });

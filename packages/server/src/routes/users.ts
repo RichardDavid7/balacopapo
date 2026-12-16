@@ -7,7 +7,7 @@ import { getDb, schema } from '../db/index.js';
 import { authenticate, verifyPassword, hashPassword, signJwt } from '../utils/auth.js';
 import { connectionManager } from '../ws/handler.js';
 import type { Activity, UpdateUserRequest, VerifyPasswordRequest, VerifyPasswordResponse, ChangePasswordRequest, ChangePasswordResponse, DeleteAccountRequest, FederationCredentialRequest, FederationCredentialResponse, ReplicatedInstance, SpaceLayoutItem, SpaceFolder, FederationIdentityDeleteRequest, FederationIdentityDeleteResponse, FederationIdentityDeleteResult, FederationProfileUpdatePayload } from '@backspace/shared';
-import { AVATAR_COLORS, isChosenUserStatus, type ChosenUserStatus } from '@backspace/shared';
+import { AVATAR_COLORS, MAX_NOTIFICATION_PRIORITY_DELAY_SECONDS, isChosenUserStatus, type ChosenUserStatus } from '@backspace/shared';
 import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { PASSWORD_MIN_LENGTH } from '@backspace/shared/src/constants.js';
 import {
@@ -282,7 +282,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.patch<{ Body: UpdateUserRequest }>('/api/users/@me', { preHandler: authenticate }, async (request, reply) => {
-    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, showActivityDetails, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections, oidcAvatarSyncEnabled } = request.body;
+    const { username, displayName, avatar, banner, accentColor, avatarColor, bio, customStatus, status, replicatedInstances, homeUserId, profileUpdatedAt, discoverable, showActivity, showActivityDetails, lastfmUsername, lastfmShowNowPlaying, lastfmApiKey, lastfmApiSecret, socialConnections, oidcAvatarSyncEnabled, notificationPriorityDelaySeconds } = request.body;
     const db = getDb();
 
     const updateData: Record<string, string | null | undefined> = {};
@@ -573,6 +573,21 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       (updateData as Record<string, unknown>).oidcAvatarSyncEnabled = oidcAvatarSyncEnabled ? 1 : 0;
     }
 
+    if (notificationPriorityDelaySeconds !== undefined) {
+      if (
+        typeof notificationPriorityDelaySeconds !== 'number'
+        || !Number.isInteger(notificationPriorityDelaySeconds)
+        || notificationPriorityDelaySeconds < 0
+        || notificationPriorityDelaySeconds > MAX_NOTIFICATION_PRIORITY_DELAY_SECONDS
+      ) {
+        return sendError(reply, 400, 'validation_failed', {
+          field: 'notificationPriorityDelaySeconds',
+          reason: `must be an integer between 0 and ${MAX_NOTIFICATION_PRIORITY_DELAY_SECONDS}`,
+        });
+      }
+      (updateData as Record<string, unknown>).notificationPriorityDelaySeconds = notificationPriorityDelaySeconds;
+    }
+
     let clearLastfmUserCache = false;
 
     if (lastfmUsername !== undefined) {
@@ -702,6 +717,10 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    if (notificationPriorityDelaySeconds !== undefined) {
+      connectionManager.setUserNotificationPriorityDelaySeconds?.(request.userId, notificationPriorityDelaySeconds);
+    }
+
     let strippedActivitiesOnHide: Activity[] | null = null;
     if (showActivityDetails !== undefined) {
       connectionManager.setUserShowActivityDetails?.(request.userId, showActivityDetails);
@@ -818,7 +837,11 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         connectionManager.sendToUser(uid, publicUserUpdatedEvent);
       }
       connectionManager.sendToUser(sanitized.id, { type: 'user_updated' as const, user: sanitized });
-    } else if (showActivity !== undefined || showActivityDetails !== undefined) {
+    } else if (
+      showActivity !== undefined
+      || showActivityDetails !== undefined
+      || notificationPriorityDelaySeconds !== undefined
+    ) {
       // Multi-session self-sync without leaking self-only privacy fields to other users
       connectionManager.sendToUser(request.userId, { type: 'user_updated' as const, user: sanitized });
     }

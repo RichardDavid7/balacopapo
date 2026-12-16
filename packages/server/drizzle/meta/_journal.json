@@ -393,6 +393,13 @@
       "when": 1796955200000,
       "tag": "0055_user_oidc_avatar_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1797430000000,
+      "tag": "0056_user_notification_priority_delay",
+      "breakpoints": true
     }
   ]
 }

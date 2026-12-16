@@ -1392,6 +1392,7 @@ class BackspaceRestClient(
         clearLastfmUsername: Boolean = false,
         lastfmShowNowPlaying: Boolean? = null,
         oidcAvatarSyncEnabled: Boolean? = null,
+        notificationPriorityDelaySeconds: Int? = null,
     ): User {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val effectiveAccent = accentColor ?: bannerColor
@@ -1435,6 +1436,9 @@ class BackspaceRestClient(
             if (oidcAvatarSyncEnabled != null) {
                 put("oidcAvatarSyncEnabled", JsonPrimitive(oidcAvatarSyncEnabled))
             }
+            if (notificationPriorityDelaySeconds != null) {
+                put("notificationPriorityDelaySeconds", JsonPrimitive(notificationPriorityDelaySeconds))
+            }
         }.toString()
         return executePatch(
             url = "$base/api/users/@me",
@@ -1463,6 +1467,7 @@ class BackspaceRestClient(
         clearLastfmUsername: Boolean = false,
         lastfmShowNowPlaying: Boolean? = null,
         oidcAvatarSyncEnabled: Boolean? = null,
+        notificationPriorityDelaySeconds: Int? = null,
     ): User = updateMyStatus(
         instanceUrl = instanceUrl,
         token = token,
@@ -1483,6 +1488,7 @@ class BackspaceRestClient(
         clearLastfmUsername = clearLastfmUsername,
         lastfmShowNowPlaying = lastfmShowNowPlaying,
         oidcAvatarSyncEnabled = oidcAvatarSyncEnabled,
+        notificationPriorityDelaySeconds = notificationPriorityDelaySeconds,
     )
 
     // ── Conta (@me) ──

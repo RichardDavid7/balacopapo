@@ -101,6 +101,32 @@
         "description": "Desligado (padrão): somente DMs e mensagens que mencionam você. Ligado: todos os canais."
       }
     },
+    "notificationPriority": {
+      "sectionTitle": "Prioridade de notificação",
+      "label": "Notificar primeiro o dispositivo em uso",
+      "description": "Alerta primeiro no dispositivo em que você está ativo agora e só notifica seus outros dispositivos após esse tempo se a mensagem continuar não lida.",
+      "presets": {
+        "immediate": "Imediato",
+        "s30": "30 seg",
+        "m1": "1 min.",
+        "m2": "2 min.",
+        "m5": "5 min.",
+        "m10": "10 min."
+      },
+      "status": {
+        "disabled": "Desativado — todos os dispositivos conectados notificam ao mesmo tempo.",
+        "singleDevice": "Apenas este dispositivo está conectado no momento.",
+        "activeHere": "Este dispositivo é o prioritário agora ({{sessions}} dispositivos conectados).",
+        "deferredByOther": "Outro dispositivo ({{device}}) está em uso — este dispositivo aguardará {{delay}} antes de alertar."
+      },
+      "deviceKinds": {
+        "desktop": "Desktop",
+        "web": "Navegador",
+        "mobile": "Celular",
+        "other": "outro dispositivo"
+      },
+      "saveError": "Não foi possível salvar a prioridade de notificação."
+    },
     "pip": {
       "sectionTitle": "Janela flutuante",
       "showOnSwitch": {

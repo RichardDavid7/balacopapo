@@ -201,7 +201,14 @@ fun SettingsScreen(
                         restClient = restClient,
                     )
 
-                    SettingsCategory.NOTIFICATIONS -> NotificationsSettingsSubScreen()
+                    SettingsCategory.NOTIFICATIONS -> NotificationsSettingsSubScreen(
+                        instanceUrl = instanceUrl,
+                        token = jwtToken,
+                        currentUser = currentUser,
+                        restClient = restClient,
+                        wsClient = wsClient,
+                        onProfileSaved = { updated -> wsClient.updateCurrentUserLocal(updated) },
+                    )
 
                     SettingsCategory.PROJECT_HUB -> ProjectHubSubScreen(
                         instanceUrl = instanceUrl,

@@ -1,10 +1,21 @@
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS,
+  NOTIFICATION_PRIORITY_DELAY_PRESETS,
+} from '@backspace/shared';
 import {
   useVoiceStore,
   MIN_AUDIO_BITRATE_KBPS,
   MAX_AUDIO_BITRATE_KBPS,
   type AudioMode,
 } from '../../../stores/voiceStore';
+import { useAuthStore } from '../../../stores/authStore';
+import {
+  DEFAULT_NOTIFICATION_PRIORITY,
+  useNotificationPriorityStore,
+} from '../../../stores/notificationPriorityStore';
+import { api } from '../../../api/client';
 import { useSettingsStore, selectStreamingLimits } from '../../../stores/settingsStore';
 import { getChannelOrigin, useSpaceStore } from '../../../stores/spaceStore';
 import { useUIStore } from '../../../stores/uiStore';
@@ -21,6 +32,22 @@ import { getActiveRoom, applyAudioReceiverJitterBuffer, applyStreamBufferToRoom 
 const JITTER_BUFFER_PRESETS = [0, 40, 80, 120, 250, 500, 1000] as const;
 const STREAM_BUFFER_PRESETS = [0, 40, 80, 120, 250, 500, 1000] as const;
 const MAX_JITTER_BUFFER_MS = 2000;
+
+const PRIORITY_PRESET_KEYS = {
+  0: 'settings:voice.notificationPriority.presets.immediate',
+  30: 'settings:voice.notificationPriority.presets.s30',
+  60: 'settings:voice.notificationPriority.presets.m1',
+  120: 'settings:voice.notificationPriority.presets.m2',
+  300: 'settings:voice.notificationPriority.presets.m5',
+  600: 'settings:voice.notificationPriority.presets.m10',
+} as const;
+
+const DEVICE_KIND_KEYS = {
+  desktop: 'settings:voice.notificationPriority.deviceKinds.desktop',
+  web: 'settings:voice.notificationPriority.deviceKinds.web',
+  mobile: 'settings:voice.notificationPriority.deviceKinds.mobile',
+  other: 'settings:voice.notificationPriority.deviceKinds.other',
+} as const;
 
 export function VoicePanel() {
   const { t } = useTranslation(['settings', 'common']);
@@ -115,6 +142,62 @@ export function VoicePanel() {
   // the mobile Voice settings screen renders this same panel, so the setting is
   // offered only where it has an effect.
   const isMobile = useUIStore((s) => s.isMobile);
+  const currentUser = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const homePriority = useNotificationPriorityStore((s) => s.byOrigin[''] ?? DEFAULT_NOTIFICATION_PRIORITY);
+  const storedPriorityDelay =
+    currentUser?.notificationPriorityDelaySeconds ?? DEFAULT_NOTIFICATION_PRIORITY_DELAY_SECONDS;
+  const [priorityDelaySeconds, setPriorityDelaySeconds] = useState<number>(storedPriorityDelay);
+  const [savingPriorityDelay, setSavingPriorityDelay] = useState(false);
+  const [prioritySaveError, setPrioritySaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPriorityDelaySeconds(storedPriorityDelay);
+  }, [storedPriorityDelay]);
+
+  const handlePriorityDelayChange = async (seconds: number) => {
+    if (seconds === priorityDelaySeconds || savingPriorityDelay) return;
+    const previous = priorityDelaySeconds;
+    setPriorityDelaySeconds(seconds);
+    setPrioritySaveError(null);
+    setSavingPriorityDelay(true);
+    try {
+      const updated = await api.users.update({ notificationPriorityDelaySeconds: seconds });
+      setUser(updated);
+    } catch {
+      setPriorityDelaySeconds(previous);
+      setPrioritySaveError(t('settings:voice.notificationPriority.saveError'));
+    } finally {
+      setSavingPriorityDelay(false);
+    }
+  };
+
+  const formatDelayLabel = (seconds: number): string => {
+    const presetKey = PRIORITY_PRESET_KEYS[seconds as keyof typeof PRIORITY_PRESET_KEYS];
+    if (presetKey) return t(presetKey);
+    return `${seconds}s`;
+  };
+
+  const priorityStatusText = (() => {
+    if (priorityDelaySeconds <= 0) {
+      return t('settings:voice.notificationPriority.status.disabled');
+    }
+    if (homePriority.activeSessions <= 1) {
+      return t('settings:voice.notificationPriority.status.singleDevice');
+    }
+    if (!homePriority.isPrimary && homePriority.delayMs > 0) {
+      const deviceKey = homePriority.primaryClient
+        ? DEVICE_KIND_KEYS[homePriority.primaryClient]
+        : DEVICE_KIND_KEYS.other;
+      return t('settings:voice.notificationPriority.status.deferredByOther', {
+        device: t(deviceKey),
+        delay: formatDelayLabel(Math.round(homePriority.delayMs / 1000)),
+      });
+    }
+    return t('settings:voice.notificationPriority.status.activeHere', {
+      sessions: homePriority.activeSessions,
+    });
+  })();
 
   return (
     <div className="space-y-5">
@@ -168,6 +251,49 @@ export function VoicePanel() {
             </div>
             <Toggle enabled={messageSoundAllChannels} onChange={setMessageSoundAllChannels} />
           </div>
+        </div>
+      </div>
+
+      {/* Cross-device notification priority (Discord-style) */}
+      <div>
+        <div className="text-[11px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
+          {t('settings:voice.notificationPriority.sectionTitle')}
+        </div>
+        <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5 space-y-3">
+          <div>
+            <div className="text-sm text-txt-primary">{t('settings:voice.notificationPriority.label')}</div>
+            <div className="text-xs text-txt-tertiary mt-0.5">
+              {t('settings:voice.notificationPriority.description')}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('settings:voice.notificationPriority.label')}>
+            {NOTIFICATION_PRIORITY_DELAY_PRESETS.map((seconds) => {
+              const selected = priorityDelaySeconds === seconds;
+              return (
+                <button
+                  key={seconds}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={savingPriorityDelay}
+                  onClick={() => void handlePriorityDelayChange(seconds)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50 ${
+                    selected
+                      ? 'bg-accent-primary text-white'
+                      : 'bg-surface-base text-txt-secondary hover:text-txt-primary'
+                  }`}
+                >
+                  {t(PRIORITY_PRESET_KEYS[seconds])}
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-xs text-txt-tertiary">
+            {priorityStatusText}
+          </div>
+          {prioritySaveError && (
+            <div className="text-xs text-accent-coral">{prioritySaveError}</div>
+          )}
         </div>
       </div>
 

@@ -101,6 +101,32 @@
         "description": "Aus (Standard): nur Direktnachrichten und Nachrichten, die dich erwähnen. An: jeder Kanal."
       }
     },
+    "notificationPriority": {
+      "sectionTitle": "Benachrichtigungspriorität",
+      "label": "Aktives Gerät zuerst benachrichtigen",
+      "description": "Benachrichtigt zuerst das gerade verwendete Gerät und leitet ungelesene Meldungen erst nach dieser Wartezeit an andere Geräte weiter.",
+      "presets": {
+        "immediate": "Sofort",
+        "s30": "30 Sek.",
+        "m1": "1 Min.",
+        "m2": "2 Min.",
+        "m5": "5 Min.",
+        "m10": "10 Min."
+      },
+      "status": {
+        "disabled": "Deaktiviert — alle verbundenen Geräte benachrichtigen gleichzeitig.",
+        "singleDevice": "Derzeit ist nur dieses Gerät verbunden.",
+        "activeHere": "Dieses Gerät hat derzeit Priorität ({{sessions}} verbundene Geräte).",
+        "deferredByOther": "Ein anderes Gerät ({{device}}) ist aktiv — dieses Gerät wartet {{delay}}, bevor es benachrichtigt."
+      },
+      "deviceKinds": {
+        "desktop": "Desktop",
+        "web": "Browser",
+        "mobile": "Mobilgerät",
+        "other": "anderes Gerät"
+      },
+      "saveError": "Die Benachrichtigungspriorität konnte nicht gespeichert werden."
+    },
     "pip": {
       "sectionTitle": "Schwebefenster",
       "showOnSwitch": {

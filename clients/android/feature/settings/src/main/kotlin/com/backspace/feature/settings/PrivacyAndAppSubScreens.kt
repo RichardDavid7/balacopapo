@@ -33,14 +33,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.backspace.core.designsystem.AetherPrimaryButton
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.BalacopapoBrandBadge
 import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.User
 import com.backspace.core.network.BackspaceRestClient
+import com.backspace.core.network.BackspaceWebSocketClient
 import com.backspace.core.updater.GitHubReleaseUpdater
 import com.backspace.core.updater.UpdateCheckResult
 import kotlinx.coroutines.launch
@@ -151,10 +154,36 @@ fun PrivacySettingsSubScreen(
 }
 
 @Composable
-fun NotificationsSettingsSubScreen() {
+fun NotificationsSettingsSubScreen(
+    instanceUrl: String = "",
+    token: String = "",
+    currentUser: User? = null,
+    restClient: BackspaceRestClient? = null,
+    wsClient: BackspaceWebSocketClient? = null,
+    onProfileSaved: (User) -> Unit = {},
+) {
     val colors = LocalAetherColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var openError by remember { mutableStateOf<String?>(null) }
+
+    val priorityPresets = remember {
+        listOf(
+            0 to "Imediato",
+            30 to "30s",
+            60 to "1 min",
+            120 to "2 min",
+            300 to "5 min",
+            600 to "10 min",
+        )
+    }
+    var selectedDelaySec by remember(currentUser?.notificationPriorityDelaySeconds) {
+        mutableStateOf(currentUser?.notificationPriorityDelaySeconds ?: 60)
+    }
+    var savingPriority by remember { mutableStateOf(false) }
+    var priorityFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val wsSnapshot = wsClient?.snapshot?.collectAsStateWithLifecycle()?.value
+    val livePriority = wsSnapshot?.notificationPriority
 
     Column(
         modifier = Modifier
@@ -164,6 +193,101 @@ fun NotificationsSettingsSubScreen() {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (restClient != null && instanceUrl.isNotBlank() && token.isNotBlank()) {
+            AetherSurfaceCard {
+                Text(
+                    text = "Prioridade entre Dispositivos",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Notifica primeiro o dispositivo em uso e só encaminha para os outros dispositivos após esse tempo se a mensagem continuar não lida.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+
+                priorityPresets.chunked(3).forEachIndexed { rowIdx, rowItems ->
+                    if (rowIdx > 0) Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { (seconds, label) ->
+                            val isSelected = selectedDelaySec == seconds
+                            Button(
+                                onClick = {
+                                    if (savingPriority || seconds == selectedDelaySec) return@Button
+                                    val previous = selectedDelaySec
+                                    selectedDelaySec = seconds
+                                    savingPriority = true
+                                    priorityFeedback = null
+                                    scope.launch {
+                                        runCatching {
+                                            restClient.updateProfile(
+                                                instanceUrl = instanceUrl,
+                                                token = token,
+                                                notificationPriorityDelaySeconds = seconds,
+                                            )
+                                        }.onSuccess { updated ->
+                                            onProfileSaved(updated)
+                                            priorityFeedback = "Prioridade atualizada." to true
+                                        }.onFailure { err ->
+                                            selectedDelaySec = previous
+                                            priorityFeedback = (err.message ?: "Erro ao salvar prioridade.") to false
+                                        }
+                                        savingPriority = false
+                                    }
+                                },
+                                enabled = !savingPriority,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) colors.accentPrimary else colors.bgElevated,
+                                    contentColor = if (isSelected) Color.White else colors.textSecondary,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(text = label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                val statusHint = when {
+                    selectedDelaySec <= 0 -> "Desativado — todos os dispositivos conectados notificam ao mesmo tempo."
+                    livePriority == null || livePriority.activeSessions <= 1 -> "Apenas este dispositivo está conectado no momento."
+                    !livePriority.isPrimary && livePriority.delayMs > 0L -> {
+                        val deviceLabel = when (livePriority.primaryClient) {
+                            "desktop" -> "Desktop"
+                            "web" -> "Web"
+                            "mobile" -> "Celular"
+                            else -> "outro dispositivo"
+                        }
+                        val sec = (livePriority.delayMs / 1000L).toInt()
+                        val delayLabel = priorityPresets.firstOrNull { it.first == sec }?.second ?: "${sec}s"
+                        "Outro dispositivo ($deviceLabel) está em uso — este celular aguardará $delayLabel antes de notificar."
+                    }
+                    else -> "Este dispositivo é o prioritário agora (${livePriority.activeSessions} dispositivos conectados)."
+                }
+                Text(
+                    text = statusHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                )
+
+                if (priorityFeedback != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = priorityFeedback!!.first,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (priorityFeedback!!.second) colors.accentMint else colors.accentPeach,
+                    )
+                }
+            }
+        }
+
         AetherSurfaceCard {
             Text(
                 text = "Notificações do Android",
