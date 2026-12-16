@@ -151,23 +151,23 @@ export function handleClientEvent(
 
   switch (type) {
     case 'message_create':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
       handleMessageCreate(event, userId);
       break;
     case 'message_edit':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleMessageEdit(event, userId);
       break;
     case 'message_delete':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleMessageDelete(event, userId);
       break;
     case 'channel_poke':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
       handleChannelPoke({ event, userId, ws });
       break;
     case 'typing_start':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
       handleTypingStart(event, userId, username);
       break;
     case 'p2p_signal':
@@ -177,51 +177,51 @@ export function handleClientEvent(
       handlePresenceUpdate(event, userId);
       break;
     case 'voice_join':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleVoiceJoin(event, userId, ws);
       break;
     case 'voice_leave':
       handleVoiceLeave(userId);
       break;
     case 'dm_message_create':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.dmChannelId === 'string' ? event.dmChannelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.dmChannelId === 'string' ? event.dmChannelId : undefined);
       handleDmMessageCreate(event, userId, ws);
       break;
     case 'dm_typing_start':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.dmChannelId === 'string' ? event.dmChannelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.dmChannelId === 'string' ? event.dmChannelId : undefined);
       handleDmTypingStart(event, userId, username);
       break;
     case 'dm_message_edit':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleDmMessageEdit(event, userId, ws);
       break;
     case 'dm_message_delete':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleDmMessageDelete(event, userId, ws);
       break;
     case 'reaction_add':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleReactionAdd(event, userId);
       break;
     case 'reaction_remove':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleReactionRemove(event, userId);
       break;
     case 'channel_ack':
-      connectionManager.noteSocketInteraction(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
+      connectionManager.noteSocketInteraction?.(userId, ws, typeof event.channelId === 'string' ? event.channelId : undefined);
       handleChannelAck(event, userId, isFederated);
       break;
     case 'mark_unread':
       handleMarkUnread(event, userId, isFederated);
       break;
     case 'dm_call_start':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleDmCallStart(event, userId, username, ws).catch(err =>
         console.error('[ws] handleDmCallStart error:', err),
       );
       break;
     case 'dm_call_accept':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleDmCallAccept(event, userId, ws).catch(err =>
         console.error('[ws] handleDmCallAccept error:', err),
       );
@@ -237,7 +237,7 @@ export function handleClientEvent(
       );
       break;
     case 'voice_status':
-      connectionManager.noteSocketInteraction(userId, ws);
+      connectionManager.noteSocketInteraction?.(userId, ws);
       handleVoiceStatus(event, userId, ws);
       break;
     case 'voice_space_mute':
@@ -2748,7 +2748,7 @@ function handleClientActivity(
         ? rawChannelId
         : undefined;
 
-  connectionManager.updateSocketActivity(userId, ws, {
+  connectionManager.updateSocketActivity?.(userId, ws, {
     focused,
     active,
     idleSeconds,

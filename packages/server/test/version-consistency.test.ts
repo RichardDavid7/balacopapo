@@ -169,20 +169,22 @@ describe('dependency and workflow monotonic version floors', () => {
     const desktopDev = (desktopPkg.devDependencies ?? {}) as Record<string, string>;
 
     const floors: Array<[string, string | undefined, string]> = [
-      ['root.devDependencies.eslint', rootDev.eslint, '10.16.0'],
-      ['root.devDependencies.typescript-eslint', rootDev['typescript-eslint'], '8.73.0'],
+      ['root.devDependencies.eslint', rootDev.eslint, '10.17.0'],
+      ['root.devDependencies.typescript-eslint', rootDev['typescript-eslint'], '8.75.0'],
       ['root.pnpm.overrides.@electron/asar', overrides['@electron/asar'], '4.3.4'],
       ['root.pnpm.overrides.glob@^14', overrides['glob@^14'], '14.0.6'],
       ['root.pnpm.overrides.minimatch@^11', overrides['minimatch@^11'], '11.0.10'],
+      ['root.pnpm.overrides.semver@^5', overrides['semver@^5'], '5.7.3'],
+      ['root.pnpm.overrides.semver@^7', overrides['semver@^7'], '7.8.6'],
       ['root.pnpm.overrides.zod@^4', overrides['zod@^4'], '4.6.6'],
-      ['server.dependencies.fastify', serverDeps.fastify, '5.12.8'],
+      ['server.dependencies.fastify', serverDeps.fastify, '5.12.9'],
       ['server.dependencies.@fastify/static', serverDeps['@fastify/static'], '11.0.0'],
       ['server.dependencies.better-sqlite3', serverDeps['better-sqlite3'], '13.2.0'],
       ['server.dependencies.drizzle-orm', serverDeps['drizzle-orm'], '0.45.4'],
       ['server.dependencies.dotenv', serverDeps.dotenv, '18.0.10'],
       ['server.dependencies.livekit-server-sdk', serverDeps['livekit-server-sdk'], '2.20.1'],
       ['server.devDependencies.vitest', serverDev.vitest, '4.1.12'],
-      ['web.dependencies.i18next', webDeps.i18next, '27.2.11'],
+      ['web.dependencies.i18next', webDeps.i18next, '27.2.12'],
       ['web.dependencies.react-i18next', webDeps['react-i18next'], '18.0.3'],
       ['web.dependencies.livekit-client', webDeps['livekit-client'], '2.26.2'],
       ['web.devDependencies.vite', webDev.vite, '8.4.1'],
@@ -201,7 +203,7 @@ describe('dependency and workflow monotonic version floors', () => {
     }
 
     // Security overrides must use a caret floor so future patch fixes are never blocked.
-    for (const key of ['minimatch@^11', 'glob@^14', '@electron/asar']) {
+    for (const key of ['minimatch@^11', 'glob@^14', '@electron/asar', 'semver@^5', 'semver@^7']) {
       expect(
         overrides[key]?.startsWith('^'),
         `pnpm.overrides["${key}"] should use a caret floor (^), got "${overrides[key]}"`,
