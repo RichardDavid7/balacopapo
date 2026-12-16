@@ -1849,6 +1849,19 @@ if (process.platform === 'linux') {
   // fails the whole getDisplayMedia request — screen share never starts when the
   // user has "Share system audio" enabled.
   chromiumEnabledFeatures.push('PulseaudioLoopbackForScreenShare');
+
+  // Native Wayland (crisp fractional scaling, lower VRAM/compositor overhead)
+  // with automatic X11 fallback; users on legacy drivers can opt out via env var.
+  if (process.env.BALACOPAPO_DISABLE_WAYLAND !== '1') {
+    app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+    chromiumEnabledFeatures.push('WaylandWindowDecorations', 'WebRTCPipeWireCapturer');
+  }
+
+  // Hardware video decode/encode via VA-API (AMD Radeon/Mesa, Intel iGPU/Arc,
+  // NVIDIA via nvidia-vaapi-driver) instead of falling back to CPU software video.
+  if (process.env.BALACOPAPO_DISABLE_VAAPI !== '1') {
+    chromiumEnabledFeatures.push('VaapiVideoDecodeLinuxGL', 'VaapiVideoEncoder');
+  }
 }
 
 app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
@@ -1861,7 +1874,9 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 // Cap Chromium's in-memory GPU shader/program cache to 16 MB so VRAM stays lean on 4 GB GPUs.
 app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+if (process.platform === 'win32') {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+}
 
 // Windows: AppUserModelId must match electron-builder's appId (com.balacopapo.desktop)
 // so taskbar/Start Menu icons & toast notifications never collide with Backspace

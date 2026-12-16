@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   computeVirtualDesktopBounds,
   DOM_CODE_TO_WIN32_VK,
+  domCodeToLinuxEvdev,
   domCodeToX11Keysym,
   mapNormalizedToScreen,
   RemoteInputInjector,
@@ -56,6 +57,13 @@ describe('remoteInputInjector (Phase 8C)', () => {
     expect(domCodeToX11Keysym('F11')).toBe('F11');
     expect(domCodeToX11Keysym('Enter')).toBe('Return');
     expect(domCodeToX11Keysym('ShiftLeft')).toBe('Shift_L');
+
+    // Wayland ydotool evdev keycodes
+    expect(domCodeToLinuxEvdev('Escape')).toBe(1);
+    expect(domCodeToLinuxEvdev('KeyW')).toBe(17);
+    expect(domCodeToLinuxEvdev('Enter')).toBe(28);
+    expect(domCodeToLinuxEvdev('Space')).toBe(57);
+    expect(domCodeToLinuxEvdev('UnknownKey')).toBeNull();
   });
 
   it('strictly blocks all input injection when disarmed and flushes held keys on disarm', () => {

@@ -192,6 +192,34 @@ export function domCodeToX11Keysym(code: string): string | null {
   return null;
 }
 
+/** DOM KeyboardEvent.code → Linux evdev keycode (for Wayland `ydotool key <code>:<1|0>`). */
+export const DOM_CODE_TO_LINUX_EVDEV: Record<string, number> = {
+  Escape: 1,
+  Digit1: 2, Digit2: 3, Digit3: 4, Digit4: 5, Digit5: 6,
+  Digit6: 7, Digit7: 8, Digit8: 9, Digit9: 10, Digit0: 11,
+  Minus: 12, Equal: 13, Backspace: 14, Tab: 15,
+  KeyQ: 16, KeyW: 17, KeyE: 18, KeyR: 19, KeyT: 20, KeyY: 21, KeyU: 22, KeyI: 23, KeyO: 24, KeyP: 25,
+  BracketLeft: 26, BracketRight: 27, Enter: 28, ControlLeft: 29,
+  KeyA: 30, KeyS: 31, KeyD: 32, KeyF: 33, KeyG: 34, KeyH: 35, KeyJ: 36, KeyK: 37, KeyL: 38,
+  Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
+  KeyZ: 44, KeyX: 45, KeyC: 46, KeyV: 47, KeyB: 48, KeyN: 49, KeyM: 50,
+  Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, NumpadMultiply: 55,
+  AltLeft: 56, Space: 57, CapsLock: 58,
+  F1: 59, F2: 60, F3: 61, F4: 62, F5: 63, F6: 64, F7: 65, F8: 66, F9: 67, F10: 68,
+  Numpad7: 71, Numpad8: 72, Numpad9: 73, NumpadSubtract: 74,
+  Numpad4: 75, Numpad5: 76, Numpad6: 77, NumpadAdd: 78,
+  Numpad1: 79, Numpad2: 80, Numpad3: 81, Numpad0: 82, NumpadDecimal: 83,
+  F11: 87, F12: 88,
+  NumpadEnter: 96, ControlRight: 97, NumpadDivide: 98, AltRight: 100,
+  Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105, ArrowRight: 106,
+  End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111,
+  MetaLeft: 125, MetaRight: 126,
+};
+
+export function domCodeToLinuxEvdev(code: string): number | null {
+  return code in DOM_CODE_TO_LINUX_EVDEV ? DOM_CODE_TO_LINUX_EVDEV[code]! : null;
+}
+
 const WIN32_HELPER_SCRIPT = `
 Add-Type -TypeDefinition @"
 using System;
@@ -315,7 +343,7 @@ export class RemoteInputInjector {
   private winHelper: ChildProcess | null = null;
   private winHelperSupportsWindowAndRel = false;
   private customBackend: InputDispatchBackend | null = null;
-  private linuxTool: 'xdotool' | 'none' | null = null;
+  private linuxTool: 'xdotool' | 'ydotool' | 'none' | null = null;
   private cachedGamepadProbe: { at: number; available: boolean; backend: GamepadBackendKind } | null = null;
   private inflightGamepadProbe: Promise<{ available: boolean; backend: GamepadBackendKind }> | null = null;
   private displayGeometryCache: {
@@ -405,10 +433,10 @@ export class RemoteInputInjector {
     }
     if (this.platform === 'linux') {
       const tool = this.detectLinuxTool();
-      if (tool === 'xdotool') {
+      if (tool === 'xdotool' || tool === 'ydotool') {
         return {
           available: true,
-          backend: 'linux_xdotool',
+          backend: tool === 'ydotool' ? 'linux_ydotool' : 'linux_xdotool',
           gamepadAvailable: false,
           gamepadBackend: 'none',
           platform: this.platform,
@@ -451,10 +479,10 @@ export class RemoteInputInjector {
     }
     if (this.platform === 'linux') {
       const tool = this.detectLinuxTool();
-      if (tool === 'xdotool') {
+      if (tool === 'xdotool' || tool === 'ydotool') {
         return {
           available: true,
-          backend: 'linux_xdotool',
+          backend: tool === 'ydotool' ? 'linux_ydotool' : 'linux_xdotool',
           gamepadAvailable: false,
           gamepadBackend: 'none',
           platform: this.platform,
@@ -605,10 +633,18 @@ export class RemoteInputInjector {
         }
         return false;
       }
-      if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
-        const child = this.spawnFn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
-        child.on('error', () => { /* ignore missing xdotool */ });
-        return true;
+      if (this.platform === 'linux') {
+        const tool = this.detectLinuxTool();
+        if (tool === 'xdotool') {
+          const child = this.spawnFn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
+          child.on('error', () => { /* ignore missing xdotool */ });
+          return true;
+        }
+        if (tool === 'ydotool') {
+          const child = this.spawnFn('ydotool', ['mousemove', '-x', String(dx), '-y', String(dy)], { stdio: 'ignore' });
+          child.on('error', () => { /* ignore missing ydotool */ });
+          return true;
+        }
       }
       return false;
     }
@@ -667,17 +703,47 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
-      const args = ['mousemove', '--sync', String(mapped.pixelX), String(mapped.pixelY)];
-      if (event.action === 'down' || event.action === 'up') {
-        const xBtn = safeButton === 2 ? '3' : safeButton === 1 ? '2' : '1';
-        args.push(event.action === 'down' ? 'mousedown' : 'mouseup', xBtn);
-      } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
-        args.push('click', event.deltaY > 0 ? '5' : '4');
+    if (this.platform === 'linux') {
+      const tool = this.detectLinuxTool();
+      if (tool === 'xdotool') {
+        const args: string[] = event.relative
+          ? []
+          : ['mousemove', '--sync', String(mapped.pixelX), String(mapped.pixelY)];
+        if (event.action === 'down' || event.action === 'up') {
+          const xBtn = safeButton === 2 ? '3' : safeButton === 1 ? '2' : '1';
+          args.push(event.action === 'down' ? 'mousedown' : 'mouseup', xBtn);
+        } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
+          args.push('click', event.deltaY > 0 ? '5' : '4');
+        }
+        if (args.length > 0) {
+          const child = this.spawnFn('xdotool', args, { stdio: 'ignore' });
+          child.on('error', () => { /* ignore missing xdotool */ });
+        }
+        return true;
       }
-      const child = this.spawnFn('xdotool', args, { stdio: 'ignore' });
-      child.on('error', () => { /* ignore missing xdotool */ });
-      return true;
+      if (tool === 'ydotool') {
+        if (!event.relative) {
+          const moveChild = this.spawnFn(
+            'ydotool',
+            ['mousemove', '--absolute', '-x', String(mapped.pixelX), '-y', String(mapped.pixelY)],
+            { stdio: 'ignore' },
+          );
+          moveChild.on('error', () => { /* ignore missing ydotool */ });
+        }
+        if (event.action === 'down' || event.action === 'up') {
+          // ydotool click bitmask: 0x40 = down, 0x80 = up; low nibble 0x00=left, 0x01=right, 0x02=middle
+          const btnBits = safeButton === 2 ? 0x01 : safeButton === 1 ? 0x02 : 0x00;
+          const stateBit = event.action === 'down' ? 0x40 : 0x80;
+          const codeHex = `0x${(stateBit | btnBits).toString(16).toUpperCase()}`;
+          const clickChild = this.spawnFn('ydotool', ['click', codeHex], { stdio: 'ignore' });
+          clickChild.on('error', () => { /* ignore missing ydotool */ });
+        } else if (event.action === 'wheel' && typeof event.deltaY === 'number' && Number.isFinite(event.deltaY) && event.deltaY !== 0) {
+          const wheelStep = event.deltaY > 0 ? '-1' : '1';
+          const wheelChild = this.spawnFn('ydotool', ['mousemove', '-w', '--', '0', wheelStep], { stdio: 'ignore' });
+          wheelChild.on('error', () => { /* ignore missing ydotool */ });
+        }
+        return true;
+      }
     }
 
     return false;
@@ -825,12 +891,22 @@ export class RemoteInputInjector {
       return true;
     }
 
-    if (this.platform === 'linux' && this.detectLinuxTool() === 'xdotool') {
-      const keysym = domCodeToX11Keysym(code);
-      if (!keysym) return false;
-      const child = this.spawnFn('xdotool', [down ? 'keydown' : 'keyup', keysym], { stdio: 'ignore' });
-      child.on('error', () => { /* ignore missing xdotool */ });
-      return true;
+    if (this.platform === 'linux') {
+      const tool = this.detectLinuxTool();
+      if (tool === 'xdotool') {
+        const keysym = domCodeToX11Keysym(code);
+        if (!keysym) return false;
+        const child = this.spawnFn('xdotool', [down ? 'keydown' : 'keyup', keysym], { stdio: 'ignore' });
+        child.on('error', () => { /* ignore missing xdotool */ });
+        return true;
+      }
+      if (tool === 'ydotool') {
+        const evdev = domCodeToLinuxEvdev(code);
+        if (evdev === null) return false;
+        const child = this.spawnFn('ydotool', ['key', `${evdev}:${down ? 1 : 0}`], { stdio: 'ignore' });
+        child.on('error', () => { /* ignore missing ydotool */ });
+        return true;
+      }
     }
 
     return false;
@@ -874,15 +950,23 @@ export class RemoteInputInjector {
     }
   }
 
-  private detectLinuxTool(): 'xdotool' | 'none' {
+  private detectLinuxTool(): 'xdotool' | 'ydotool' | 'none' {
     if (this.linuxTool !== null) return this.linuxTool;
-    try {
-      const res = spawnSync('which', ['xdotool'], { stdio: 'ignore' });
-      this.linuxTool = res.status === 0 ? 'xdotool' : 'none';
-    } catch {
-      this.linuxTool = 'none';
+    const isWayland = Boolean(process.env.WAYLAND_DISPLAY) || process.env.XDG_SESSION_TYPE === 'wayland';
+    const order: Array<'xdotool' | 'ydotool'> = isWayland ? ['ydotool', 'xdotool'] : ['xdotool', 'ydotool'];
+    for (const candidate of order) {
+      try {
+        const res = spawnSync('which', [candidate], { stdio: 'ignore' });
+        if (res.status === 0) {
+          this.linuxTool = candidate;
+          return candidate;
+        }
+      } catch {
+        // try next tool
+      }
     }
-    return this.linuxTool;
+    this.linuxTool = 'none';
+    return 'none';
   }
 
   private findRustInputBinary(): string | null {
