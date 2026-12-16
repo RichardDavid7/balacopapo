@@ -812,7 +812,7 @@ export interface DmCallUndeliverableFailure {
 export type P2PSignalKind = 'offer' | 'answer' | 'ice' | 'hello' | 'bye';
 
 export type ClientEvent =
-  | { type: 'auth'; token: string; client?: ClientKind }
+  | { type: 'auth'; token: string; client?: ClientKind; deviceId?: string }
   | { type: 'p2p_signal'; targetUserId: string; roomKey: string; kind: P2PSignalKind; payload?: string }
   | { type: 'message_create'; channelId: string; content: string; replyToId?: string }
   | { type: 'message_edit'; messageId: string; content: string }

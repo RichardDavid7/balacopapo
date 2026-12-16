@@ -33,7 +33,7 @@ import { notePendingOriginReady } from '../stores/pendingMessageRehydrate';
 import { useNotificationSettingsStore } from '../stores/notificationSettingsStore';
 import { useNotificationPriorityStore } from '../stores/notificationPriorityStore';
 import { usePollStore } from '../stores/pollStore';
-import { detectClientKind } from '../platform/clientKind';
+import { detectClientKind, getDesktopDeviceId } from '../platform/clientKind';
 import { ConnectionState as LiveKitConnectionState } from 'livekit-client';
 
 // ─── Rejected peer origins (for unreachable member indicators) ───────────────
@@ -1670,7 +1670,13 @@ function connectToOrigin(origin: string, token: string): void {
 
   ws.onopen = () => {
     conn.reconnectAttempts = 0;
-    ws.send(JSON.stringify({ type: 'auth', token: conn.token, client: detectClientKind() }));
+    const desktopDeviceId = getDesktopDeviceId();
+    ws.send(JSON.stringify({
+      type: 'auth',
+      token: conn.token,
+      client: detectClientKind(),
+      ...(desktopDeviceId ? { deviceId: desktopDeviceId } : {}),
+    }));
     startHeartbeat(conn);
     if (origin === HOME_ORIGIN) notifyHomeConnection(true);
   };

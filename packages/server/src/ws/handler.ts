@@ -197,17 +197,140 @@ class ConnectionManager implements ReplicaSessionHost {
   // ─── Cross-Device Notification Priority ──────────────────────────────────
   // Per-socket device activity state for Discord-style notification routing
   private wsDeviceActivity: Map<WebSocket, DeviceSessionActivity> = new Map();
+  // Optional stable deviceId reported by single-instance Desktop clients on auth
+  // so reconnecting after a PC power loss immediately drops the previous zombie socket.
+  private wsDeviceId: Map<WebSocket, string> = new Map();
+  // Short-lived liveness probes sent to sibling sockets holding Rich Presence
+  // when a new socket for the same user connects (catches power-loss zombies in ~5s).
+  private wsActivityProbeTimers: Map<WebSocket, NodeJS.Timeout> = new Map();
   // Last sent notification_priority decision per socket (prevents redundant sends)
   private wsLastPriorityDecision: WeakMap<WebSocket, NotificationPriorityDecision> = new WeakMap();
   // Cached user preference (seconds; 0 = disabled, default 60)
   private userNotificationPriorityDelaySeconds: Map<string, number> = new Map();
 
-  addConnection(userId: string, ws: WebSocket, clientKind: ClientKind | null = null): void {
+  private clearActivityProbe(ws: WebSocket): void {
+    const timer = this.wsActivityProbeTimers.get(ws);
+    if (timer) {
+      clearTimeout(timer);
+      this.wsActivityProbeTimers.delete(ws);
+    }
+  }
+
+  /** Cancels any pending zombie-activity probe when a socket proves liveness. */
+  markSocketAlive(ws: WebSocket): void {
+    this.clearActivityProbe(ws);
+  }
+
+  /**
+   * When a single-instance Desktop client reconnects with the same `deviceId`
+   * (e.g. PC rebooted after a power loss before the 65s heartbeat sweep killed
+   * the old half-open socket), immediately drop the previous socket(s) for that
+   * device and recompute Rich Presence so closed games never linger.
+   *
+   * Returns true if any replaced socket held Rich Presence activities.
+   */
+  private replaceStaleDeviceConnections(userId: string, deviceId: string, newWs: WebSocket): boolean {
+    const conns = this.connections.get(userId);
+    if (!conns || conns.size === 0) return false;
+
+    let replacedHadActivities = false;
+    const staleSockets: WebSocket[] = [];
+    for (const sock of conns) {
+      if (sock !== newWs && this.wsDeviceId.get(sock) === deviceId) {
+        staleSockets.push(sock);
+      }
+    }
+    if (staleSockets.length === 0) return false;
+
+    for (const oldWs of staleSockets) {
+      conns.delete(oldWs);
+      this.wsToUser.delete(oldWs);
+      this.wsDeviceActivity.delete(oldWs);
+      this.wsDeviceId.delete(oldWs);
+      this.wsLastPriorityDecision.delete(oldWs);
+      this.clearActivityProbe(oldWs);
+      if (this.wsActivities.delete(oldWs)) {
+        replacedHadActivities = true;
+      }
+      if (this.voiceWs.get(userId) === oldWs) {
+        this.voiceWs.delete(userId);
+        this.scheduleVoiceDisconnect(userId);
+      }
+      try {
+        oldWs.terminate();
+      } catch {
+        // ignore already-closed socket
+      }
+    }
+
+    if (replacedHadActivities) {
+      this.recomputeSocketActivities(userId);
+    }
+    return replacedHadActivities;
+  }
+
+  /**
+   * Proactively pings any sibling sockets that currently own Rich Presence
+   * activities when a new session of the same user authenticates. If a sibling
+   * died silently (e.g. PC power outage without TCP FIN), it fails to pong
+   * within `probeTimeoutMs` and is terminated so its ghost game disappears in
+   * ~5s instead of lingering up to 65s until the regular heartbeat sweep.
+   */
+  probeActivitySiblings(userId: string, joiningWs: WebSocket, probeTimeoutMs = 5_000): void {
+    const conns = this.connections.get(userId);
+    if (!conns || conns.size <= 1) return;
+
+    for (const sibling of conns) {
+      if (sibling === joiningWs) continue;
+      if (!this.wsActivities.has(sibling)) continue;
+      if (this.wsActivityProbeTimers.has(sibling)) continue;
+
+      if (sibling.readyState !== 1) {
+        this.removeConnection(sibling);
+        continue;
+      }
+
+      const timer = setTimeout(() => {
+        this.wsActivityProbeTimers.delete(sibling);
+        if (this.wsToUser.get(sibling) !== userId) return;
+        try {
+          sibling.terminate();
+        } catch {
+          // ignore
+        }
+        // In case terminate() on a half-open/mock socket does not synchronously
+        // emit 'close', ensure connection and stale activities are removed now.
+        this.removeConnection(sibling);
+      }, probeTimeoutMs);
+      this.wsActivityProbeTimers.set(sibling, timer);
+
+      try {
+        sibling.ping();
+      } catch {
+        this.clearActivityProbe(sibling);
+        this.removeConnection(sibling);
+      }
+    }
+  }
+
+  addConnection(
+    userId: string,
+    ws: WebSocket,
+    clientKind: ClientKind | null = null,
+    deviceId: string | null = null,
+  ): { replacedStaleActivities: boolean } {
     if (!this.connections.has(userId)) {
       this.connections.set(userId, new Set());
     }
+    const replacedStaleActivities = deviceId
+      ? this.replaceStaleDeviceConnections(userId, deviceId, ws)
+      : false;
+
     this.connections.get(userId)!.add(ws);
     this.wsToUser.set(ws, userId);
+    if (deviceId) {
+      this.wsDeviceId.set(ws, deviceId);
+    }
     this.wsDeviceActivity.set(ws, {
       clientKind,
       focused: false,
@@ -219,6 +342,7 @@ class ConnectionManager implements ReplicaSessionHost {
 
     // If they were pending offline, cancel it!
     this.cancelDisconnect(userId);
+    return { replacedStaleActivities };
   }
 
   removeConnection(ws: WebSocket): string | undefined {
@@ -227,7 +351,9 @@ class ConnectionManager implements ReplicaSessionHost {
 
     this.wsToUser.delete(ws);
     this.wsDeviceActivity.delete(ws);
+    this.wsDeviceId.delete(ws);
     this.wsLastPriorityDecision.delete(ws);
+    this.clearActivityProbe(ws);
     const hadWsActivities = this.wsActivities.delete(ws);
     const userConnections = this.connections.get(userId);
     if (userConnections) {
@@ -243,6 +369,14 @@ class ConnectionManager implements ReplicaSessionHost {
       if (userConnections.size === 0) {
         this.connections.delete(userId);
         this.userNotificationPriorityDelaySeconds.delete(userId);
+        // Drop the closed socket's Rich Presence from `userActivities` right
+        // away: if the user reconnects within the 5s offline grace period
+        // (e.g. PC rebooted after a power outage), `cancelDisconnect` prevents
+        // `finalizeDisconnect` from ever running — leaving ghost games stuck
+        // forever if `userActivities` were not cleared here.
+        if (hadWsActivities) {
+          this.recomputeSocketActivities(userId);
+        }
         // Presence and voice have independent grace periods.
         this.scheduleDisconnect(userId);
       } else {
@@ -1718,7 +1852,9 @@ class ConnectionManager implements ReplicaSessionHost {
         this.wsToUser.delete(ws);
         this.wsActivities.delete(ws);
         this.wsDeviceActivity.delete(ws);
+        this.wsDeviceId.delete(ws);
         this.wsLastPriorityDecision.delete(ws);
+        this.clearActivityProbe(ws);
         try { ws.close(4001, 'Account deleted'); } catch { /* ignore */ }
       }
       this.connections.delete(userId);
@@ -2430,6 +2566,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
 
       // Any received message proves liveness
       wsIsAlive.set(ws, true);
+      connectionManager.markSocketAlive(ws);
 
       if (!authenticated) {
         // First message must be auth
@@ -2476,8 +2613,16 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           // replicated row what ws/replicaPresence.ts shows.
           const connectStatus = connectionManager.publishConnectStatus(userRow);
 
-          // Add connection
-          connectionManager.addConnection(userId, ws, parseClientKind(parsed.client));
+          // Add connection (if the same single-instance Desktop device reconnected
+          // after a power loss, any stale zombie socket for that deviceId is dropped
+          // immediately before building the ready payload).
+          const clientKind = parseClientKind(parsed.client);
+          const rawDeviceId = typeof parsed.deviceId === 'string' ? parsed.deviceId.trim() : '';
+          const deviceId =
+            clientKind === 'desktop' && /^[a-zA-Z0-9_-]{8,64}$/.test(rawDeviceId)
+              ? rawDeviceId
+              : null;
+          const { replacedStaleActivities } = connectionManager.addConnection(userId, ws, clientKind, deviceId);
 
           // Captured for the pong closure: `userId` is a mutable outer binding, so
           // its narrowing to a string does not survive into the callback.
@@ -2488,6 +2633,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           wsIsAlive.set(ws, true);
           ws.on('pong', () => {
             wsIsAlive.set(ws, true);
+            connectionManager.markSocketAlive(ws);
             // `ws` is the memo key: this socket writes the day once and then
             // stops asking until the day rolls over.
             recordConnectionActivity(activeUserId, null, new Date(), ws);
@@ -2502,15 +2648,9 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           // Notify this and sibling connections of the current device priority routing
           connectionManager.syncNotificationPriority(userId);
 
-          // Broadcast the connect status to friends + DM co-members + space co-members.
-          const connectPayload = presenceUpdateFor(userId, connectStatus);
-          const connectTargets = collectProfileBroadcastTargetIds(userId);
-          for (const uid of connectTargets) connectionManager.sendToUser(uid, connectPayload);
-
-          // S2S: project it to peers, as the profile_update broadcast (see queueOutboxEvent).
-          // No-op for a replicated row: its home instance owns the projection.
-          // The relay is a full snapshot, so it carries the activities another
-          // session of this user already reported (none on a first connection).
+          // Compute the live activities after connection reconciliation so observers
+          // always receive the authoritative snapshot (including `[]` when the user
+          // reconnected within the 5s offline grace period or replaced a dead PC socket).
           const _uid = userId;
           const rawConnectActivities = connectionManager.getUserActivities(_uid);
           const connectActivities = userRow.showActivity === 0
@@ -2518,6 +2658,25 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
             : (userRow.showActivityDetails === 0 || !(connectionManager.getUserShowActivityDetails?.(_uid) ?? true))
               ? stripActivitiesDetails(rawConnectActivities)
               : rawConnectActivities;
+
+          // Broadcast the connect status + authoritative activities to friends + DM co-members + space co-members.
+          const connectPayload = presenceUpdateFor(userId, connectStatus, connectActivities);
+          const connectTargets = collectProfileBroadcastTargetIds(userId);
+          for (const uid of connectTargets) connectionManager.sendToUser(uid, connectPayload);
+          if (replacedStaleActivities) {
+            // Ensure sibling devices (e.g. mobile) drop the replaced PC's ghost activities too.
+            connectionManager.sendToUser(userId, connectPayload);
+          }
+
+          // Proactively ping any sibling sockets still holding Rich Presence activities
+          // so a power-loss zombie from a client without deviceId (or another PC) is
+          // evicted in ~5s instead of up to 65s.
+          connectionManager.probeActivitySiblings(userId, ws);
+
+          // S2S: project it to peers, as the profile_update broadcast (see queueOutboxEvent).
+          // No-op for a replicated row: its home instance owns the projection.
+          // The relay is a full snapshot, so it carries the activities another
+          // session of this user already reported (none on a first connection).
           void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
             try { queuePresenceRelay(_uid, connectStatus, connectActivities); } catch (e) { console.warn('[ws] queuePresenceRelay(connect) failed', e); }
           });
