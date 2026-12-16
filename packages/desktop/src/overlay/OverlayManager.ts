@@ -40,6 +40,8 @@ const DEFAULT_CONFIG: OverlayConfig = {
  * 0% CPU when idle, anti-cheat safe). Falls back cleanly to the transparent BrowserWindow
  * overlay for non-pointer widgets or dev builds without the Rust binary.
  */
+const OVERLAY_IDLE_HIBERNATE_MS = 90_000;
+
 export class OverlayManager {
   private win: BrowserWindow | null = null;
   private ready = false;
@@ -47,6 +49,7 @@ export class OverlayManager {
   private pendingEvents: OverlayEvent[] = [];
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private speakerHideTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleDestroyTimer: ReturnType<typeof setTimeout> | null = null;
   private toastHideDeadline = 0;
   private hasPersistentSpeakers = false;
   private hasActiveSoundboard = false;
@@ -136,7 +139,7 @@ export class OverlayManager {
     }
     if (!this.config.enabled) {
       if (this.win && !this.win.isDestroyed()) {
-        this.win.hide();
+        this.hideAndScheduleIdleHibernate();
       }
       return;
     }
@@ -148,10 +151,11 @@ export class OverlayManager {
         || this.hasRemoteController
         || this.hasActiveToast;
       if (shouldBeVisible && !this.win.isVisible()) {
+        this.cancelIdleHibernate();
         this.win.showInactive();
         this.win.setAlwaysOnTop(true, 'pop-up-menu');
       } else if (!shouldBeVisible && this.win.isVisible() && !this.speakerHideTimer) {
-        this.win.hide();
+        this.hideAndScheduleIdleHibernate();
       }
     }
   }
@@ -296,6 +300,7 @@ export class OverlayManager {
       clearTimeout(this.speakerHideTimer);
       this.speakerHideTimer = null;
     }
+    this.cancelIdleHibernate();
     if (this.win && !this.win.isDestroyed()) {
       this.win.destroy();
     }
@@ -443,6 +448,39 @@ export class OverlayManager {
     void this.win.webContents.executeJavaScript(js).catch(() => {});
   }
 
+  private cancelIdleHibernate(): void {
+    if (this.idleDestroyTimer) {
+      clearTimeout(this.idleDestroyTimer);
+      this.idleDestroyTimer = null;
+    }
+  }
+
+  private hideAndScheduleIdleHibernate(): void {
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.hide();
+    }
+    this.cancelIdleHibernate();
+    this.idleDestroyTimer = setTimeout(() => {
+      this.idleDestroyTimer = null;
+      if (
+        this.hasPersistentSpeakers
+        || this.hasActiveSoundboard
+        || this.hasRemoteController
+        || this.hasActiveToast
+        || this.speakerHideTimer
+        || this.hideTimer
+      ) {
+        return;
+      }
+      if (this.win && !this.win.isDestroyed() && !this.win.isVisible()) {
+        this.win.destroy();
+        this.win = null;
+        this.ready = false;
+        this.lastBounds = null;
+      }
+    }, OVERLAY_IDLE_HIBERNATE_MS);
+  }
+
   private sendEventToWindow(event: OverlayEvent): void {
     if (!this.win || this.win.isDestroyed()) return;
     if (event.kind === 'soundboard_update' && this.config.showSoundboard === false) {
@@ -461,9 +499,12 @@ export class OverlayManager {
       || this.hasRemoteController
       || this.hasActiveToast;
 
-    if (shouldBeVisible && !this.win.isVisible()) {
-      this.win.showInactive();
-      this.win.setAlwaysOnTop(true, 'pop-up-menu');
+    if (shouldBeVisible) {
+      this.cancelIdleHibernate();
+      if (!this.win.isVisible()) {
+        this.win.showInactive();
+        this.win.setAlwaysOnTop(true, 'pop-up-menu');
+      }
     }
 
     const js = `window.__overlayDispatch && window.__overlayDispatch(${JSON.stringify(event)});`;
@@ -483,7 +524,7 @@ export class OverlayManager {
         && !this.hasActiveToast
         && !this.speakerHideTimer
       ) {
-        this.win.hide();
+        this.hideAndScheduleIdleHibernate();
       }
     }
 
@@ -496,7 +537,7 @@ export class OverlayManager {
         && !this.hasActiveToast
         && !this.speakerHideTimer
       ) {
-        this.win.hide();
+        this.hideAndScheduleIdleHibernate();
       }
     }
 
@@ -519,7 +560,7 @@ export class OverlayManager {
           && !this.hasRemoteController
           && !this.speakerHideTimer
         ) {
-          this.win.hide();
+          this.hideAndScheduleIdleHibernate();
         }
       }, Math.max(0, this.toastHideDeadline - Date.now()));
     } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers) {
@@ -539,7 +580,7 @@ export class OverlayManager {
           && !this.hasRemoteController
           && !this.hasActiveToast
         ) {
-          this.win.hide();
+          this.hideAndScheduleIdleHibernate();
         }
       }, hideDelayMs);
     }

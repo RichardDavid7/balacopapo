@@ -1859,6 +1859,8 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 // Prevent Windows DWM occlusion from discarding GPU compositor textures when
 // minimized or behind fullscreen games (keeps restoring the window snappy).
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+// Cap Chromium's in-memory GPU shader/program cache to 16 MB so VRAM stays lean on 4 GB GPUs.
+app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 // Windows: AppUserModelId must match electron-builder's appId (com.balacopapo.desktop)

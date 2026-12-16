@@ -143,6 +143,21 @@ export function App() {
     window.backspace?.setVoiceCallActive?.(inVoiceCall);
   }, [inVoiceCall]);
 
+  // Invisible VRAM optimization: while the window is hidden/minimized (e.g. gaming
+  // during a voice call), drop offscreen backdrop-filter blur surfaces and pause CSS
+  // animations without touching WebRTC, audio, or live state.
+  useEffect(() => {
+    const syncHidden = () => {
+      document.documentElement.classList.toggle('bp-window-hidden', document.hidden);
+    };
+    syncHidden();
+    document.addEventListener('visibilitychange', syncHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', syncHidden);
+      document.documentElement.classList.remove('bp-window-hidden');
+    };
+  }, []);
+
   // Sync active speakers to the isolated OS overlay via direct store subscription
   // so speaking transitions never re-render the root <App /> tree.
   useEffect(() => {
