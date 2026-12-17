@@ -59,6 +59,30 @@ export interface SettingsStore extends GlobalSettings {
   profiles: BotProfile[];
 }
 
+export interface SettingsBackup {
+  format: 'balacopapo-utilidades-config';
+  version: 2;
+  exportedAt: string;
+  settings: SettingsStore;
+}
+
+export interface EncryptedSettingsBackup {
+  format: 'balacopapo-utilidades-config-encrypted';
+  version: 2;
+  kdf: 'scrypt';
+  kdfParams: { N: number; r: number; p: number };
+  cipher: 'aes-256-gcm';
+  exportedAt: string;
+  salt: string;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+}
+
+const BACKUP_AAD = Buffer.from('balacopapo-utilidades-config:v2', 'utf8');
+const BACKUP_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 } as const;
+const BACKUP_MIN_PASSWORD_LEN = 4;
+
 export interface Settings extends GlobalSettings {
   baseUrl: string;
   apiKey: string;
@@ -580,6 +604,130 @@ function applyEnvFallbacksToStore(store: SettingsStore, env: NodeJS.ProcessEnv):
     ...nextGlobals,
     profiles: store.profiles.map((p) => (p.id === active.id ? nextActive : p)),
   };
+}
+
+export function exportSettingsBackup(store: SettingsStore): SettingsBackup {
+  const normalized = normalizeRawStore(store);
+  return {
+    format: 'balacopapo-utilidades-config',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    settings: normalized,
+  };
+}
+
+export function isEncryptedSettingsBackup(raw: unknown): raw is EncryptedSettingsBackup {
+  return (
+    Boolean(raw) &&
+    typeof raw === 'object' &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).format === 'balacopapo-utilidades-config-encrypted'
+  );
+}
+
+export function encryptSettingsBackup(store: SettingsStore, password: string): EncryptedSettingsBackup {
+  if (typeof password !== 'string' || password.length < BACKUP_MIN_PASSWORD_LEN) {
+    throw new Error(`Informe uma senha com pelo menos ${BACKUP_MIN_PASSWORD_LEN} caracteres para criptografar o backup.`);
+  }
+  const plain = exportSettingsBackup(store);
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(password, salt, 32, BACKUP_SCRYPT_PARAMS);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(BACKUP_AAD);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  key.fill(0);
+
+  return {
+    format: 'balacopapo-utilidades-config-encrypted',
+    version: 2,
+    kdf: 'scrypt',
+    kdfParams: { ...BACKUP_SCRYPT_PARAMS },
+    cipher: 'aes-256-gcm',
+    exportedAt: plain.exportedAt,
+    salt: salt.toString('base64'),
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    ciphertext: encrypted.toString('base64'),
+  };
+}
+
+export function decryptSettingsBackup(raw: EncryptedSettingsBackup, password: string): SettingsStore {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new Error('Este arquivo de backup está criptografado. Informe a senha para importar.');
+  }
+  if (raw.kdf !== 'scrypt' || raw.cipher !== 'aes-256-gcm') {
+    throw new Error('Formato de criptografia do backup não suportado.');
+  }
+  if (
+    typeof raw.salt !== 'string' ||
+    typeof raw.iv !== 'string' ||
+    typeof raw.tag !== 'string' ||
+    typeof raw.ciphertext !== 'string'
+  ) {
+    throw new Error('Arquivo de backup criptografado incompleto ou corrompido.');
+  }
+
+  const params = raw.kdfParams ?? BACKUP_SCRYPT_PARAMS;
+  const N = typeof params.N === 'number' && params.N >= 1024 && params.N <= 131072 ? params.N : BACKUP_SCRYPT_PARAMS.N;
+  const r = typeof params.r === 'number' && params.r >= 1 && params.r <= 16 ? params.r : BACKUP_SCRYPT_PARAMS.r;
+  const p = typeof params.p === 'number' && params.p >= 1 && params.p <= 4 ? params.p : BACKUP_SCRYPT_PARAMS.p;
+
+  const salt = Buffer.from(raw.salt, 'base64');
+  const iv = Buffer.from(raw.iv, 'base64');
+  const tag = Buffer.from(raw.tag, 'base64');
+  const ciphertext = Buffer.from(raw.ciphertext, 'base64');
+  if (salt.length < 8 || iv.length !== 12 || tag.length !== 16 || ciphertext.length === 0) {
+    throw new Error('Arquivo de backup criptografado inválido ou corrompido.');
+  }
+
+  const key = crypto.scryptSync(password, salt, 32, { N, r, p });
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(BACKUP_AAD);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed: unknown = JSON.parse(decrypted);
+    return parseImportedSettingsBackup(parsed);
+  } catch {
+    throw new Error('Senha incorreta ou arquivo de backup corrompido.');
+  } finally {
+    key.fill(0);
+  }
+}
+
+export function parseImportedSettingsBackup(raw: unknown, password?: string): SettingsStore {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Arquivo de backup inválido: esperado um objeto JSON.');
+  }
+  if (isEncryptedSettingsBackup(raw)) {
+    return decryptSettingsBackup(raw, password ?? '');
+  }
+  const obj = raw as Record<string, unknown>;
+  const payload =
+    obj.format === 'balacopapo-utilidades-config' && obj.settings && typeof obj.settings === 'object'
+      ? obj.settings
+      : obj;
+
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Arquivo de backup inválido: seção "settings" ausente ou corrompida.');
+  }
+  const rec = payload as Record<string, unknown>;
+  const hasKnownShape =
+    Array.isArray(rec.profiles) ||
+    typeof rec.baseUrl === 'string' ||
+    typeof rec.apiKey === 'string' ||
+    typeof rec.navidromeUrl === 'string' ||
+    typeof rec.discordBotToken === 'string' ||
+    typeof rec.botName === 'string';
+  if (!hasKnownShape) {
+    throw new Error('Arquivo de backup inválido: nenhuma configuração reconhecida do Balacopapo Utilidades.');
+  }
+  if (Array.isArray(rec.profiles) && rec.profiles.length === 0) {
+    throw new Error('Arquivo de backup inválido: a lista de perfis está vazia.');
+  }
+  return normalizeRawStore(rec);
 }
 
 export async function loadSettingsStore(

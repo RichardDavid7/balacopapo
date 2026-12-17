@@ -556,6 +556,27 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
       </div>
 
       <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <div>
+            <b>Backup de Configurações (Exportar / Importar)</b>
+            <div class="muted" style="margin-top:2px">Exporta ou restaura todos os perfis, chaves de API, tokens da Ponte Discord, Navidrome, DLNA e preferências protegidos por senha (AES-256-GCM + scrypt).</div>
+          </div>
+          <span class="pill ok">🔒 AES-256-GCM</span>
+        </div>
+
+        <label for="backupPassword">Senha do backup (mínimo 4 caracteres — usada para criptografar ao exportar e descriptografar ao importar)</label>
+        <input type="password" id="backupPassword" placeholder="Digite a senha do backup" autocomplete="new-password">
+
+        <div class="row" style="margin-top:12px">
+          <button id="btnExportConfig">🔒 Exportar backup criptografado (.json)</button>
+          <button class="sec" id="btnImportConfig">⬆ Importar backup (.json)</button>
+          <input type="file" id="importConfigInput" accept=".json,application/json" style="display:none">
+        </div>
+        <div id="backupErr" class="err-box"></div>
+        <div id="backupOk" class="ok-box"></div>
+      </div>
+
+      <div class="card">
         <div class="row-between">
           <div>
             <b>Ferramentas &amp; Cache local</b>
@@ -2278,6 +2299,72 @@ $('quickToggle').onclick = async () => {
   refresh();
 };
 $('btnClearCache').onclick = async () => { await api('/api/cache/clear', { method: 'POST' }); loadCache(); };
+$('btnExportConfig').onclick = async () => {
+  showBox('backupErr', ''); showBox('backupOk', '');
+  const password = $('backupPassword').value;
+  if (!password || password.length < 4) {
+    showBox('backupErr', 'Informe uma senha com pelo menos 4 caracteres para criptografar o backup.');
+    return;
+  }
+  $('btnExportConfig').disabled = true;
+  try {
+    const backup = await api('/api/settings/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const blob = new Blob([JSON.stringify(backup, null, 2) + '\\n'], { type: 'application/json' });
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = dlUrl;
+    a.download = 'balacopapo-utilidades-backup-' + stamp + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+    $('backupPassword').value = '';
+    showBox('backupOk', 'Backup criptografado (AES-256-GCM) exportado com sucesso!');
+  } catch (e) {
+    showBox('backupErr', e.message);
+  } finally {
+    $('btnExportConfig').disabled = false;
+  }
+};
+$('btnImportConfig').onclick = () => $('importConfigInput').click();
+$('importConfigInput').onchange = async e => {
+  showBox('backupErr', ''); showBox('backupOk', '');
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const rawText = await file.text();
+    let parsed;
+    try { parsed = JSON.parse(rawText); } catch { throw new Error('Arquivo JSON inválido.'); }
+    let password = $('backupPassword').value || '';
+    if (parsed && parsed.format === 'balacopapo-utilidades-config-encrypted' && !password) {
+      password = window.prompt('Digite a senha para descriptografar este backup:') || '';
+      if (!password) return;
+    }
+    const confirmed = window.confirm(
+      'Importar este backup substituirá todos os perfis, chaves de API, tokens da Ponte Discord e preferências atuais. Continuar?'
+    );
+    if (!confirmed) return;
+    resetLocalProfileState();
+    const res = await api('/api/settings/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ backup: parsed, password }),
+    });
+    $('backupPassword').value = '';
+    await loadSettings();
+    await refresh();
+    showBox('backupOk', 'Backup importado com sucesso (' + (res.profileCount || 1) + ' perfil(is) restaurado(s)).');
+  } catch (err) {
+    showBox('backupErr', err.message);
+    await loadSettings().catch(() => {});
+  }
+};
 $('btnUpdateYtdlp').onclick = async () => {
   showBox('toolsErr', ''); showBox('toolsOk', '');
   $('btnUpdateYtdlp').disabled = true;

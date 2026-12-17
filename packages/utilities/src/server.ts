@@ -22,11 +22,14 @@ import {
 import {
   createProfileInStore,
   deleteProfileInStore,
+  encryptSettingsBackup,
+  exportSettingsBackup,
   getActiveProfile,
   isMaskedSecret,
   loadSettings,
   loadSettingsStore,
   normalizeSettings,
+  parseImportedSettingsBackup,
   saveSettings,
   saveSettingsStore,
   setActiveProfileInStore,
@@ -53,11 +56,11 @@ export function isLocalHost(hostHeader: string | undefined, port: number): boole
   return hostHeader === `127.0.0.1:${port}` || hostHeader === `localhost:${port}`;
 }
 
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: http.IncomingMessage, maxBytes = 64 * 1024): Promise<Record<string, unknown>> {
   let body = '';
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > 64 * 1024) throw new Error('Corpo muito grande');
+    if (body.length > maxBytes) throw new Error('Corpo muito grande');
   }
   return body ? (JSON.parse(body) as Record<string, unknown>) : {};
 }
@@ -298,6 +301,46 @@ export function startUiServer(controller: Controller, home: string | undefined, 
           controller.updater.setChannel(next.updateChannel);
         }
         return send(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url === '/api/settings/export') {
+        const body = await readJson(req);
+        const password = typeof body.password === 'string' ? body.password : '';
+        const allowPlaintext = body.plaintext === true;
+        const backup = await withStoreLock(async () => {
+          const diskStore = await loadSettingsStore(home, {});
+          if (allowPlaintext && !password) {
+            return exportSettingsBackup(diskStore);
+          }
+          return encryptSettingsBackup(diskStore, password);
+        });
+        return send(res, 200, backup);
+      }
+      if (req.method === 'POST' && url === '/api/settings/import') {
+        const body = await readJson(req, 512 * 1024);
+        const hasEnvelope =
+          body &&
+          typeof body === 'object' &&
+          'backup' in body &&
+          body.backup !== null &&
+          typeof body.backup === 'object';
+        const rawBackup = hasEnvelope ? body.backup : body;
+        const password = typeof body.password === 'string' ? body.password : undefined;
+        const importedStore = parseImportedSettingsBackup(rawBackup, password);
+        let committedStore!: SettingsStore;
+        await controller.switchProfile(async () => {
+          return withStoreLock(async () => {
+            await saveSettingsStore(importedStore, home);
+            committedStore = importedStore;
+            return loadSettings(home);
+          });
+        });
+        return send(res, 200, {
+          ok: true,
+          profileCount: committedStore.profiles.length,
+          activeProfileId: committedStore.activeProfileId,
+          profiles: committedStore.profiles.map((p) => toPublicProfile(p, committedStore.activeProfileId)),
+          status: controller.status(),
+        });
       }
 
       // ─── Auto-Update ───────────────────────────────────────────────────────

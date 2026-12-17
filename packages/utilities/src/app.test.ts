@@ -355,6 +355,9 @@ describe('ui server', () => {
     expect(UI_HTML).toContain('id="updateToast"');
     expect(UI_HTML).toContain('id="btnToastApply"');
     expect(UI_HTML).toContain('id="btnToastLater"');
+    expect(UI_HTML).toContain('id="backupPassword"');
+    expect(UI_HTML).toContain('id="btnExportConfig"');
+    expect(UI_HTML).toContain('id="btnImportConfig"');
     expect(UI_HTML).not.toMatch(/servidor/i);
 
     // Inno Setup Windows installer must include Maintenance Mode (Update / Repair / Uninstall) & clean upgrade hooks
@@ -1423,5 +1426,167 @@ describe('controller scopes, queue_move, and enqueue', () => {
     expect(overProc.count).toBe(overProc.targetBuffered);
     const trimmedQ = runQuantum(overProc);
     expect(trimmedQ.outL.every((v) => Number.isFinite(v))).toBe(true);
+  });
+
+  it('exports and imports encrypted config backups (AES-256-GCM + scrypt) preserving all profiles, API keys, and tokens', async () => {
+    const srcHome = await fs.mkdtemp(path.join(os.tmpdir(), 'bp-util-exp-src-'));
+    const dstHome = await fs.mkdtemp(path.join(os.tmpdir(), 'bp-util-exp-dst-'));
+    const srcController = new Controller(srcHome);
+    const dstController = new Controller(dstHome);
+    vi.spyOn(srcController.updater, 'checkNow').mockImplementation(async () => srcController.updater.getSnapshot());
+    vi.spyOn(dstController.updater, 'checkNow').mockImplementation(async () => dstController.updater.getSnapshot());
+    const srcServer = await startUiServer(srcController, srcHome, 0);
+    const dstServer = await startUiServer(dstController, dstHome, 0);
+    const srcBase = `http://127.0.0.1:${(srcServer.address() as AddressInfo).port}`;
+    const dstBase = `http://127.0.0.1:${(dstServer.address() as AddressInfo).port}`;
+
+    const apiKeyA = `bp_${'a'.repeat(24)}`;
+    const apiKeyB = `bp_${'b'.repeat(24)}`;
+    const discTokA = `dc_${'c'.repeat(24)}`;
+    const discTokB = `dc_${'d'.repeat(24)}`;
+    const navPass = `nv_${'e'.repeat(16)}`;
+    const backupPass = 'senha-teste-1234';
+
+    try {
+      await saveSettingsStore(
+        {
+          version: 2,
+          activeProfileId: 'prof-b',
+          cacheMaxMb: 4096,
+          idleLeaveSec: 600,
+          navidromeUrl: 'https://nav.example.com',
+          navidromeUser: 'dj',
+          navidromePassword: navPass,
+          updateChannel: 'alpha',
+          dlnaManualUrls: ['http://192.168.1.50:8200/rootDesc.xml'],
+          profiles: [
+            {
+              id: 'prof-a',
+              name: 'Espaço Alfa',
+              baseUrl: 'https://alfa.example.com',
+              apiKey: apiKeyA,
+              channelIds: ['vc-1'],
+              botName: 'Bot Alfa',
+              botAvatarUrl: 'https://cdn.example.com/a.png',
+              discordBotToken: discTokA,
+              discordGuildId: 'g-1',
+              discordChannelId: 'dc-1',
+              bridgeBalacopapoChannelId: 'vc-1',
+              discordToBalacopapoVolume: 120,
+              balacopapoToDiscordVolume: 90,
+              bridgeBotName: 'Ponte Alfa',
+              bridgeBotAvatarUrl: '',
+            },
+            {
+              id: 'prof-b',
+              name: 'Espaço Beta',
+              baseUrl: 'https://beta.example.com',
+              apiKey: apiKeyB,
+              channelIds: ['vc-2', 'vc-3'],
+              botName: 'Bot Beta',
+              botAvatarUrl: '',
+              discordBotToken: discTokB,
+              discordGuildId: 'g-2',
+              discordChannelId: 'dc-2',
+              bridgeBalacopapoChannelId: 'vc-2',
+              discordToBalacopapoVolume: 140,
+              balacopapoToDiscordVolume: 80,
+              bridgeBotName: 'Ponte Beta',
+              bridgeBotAvatarUrl: '',
+            },
+          ],
+        },
+        srcHome,
+      );
+
+      // Short password must be rejected
+      const shortRes = await fetch(`${srcBase}/api/settings/export`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: '123' }),
+      });
+      expect(shortRes.status).toBe(400);
+
+      // Encrypted export must NOT contain any plaintext secrets
+      const expRes = await fetch(`${srcBase}/api/settings/export`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: backupPass }),
+      });
+      expect(expRes.status).toBe(200);
+      const rawExport = await expRes.text();
+      expect(rawExport).not.toContain(apiKeyA);
+      expect(rawExport).not.toContain(apiKeyB);
+      expect(rawExport).not.toContain(discTokA);
+      expect(rawExport).not.toContain(discTokB);
+      expect(rawExport).not.toContain(navPass);
+
+      const encryptedBackup = JSON.parse(rawExport) as Record<string, unknown>;
+      expect(encryptedBackup.format).toBe('balacopapo-utilidades-config-encrypted');
+      expect(encryptedBackup.cipher).toBe('aes-256-gcm');
+      expect(encryptedBackup.kdf).toBe('scrypt');
+
+      // Wrong password fails cleanly with 400
+      const wrongRes = await fetch(`${dstBase}/api/settings/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: encryptedBackup, password: 'wrong-password' }),
+      });
+      expect(wrongRes.status).toBe(400);
+
+      // Tampered ciphertext fails cleanly with 400
+      const tampered = { ...encryptedBackup, ciphertext: 'AAAA' };
+      const tamperRes = await fetch(`${dstBase}/api/settings/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: tampered, password: backupPass }),
+      });
+      expect(tamperRes.status).toBe(400);
+
+      // Valid import restores all profiles, keys, tokens, and globals without leaking secrets in response
+      const impRes = await fetch(`${dstBase}/api/settings/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: encryptedBackup, password: backupPass }),
+      });
+      expect(impRes.status).toBe(200);
+      const impText = await impRes.text();
+      expect(impText).not.toContain(apiKeyA);
+      expect(impText).not.toContain(apiKeyB);
+      expect(impText).not.toContain(discTokA);
+      expect(impText).not.toContain(discTokB);
+      expect(impText).not.toContain(navPass);
+      const impJson = JSON.parse(impText) as { ok: boolean; profileCount: number; activeProfileId: string };
+      expect(impJson).toMatchObject({ ok: true, profileCount: 2, activeProfileId: 'prof-b' });
+
+      const restored = await loadSettingsStore(dstHome, {});
+      expect(restored.activeProfileId).toBe('prof-b');
+      expect(restored.cacheMaxMb).toBe(4096);
+      expect(restored.navidromePassword).toBe(navPass);
+      expect(restored.updateChannel).toBe('alpha');
+      expect(restored.dlnaManualUrls).toEqual(['http://192.168.1.50:8200/rootDesc.xml']);
+      expect(restored.profiles).toHaveLength(2);
+      expect(restored.profiles[0]).toMatchObject({
+        id: 'prof-a',
+        apiKey: apiKeyA,
+        discordBotToken: discTokA,
+        discordToBalacopapoVolume: 120,
+      });
+      expect(restored.profiles[1]).toMatchObject({
+        id: 'prof-b',
+        apiKey: apiKeyB,
+        discordBotToken: discTokB,
+        channelIds: ['vc-2', 'vc-3'],
+      });
+    } finally {
+      srcController.updater.stopScheduler();
+      dstController.updater.stopScheduler();
+      await srcController.stop();
+      await dstController.stop();
+      await new Promise<void>((resolve) => srcServer.close(() => resolve()));
+      await new Promise<void>((resolve) => dstServer.close(() => resolve()));
+      await fs.rm(srcHome, { recursive: true, force: true }).catch(() => undefined);
+      await fs.rm(dstHome, { recursive: true, force: true }).catch(() => undefined);
+    }
   });
 });
