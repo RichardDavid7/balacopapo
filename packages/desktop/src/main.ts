@@ -68,6 +68,7 @@ import {
 } from './instanceUrl';
 import { getLinuxInstallKind, getUpdateCapability, isSandboxed } from './updateCapability';
 import { LinuxPackageUpdater } from './linuxPackageUpdater';
+import { shouldGrantDesktopPermission } from './permissionPolicy';
 import { ownAudioInSystemAudio } from './systemAudioCapability';
 import { createSystemAudioController, withSystemAudioSource, type PatchBayModule } from './systemAudio';
 import { createWinProcessAudioController } from './winProcessAudio';
@@ -2040,52 +2041,47 @@ if (!gotTheLock) {
     await session.defaultSession.clearStorageData({ storages: ['serviceworkers'] });
     await session.defaultSession.clearCache();
 
-    // Explicitly grant media, audio capture, display capture, notifications and
-    // clipboard permissions for the connected instance origin so Electron 43 on
-    // Linux (PipeWire/PulseAudio) never silently blocks microphone capture or
-    // `navigator.permissions.query({ name: 'microphone' })`.
-    const ALLOWED_DESKTOP_PERMISSIONS = new Set([
-      'media',
-      'audioCapture',
-      'mediaKeySystem',
-      'display-capture',
-      'notifications',
-      'fullscreen',
-      'clipboard-read',
-      'clipboard-sanitized-write',
-      'pointerLock',
-      'window-management',
-    ]);
-    const isTrustedPermissionOrigin = (rawOrigin: string): boolean => {
-      if (!rawOrigin) return true;
-      try {
-        const parsed = new URL(rawOrigin);
-        if (parsed.protocol === 'file:') return true;
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-        if (knownInstanceOrigins.has(parsed.origin)) return true;
-        const saved = process.env.BACKSPACE_URL ?? loadInstanceUrl();
-        if (saved && new URL(saved).origin === parsed.origin) return true;
-        const current = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : '';
-        if (current && (current.startsWith('http://') || current.startsWith('https://'))) {
-          return new URL(current).origin === parsed.origin;
-        }
-      } catch {
-        return false;
+    // Explicitly allow media, speaker-selection, display-capture, notifications
+    // and clipboard permissions for trusted instance origins while denying
+    // sensitive hardware/location APIs (geolocation, usb, serial, hid, midi).
+    // Handles Electron 43's `speaker-selection` and `unknown` permission enums,
+    // `details.securityOrigin`, and empty/`'null'` origins emitted during
+    // `navigator.mediaDevices.enumerateDevices()` / `permissions.query()`.
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+      const granted = shouldGrantDesktopPermission({
+        permission,
+        requestingOrigin,
+        securityOrigin: details?.securityOrigin,
+        requestingUrl: details?.requestingUrl,
+        webContentsUrl: webContents && !webContents.isDestroyed() ? webContents.getURL() : null,
+        isMainWindow: Boolean(webContents && mainWindow && !mainWindow.isDestroyed() && webContents === mainWindow.webContents),
+        isBrowserProcessCheck: webContents === null,
+        knownInstanceOrigins,
+        savedInstanceUrl: process.env.BACKSPACE_URL ?? loadInstanceUrl(),
+        mainWindowUrl: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : null,
+      });
+      if (!granted) {
+        console.warn('[Main:Permissions] Check denied:', { permission, requestingOrigin, securityOrigin: details?.securityOrigin });
       }
-      return false;
-    };
-    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
-      void webContents;
-      if (!ALLOWED_DESKTOP_PERMISSIONS.has(permission)) return false;
-      return isTrustedPermissionOrigin(requestingOrigin);
+      return granted;
     });
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-      if (!ALLOWED_DESKTOP_PERMISSIONS.has(permission)) {
-        callback(false);
-        return;
+      const securityOrigin = details && 'securityOrigin' in details ? details.securityOrigin : undefined;
+      const granted = shouldGrantDesktopPermission({
+        permission,
+        securityOrigin,
+        requestingUrl: details?.requestingUrl,
+        webContentsUrl: !webContents.isDestroyed() ? webContents.getURL() : null,
+        isMainWindow: Boolean(mainWindow && !mainWindow.isDestroyed() && webContents === mainWindow.webContents),
+        isBrowserProcessCheck: false,
+        knownInstanceOrigins,
+        savedInstanceUrl: process.env.BACKSPACE_URL ?? loadInstanceUrl(),
+        mainWindowUrl: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : null,
+      });
+      if (!granted) {
+        console.warn('[Main:Permissions] Request denied:', { permission, requestingUrl: details?.requestingUrl, securityOrigin });
       }
-      const origin = details?.requestingUrl || webContents.getURL() || '';
-      callback(isTrustedPermissionOrigin(origin));
+      callback(granted);
     });
 
     // Intercept getDisplayMedia(). Two ways to answer it:
