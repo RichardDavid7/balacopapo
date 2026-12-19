@@ -1,10 +1,39 @@
 import { BrowserWindow, screen } from 'electron';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import { NativePointerOverlay, toPhysicalDisplayBounds } from './NativePointerOverlay';
+import { isWayland } from '../portalShortcut';
 import type { OverlayConfig, OverlayCorner, OverlayEvent, OverlayStyleVariant } from './types';
+
+/**
+ * Under native Ozone Wayland (`xdg-shell`), Chromium maps every `BrowserWindow`
+ * as an `xdg_toplevel`. Compositors such as KDE KWin (Plasma 6) and GNOME
+ * Mutter ignore `type: 'toolbar'`, `skipTaskbar: true`, `focusable: false`, and
+ * corner coordinates on `xdg_toplevel` windows — causing the overlay to appear
+ * in the taskbar, steal keyboard focus, and open centered on screen.
+ *
+ * Suppress the Chromium overlay `BrowserWindow` on native Wayland until a
+ * `zwlr_layer_shell_v1` native overlay backend is active; X11 and XWayland
+ * (`BALACOPAPO_DISABLE_WAYLAND=1` or `--ozone-platform=x11`) keep the
+ * non-focusing `toolbar` overlay.
+ */
+export function isNativeWaylandOverlayUnsupported(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+): boolean {
+  if (platform !== 'linux') return false;
+  if (env.BALACOPAPO_FORCE_WAYLAND_OVERLAY === '1') return false;
+  if (env.BALACOPAPO_DISABLE_WAYLAND === '1') return false;
+  if (argv.includes('--ozone-platform=x11')) return false;
+  const ozoneIdx = argv.indexOf('--ozone-platform');
+  if (ozoneIdx !== -1 && argv[ozoneIdx + 1] === 'x11') return false;
+  return isWayland(platform, env);
+}
 
 export interface OverlayManagerOptions {
   platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  argv?: readonly string[];
 }
 
 const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
@@ -67,9 +96,13 @@ export class OverlayManager {
   private gpuCrashSuspendedUntil = 0;
   private readonly nativePointer = new NativePointerOverlay();
   private readonly platform: NodeJS.Platform;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly argv: readonly string[];
 
   constructor(opts?: OverlayManagerOptions) {
     this.platform = opts?.platform ?? process.platform;
+    this.env = opts?.env ?? process.env;
+    this.argv = opts?.argv ?? process.argv;
   }
 
   invalidateDisplayCache(): void {
@@ -291,6 +324,10 @@ export class OverlayManager {
     }
 
     if (Date.now() < this.gpuCrashSuspendedUntil) {
+      return;
+    }
+
+    if (isNativeWaylandOverlayUnsupported(this.platform, this.env, this.argv)) {
       return;
     }
 

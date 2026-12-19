@@ -1982,6 +1982,9 @@ if (process.platform === 'linux') {
   );
   if (!hasExplicitOzoneFlag) {
     if (process.env.BALACOPAPO_DISABLE_WAYLAND === '1') {
+      // Align GTK3 with X11/XWayland so GTK never opens a Wayland connection
+      // while Chromium Ozone runs on X11 (prevents startup SIGSEGV on KDE/Wayland).
+      process.env.GDK_BACKEND = 'x11';
       app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
     } else {
       app.commandLine.appendSwitch('ozone-platform-hint', 'auto');

@@ -152,7 +152,7 @@ vi.mock('./NativePointerOverlay', () => ({
   },
 }));
 
-import { OverlayManager } from './OverlayManager';
+import { OverlayManager, isNativeWaylandOverlayUnsupported } from './OverlayManager';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import type { OverlaySoundboardItem } from './types';
 
@@ -443,10 +443,37 @@ describe('OverlayManager (M4a)', () => {
     mgr.destroy();
   });
 
-  it('creates a compact non-focusing toolbar overlay on Linux that stays off the taskbar and anchored to the corner', () => {
+  it('suppresses broken xdg_toplevel overlay on native Wayland while keeping compact toolbar overlay on X11/XWayland', () => {
     mockState.nativePointer.available = false;
 
-    const linuxMgr = new OverlayManager({ platform: 'linux' });
+    expect(
+      isNativeWaylandOverlayUnsupported('linux', { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' }, []),
+    ).toBe(true);
+    expect(
+      isNativeWaylandOverlayUnsupported(
+        'linux',
+        { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0', BALACOPAPO_DISABLE_WAYLAND: '1' },
+        [],
+      ),
+    ).toBe(false);
+    expect(
+      isNativeWaylandOverlayUnsupported('linux', { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' }, []),
+    ).toBe(false);
+
+    const waylandMgr = new OverlayManager({
+      platform: 'linux',
+      env: { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
+      argv: [],
+    });
+    waylandMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+    expect(mockState.windows).toHaveLength(0);
+    waylandMgr.destroy();
+
+    const linuxMgr = new OverlayManager({
+      platform: 'linux',
+      env: { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' },
+      argv: [],
+    });
     linuxMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
     expect(mockState.windows).toHaveLength(1);
     const linuxWin = mockState.windows[0]!;
