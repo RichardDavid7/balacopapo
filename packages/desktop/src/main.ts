@@ -1920,8 +1920,15 @@ function handleDeepLink(url: string): void {
 // compositing, raster and video textures from VRAM to CPU/RAM. Chosen by the user in
 // Settings → Desktop, forced by `--software-rendering` / BALACOPAPO_SOFTWARE_RENDERING=1,
 // or enabled automatically after repeated GPU process crashes (see child-process-gone).
-const renderingStatePath = path.join(app.getPath('userData'), 'rendering-mode.json');
-const mainErrorLogPath = path.join(app.getPath('userData'), 'logs', 'main-errors.log');
+const userDataDir = (() => {
+  try {
+    return app.getPath('userData');
+  } catch {
+    return path.join(os.homedir(), '.config', 'Balacopapo');
+  }
+})();
+const renderingStatePath = path.join(userDataDir, 'rendering-mode.json');
+const mainErrorLogPath = path.join(userDataDir, 'logs', 'main-errors.log');
 let renderingState = loadRenderingState(renderingStatePath);
 const activeRendering = resolveRenderingMode(renderingState);
 const softwareRendering = activeRendering.software;
@@ -1965,29 +1972,20 @@ if (process.platform === 'linux') {
   // xdg-desktop-portal under both XWayland and native Wayland).
   chromiumEnabledFeatures.push('WebRTCPipeWireCapturer');
 
-  // Prefer XWayland (`x11`) when an X11/XWayland DISPLAY is available so the
-  // transparent click-through HUD overlay (`type: 'notification'`,
-  // `focusable: false`, exact corner placement) displays reliably on KDE Plasma,
-  // GNOME, Hyprland and Cinnamon without stealing keyboard focus (native
-  // Wayland xdg_toplevel windows cannot self-position or opt out of compositor
-  // focus activation). Pure Wayland sessions without XWayland (no DISPLAY) or
-  // explicit opt-in (`BALACOPAPO_ENABLE_WAYLAND=1`) use native Ozone Wayland.
+  // Use Chromium's automatic Ozone platform selection (`auto`: native Wayland
+  // on Wayland sessions, X11 on X11 sessions). Forcing `--ozone-platform=x11`
+  // alongside `--gtk-version=3` under Wayland can crash Electron 43 at startup
+  // due to GTK/Wayland vs Ozone/X11 backend mismatch. Users who explicitly want
+  // XWayland can still opt in via `BALACOPAPO_DISABLE_WAYLAND=1` or CLI flags.
   const hasExplicitOzoneFlag = process.argv.some(
     (arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='),
   );
-  const wantNativeWayland =
-    process.env.BALACOPAPO_DISABLE_WAYLAND !== '1'
-    && (process.env.BALACOPAPO_ENABLE_WAYLAND === '1' || !process.env.DISPLAY);
   if (!hasExplicitOzoneFlag) {
-    if (wantNativeWayland) {
+    if (process.env.BALACOPAPO_DISABLE_WAYLAND === '1') {
+      app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+    } else {
       app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
       chromiumEnabledFeatures.push('WaylandWindowDecorations');
-    } else {
-      // Set both ozone-platform and ozone-platform-hint so distro-level
-      // ELECTRON_OZONE_PLATFORM_HINT=auto/wayland env vars cannot override
-      // XWayland and break overlay corner placement / skipTaskbar on KWin.
-      app.commandLine.appendSwitch('ozone-platform', 'x11');
-      app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
     }
   }
 
