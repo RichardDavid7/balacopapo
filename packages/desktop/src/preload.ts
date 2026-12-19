@@ -238,6 +238,22 @@ contextBridge.exposeInMainWorld('backspace', {
   setLowPowerMode: (enabled: boolean): void => {
     ipcRenderer.send('app:set-low-power', Boolean(enabled));
   },
+
+  // Software rendering ("no GPU") mode: moves compositing/raster off the GPU to free VRAM.
+  getRenderingMode: (): Promise<unknown> => {
+    return ipcRenderer.invoke('rendering:get');
+  },
+  setRenderingMode: (preference: 'auto' | 'hardware' | 'software'): Promise<unknown> => {
+    return ipcRenderer.invoke('rendering:set', preference);
+  },
+  restartApp: (): Promise<boolean> => {
+    return ipcRenderer.invoke('rendering:restart');
+  },
+  onRenderingModeChanged: (cb: (info: unknown) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, info: unknown) => cb(info);
+    ipcRenderer.on('rendering-mode-changed', handler);
+    return () => { ipcRenderer.removeListener('rendering-mode-changed', handler); };
+  },
   showStreamPointerOverlay: (payload: { x: number; y: number; senderName: string; color: string }): void => {
     ipcRenderer.send('overlay:dispatch', { kind: 'pointer_ping', ...payload });
   },

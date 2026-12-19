@@ -737,6 +737,21 @@
       "current": "Aktuell verbundene Instanz",
       "change": "Instanz wechseln"
     },
+    "rendering": {
+      "label": "Grafik-Rendering",
+      "description": "Der Software-Modus zeichnet die Oberfläche mit der CPU statt mit der Grafikkarte und gibt so VRAM für Spiele frei. Außerdem wird „CPU & RAM sparen“ automatisch aktiviert. Videoanrufe und Streams werden in diesem Modus von der CPU kodiert und dekodiert.",
+      "options": {
+        "auto": "Automatisch (Software erst nach wiederholten GPU-Abstürzen)",
+        "hardware": "Grafikkarte (empfohlen)",
+        "software": "Software (CPU, gibt VRAM frei)"
+      },
+      "activeSoftware": "Es wird gerade mit der CPU gerendert (Software).",
+      "activeHardware": "Es wird gerade mit der Grafikkarte gerendert.",
+      "autoFallbackNote": "Der Grafiktreiber ist mehrfach abgestürzt, daher wurde der Software-Modus automatisch gewählt.",
+      "autoFallbackToast": "Der Grafiktreiber stürzt wiederholt ab. Beim nächsten Start von Balacopapo wird Software-Rendering verwendet.",
+      "restartRequired": "Starte Balacopapo neu, um die Änderung zu übernehmen.",
+      "restartNow": "Jetzt neu starten"
+    },
     "backgroundUnload": {
       "label": "Oberfläche im Hintergrund entladen",
       "description": "Beendet die Electron-Renderer- und GPU-Prozesse 15 s nach dem Ausblenden im Tray, um RAM und GPU zu sparen. Wird während Sprachanrufen nie entladen; Chat-Benachrichtigungen pausieren bis zum Wiederöffnen."

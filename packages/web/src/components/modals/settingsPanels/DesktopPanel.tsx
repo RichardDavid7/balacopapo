@@ -6,6 +6,7 @@ import { useUpdateStore } from '../../../stores/updateStore';
 import { useVoiceStore } from '../../../stores/voiceStore';
 import { useThemeStore } from '../../../stores/themeStore';
 import { useFormatters, type Formatters } from '../../../i18n/formatters';
+import { applySoftwareRenderingPowerSave } from '../../../hooks/useSoftwareRenderingPowerSave';
 
 type OverlayCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 type OverlayStyleVariant = 'pill' | 'solid' | 'minimal';
@@ -736,6 +737,82 @@ function UpdateSettings() {
   );
 }
 
+function RenderingSettings() {
+  const { t } = useTranslation('settings');
+  const supported = typeof window.backspace?.getRenderingMode === 'function';
+  const [info, setInfo] = useState<RenderingModeInfo | null>(null);
+  const [restarting, setRestarting] = useState(false);
+
+  useEffect(() => {
+    const bridge = window.backspace;
+    if (!bridge?.getRenderingMode) return;
+    let active = true;
+    bridge.getRenderingMode().then((next) => { if (active) setInfo(next); }).catch(() => {});
+    const unsubscribe = bridge.onRenderingModeChanged?.((next) => setInfo(next));
+    return () => { active = false; unsubscribe?.(); };
+  }, []);
+
+  if (!supported || !info) return null;
+
+  const handleChange = (preference: RenderingPreference) => {
+    window.backspace?.setRenderingMode?.(preference)
+      .then((next) => {
+        if (!next) return;
+        setInfo(next);
+        applySoftwareRenderingPowerSave(next);
+      })
+      .catch(() => {});
+  };
+
+  const handleRestart = () => {
+    setRestarting(true);
+    window.backspace?.restartApp?.().catch(() => setRestarting(false));
+  };
+
+  return (
+    <>
+      <div className="space-y-1.5 py-1">
+        <label htmlFor="rendering-mode-select" className="block text-sm text-txt-primary">
+          {t('desktop.rendering.label')}
+        </label>
+        <div className="text-xs text-txt-tertiary leading-relaxed">{t('desktop.rendering.description')}</div>
+        <select
+          id="rendering-mode-select"
+          value={info.preference}
+          onChange={(e) => handleChange(e.target.value as RenderingPreference)}
+          className="w-full input-standard text-xs"
+        >
+          <option value="auto">{t('desktop.rendering.options.auto')}</option>
+          <option value="hardware">{t('desktop.rendering.options.hardware')}</option>
+          <option value="software">{t('desktop.rendering.options.software')}</option>
+        </select>
+        <div className="text-xs text-txt-tertiary">
+          {info.active === 'software'
+            ? t('desktop.rendering.activeSoftware')
+            : t('desktop.rendering.activeHardware')}
+        </div>
+        {info.autoFallback && (
+          <div className="text-xs text-txt-secondary">{t('desktop.rendering.autoFallbackNote')}</div>
+        )}
+        {info.restartRequired && (
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="text-xs text-txt-secondary">{t('desktop.rendering.restartRequired')}</div>
+            <button
+              type="button"
+              disabled={restarting}
+              onClick={handleRestart}
+              className="flex-shrink-0 px-3 py-1.5 text-sm text-txt-secondary hover:text-txt-primary bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-50"
+            >
+              {t('desktop.rendering.restartNow')}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="border-t border-white/[0.04]" />
+    </>
+  );
+}
+
 function BackgroundUnloadSettings() {
   const { t } = useTranslation('settings');
   const [enabled, setEnabled] = useState(() => readDesktopCache()?.backgroundUnload ?? false);
@@ -1042,6 +1119,7 @@ export function DesktopPanel() {
       <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5 space-y-3">
         {sandboxed === false && <AutoLaunchSettings />}
         <BackgroundUnloadSettings />
+        <RenderingSettings />
         <UpdateSettings />
 
         <div className="border-t border-white/[0.04]" />

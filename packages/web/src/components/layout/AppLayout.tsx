@@ -47,6 +47,7 @@ import { useFederationToasts } from '../../hooks/useFederationToasts';
 import { useLiveKit } from '../../hooks/useLiveKit';
 import { useKeybinds } from '../../hooks/useKeybinds';
 import { useClientActivityReporter } from '../../hooks/useClientActivityReporter';
+import { useSoftwareRenderingPowerSave } from '../../hooks/useSoftwareRenderingPowerSave';
 import { useDeepLinkHandler } from '../../platform/deepLink';
 import { initActivityBridge, teardownActivityBridge } from '../../platform/activityBridge';
 import { useSpaceStore } from '../../stores/spaceStore';
@@ -105,6 +106,9 @@ const AppRuntimeControllers = React.memo(function AppRuntimeControllers() {
     initActivityBridge();
     return () => teardownActivityBridge();
   }, []);
+
+  // Software rendering (no GPU) implies the low-power look
+  useSoftwareRenderingPowerSave();
 
   return null;
 });

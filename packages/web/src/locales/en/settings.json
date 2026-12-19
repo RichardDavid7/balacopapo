@@ -741,6 +741,21 @@
       "label": "Unload UI in background",
       "description": "Closes the Electron renderer & GPU processes 15s after hiding to the tray to save RAM and GPU. Never unloads during voice calls; real-time chat notifications pause until reopened."
     },
+    "rendering": {
+      "label": "Graphics rendering",
+      "description": "Software mode draws the interface with the CPU instead of the graphics card, freeing VRAM for games. It also turns on \"Save CPU & RAM\" automatically. Video calls and streams are encoded and decoded by the CPU in this mode.",
+      "options": {
+        "auto": "Automatic (software only after repeated GPU crashes)",
+        "hardware": "Graphics card (recommended)",
+        "software": "Software (CPU, frees VRAM)"
+      },
+      "activeSoftware": "Currently rendering with the CPU (software).",
+      "activeHardware": "Currently rendering with the graphics card.",
+      "autoFallbackNote": "The graphics driver crashed repeatedly, so software mode was selected automatically.",
+      "autoFallbackToast": "The graphics driver keeps crashing. Software rendering will be used the next time Balacopapo starts.",
+      "restartRequired": "Restart Balacopapo to apply this change.",
+      "restartNow": "Restart now"
+    },
     "overlay": {
       "title": "In-Game Overlay",
       "description": "Click-through transparent overlay for Borderless games (anti-cheat safe).",

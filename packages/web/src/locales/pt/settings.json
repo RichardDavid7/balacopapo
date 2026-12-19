@@ -742,6 +742,21 @@
       "label": "Descarregar interface em segundo plano",
       "description": "Encerra os processos de interface e GPU do Electron 15s após ocultar na bandeja para economizar RAM e GPU. Nunca descarrega durante chamadas de voz; notificações de chat ficam pausadas até reabrir."
     },
+    "rendering": {
+      "label": "Renderização gráfica",
+      "description": "O modo por software desenha a interface com a CPU em vez da placa de vídeo, liberando VRAM para os jogos, e ativa automaticamente o modo PC Batata (Economizar CPU e RAM). Nesse modo, chamadas de vídeo e transmissões são codificadas e decodificadas pela CPU.",
+      "options": {
+        "auto": "Automático (software só após falhas repetidas da GPU)",
+        "hardware": "Placa de vídeo (recomendado)",
+        "software": "Software (CPU, libera VRAM)"
+      },
+      "activeSoftware": "Renderizando agora com a CPU (software).",
+      "activeHardware": "Renderizando agora com a placa de vídeo.",
+      "autoFallbackNote": "O driver de vídeo travou várias vezes, então o modo por software foi escolhido automaticamente.",
+      "autoFallbackToast": "O driver de vídeo continua travando. A renderização por software será usada na próxima vez que o Balacopapo abrir.",
+      "restartRequired": "Reinicie o Balacopapo para aplicar a mudança.",
+      "restartNow": "Reiniciar agora"
+    },
     "overlay": {
       "title": "Sobreposição (Overlay)",
       "description": "Sobreposição transparente click-through para jogos em Janela sem Bordas (segura para anti-cheat).",

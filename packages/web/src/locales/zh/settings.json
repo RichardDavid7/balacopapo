@@ -740,6 +740,21 @@
       "label": "在后台卸载界面",
       "description": "隐藏到系统托盘 15 秒后关闭 Electron 渲染与 GPU 进程以节省内存和显卡占用。语音通话期间不会卸载；实时聊天通知将暂停直至重新打开窗口。"
     },
+    "rendering": {
+      "label": "图形渲染",
+      "description": "软件模式使用 CPU 而不是显卡绘制界面，为游戏释放显存，并自动开启“节省 CPU 和内存”。此模式下视频通话和直播由 CPU 编码与解码。",
+      "options": {
+        "auto": "自动（仅在 GPU 反复崩溃后使用软件渲染）",
+        "hardware": "显卡（推荐）",
+        "software": "软件渲染（CPU，释放显存）"
+      },
+      "activeSoftware": "当前使用 CPU 渲染（软件）。",
+      "activeHardware": "当前使用显卡渲染。",
+      "autoFallbackNote": "显卡驱动多次崩溃，因此已自动选择软件渲染模式。",
+      "autoFallbackToast": "显卡驱动持续崩溃。下次启动 Balacopapo 时将使用软件渲染。",
+      "restartRequired": "请重启 Balacopapo 以应用更改。",
+      "restartNow": "立即重启"
+    },
     "overlay": {
       "title": "屏幕叠加层",
       "description": "适用于无边框窗口游戏的透明鼠标穿透叠加层（不影响反作弊）。",

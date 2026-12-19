@@ -73,6 +73,19 @@ type DesktopUpdateStatus =
 type DesktopUpdateCapability = 'auto' | 'manual' | 'external';
 type DesktopUpdateChannel = 'stable' | 'alpha';
 
+type RenderingPreference = 'auto' | 'hardware' | 'software';
+
+interface RenderingModeInfo {
+  preference: RenderingPreference;
+  /** What the running process uses right now. */
+  active: 'hardware' | 'software';
+  /** What the next launch will use. */
+  next: 'hardware' | 'software';
+  restartRequired: boolean;
+  /** Software mode was chosen automatically after repeated GPU crashes. */
+  autoFallback: boolean;
+}
+
 interface DesktopUpdateSnapshot {
   capability: DesktopUpdateCapability;
   dismissedVersion: string | null;
@@ -245,6 +258,11 @@ interface BackspaceElectronAPI {
   }) => void;
   getOverlayDisplays?: () => Promise<Array<{ id: string; label: string; isPrimary: boolean }>>;
   setLowPowerMode?: (enabled: boolean) => void;
+  // Software rendering ("no GPU") mode — frees VRAM by compositing/rasterising on the CPU.
+  getRenderingMode?: () => Promise<RenderingModeInfo | null>;
+  setRenderingMode?: (preference: RenderingPreference) => Promise<RenderingModeInfo | null>;
+  restartApp?: () => Promise<boolean>;
+  onRenderingModeChanged?: (cb: (info: RenderingModeInfo) => void) => () => void;
   showStreamPointerOverlay?: (payload: { x: number; y: number; senderName: string; color: string }) => void;
 
   // Native GPU Stream Engine sidecar (DXGI + NVENC/AMF/QSV + direct UDP, outside Electron)

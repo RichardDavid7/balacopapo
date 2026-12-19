@@ -69,6 +69,17 @@ import {
 import { getLinuxInstallKind, getUpdateCapability, isSandboxed } from './updateCapability';
 import { LinuxPackageUpdater } from './linuxPackageUpdater';
 import { shouldGrantDesktopPermission } from './permissionPolicy';
+import {
+  buildRenderingInfo,
+  isGpuCrashReason,
+  loadRenderingState,
+  recordGpuCrash,
+  resolveRenderingMode,
+  saveRenderingState,
+  withPreference,
+  type RenderingPreference,
+} from './renderingMode';
+import { installProcessErrorHandlers } from './errorLog';
 import { ownAudioInSystemAudio } from './systemAudioCapability';
 import { createSystemAudioController, withSystemAudioSource, type PatchBayModule } from './systemAudio';
 import { createWinProcessAudioController } from './winProcessAudio';
@@ -895,6 +906,10 @@ function isTrustedMainFrame(event: Electron.IpcMainEvent | Electron.IpcMainInvok
   if (event.sender !== mainWindow.webContents) return false;
   if (event.senderFrame && event.senderFrame !== mainWindow.webContents.mainFrame) return false;
   return true;
+}
+
+function currentRenderingInfo() {
+  return buildRenderingInfo(renderingState, activeRendering);
 }
 
 function registerIpcHandlers(): void {
@@ -1901,18 +1916,39 @@ function handleDeepLink(url: string): void {
 }
 
 
-// Enable hardware H.265 / HEVC WebRTC receive (NVDEC, AMF, QuickSync, VideoToolbox).
-// On Windows, experimental MediaFoundation HEVC *send* (`WebRtcAllowH265Send` +
-// `PlatformHEVCEncoderSupport`) is known to trigger DXGI_ERROR_DEVICE_HUNG / GPU TDR
-// black screens during WGC/DXGI screen capture on NVIDIA/AMD drivers, so keep HEVC
-// send off by default on win32 (Auto codec negotiation cleanly uses rock-solid HW
-// H.264 NVENC/AMF/QSV or HW AV1 instead; opt-in via BALACOPAPO_ENABLE_WIN_H265_ENCODE=1).
-const chromiumEnabledFeatures: string[] = [
-  'WebRtcAllowH265Receive',
-  'PlatformHEVCDecoderSupport',
-];
-if (process.platform !== 'win32' || process.env.BALACOPAPO_ENABLE_WIN_H265_ENCODE === '1') {
-  chromiumEnabledFeatures.push('WebRtcAllowH265Send', 'PlatformHEVCEncoderSupport');
+// Software rendering ("no GPU") mode. Must be decided before `app.whenReady()`: it moves
+// compositing, raster and video textures from VRAM to CPU/RAM. Chosen by the user in
+// Settings → Desktop, forced by `--software-rendering` / BALACOPAPO_SOFTWARE_RENDERING=1,
+// or enabled automatically after repeated GPU process crashes (see child-process-gone).
+const renderingStatePath = path.join(app.getPath('userData'), 'rendering-mode.json');
+const mainErrorLogPath = path.join(app.getPath('userData'), 'logs', 'main-errors.log');
+let renderingState = loadRenderingState(renderingStatePath);
+const activeRendering = resolveRenderingMode(renderingState);
+const softwareRendering = activeRendering.software;
+
+// A stray exception in the main process otherwise opens Electron's native error dialog.
+installProcessErrorHandlers({ proc: process, logFile: mainErrorLogPath });
+
+if (softwareRendering) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+  // Keep canvas/WebGL working through SwiftShader once the GPU is off.
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+  console.warn(`[main] Software rendering active (${activeRendering.reason})`);
+}
+
+// Enable hardware H.265 / HEVC WebRTC receive (NVDEC, AMF, QuickSync, VideoToolbox)
+// only when hardware rendering is enabled. On Windows, experimental MediaFoundation
+// HEVC *send* (`WebRtcAllowH265Send` + `PlatformHEVCEncoderSupport`) is known to
+// trigger DXGI_ERROR_DEVICE_HUNG / GPU TDR black screens during WGC/DXGI screen
+// capture on NVIDIA/AMD drivers, so keep HEVC send off by default on win32
+// (opt-in via BALACOPAPO_ENABLE_WIN_H265_ENCODE=1).
+const chromiumEnabledFeatures: string[] = [];
+if (!softwareRendering) {
+  chromiumEnabledFeatures.push('WebRtcAllowH265Receive', 'PlatformHEVCDecoderSupport');
+  if (process.platform !== 'win32' || process.env.BALACOPAPO_ENABLE_WIN_H265_ENCODE === '1') {
+    chromiumEnabledFeatures.push('WebRtcAllowH265Send', 'PlatformHEVCEncoderSupport');
+  }
 }
 
 // Electron 36+ defaults to GTK 4 on GNOME, which crashes if GTK 2/3
@@ -1948,12 +1984,14 @@ if (process.platform === 'linux') {
 
   // Hardware video decode/encode via VA-API (AMD Radeon/Mesa, Intel iGPU/Arc,
   // NVIDIA via nvidia-vaapi-driver) instead of falling back to CPU software video.
-  if (process.env.BALACOPAPO_DISABLE_VAAPI !== '1') {
+  if (process.env.BALACOPAPO_DISABLE_VAAPI !== '1' && !softwareRendering) {
     chromiumEnabledFeatures.push('VaapiVideoDecodeLinuxGL', 'VaapiVideoEncoder');
   }
 }
 
-app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
+if (chromiumEnabledFeatures.length > 0) {
+  app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
+}
 // Allow Web Audio / muted WebRTC keep-alive <audio> elements to start immediately
 // in the packaged desktop shell without getting stuck suspended on Linux/PipeWire.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -2061,41 +2099,55 @@ if (!gotTheLock) {
     // Handles Electron 43's `speaker-selection` and `unknown` permission enums,
     // `details.securityOrigin`, and empty/`'null'` origins emitted during
     // `navigator.mediaDevices.enumerateDevices()` / `permissions.query()`.
-    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-      const granted = shouldGrantDesktopPermission({
-        permission,
+    // Permission checks fire constantly (every `enumerateDevices()` / `permissions.query()`),
+    // so the persisted instance URL is memoised instead of re-read from disk each time, and
+    // the handlers can never throw into the main process: on an unexpected error the main
+    // window keeps its permissions and everything else is denied.
+    let savedInstanceUrlCache: { at: number; url: string | null } | null = null;
+    const getSavedInstanceUrl = (): string | null => {
+      const now = Date.now();
+      if (!savedInstanceUrlCache || now - savedInstanceUrlCache.at > 5_000) {
+        savedInstanceUrlCache = { at: now, url: process.env.BACKSPACE_URL ?? loadInstanceUrl() };
+      }
+      return savedInstanceUrlCache.url;
+    };
+    const decidePermission = (
+      webContents: Electron.WebContents | null,
+      permission: string,
+      origins: { requestingOrigin?: string; securityOrigin?: string; requestingUrl?: string },
+    ): boolean => {
+      const alive = webContents && !webContents.isDestroyed() ? webContents : null;
+      const mainAlive = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const isMainWindow = Boolean(alive && mainAlive && alive === mainAlive.webContents);
+      try {
+        const granted = shouldGrantDesktopPermission({
+          permission,
+          ...origins,
+          webContentsUrl: alive ? alive.getURL() : null,
+          isMainWindow,
+          isBrowserProcessCheck: webContents === null,
+          knownInstanceOrigins,
+          savedInstanceUrl: getSavedInstanceUrl(),
+          mainWindowUrl: mainAlive ? mainAlive.webContents.getURL() : null,
+        });
+        if (!granted) console.warn('[Main:Permissions] Denied:', { permission, ...origins });
+        return granted;
+      } catch (err) {
+        console.error('[Main:Permissions] Policy evaluation failed:', err);
+        return isMainWindow;
+      }
+    };
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) =>
+      decidePermission(webContents, permission, {
         requestingOrigin,
         securityOrigin: details?.securityOrigin,
         requestingUrl: details?.requestingUrl,
-        webContentsUrl: webContents && !webContents.isDestroyed() ? webContents.getURL() : null,
-        isMainWindow: Boolean(webContents && mainWindow && !mainWindow.isDestroyed() && webContents === mainWindow.webContents),
-        isBrowserProcessCheck: webContents === null,
-        knownInstanceOrigins,
-        savedInstanceUrl: process.env.BACKSPACE_URL ?? loadInstanceUrl(),
-        mainWindowUrl: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : null,
-      });
-      if (!granted) {
-        console.warn('[Main:Permissions] Check denied:', { permission, requestingOrigin, securityOrigin: details?.securityOrigin });
-      }
-      return granted;
-    });
+      }));
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-      const securityOrigin = details && 'securityOrigin' in details ? details.securityOrigin : undefined;
-      const granted = shouldGrantDesktopPermission({
-        permission,
-        securityOrigin,
+      callback(decidePermission(webContents, permission, {
+        securityOrigin: details && 'securityOrigin' in details ? details.securityOrigin : undefined,
         requestingUrl: details?.requestingUrl,
-        webContentsUrl: !webContents.isDestroyed() ? webContents.getURL() : null,
-        isMainWindow: Boolean(mainWindow && !mainWindow.isDestroyed() && webContents === mainWindow.webContents),
-        isBrowserProcessCheck: false,
-        knownInstanceOrigins,
-        savedInstanceUrl: process.env.BACKSPACE_URL ?? loadInstanceUrl(),
-        mainWindowUrl: mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : null,
-      });
-      if (!granted) {
-        console.warn('[Main:Permissions] Request denied:', { permission, requestingUrl: details?.requestingUrl, securityOrigin });
-      }
-      callback(granted);
+      }));
     });
 
     // Intercept getDisplayMedia(). Two ways to answer it:
@@ -2357,8 +2409,24 @@ if (!gotTheLock) {
     // release remote inputs, extend recovery grace, and repaint mainWindow cleanly
     // without dropping active voice calls.
     app.on('child-process-gone', (_event, details) => {
-      if (details.type !== 'GPU') return;
+      if (details.type !== 'GPU') {
+        if (isGpuCrashReason(details.reason)) {
+          console.warn(`[main] ${details.type} process gone:`, details.reason, 'exitCode=', details.exitCode);
+        }
+        return;
+      }
       console.warn('[main] GPU process gone:', details.reason, 'exitCode=', details.exitCode);
+      if (!softwareRendering && isGpuCrashReason(details.reason)) {
+        const outcome = recordGpuCrash(renderingState, Date.now());
+        renderingState = outcome.state;
+        saveRenderingState(renderingStatePath, renderingState);
+        if (outcome.triggeredFallback) {
+          console.warn('[main] Repeated GPU crashes: software rendering will be used on the next launch');
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('rendering-mode-changed', currentRenderingInfo());
+          }
+        }
+      }
       notifyGpuProcessRecoveryGrace();
       invalidateDisplays();
       overlayManager.suspendAfterGpuCrash(10_000);
@@ -2491,6 +2559,24 @@ if (!gotTheLock) {
       label: display.label && display.label.trim() ? display.label.trim() : `Display ${index + 1}`,
       isPrimary: display.id === primaryId,
     }));
+  });
+
+  ipcMain.handle('rendering:get', (event) => (isTrustedMainFrame(event) ? currentRenderingInfo() : null));
+  ipcMain.handle('rendering:set', (event, preference: unknown) => {
+    if (!isTrustedMainFrame(event)) return null;
+    if (preference !== 'auto' && preference !== 'hardware' && preference !== 'software') {
+      return currentRenderingInfo();
+    }
+    renderingState = withPreference(preference as RenderingPreference);
+    saveRenderingState(renderingStatePath, renderingState);
+    return currentRenderingInfo();
+  });
+  ipcMain.handle('rendering:restart', (event) => {
+    if (!isTrustedMainFrame(event)) return false;
+    // Relaunch only fires after this instance exits, so the single-instance lock is free by then.
+    app.relaunch();
+    requestQuit();
+    return true;
   });
 
   ipcMain.on('app:set-low-power', (event, enabled: boolean) => {
