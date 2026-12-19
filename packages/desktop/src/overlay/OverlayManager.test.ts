@@ -443,14 +443,15 @@ describe('OverlayManager (M4a)', () => {
     mgr.destroy();
   });
 
-  it('creates a compact non-focusing notification overlay on Linux without suppressing Wayland sessions', () => {
+  it('creates a compact non-focusing toolbar overlay on Linux that stays off the taskbar and anchored to the corner', () => {
     mockState.nativePointer.available = false;
 
     const linuxMgr = new OverlayManager({ platform: 'linux' });
     linuxMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
     expect(mockState.windows).toHaveLength(1);
     const linuxWin = mockState.windows[0]!;
-    expect(linuxWin.options.type).toBe('notification');
+    expect(linuxWin.options.type).toBe('toolbar');
+    expect(linuxWin.options.skipTaskbar).toBe(true);
     expect(linuxWin.options.focusable).toBe(false);
     expect(linuxWin.options.width).toBe(480);
     expect(linuxWin.options.height).toBe(440);
@@ -458,6 +459,10 @@ describe('OverlayManager (M4a)', () => {
     // Simulate a WM trying to focus the overlay: must blur immediately
     for (const cb of linuxWin.listeners['focus'] ?? []) cb();
     expect(linuxWin.blur).toHaveBeenCalledTimes(1);
+
+    // On showInactive, Linux reapplies corner bounds so KWin smart-placement cannot center it
+    linuxWin.triggerReady();
+    expect(linuxWin.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 480, height: 440 });
 
     // Expanding to full monitor only when a pointer_ping needs full-screen coordinates,
     // and shrinking back to the compact corner box on pointer_clear.

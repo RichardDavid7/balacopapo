@@ -433,10 +433,13 @@ export class OverlayManager {
       y: bounds.y,
       width: bounds.width,
       height: bounds.height,
-      // On Linux X11/XWayland, `_NET_WM_WINDOW_TYPE_NOTIFICATION` tells KWin,
-      // Mutter, Muffin (Cinnamon/Mint) and Xfwm4 that this surface is a passive
-      // HUD that must never take keyboard focus or appear in Alt+Tab.
-      ...(isLinux ? { type: 'notification' as const } : {}),
+      // On Linux X11/XWayland, Electron officially maps `type: 'toolbar'` to
+      // `_NET_WM_WINDOW_TYPE_TOOLBAR` (note: `'notification'` is NOT a valid
+      // Electron Linux BrowserWindow type and falls back to a normal taskbar
+      // window that KWin centers on screen). Combined with `skipTaskbar: true`
+      // and `focusable: false`, KWin/Mutter/Muffin keep it off the taskbar,
+      // out of Alt+Tab, non-focusable, and at its exact corner coordinates.
+      ...(isLinux ? { type: 'toolbar' as const } : {}),
       frame: false,
       transparent: true,
       resizable: false,
@@ -458,6 +461,7 @@ export class OverlayManager {
     if (isLinux) {
       this.win.setAlwaysOnTop(true, 'screen-saver');
       this.win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+      this.win.setSkipTaskbar?.(true);
       this.win.setFocusable?.(false);
       // Defensive fallback for WMs that still focus newly-mapped windows
       this.win.on('focus', () => {
@@ -490,11 +494,16 @@ export class OverlayManager {
   private showOverlayWindow(): void {
     if (!this.win || this.win.isDestroyed()) return;
     if (this.platform === 'linux') {
+      const targetBounds = this.resolveTargetBounds();
+      this.lastBounds = targetBounds;
+      this.win.setSkipTaskbar?.(true);
       this.win.setFocusable?.(false);
       this.win.showInactive();
-      // X11 XShape input-region pass-through must be re-applied after mapping so
-      // clicks never get swallowed by the overlay box. Avoid calling setAlwaysOnTop
-      // repeatedly on Linux, which can trigger WM focus activation on remap.
+      // Re-apply exact corner bounds, taskbar skip, and XShape input-region
+      // pass-through AFTER mapping so KWin/Mutter smart-placement cannot leave
+      // the overlay centered on screen or visible in the taskbar.
+      this.win.setBounds(targetBounds);
+      this.win.setSkipTaskbar?.(true);
       this.win.setIgnoreMouseEvents(true);
     } else {
       this.win.showInactive();

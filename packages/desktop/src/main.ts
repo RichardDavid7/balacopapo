@@ -1972,14 +1972,23 @@ if (process.platform === 'linux') {
   // Wayland xdg_toplevel windows cannot self-position or opt out of compositor
   // focus activation). Pure Wayland sessions without XWayland (no DISPLAY) or
   // explicit opt-in (`BALACOPAPO_ENABLE_WAYLAND=1`) use native Ozone Wayland.
+  const hasExplicitOzoneFlag = process.argv.some(
+    (arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='),
+  );
   const wantNativeWayland =
     process.env.BALACOPAPO_DISABLE_WAYLAND !== '1'
     && (process.env.BALACOPAPO_ENABLE_WAYLAND === '1' || !process.env.DISPLAY);
-  if (wantNativeWayland) {
-    app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-    chromiumEnabledFeatures.push('WaylandWindowDecorations');
-  } else {
-    app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+  if (!hasExplicitOzoneFlag) {
+    if (wantNativeWayland) {
+      app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+      chromiumEnabledFeatures.push('WaylandWindowDecorations');
+    } else {
+      // Set both ozone-platform and ozone-platform-hint so distro-level
+      // ELECTRON_OZONE_PLATFORM_HINT=auto/wayland env vars cannot override
+      // XWayland and break overlay corner placement / skipTaskbar on KWin.
+      app.commandLine.appendSwitch('ozone-platform', 'x11');
+      app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
+    }
   }
 
   // Hardware video decode/encode via VA-API (AMD Radeon/Mesa, Intel iGPU/Arc,
