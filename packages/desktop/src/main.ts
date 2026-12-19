@@ -1925,11 +1925,25 @@ if (process.platform === 'linux') {
   // user has "Share system audio" enabled.
   chromiumEnabledFeatures.push('PulseaudioLoopbackForScreenShare');
 
-  // Native Wayland (crisp fractional scaling, lower VRAM/compositor overhead)
-  // with automatic X11 fallback; users on legacy drivers can opt out via env var.
-  if (process.env.BALACOPAPO_DISABLE_WAYLAND !== '1') {
+  // Keep PipeWire screen capture enabled on all Linux sessions (works via
+  // xdg-desktop-portal under both XWayland and native Wayland).
+  chromiumEnabledFeatures.push('WebRTCPipeWireCapturer');
+
+  // Prefer XWayland (`x11`) when an X11/XWayland DISPLAY is available so the
+  // transparent click-through HUD overlay (`type: 'notification'`,
+  // `focusable: false`, exact corner placement) displays reliably on KDE Plasma,
+  // GNOME, Hyprland and Cinnamon without stealing keyboard focus (native
+  // Wayland xdg_toplevel windows cannot self-position or opt out of compositor
+  // focus activation). Pure Wayland sessions without XWayland (no DISPLAY) or
+  // explicit opt-in (`BALACOPAPO_ENABLE_WAYLAND=1`) use native Ozone Wayland.
+  const wantNativeWayland =
+    process.env.BALACOPAPO_DISABLE_WAYLAND !== '1'
+    && (process.env.BALACOPAPO_ENABLE_WAYLAND === '1' || !process.env.DISPLAY);
+  if (wantNativeWayland) {
     app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-    chromiumEnabledFeatures.push('WaylandWindowDecorations', 'WebRTCPipeWireCapturer');
+    chromiumEnabledFeatures.push('WaylandWindowDecorations');
+  } else {
+    app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
   }
 
   // Hardware video decode/encode via VA-API (AMD Radeon/Mesa, Intel iGPU/Arc,

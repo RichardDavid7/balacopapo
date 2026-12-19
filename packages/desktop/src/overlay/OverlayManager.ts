@@ -1,39 +1,10 @@
 import { BrowserWindow, screen } from 'electron';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import { NativePointerOverlay, toPhysicalDisplayBounds } from './NativePointerOverlay';
-import { isWayland } from '../portalShortcut';
 import type { OverlayConfig, OverlayCorner, OverlayEvent, OverlayStyleVariant } from './types';
-
-/**
- * Returns true when running on Linux under the native Ozone Wayland backend
- * without an explicit opt-in.
- *
- * Under Wayland (`xdg-shell`), standard Chromium `BrowserWindow` overlays are
- * created as `xdg_toplevel` surfaces: compositors (KDE KWin, GNOME Mutter,
- * Hyprland) ignore `focusable: false` / absolute coordinates and steal keyboard
- * focus from games and active windows whenever the overlay maps. Suppressing
- * the Chromium overlay window on native Wayland prevents focus stealing
- * completely; users running under X11 or XWayland (`BALACOPAPO_DISABLE_WAYLAND=1`
- * or `--ozone-platform=x11`) use the non-focusable EWMH `notification` overlay.
- */
-export function isWaylandNativeOverlayBlocked(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-  argv: readonly string[] = process.argv,
-): boolean {
-  if (platform !== 'linux') return false;
-  if (env.BALACOPAPO_FORCE_WAYLAND_OVERLAY === '1') return false;
-  if (env.BALACOPAPO_DISABLE_WAYLAND === '1') return false;
-  if (argv.includes('--ozone-platform=x11')) return false;
-  const ozoneIdx = argv.indexOf('--ozone-platform');
-  if (ozoneIdx !== -1 && argv[ozoneIdx + 1] === 'x11') return false;
-  return isWayland(platform, env);
-}
 
 export interface OverlayManagerOptions {
   platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
-  argv?: readonly string[];
 }
 
 const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
@@ -88,6 +59,7 @@ export class OverlayManager {
   private hasActiveSoundboard = false;
   private hasRemoteController = false;
   private hasActiveToast = false;
+  private hasActivePointerPing = false;
   private userDisplayId: string | null = null;
   private shareDisplayId: string | null = null;
   private lastBounds: Electron.Rectangle | null = null;
@@ -95,17 +67,9 @@ export class OverlayManager {
   private gpuCrashSuspendedUntil = 0;
   private readonly nativePointer = new NativePointerOverlay();
   private readonly platform: NodeJS.Platform;
-  private readonly env: NodeJS.ProcessEnv;
-  private readonly argv: readonly string[];
 
   constructor(opts?: OverlayManagerOptions) {
     this.platform = opts?.platform ?? process.platform;
-    this.env = opts?.env ?? process.env;
-    this.argv = opts?.argv ?? process.argv;
-  }
-
-  isSuppressedOnWayland(): boolean {
-    return isWaylandNativeOverlayBlocked(this.platform, this.env, this.argv);
   }
 
   invalidateDisplayCache(): void {
@@ -238,6 +202,10 @@ export class OverlayManager {
 
     if (sanitized.kind === 'pointer_clear') {
       this.nativePointer.clear();
+      if (this.hasActivePointerPing) {
+        this.hasActivePointerPing = false;
+        this.syncOverlayBoundsIfOpen();
+      }
       return;
     }
 
@@ -326,8 +294,8 @@ export class OverlayManager {
       return;
     }
 
-    if (this.isSuppressedOnWayland()) {
-      return;
+    if (sanitized.kind === 'pointer_ping') {
+      this.hasActivePointerPing = true;
     }
 
     this.ensureWindow();
@@ -361,6 +329,7 @@ export class OverlayManager {
     this.hasActiveSoundboard = false;
     this.hasRemoteController = false;
     this.hasActiveToast = false;
+    this.hasActivePointerPing = false;
     this.lastBounds = null;
   }
 
@@ -387,12 +356,14 @@ export class OverlayManager {
   private resolveTargetBounds(): Electron.Rectangle {
     const b = this.resolveTargetDisplay().bounds;
     const maxHeight = Math.max(1, b.height - 1);
-    // When the native Rust pointer overlay handles full-screen pointer pings,
-    // the Chromium overlay BrowserWindow only renders the corner HUD stack
-    // (speakers, soundboard, toasts). Sizing it to a compact corner box instead
-    // of a full-monitor transparent swapchain avoids disabling Windows MPO and
-    // cuts transparent DWM GPU overdraw by >90% during screen capture.
-    if (this.nativePointer.isAvailable()) {
+    // When the native Rust pointer overlay handles full-screen pointer pings
+    // (Windows), or on Linux when no full-screen pointer ping is active, size
+    // the overlay BrowserWindow to a compact corner box instead of a
+    // full-monitor transparent swapchain. On Windows this preserves MPO and
+    // cuts DWM overdraw; on Linux X11/XWayland it prevents WMs (KWin, Mutter,
+    // Hyprland) from treating the HUD as a fullscreen window that triggers
+    // focus activation or swallows clicks.
+    if (this.nativePointer.isAvailable() || (this.platform === 'linux' && !this.hasActivePointerPing)) {
       const width = Math.min(480, Math.max(1, b.width));
       const height = Math.min(440, maxHeight);
       const isRight = this.config.corner === 'top-right' || this.config.corner === 'bottom-right';
@@ -419,6 +390,21 @@ export class OverlayManager {
     const display = this.findDisplayById(this.shareDisplayId ?? this.userDisplayId);
     const physical = toPhysicalDisplayBounds(display.bounds, display.scaleFactor ?? 1);
     this.nativePointer.updateState(this.config.enabled, physical);
+  }
+
+  private syncOverlayBoundsIfOpen(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    const nextBounds = this.resolveTargetBounds();
+    if (
+      !this.lastBounds
+      || this.lastBounds.x !== nextBounds.x
+      || this.lastBounds.y !== nextBounds.y
+      || this.lastBounds.width !== nextBounds.width
+      || this.lastBounds.height !== nextBounds.height
+    ) {
+      this.lastBounds = nextBounds;
+      this.win.setBounds(nextBounds);
+    }
   }
 
   private ensureWindow(): void {
@@ -631,6 +617,8 @@ export class OverlayManager {
       }
       this.hideTimer = setTimeout(() => {
         this.hasActiveToast = false;
+        const hadPointerPing = this.hasActivePointerPing;
+        this.hasActivePointerPing = false;
         this.toastHideDeadline = 0;
         this.hideTimer = null;
         if (
@@ -642,6 +630,8 @@ export class OverlayManager {
           && !this.speakerHideTimer
         ) {
           this.hideAndScheduleIdleHibernate();
+        } else if (hadPointerPing) {
+          this.syncOverlayBoundsIfOpen();
         }
       }, Math.max(0, this.toastHideDeadline - Date.now()));
     } else if (event.kind === 'speaking_update' && !this.hasPersistentSpeakers) {

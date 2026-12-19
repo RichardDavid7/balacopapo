@@ -138,7 +138,7 @@ export function preArmMicrophone(): void {
   // PipeWire/PulseAudio does not immediately stop and reopen the device when
   // useLiveKit's syncMic initializes after connect().
   const isMusic = voiceState.audioMode === 'music';
-  audioManager.setVoiceProcessing({
+  audioManager.setVoiceProcessing?.({
     echoCancellation: isMusic ? false : voiceState.echoCancellation,
     noiseSuppression: isMusic ? false : voiceState.noiseSuppression,
     autoGainControl: isMusic ? false : voiceState.autoGainControl,

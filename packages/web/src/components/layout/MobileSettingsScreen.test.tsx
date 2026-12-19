@@ -169,7 +169,7 @@ describe('MobileSettingsScreen Desktop entry', () => {
     // The version reaches the panel, so the links name release assets.
     expect(await screen.findByRole('link', { name: 'Download for Windows' })).toHaveAttribute(
       'href',
-      'https://github.com/RichardDavid7/balacopapo/releases/download/v1.2.1/Backspace-1.2.1-win-x64.exe',
+      'https://github.com/RichardDavid7/balacopapo/releases/download/v1.2.1/Balacopapo-1.2.1-win-x64.exe',
     );
     // The Electron-only panel stays out of the browser.
     expect(screen.queryByRole('button', { name: 'Change Instance' })).not.toBeInTheDocument();

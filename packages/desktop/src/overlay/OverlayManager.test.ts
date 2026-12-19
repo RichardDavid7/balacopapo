@@ -152,7 +152,7 @@ vi.mock('./NativePointerOverlay', () => ({
   },
 }));
 
-import { OverlayManager, isWaylandNativeOverlayBlocked } from './OverlayManager';
+import { OverlayManager } from './OverlayManager';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import type { OverlaySoundboardItem } from './types';
 
@@ -353,7 +353,7 @@ describe('OverlayManager (M4a)', () => {
   });
 
   it('separates userDisplayId and shareDisplayId for live setBounds and native pointer priority', () => {
-    const mgr = new OverlayManager();
+    const mgr = new OverlayManager({ platform: 'win32' });
 
     // Screen share starts on display 2; userDisplayId is null -> compact corner HUD on display 2
     // (because nativePointer handles full-screen pings), while native pointer uses full display 2
@@ -443,51 +443,35 @@ describe('OverlayManager (M4a)', () => {
     mgr.destroy();
   });
 
-  it('suppresses BrowserWindow overlay on native Linux Wayland to prevent focus stealing, while allowing XWayland and X11', () => {
-    expect(
-      isWaylandNativeOverlayBlocked('linux', { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' }, []),
-    ).toBe(true);
-    expect(
-      isWaylandNativeOverlayBlocked(
-        'linux',
-        { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0', BALACOPAPO_DISABLE_WAYLAND: '1' },
-        [],
-      ),
-    ).toBe(false);
-    expect(
-      isWaylandNativeOverlayBlocked(
-        'linux',
-        { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
-        ['--ozone-platform=x11'],
-      ),
-    ).toBe(false);
-    expect(
-      isWaylandNativeOverlayBlocked('linux', { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' }, []),
-    ).toBe(false);
+  it('creates a compact non-focusing notification overlay on Linux without suppressing Wayland sessions', () => {
+    mockState.nativePointer.available = false;
 
-    const waylandMgr = new OverlayManager({
-      platform: 'linux',
-      env: { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
-      argv: [],
-    });
-    waylandMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
-    expect(mockState.windows).toHaveLength(0);
-    waylandMgr.destroy();
-
-    const x11Mgr = new OverlayManager({
-      platform: 'linux',
-      env: { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' },
-      argv: [],
-    });
-    x11Mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+    const linuxMgr = new OverlayManager({ platform: 'linux' });
+    linuxMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
     expect(mockState.windows).toHaveLength(1);
-    const x11Win = mockState.windows[0]!;
-    expect(x11Win.options.type).toBe('notification');
-    expect(x11Win.options.focusable).toBe(false);
-    expect(x11Win.setFocusable).toHaveBeenCalledWith(false);
+    const linuxWin = mockState.windows[0]!;
+    expect(linuxWin.options.type).toBe('notification');
+    expect(linuxWin.options.focusable).toBe(false);
+    expect(linuxWin.options.width).toBe(480);
+    expect(linuxWin.options.height).toBe(440);
+    expect(linuxWin.setFocusable).toHaveBeenCalledWith(false);
     // Simulate a WM trying to focus the overlay: must blur immediately
-    for (const cb of x11Win.listeners['focus'] ?? []) cb();
-    expect(x11Win.blur).toHaveBeenCalledTimes(1);
-    x11Mgr.destroy();
+    for (const cb of linuxWin.listeners['focus'] ?? []) cb();
+    expect(linuxWin.blur).toHaveBeenCalledTimes(1);
+
+    // Expanding to full monitor only when a pointer_ping needs full-screen coordinates,
+    // and shrinking back to the compact corner box on pointer_clear.
+    linuxMgr.dispatch({
+      kind: 'pointer_ping',
+      x: 0.5,
+      y: 0.5,
+      senderName: 'Alice',
+      color: '#7c3aed',
+    });
+    expect(linuxWin.setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1920, height: 1079 });
+
+    linuxMgr.dispatch({ kind: 'pointer_clear' });
+    expect(linuxWin.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 480, height: 440 });
+    linuxMgr.destroy();
   });
 });
