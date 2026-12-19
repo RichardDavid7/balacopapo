@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { app } from 'electron';
 import {
   classifyDesignatedRequirement,
+  detectLinuxInstallKind,
   macAppBundlePath,
   getUpdateCapability,
   isSandboxed,
@@ -155,10 +156,39 @@ describe('getUpdateCapability', () => {
     });
   });
 
-  it('is auto on Linux, where AppImage applies unsigned updates', () => {
+  it('is auto on Linux when running from an AppImage', () => {
+    vi.stubEnv('APPIMAGE', '/home/user/.local/opt/balacopapo/Balacopapo.AppImage');
     withPlatform('linux', () => {
       expect(getUpdateCapability()).toBe('auto');
     });
+  });
+
+  it('detects Linux install kinds accurately (appimage, deb, rpm, flatpak, unknown)', () => {
+    expect(detectLinuxInstallKind({ env: { FLATPAK_ID: 'io.github.RichardDavid7.balacopapo' } })).toBe('flatpak');
+    expect(detectLinuxInstallKind({ env: { APPIMAGE: '/opt/Balacopapo.AppImage' } })).toBe('appimage');
+    expect(
+      detectLinuxInstallKind({
+        env: {},
+        execPath: '/opt/Balacopapo/Balacopapo',
+        existsSync: (p) => p === '/usr/bin/pkexec',
+        probeOwningPackage: (tool) => tool === 'dpkg',
+      }),
+    ).toBe('deb');
+    expect(
+      detectLinuxInstallKind({
+        env: {},
+        execPath: '/opt/Balacopapo/Balacopapo',
+        existsSync: (p) => p === '/usr/bin/pkexec',
+        probeOwningPackage: (tool) => tool === 'rpm',
+      }),
+    ).toBe('rpm');
+    expect(
+      detectLinuxInstallKind({
+        env: {},
+        execPath: '/tmp/unpacked/Balacopapo',
+        existsSync: () => false,
+      }),
+    ).toBe('unknown');
   });
 
   it('memoises the result so codesign runs at most once', () => {

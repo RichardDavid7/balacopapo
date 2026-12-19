@@ -23,7 +23,7 @@ export interface DetectedPlatform {
 export interface DesktopDownload {
   os: Exclude<DesktopOs, 'other'>;
   arch: DesktopArch;
-  kind: 'exe' | 'dmg' | 'appimage' | 'deb';
+  kind: 'exe' | 'dmg' | 'installer' | 'deb' | 'rpm' | 'appimage';
   filename: string;
   url: string;
 }
@@ -73,14 +73,18 @@ interface BuildSpec {
   ext: string;
 }
 
-/** Exactly what electron-builder emits for a release, in the canonical windows, linux, mac order. */
+/** Exactly what electron-builder + build-linux-installer emit for a release, in the canonical windows, linux, mac order. */
 const BUILDS: readonly BuildSpec[] = [
   { os: 'windows', arch: 'x64', kind: 'exe', fileSuffix: '-win-x64', ext: 'exe' },
   { os: 'windows', arch: 'arm64', kind: 'exe', fileSuffix: '-win-arm64', ext: 'exe' },
-  { os: 'linux', arch: 'x64', kind: 'appimage', fileSuffix: '-linux-x86_64', ext: 'AppImage' },
-  { os: 'linux', arch: 'arm64', kind: 'appimage', fileSuffix: '-linux-arm64', ext: 'AppImage' },
+  { os: 'linux', arch: 'x64', kind: 'installer', fileSuffix: '-linux-x86_64', ext: 'run' },
+  { os: 'linux', arch: 'arm64', kind: 'installer', fileSuffix: '-linux-arm64', ext: 'run' },
   { os: 'linux', arch: 'x64', kind: 'deb', fileSuffix: '-linux-amd64', ext: 'deb' },
   { os: 'linux', arch: 'arm64', kind: 'deb', fileSuffix: '-linux-arm64', ext: 'deb' },
+  { os: 'linux', arch: 'x64', kind: 'rpm', fileSuffix: '-linux-x86_64', ext: 'rpm' },
+  { os: 'linux', arch: 'arm64', kind: 'rpm', fileSuffix: '-linux-aarch64', ext: 'rpm' },
+  { os: 'linux', arch: 'x64', kind: 'appimage', fileSuffix: '-linux-x86_64', ext: 'AppImage' },
+  { os: 'linux', arch: 'arm64', kind: 'appimage', fileSuffix: '-linux-arm64', ext: 'AppImage' },
   { os: 'mac', arch: 'arm64', kind: 'dmg', fileSuffix: '-mac-arm64', ext: 'dmg' },
   { os: 'mac', arch: 'x64', kind: 'dmg', fileSuffix: '-mac-x64', ext: 'dmg' },
 ];
@@ -216,7 +220,7 @@ function primaryBuild(detected: DetectedPlatform): BuildSpec | null {
 }
 
 function toDownload(build: BuildSpec, version: string, versionIsReleasable: boolean): DesktopDownload {
-  const filename = `Backspace-${version}${build.fileSuffix}.${build.ext}`;
+  const filename = `Balacopapo-${version}${build.fileSuffix}.${build.ext}`;
   return {
     os: build.os,
     arch: build.arch,

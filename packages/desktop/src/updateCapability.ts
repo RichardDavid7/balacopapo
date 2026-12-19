@@ -1,15 +1,24 @@
 import { app } from 'electron';
-import { spawnSync } from 'child_process';
-import path from 'path';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 /**
  * Whether this build can install its own updates.
  *
- * `auto`     — electron-updater can download and apply an update in place.
+ * `auto`     — the app can download and apply an update in place (NSIS on
+ *              Windows, AppImage or native `.deb`/`.rpm` package updater on Linux,
+ *              or Developer-ID signed macOS bundle).
  * `manual`   — it cannot, so the user must be sent to the download page instead.
  * `external` — the package manager owns updates; the app must not check or install.
  */
 export type UpdateCapability = 'auto' | 'manual' | 'external';
+
+/**
+ * How the Linux desktop build was installed, which determines which update
+ * mechanism can actually apply an update in place.
+ */
+export type LinuxInstallKind = 'flatpak' | 'appimage' | 'deb' | 'rpm' | 'unknown';
 
 /**
  * How the running macOS bundle is signed, as far as Squirrel.Mac cares.
@@ -33,6 +42,43 @@ export type SignatureClass = 'adhoc' | 'identified' | 'unknown';
  */
 export function isSandboxed(): boolean {
   return Boolean(process.env.FLATPAK_ID);
+}
+
+/**
+ * Detects how this Linux installation was deployed so we never pretend an
+ * unpackaged tarball or non-AppImage binary can run `AppImageUpdater`.
+ */
+export function detectLinuxInstallKind(opts?: {
+  env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  existsSync?: (p: string) => boolean;
+  probeOwningPackage?: (tool: 'dpkg' | 'rpm', targetPath: string) => boolean;
+}): LinuxInstallKind {
+  const env = opts?.env ?? process.env;
+  const execPath = opts?.execPath ?? process.execPath;
+  const existsSync = opts?.existsSync ?? fs.existsSync;
+
+  if (env.FLATPAK_ID) return 'flatpak';
+  if (env.APPIMAGE) return 'appimage';
+
+  const probe = opts?.probeOwningPackage ?? ((tool: 'dpkg' | 'rpm', targetPath: string): boolean => {
+    try {
+      const bin = tool === 'dpkg' ? '/usr/bin/dpkg-query' : '/usr/bin/rpm';
+      if (!existsSync(bin)) return false;
+      const args = tool === 'dpkg' ? ['-S', targetPath] : ['-qf', targetPath];
+      const res = spawnSync(bin, args, { encoding: 'utf8', timeout: 3_000, windowsHide: true });
+      return !res.error && res.status === 0;
+    } catch {
+      return false;
+    }
+  });
+
+  if (existsSync('/usr/bin/pkexec')) {
+    if (probe('dpkg', execPath)) return 'deb';
+    if (probe('rpm', execPath)) return 'rpm';
+  }
+
+  return 'unknown';
 }
 
 /**
@@ -132,6 +178,15 @@ function readDesignatedRequirement(bundlePath: string): string {
 }
 
 let cached: UpdateCapability | null = null;
+let cachedLinuxKind: LinuxInstallKind | null = null;
+
+export function getLinuxInstallKind(): LinuxInstallKind {
+  if (process.platform !== 'linux') return 'unknown';
+  if (cachedLinuxKind === null) {
+    cachedLinuxKind = detectLinuxInstallKind();
+  }
+  return cachedLinuxKind;
+}
 
 /**
  * Whether this build can install its own updates. Computed once, then cached.
@@ -161,9 +216,19 @@ export function getUpdateCapability(): UpdateCapability {
     return cached;
   }
 
-  // NSIS and AppImage both apply unsigned updates without complaint.
-  if (process.platform !== 'darwin') {
+  // Windows NSIS applies unsigned updates without complaint.
+  if (process.platform === 'win32') {
     cached = 'auto';
+    return cached;
+  }
+
+  // Linux: AppImage uses electron-updater in-place; `.deb` and `.rpm` use our
+  // native LinuxPackageUpdater via pkexec. Standalone extracted binaries fall
+  // back honestly to `manual` instead of failing with APPIMAGE errors.
+  if (process.platform === 'linux') {
+    const kind = getLinuxInstallKind();
+    cached = kind === 'appimage' || kind === 'deb' || kind === 'rpm' ? 'auto' : 'manual';
+    console.log(`[update] capability=${cached} (linux install kind=${kind})`);
     return cached;
   }
 
@@ -180,4 +245,5 @@ export function getUpdateCapability(): UpdateCapability {
 /** Test seam. Clears the memoised value so each case probes fresh. */
 export function resetUpdateCapabilityForTest(): void {
   cached = null;
+  cachedLinuxKind = null;
 }

@@ -33,10 +33,16 @@ export function resolvePointerOverlayBinary(opts?: {
 }): string | null {
   const exists = opts?.existsSync ?? fs.existsSync;
   const platform = opts?.platform ?? process.platform;
+  const envPath = opts?.envPath ?? process.env.BALACOPAPO_POINTER_OVERLAY_BIN;
+  // On Linux/macOS, `clients/pointer-overlay` currently ships only a headless stdin
+  // loop without a native window renderer. Avoid claiming it is available unless
+  // an explicit override path was supplied (tests / custom helper builds).
+  if (platform !== 'win32' && (!envPath || !envPath.trim())) {
+    return null;
+  }
   const exeName = platform === 'win32' ? 'balacopapo-pointer-overlay.exe' : 'balacopapo-pointer-overlay';
 
   const candidates: string[] = [];
-  const envPath = opts?.envPath ?? process.env.BALACOPAPO_POINTER_OVERLAY_BIN;
   if (envPath && envPath.trim()) {
     candidates.push(envPath.trim());
   }

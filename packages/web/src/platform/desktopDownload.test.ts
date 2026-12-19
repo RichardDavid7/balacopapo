@@ -181,19 +181,23 @@ function names(downloads: { filename: string }[]): string[] {
 }
 
 describe('buildDesktopDownloads', () => {
-  it('names the eight builds electron-builder emits', () => {
+  it('names the twelve builds emitted for Balacopapo releases', () => {
     const links = buildDesktopDownloads(VERSION, platform('other', null));
     expect(links.primary).toBeNull();
     expect(names(links.others).slice().sort()).toEqual(
       [
-        'Backspace-1.2.1-win-x64.exe',
-        'Backspace-1.2.1-win-arm64.exe',
-        'Backspace-1.2.1-mac-arm64.dmg',
-        'Backspace-1.2.1-mac-x64.dmg',
-        'Backspace-1.2.1-linux-x86_64.AppImage',
-        'Backspace-1.2.1-linux-arm64.AppImage',
-        'Backspace-1.2.1-linux-amd64.deb',
-        'Backspace-1.2.1-linux-arm64.deb',
+        'Balacopapo-1.2.1-win-x64.exe',
+        'Balacopapo-1.2.1-win-arm64.exe',
+        'Balacopapo-1.2.1-mac-arm64.dmg',
+        'Balacopapo-1.2.1-mac-x64.dmg',
+        'Balacopapo-1.2.1-linux-x86_64.run',
+        'Balacopapo-1.2.1-linux-arm64.run',
+        'Balacopapo-1.2.1-linux-amd64.deb',
+        'Balacopapo-1.2.1-linux-arm64.deb',
+        'Balacopapo-1.2.1-linux-x86_64.rpm',
+        'Balacopapo-1.2.1-linux-aarch64.rpm',
+        'Balacopapo-1.2.1-linux-x86_64.AppImage',
+        'Balacopapo-1.2.1-linux-arm64.AppImage',
       ].sort(),
     );
     for (const download of links.others) {
@@ -205,14 +209,18 @@ describe('buildDesktopDownloads', () => {
   it('runs windows, linux, mac on an unsupported platform', () => {
     const links = buildDesktopDownloads(VERSION, platform('other', null));
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-mac-arm64.dmg',
-      'Backspace-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-mac-x64.dmg',
     ]);
   });
 
@@ -222,102 +230,126 @@ describe('buildDesktopDownloads', () => {
       os: 'windows',
       arch: 'x64',
       kind: 'exe',
-      filename: 'Backspace-1.2.1-win-x64.exe',
-      url: `${BASE}Backspace-1.2.1-win-x64.exe`,
+      filename: 'Balacopapo-1.2.1-win-x64.exe',
+      url: `${BASE}Balacopapo-1.2.1-win-x64.exe`,
     });
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-mac-x64.dmg',
-      'Backspace-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
     ]);
   });
 
   it('offers the arm64 installer on arm64 windows', () => {
     const links = buildDesktopDownloads(VERSION, platform('windows', 'arm64'));
-    expect(links.primary?.filename).toBe('Backspace-1.2.1-win-arm64.exe');
+    expect(links.primary?.filename).toBe('Balacopapo-1.2.1-win-arm64.exe');
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-mac-arm64.dmg',
-      'Backspace-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-mac-x64.dmg',
     ]);
   });
 
   it('offers the arm dmg on an Apple Silicon mac', () => {
     const links = buildDesktopDownloads(VERSION, platform('mac', 'arm64'));
-    expect(links.primary?.filename).toBe('Backspace-1.2.1-mac-arm64.dmg');
+    expect(links.primary?.filename).toBe('Balacopapo-1.2.1-mac-arm64.dmg');
     expect(links.primary?.kind).toBe('dmg');
     // The visitor's own platform is exhausted first, then windows, linux, mac.
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-mac-x64.dmg',
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
     ]);
   });
 
   it('offers the intel dmg on an intel mac', () => {
     const links = buildDesktopDownloads(VERSION, platform('mac', 'x64'));
-    expect(links.primary?.filename).toBe('Backspace-1.2.1-mac-x64.dmg');
+    expect(links.primary?.filename).toBe('Balacopapo-1.2.1-mac-x64.dmg');
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-mac-arm64.dmg',
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
     ]);
   });
 
-  it('offers the x64 AppImage on linux and puts the matching deb first', () => {
+  it('offers the x64 universal installer on linux and puts deb, rpm, AppImage right after', () => {
     const links = buildDesktopDownloads(VERSION, platform('linux', 'x64'));
     expect(links.primary).toEqual({
       os: 'linux',
       arch: 'x64',
-      kind: 'appimage',
-      filename: 'Backspace-1.2.1-linux-x86_64.AppImage',
-      url: `${BASE}Backspace-1.2.1-linux-x86_64.AppImage`,
+      kind: 'installer',
+      filename: 'Balacopapo-1.2.1-linux-x86_64.run',
+      url: `${BASE}Balacopapo-1.2.1-linux-x86_64.run`,
     });
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-linux-arm64.AppImage',
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-mac-x64.dmg',
-      'Backspace-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-linux-arm64.run',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
     ]);
   });
 
-  it('offers the arm AppImage on arm linux', () => {
+  it('offers the arm universal installer on arm linux', () => {
     const links = buildDesktopDownloads(VERSION, platform('linux', 'arm64'));
-    expect(links.primary?.filename).toBe('Backspace-1.2.1-linux-arm64.AppImage');
+    expect(links.primary?.filename).toBe('Balacopapo-1.2.1-linux-arm64.run');
     expect(names(links.others)).toEqual([
-      'Backspace-1.2.1-linux-arm64.deb',
-      'Backspace-1.2.1-linux-x86_64.AppImage',
-      'Backspace-1.2.1-linux-amd64.deb',
-      'Backspace-1.2.1-win-arm64.exe',
-      'Backspace-1.2.1-win-x64.exe',
-      'Backspace-1.2.1-mac-arm64.dmg',
-      'Backspace-1.2.1-mac-x64.dmg',
+      'Balacopapo-1.2.1-linux-arm64.deb',
+      'Balacopapo-1.2.1-linux-aarch64.rpm',
+      'Balacopapo-1.2.1-linux-arm64.AppImage',
+      'Balacopapo-1.2.1-linux-x86_64.run',
+      'Balacopapo-1.2.1-linux-amd64.deb',
+      'Balacopapo-1.2.1-linux-x86_64.rpm',
+      'Balacopapo-1.2.1-linux-x86_64.AppImage',
+      'Balacopapo-1.2.1-win-arm64.exe',
+      'Balacopapo-1.2.1-win-x64.exe',
+      'Balacopapo-1.2.1-mac-arm64.dmg',
+      'Balacopapo-1.2.1-mac-x64.dmg',
     ]);
   });
 
   it('points every link at the releases page for a version that is not major.minor.patch', () => {
     const links = buildDesktopDownloads('0.0.0-dev', platform('linux', 'x64'));
     expect(links.primary?.url).toBe(RELEASES_URL);
-    expect(links.others).toHaveLength(7);
+    expect(links.others).toHaveLength(11);
     for (const download of links.others) {
       expect(download.url).toBe(RELEASES_URL);
     }
@@ -326,7 +358,7 @@ describe('buildDesktopDownloads', () => {
 
   it('points every link at the releases page for an empty version', () => {
     const links = buildDesktopDownloads('', platform('other', null));
-    expect(links.others).toHaveLength(8);
+    expect(links.others).toHaveLength(12);
     for (const download of links.others) {
       expect(download.url).toBe(RELEASES_URL);
     }

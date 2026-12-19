@@ -8,6 +8,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { P2PMeshManager } from '../../p2p/P2PMeshManager';
 import { P2PScreenShareManager } from '../../p2p/P2PScreenShareManager';
+import { AudioManager } from '../../audio/AudioManager';
 import { wsSend } from '../../hooks/useWebSocket';
 import { isBotIdentity } from '../../hooks/useLiveKit';
 import { reconnectVoice } from '../../utils/voiceActions';
@@ -61,10 +62,23 @@ export function useP2PMeshSync(): void {
 
   useP2PGlobalBridge();
 
-  // Keep local microphone track attached to active voice-room P2P sessions
+  // Keep local microphone track attached to active voice-room P2P sessions.
+  // Obtain a dedicated fresh WebAudio destination track when available so P2P
+  // never relies on `.clone()` of a MediaStreamAudioDestinationNode track
+  // (which can produce silent WebRTC audio on Chromium/Linux).
   const localMicTrack = participants.find((p) => p.isLocal)?.audioTrack ?? null;
   useEffect(() => {
-    P2PMeshManager.getInstance().setLocalAudioTrack(p2pEnabled ? localMicTrack : null);
+    const manager = P2PMeshManager.getInstance();
+    if (!p2pEnabled || !localMicTrack) {
+      manager.setLocalAudioTrack(null);
+      return;
+    }
+    const dedicated = AudioManager.getInstance().getFreshTrack();
+    if (dedicated) {
+      manager.setLocalAudioTrack(dedicated, { ownTrack: true });
+    } else {
+      manager.setLocalAudioTrack(localMicTrack);
+    }
   }, [localMicTrack, p2pEnabled]);
 
   useEffect(() => {

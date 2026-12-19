@@ -103,6 +103,7 @@ export class P2PMeshManager {
   private sendSignal: SignalSender | null = null;
   private sourceLocalAudioTrack: MediaStreamTrack | null = null;
   private localAudioTrack: MediaStreamTrack | null = null;
+  private ownsLocalAudioTrack = false;
   private localAudioMuted = false;
   private serverOnline = true;
   private serverReconnectedAtMs = 0;
@@ -151,7 +152,7 @@ export class P2PMeshManager {
    * Clones the source track so a LiveKit Room.disconnect() stopping its published
    * track cannot kill the audio flowing over direct P2P peer connections.
    */
-  setLocalAudioTrack(track: MediaStreamTrack | null): void {
+  setLocalAudioTrack(track: MediaStreamTrack | null, opts?: { ownTrack?: boolean }): void {
     // During server-outage Survival Mode (or the 20s post-reconnect grace window while
     // LiveKit is still republishing the microphone), keep our live cloned track attached
     // so direct P2P audio never drops or goes silent mid-recovery.
@@ -173,25 +174,37 @@ export class P2PMeshManager {
     }
 
     const oldClone = this.localAudioTrack;
+    const oldOwned = this.ownsLocalAudioTrack;
     this.sourceLocalAudioTrack = track;
 
     let nextClone: MediaStreamTrack | null = null;
+    let nextOwned = false;
     if (track && track.readyState === 'live') {
-      try {
-        nextClone = track.clone();
-      } catch {
+      if (opts?.ownTrack) {
+        // Caller provided a dedicated WebAudio destination track — use it directly
+        // without `.clone()` to avoid Chromium Linux silent-cloned-destination bug.
         nextClone = track;
+        nextOwned = true;
+      } else {
+        try {
+          nextClone = track.clone();
+          nextOwned = true;
+        } catch {
+          nextClone = track;
+          nextOwned = false;
+        }
       }
       nextClone.enabled = !this.localAudioMuted && track.enabled;
     }
     this.localAudioTrack = nextClone;
+    this.ownsLocalAudioTrack = nextOwned;
 
     for (const session of this.sessions.values()) {
       if (session.roomKey.startsWith('dm:') && session.roomKey !== this.currentRoomKey) continue;
       this.syncLocalAudioOnSession(session);
     }
 
-    if (oldClone && oldClone !== nextClone && oldClone !== track) {
+    if (oldClone && oldClone !== nextClone && oldOwned) {
       try { oldClone.stop(); } catch { /* ignore */ }
     }
   }
@@ -340,11 +353,12 @@ export class P2PMeshManager {
       clearTimeout(this.reconnectGraceTimer);
       this.reconnectGraceTimer = null;
     }
-    if (this.localAudioTrack && this.localAudioTrack !== this.sourceLocalAudioTrack) {
+    if (this.localAudioTrack && this.ownsLocalAudioTrack) {
       try { this.localAudioTrack.stop(); } catch { /* ignore */ }
     }
     this.localAudioTrack = null;
     this.sourceLocalAudioTrack = null;
+    this.ownsLocalAudioTrack = false;
     const store = useP2PStore.getState();
     store.setActiveRoomKey(null);
     store.setSurvivalMode(false);

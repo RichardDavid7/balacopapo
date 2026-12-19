@@ -16,7 +16,8 @@ function applyMediaSink(el: HTMLMediaElement | null, sinkId: string): void {
   if (!el) return;
   const mediaEl = el as MediaElementWithSink;
   if (typeof mediaEl.setSinkId !== 'function') return;
-  if (typeof mediaEl.sinkId === 'string' && mediaEl.sinkId === sinkId) return;
+  const currentSink = typeof mediaEl.sinkId === 'string' ? mediaEl.sinkId : '';
+  if (currentSink === sinkId) return;
   void mediaEl.setSinkId(sinkId).catch(() => {});
 }
 

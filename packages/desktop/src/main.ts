@@ -66,7 +66,8 @@ import {
   clearInstanceUrl,
   getPickerPath,
 } from './instanceUrl';
-import { getUpdateCapability, isSandboxed } from './updateCapability';
+import { getLinuxInstallKind, getUpdateCapability, isSandboxed } from './updateCapability';
+import { LinuxPackageUpdater } from './linuxPackageUpdater';
 import { ownAudioInSystemAudio } from './systemAudioCapability';
 import { createSystemAudioController, withSystemAudioSource, type PatchBayModule } from './systemAudio';
 import { createWinProcessAudioController } from './winProcessAudio';
@@ -400,18 +401,16 @@ function applyLoginItemSettings(openAtLogin: boolean, startMinimized: boolean): 
     });
   } else {
     // Linux: setLoginItemSettings creates ~/.config/autostart/<name>.desktop.
-    // - We pass an explicit `name: 'backspace'` so the filename is deterministic
-    //   across deb/AppImage installs and Electron versions.
-    // - For AppImage, $APPIMAGE points to the (possibly newly-updated) AppImage
-    //   path; pass it as `path` so the autostart entry tracks updates.
-    //   Electron's TypeScript types don't list `path`/`args`/`name` on Linux,
-    //   but the runtime accepts them.
+    // - Use deterministic `name: 'balacopapo'` across deb/rpm/AppImage installs.
+    // - For AppImage, prefer the installed `launch.sh` wrapper (which preserves
+    //   $APPIMAGE and handles missing libfuse2 cleanly) or $APPIMAGE directly.
     const opts: Record<string, unknown> = {
       openAtLogin,
-      name: 'backspace',
+      name: 'balacopapo',
     };
     if (process.env.APPIMAGE) {
-      opts.path = process.env.APPIMAGE;
+      const siblingLauncher = path.join(path.dirname(process.env.APPIMAGE), 'launch.sh');
+      opts.path = fs.existsSync(siblingLauncher) ? siblingLauncher : process.env.APPIMAGE;
     }
     if (startMinimized) {
       opts.args = ['--hidden'];
@@ -1536,16 +1535,26 @@ function runUpdaterQuitAndInstall(): void {
     return;
   }
 
+  const isLinuxNativePkg =
+    process.platform === 'linux' && (getLinuxInstallKind() === 'deb' || getLinuxInstallKind() === 'rpm');
+
   try {
     const autoUpdater = loadElectronUpdater();
+    if (isLinuxNativePkg) {
+      // Native .deb/.rpm installs authenticate via pkexec (which can take >5s while
+      // the user enters their password). Keep the window alive until pkexec finishes;
+      // LinuxPackageUpdater relaunches and calls app.quit() on success, or emits 'error'.
+      autoUpdater.quitAndInstall(false, true);
+      return;
+    }
     // Mark quitting BEFORE calling quitAndInstall so mainWindow's close handler
     // does not call event.preventDefault() + hide() and abort electron-updater's exit.
     isQuitting = true;
     overlayManager.destroy();
     backgroundUnload.dispose();
     setVoicePowerSaveBlocker(false);
-    // Silent NSIS install + auto-relaunch so clicking the update button needs zero wizard clicks.
-    autoUpdater.quitAndInstall(true, true);
+    // Silent NSIS install on Windows; AppImage uses non-silent flag + relaunch.
+    autoUpdater.quitAndInstall(process.platform === 'win32', true);
   } catch (err: unknown) {
     isQuitting = false;
     const message = err instanceof Error ? err.message : 'The updater is not available in this build.';
@@ -1590,7 +1599,35 @@ let updateStore: UpdateStatusStore | null = null;
  * getter means the IPC handlers (registered before the updater starts) and the
  * updater itself share one instance without ordering constraints.
  */
-function loadElectronUpdater() {
+let linuxPackageUpdaterSingleton: LinuxPackageUpdater | null = null;
+
+function loadElectronUpdater(): import('electron-updater').AppUpdater {
+  if (process.platform === 'linux') {
+    const kind = getLinuxInstallKind();
+    if (kind === 'deb' || kind === 'rpm') {
+      if (!linuxPackageUpdaterSingleton) {
+        linuxPackageUpdaterSingleton = new LinuxPackageUpdater({
+          format: kind,
+          relaunchAndQuit: () => {
+            isQuitting = true;
+            overlayManager.destroy();
+            backgroundUnload.dispose();
+            setVoicePowerSaveBlocker(false);
+            try {
+              // eslint-disable-next-line @typescript-eslint/no-require-imports
+              const { spawn } = require('node:child_process') as typeof import('node:child_process');
+              const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore' });
+              child.unref?.();
+            } catch {
+              // Best effort relaunch
+            }
+            app.quit();
+          },
+        });
+      }
+      return linuxPackageUpdaterSingleton as unknown as import('electron-updater').AppUpdater;
+    }
+  }
   // Optional lazy load so dev/unpackaged tests do not pull electron-updater at module import.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { autoUpdater } = require('electron-updater') as typeof import('electron-updater');
@@ -1902,6 +1939,9 @@ if (process.platform === 'linux') {
 }
 
 app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
+// Allow Web Audio / muted WebRTC keep-alive <audio> elements to start immediately
+// in the packaged desktop shell without getting stuck suspended on Linux/PipeWire.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Prevent Chromium from throttling timers or suspending the renderer behind fullscreen games
 // (avoids random WebSocket & LiveKit voice call disconnects while gaming or minimized).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -1999,6 +2039,54 @@ if (!gotTheLock) {
     // Purge ALL stale caches so Electron always loads fresh code on launch
     await session.defaultSession.clearStorageData({ storages: ['serviceworkers'] });
     await session.defaultSession.clearCache();
+
+    // Explicitly grant media, audio capture, display capture, notifications and
+    // clipboard permissions for the connected instance origin so Electron 43 on
+    // Linux (PipeWire/PulseAudio) never silently blocks microphone capture or
+    // `navigator.permissions.query({ name: 'microphone' })`.
+    const ALLOWED_DESKTOP_PERMISSIONS = new Set([
+      'media',
+      'audioCapture',
+      'mediaKeySystem',
+      'display-capture',
+      'notifications',
+      'fullscreen',
+      'clipboard-read',
+      'clipboard-sanitized-write',
+      'pointerLock',
+      'window-management',
+    ]);
+    const isTrustedPermissionOrigin = (rawOrigin: string): boolean => {
+      if (!rawOrigin) return true;
+      try {
+        const parsed = new URL(rawOrigin);
+        if (parsed.protocol === 'file:') return true;
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (knownInstanceOrigins.has(parsed.origin)) return true;
+        const saved = process.env.BACKSPACE_URL ?? loadInstanceUrl();
+        if (saved && new URL(saved).origin === parsed.origin) return true;
+        const current = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : '';
+        if (current && (current.startsWith('http://') || current.startsWith('https://'))) {
+          return new URL(current).origin === parsed.origin;
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    };
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      void webContents;
+      if (!ALLOWED_DESKTOP_PERMISSIONS.has(permission)) return false;
+      return isTrustedPermissionOrigin(requestingOrigin);
+    });
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      if (!ALLOWED_DESKTOP_PERMISSIONS.has(permission)) {
+        callback(false);
+        return;
+      }
+      const origin = details?.requestingUrl || webContents.getURL() || '';
+      callback(isTrustedPermissionOrigin(origin));
+    });
 
     // Intercept getDisplayMedia(). Two ways to answer it:
     //   1. Preselected (current web client): ScreenShareSetup listed the
@@ -2119,7 +2207,7 @@ if (!gotTheLock) {
 
     // AGPL-3.0 § 13: native About panel advertises the version + source repo.
     app.setAboutPanelOptions({
-      applicationName: 'Backspace',
+      applicationName: 'Balacopapo',
       applicationVersion: app.getVersion(),
       copyright: `AGPL-3.0-only · Source: ${UPSTREAM_SOURCE_URL}`,
       website: UPSTREAM_SOURCE_URL,
@@ -2322,12 +2410,10 @@ if (!gotTheLock) {
     // path. Re-apply only when $APPIMAGE differs from the recorded Exec= path.
     if (process.platform === 'linux' && process.env.APPIMAGE) {
       try {
-        const desktopFilePath = path.join(
-          os.homedir(),
-          '.config',
-          'autostart',
-          'backspace.desktop',
-        );
+        const autostartDir = path.join(os.homedir(), '.config', 'autostart');
+        const desktopFilePath = fs.existsSync(path.join(autostartDir, 'balacopapo.desktop'))
+          ? path.join(autostartDir, 'balacopapo.desktop')
+          : path.join(autostartDir, 'backspace.desktop');
         let recordedExecPath: string | null = null;
         try {
           const content = fs.readFileSync(desktopFilePath, 'utf-8');
@@ -2338,7 +2424,9 @@ if (!gotTheLock) {
           // not a stale-path-needs-refresh signal.
         }
         const saved = loadAutoLaunchSettings();
-        if (saved.openAtLogin && shouldReapplyAppImage(process.env.APPIMAGE, recordedExecPath)) {
+        const siblingLauncher = path.join(path.dirname(process.env.APPIMAGE), 'launch.sh');
+        const expectedExecPath = fs.existsSync(siblingLauncher) ? siblingLauncher : process.env.APPIMAGE;
+        if (saved.openAtLogin && shouldReapplyAppImage(expectedExecPath, recordedExecPath)) {
           applyLoginItemSettings(saved.openAtLogin, saved.startMinimized);
         }
       } catch (err) {
@@ -2347,7 +2435,7 @@ if (!gotTheLock) {
     }
 
     // Check if the app was launched with a deep link (Windows/Linux)
-    const launchArg = process.argv.find((arg) => arg.startsWith('backspace://'));
+    const launchArg = process.argv.find((arg) => isAppDeepLink(arg));
     if (launchArg) {
       pendingDeepLink = launchArg;
     }

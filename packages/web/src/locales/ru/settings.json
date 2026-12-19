@@ -840,7 +840,7 @@
     "covers": {
       "windows": "x64 или arm64",
       "mac": "Работает на Mac с Apple Silicon и Intel",
-      "linux": "Пакет AppImage или deb, x64 или arm64"
+      "linux": "Универсальный установщик (.run), deb, rpm или AppImage"
     },
     "download": {
       "windows": "Скачать для Windows",
@@ -858,8 +858,10 @@
       "arm64": "arm64"
     },
     "kind": {
-      "appimage": "AppImage",
-      "deb": "deb"
+      "installer": "Установщик (.run)",
+      "deb": "deb",
+      "rpm": "rpm",
+      "appimage": "AppImage"
     },
     "archGuessed": {
       "windows": "Браузер не сообщил, какой процессор у этого ПК, поэтому выбран вариант x64.",

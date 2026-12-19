@@ -19,6 +19,9 @@ const mockState = vi.hoisted(() => {
     setBounds: ReturnType<typeof vi.fn>;
     setAlwaysOnTop: ReturnType<typeof vi.fn>;
     setIgnoreMouseEvents: ReturnType<typeof vi.fn>;
+    setFocusable: ReturnType<typeof vi.fn>;
+    setVisibleOnAllWorkspaces: ReturnType<typeof vi.fn>;
+    blur: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     loadURL: ReturnType<typeof vi.fn>;
     isVisible: () => boolean;
@@ -62,6 +65,9 @@ vi.mock('electron', () => {
     });
     setAlwaysOnTop = vi.fn();
     setIgnoreMouseEvents = vi.fn();
+    setFocusable = vi.fn();
+    setVisibleOnAllWorkspaces = vi.fn();
+    blur = vi.fn();
     destroy = vi.fn(() => {
       this.destroyed = true;
     });
@@ -146,7 +152,7 @@ vi.mock('./NativePointerOverlay', () => ({
   },
 }));
 
-import { OverlayManager } from './OverlayManager';
+import { OverlayManager, isWaylandNativeOverlayBlocked } from './OverlayManager';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import type { OverlaySoundboardItem } from './types';
 
@@ -171,6 +177,8 @@ describe('OverlayManager (M4a)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-06T00:00:00Z'));
+    vi.stubEnv('XDG_SESSION_TYPE', '');
+    vi.stubEnv('WAYLAND_DISPLAY', '');
     mockState.windows.length = 0;
     mockState.nativePointer.available = true;
     mockState.nativePointer.updateState.mockClear();
@@ -180,6 +188,7 @@ describe('OverlayManager (M4a)', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -432,5 +441,53 @@ describe('OverlayManager (M4a)', () => {
     expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
     expect(win.setIgnoreMouseEvents.mock.calls[0]).toEqual([true]);
     mgr.destroy();
+  });
+
+  it('suppresses BrowserWindow overlay on native Linux Wayland to prevent focus stealing, while allowing XWayland and X11', () => {
+    expect(
+      isWaylandNativeOverlayBlocked('linux', { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' }, []),
+    ).toBe(true);
+    expect(
+      isWaylandNativeOverlayBlocked(
+        'linux',
+        { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0', BALACOPAPO_DISABLE_WAYLAND: '1' },
+        [],
+      ),
+    ).toBe(false);
+    expect(
+      isWaylandNativeOverlayBlocked(
+        'linux',
+        { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
+        ['--ozone-platform=x11'],
+      ),
+    ).toBe(false);
+    expect(
+      isWaylandNativeOverlayBlocked('linux', { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' }, []),
+    ).toBe(false);
+
+    const waylandMgr = new OverlayManager({
+      platform: 'linux',
+      env: { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
+      argv: [],
+    });
+    waylandMgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+    expect(mockState.windows).toHaveLength(0);
+    waylandMgr.destroy();
+
+    const x11Mgr = new OverlayManager({
+      platform: 'linux',
+      env: { XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' },
+      argv: [],
+    });
+    x11Mgr.dispatch({ kind: 'soundboard_update', clips: [makeClip(1)] });
+    expect(mockState.windows).toHaveLength(1);
+    const x11Win = mockState.windows[0]!;
+    expect(x11Win.options.type).toBe('notification');
+    expect(x11Win.options.focusable).toBe(false);
+    expect(x11Win.setFocusable).toHaveBeenCalledWith(false);
+    // Simulate a WM trying to focus the overlay: must blur immediately
+    for (const cb of x11Win.listeners['focus'] ?? []) cb();
+    expect(x11Win.blur).toHaveBeenCalledTimes(1);
+    x11Mgr.destroy();
   });
 });

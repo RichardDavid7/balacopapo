@@ -1,7 +1,40 @@
 import { BrowserWindow, screen } from 'electron';
 import { OVERLAY_SHELL_HTML } from './overlayHtml';
 import { NativePointerOverlay, toPhysicalDisplayBounds } from './NativePointerOverlay';
+import { isWayland } from '../portalShortcut';
 import type { OverlayConfig, OverlayCorner, OverlayEvent, OverlayStyleVariant } from './types';
+
+/**
+ * Returns true when running on Linux under the native Ozone Wayland backend
+ * without an explicit opt-in.
+ *
+ * Under Wayland (`xdg-shell`), standard Chromium `BrowserWindow` overlays are
+ * created as `xdg_toplevel` surfaces: compositors (KDE KWin, GNOME Mutter,
+ * Hyprland) ignore `focusable: false` / absolute coordinates and steal keyboard
+ * focus from games and active windows whenever the overlay maps. Suppressing
+ * the Chromium overlay window on native Wayland prevents focus stealing
+ * completely; users running under X11 or XWayland (`BALACOPAPO_DISABLE_WAYLAND=1`
+ * or `--ozone-platform=x11`) use the non-focusable EWMH `notification` overlay.
+ */
+export function isWaylandNativeOverlayBlocked(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+): boolean {
+  if (platform !== 'linux') return false;
+  if (env.BALACOPAPO_FORCE_WAYLAND_OVERLAY === '1') return false;
+  if (env.BALACOPAPO_DISABLE_WAYLAND === '1') return false;
+  if (argv.includes('--ozone-platform=x11')) return false;
+  const ozoneIdx = argv.indexOf('--ozone-platform');
+  if (ozoneIdx !== -1 && argv[ozoneIdx + 1] === 'x11') return false;
+  return isWayland(platform, env);
+}
+
+export interface OverlayManagerOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  argv?: readonly string[];
+}
 
 const VALID_CORNERS: ReadonlySet<OverlayCorner> = new Set([
   'top-left',
@@ -61,6 +94,19 @@ export class OverlayManager {
   private displayCache: { at: number; displays: Electron.Display[]; primary: Electron.Display } | null = null;
   private gpuCrashSuspendedUntil = 0;
   private readonly nativePointer = new NativePointerOverlay();
+  private readonly platform: NodeJS.Platform;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly argv: readonly string[];
+
+  constructor(opts?: OverlayManagerOptions) {
+    this.platform = opts?.platform ?? process.platform;
+    this.env = opts?.env ?? process.env;
+    this.argv = opts?.argv ?? process.argv;
+  }
+
+  isSuppressedOnWayland(): boolean {
+    return isWaylandNativeOverlayBlocked(this.platform, this.env, this.argv);
+  }
 
   invalidateDisplayCache(): void {
     this.displayCache = null;
@@ -152,8 +198,7 @@ export class OverlayManager {
         || this.hasActiveToast;
       if (shouldBeVisible && !this.win.isVisible()) {
         this.cancelIdleHibernate();
-        this.win.showInactive();
-        this.win.setAlwaysOnTop(true, 'pop-up-menu');
+        this.showOverlayWindow();
       } else if (!shouldBeVisible && this.win.isVisible() && !this.speakerHideTimer) {
         this.hideAndScheduleIdleHibernate();
       }
@@ -281,6 +326,10 @@ export class OverlayManager {
       return;
     }
 
+    if (this.isSuppressedOnWayland()) {
+      return;
+    }
+
     this.ensureWindow();
     if (!this.ready) {
       this.pendingEvents.push(sanitized);
@@ -392,11 +441,16 @@ export class OverlayManager {
 
     this.lastBounds = bounds;
     this.ready = false;
+    const isLinux = this.platform === 'linux';
     this.win = new BrowserWindow({
       x: bounds.x,
       y: bounds.y,
       width: bounds.width,
       height: bounds.height,
+      // On Linux X11/XWayland, `_NET_WM_WINDOW_TYPE_NOTIFICATION` tells KWin,
+      // Mutter, Muffin (Cinnamon/Mint) and Xfwm4 that this surface is a passive
+      // HUD that must never take keyboard focus or appear in Alt+Tab.
+      ...(isLinux ? { type: 'notification' as const } : {}),
       frame: false,
       transparent: true,
       resizable: false,
@@ -404,6 +458,7 @@ export class OverlayManager {
       minimizable: false,
       maximizable: false,
       focusable: false,
+      acceptFirstMouse: false,
       skipTaskbar: true,
       hasShadow: false,
       alwaysOnTop: true,
@@ -414,7 +469,19 @@ export class OverlayManager {
         sandbox: true,
       },
     });
-    this.win.setAlwaysOnTop(true, 'pop-up-menu');
+    if (isLinux) {
+      this.win.setAlwaysOnTop(true, 'screen-saver');
+      this.win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+      this.win.setFocusable?.(false);
+      // Defensive fallback for WMs that still focus newly-mapped windows
+      this.win.on('focus', () => {
+        if (this.win && !this.win.isDestroyed()) {
+          this.win.blur?.();
+        }
+      });
+    } else {
+      this.win.setAlwaysOnTop(true, 'pop-up-menu');
+    }
     // Omit `{ forward: true }`: on Windows it runs a continuous 60Hz global cursor
     // poll (`GetCursorPos` + hit-test + `WM_MOUSEMOVE`) for this fullscreen transparent
     // window even though `overlayHtml.ts` applies `pointer-events: none` everywhere.
@@ -432,6 +499,21 @@ export class OverlayManager {
       }
     });
     void this.win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(OVERLAY_SHELL_HTML)}`);
+  }
+
+  private showOverlayWindow(): void {
+    if (!this.win || this.win.isDestroyed()) return;
+    if (this.platform === 'linux') {
+      this.win.setFocusable?.(false);
+      this.win.showInactive();
+      // X11 XShape input-region pass-through must be re-applied after mapping so
+      // clicks never get swallowed by the overlay box. Avoid calling setAlwaysOnTop
+      // repeatedly on Linux, which can trigger WM focus activation on remap.
+      this.win.setIgnoreMouseEvents(true);
+    } else {
+      this.win.showInactive();
+      this.win.setAlwaysOnTop(true, 'pop-up-menu');
+    }
   }
 
   private applyConfigToWindow(): void {
@@ -502,8 +584,7 @@ export class OverlayManager {
     if (shouldBeVisible) {
       this.cancelIdleHibernate();
       if (!this.win.isVisible()) {
-        this.win.showInactive();
-        this.win.setAlwaysOnTop(true, 'pop-up-menu');
+        this.showOverlayWindow();
       }
     }
 

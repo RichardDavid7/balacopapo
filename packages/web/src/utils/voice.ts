@@ -134,6 +134,16 @@ export function preArmMicrophone(): void {
   voiceState.setMicPermissionDenied(false);
   const audioManager = AudioManager.getInstance();
   audioManager.clearInputDenial();
+  // Sync voice processing preferences before opening the microphone so Linux
+  // PipeWire/PulseAudio does not immediately stop and reopen the device when
+  // useLiveKit's syncMic initializes after connect().
+  const isMusic = voiceState.audioMode === 'music';
+  audioManager.setVoiceProcessing({
+    echoCancellation: isMusic ? false : voiceState.echoCancellation,
+    noiseSuppression: isMusic ? false : voiceState.noiseSuppression,
+    autoGainControl: isMusic ? false : voiceState.autoGainControl,
+    stereo: voiceState.audioStereo,
+  });
   // iOS requires `AudioContext.resume()` from a user activation too.
   // `useLiveKit.connect` also calls this and awaits the same context.
   audioManager.resumeContext().catch((err: unknown) => {

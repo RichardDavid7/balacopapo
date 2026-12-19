@@ -9,6 +9,7 @@ export class AudioManager {
   private inputGain: GainNode | null = null;
   private inputSource: MediaStreamAudioSourceNode | null = null;
   private inputDestination: MediaStreamAudioDestinationNode | null = null;
+  private publicationDestinations: Set<MediaStreamAudioDestinationNode> = new Set();
   private silentGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
@@ -171,8 +172,13 @@ export class AudioManager {
       document.addEventListener('click', recoverIfActive, { passive: true, capture: true });
     }
 
-    // Apply pending output device selection (user preference loaded before context creation)
-    void this.setOutputDevice(this.desiredOutputDeviceId, { force: true });
+    // Apply pending output device selection only when a non-default device was
+    // saved before context creation. Calling `ctx.setSinkId('')` on a brand-new
+    // default AudioContext disrupts PipeWire/WirePlumber stream routing on Linux
+    // and can leave playback completely silent.
+    if (this.desiredOutputDeviceId && this.desiredOutputDeviceId !== 'default') {
+      void this.setOutputDevice(this.desiredOutputDeviceId, { force: true });
+    }
     this.installWakeRecovery();
   }
 
@@ -384,9 +390,12 @@ export class AudioManager {
       setSinkId: (id: string) => Promise<void>;
     };
     const currentCtxSink = typeof ctxWithSink.sinkId === 'string' ? ctxWithSink.sinkId : null;
-    if (!force && currentCtxSink !== null && currentCtxSink === sinkId) {
+    if (currentCtxSink !== null && currentCtxSink === sinkId && (!force || sinkId === '')) {
       if (this.isAudioInUse() && this.ctx.state !== 'running') {
         await this.resumeContext();
+      }
+      if (this.ctx && this.isAudioInUse()) {
+        await this.ensureAudioClockAdvancing();
       }
       return;
     }
@@ -431,30 +440,40 @@ export class AudioManager {
       if (this.ctx.state !== 'running') {
         await this.resumeContext();
       }
-      // Recover frozen WASAPI clock after sink switch (safe for jsdom where currentTime === 0)
-      if (
-        this.ctx
-        && this.ctx.state === 'running'
-        && this.ctx.currentTime > 0
-        && typeof this.ctx.suspend === 'function'
-      ) {
-        const t0 = this.ctx.currentTime;
-        await new Promise<void>((resolve) => setTimeout(resolve, 80));
-        if (
-          this.ctx
-          && this.isAudioInUse()
-          && this.ctx.state === 'running'
-          && this.ctx.currentTime === t0
-        ) {
-          try {
-            await this.ctx.suspend();
-            if (this.ctx && this.isAudioInUse()) {
-              await this.ctx.resume();
-            }
-          } catch (err) {
-            console.warn('[AudioManager] Failed to bounce frozen WASAPI context:', err);
-          }
+      await this.ensureAudioClockAdvancing();
+    }
+  }
+
+  /**
+   * Detects a frozen WASAPI / PipeWire AudioContext clock (`state === 'running'`
+   * while `currentTime` stops advancing) and bounces through `suspend() -> resume()`
+   * to restore hardware audio output. Safe for jsdom where `currentTime === 0`.
+   */
+  private async ensureAudioClockAdvancing(): Promise<void> {
+    if (
+      !this.ctx
+      || !this.isAudioInUse()
+      || this.ctx.state !== 'running'
+      || this.ctx.currentTime <= 0
+      || typeof this.ctx.suspend !== 'function'
+    ) {
+      return;
+    }
+    const t0 = this.ctx.currentTime;
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    if (
+      this.ctx
+      && this.isAudioInUse()
+      && this.ctx.state === 'running'
+      && this.ctx.currentTime === t0
+    ) {
+      try {
+        await this.ctx.suspend();
+        if (this.ctx && this.isAudioInUse()) {
+          await this.ctx.resume();
         }
+      } catch (err) {
+        console.warn('[AudioManager] Failed to bounce frozen audio context:', err);
       }
     }
   }
@@ -804,18 +823,15 @@ export class AudioManager {
       };
 
       const acquireStream = async (): Promise<MediaStream> => {
+        const minimalConstraints: MediaStreamConstraints = {
+          audio: resolvedId === 'default' ? true : { deviceId: { exact: resolvedId } },
+        };
         try {
           return await navigator.mediaDevices.getUserMedia(constraints);
         } catch (err: unknown) {
           if (generation !== this.inputReleaseGeneration) throw err;
           const name = err instanceof Error ? err.name : (err as { name?: string } | null)?.name ?? '';
-          if (
-            resolvedId !== 'default'
-            && (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError')
-          ) {
-            const minimalConstraints: MediaStreamConstraints = {
-              audio: { deviceId: { exact: resolvedId } },
-            };
+          if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
             try {
               return await navigator.mediaDevices.getUserMedia(minimalConstraints);
             } catch (minErr: unknown) {
@@ -829,10 +845,15 @@ export class AudioManager {
               throw minErr;
             }
           }
-          if (resolvedId !== 'default' && (name === 'NotReadableError' || name === 'AbortError')) {
+          if (name === 'NotReadableError' || name === 'AbortError') {
             await new Promise<void>((resolve) => setTimeout(resolve, 150));
             if (generation !== this.inputReleaseGeneration) throw err;
-            return await navigator.mediaDevices.getUserMedia(constraints);
+            try {
+              return await navigator.mediaDevices.getUserMedia(constraints);
+            } catch (retryErr: unknown) {
+              if (generation !== this.inputReleaseGeneration) throw retryErr;
+              return await navigator.mediaDevices.getUserMedia(minimalConstraints);
+            }
           }
           throw err;
         }
@@ -1038,9 +1059,15 @@ export class AudioManager {
       console.log(`[AudioManager] RNNoise ${enabled ? 'enabled' : 'bypassed'} — inputSource → ${enabled ? 'rnnoiseNode' : 'inputGain'}`);
     }
 
-    // Force track re-publish so LiveKit picks up the new pipeline
+    // Force track re-publish so LiveKit picks up the new pipeline.
+    // Only stop the raw capture stream when browser noiseSuppression needs to
+    // flip (avoids an unnecessary stop+reopen race on PipeWire/PulseAudio).
     this.streamGeneration++;
-    if (this.currentStream) {
+    if (this.currentStream && this.voiceNoiseSuppression) {
+      if (this.inputSource) {
+        this.inputSource.disconnect();
+        this.inputSource = null;
+      }
       // Detach listeners before stopping (see `_setInputDeviceImpl`).
       const tracks = this.currentStream.getTracks();
       tracks.forEach(t => { t.onended = null; });
@@ -1092,13 +1119,79 @@ export class AudioManager {
     return this.streamGeneration;
   }
 
+  private registerPublicationDestination(
+    dest: MediaStreamAudioDestinationNode,
+    track: MediaStreamTrack,
+  ): void {
+    this.publicationDestinations.add(dest);
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      this.publicationDestinations.delete(dest);
+      try {
+        this.inputGain?.disconnect(dest);
+      } catch {
+        // Ignore if already disconnected
+      }
+    };
+
+    if (typeof track.addEventListener === 'function') {
+      track.addEventListener('ended', cleanup, { once: true });
+    }
+    if (typeof track.stop === 'function') {
+      const originalStop = track.stop.bind(track);
+      track.stop = () => {
+        cleanup();
+        return originalStop();
+      };
+    }
+  }
+
   /**
-   * CRITICAL: Always returns a CLONE of the destination track.
-   * This prevents LiveKit's cleanup from killing the main singleton track
-   * when switching rooms.
+   * Returns an isolated microphone MediaStreamTrack fed by the Web Audio graph.
+   *
+   * Creates a dedicated `MediaStreamAudioDestinationNode` per caller instead of
+   * calling `.clone()` on a single long-lived destination track: on Chromium
+   * (especially Electron on Linux/PipeWire), cloning a `MediaStreamAudioDestinationNode`
+   * track created before audio is flowing frequently yields a permanently silent
+   * WebRTC sender even while `AnalyserNode` shows live input levels.
+   *
+   * Each dedicated destination is automatically disconnected from `inputGain`
+   * when its track ends or is stopped, so `Room.disconnect()` can never kill the
+   * main Web Audio pipeline. Falls back to `.clone()` if `createMediaStreamDestination`
+   * returns the singleton instance (e.g. minimal jsdom mocks).
    */
   getFreshTrack(): MediaStreamTrack | null {
     if (!this.isInitialized) this.initContext();
+    if (this.ctx && this.inputGain && typeof this.ctx.createMediaStreamDestination === 'function') {
+      const freshDest = this.ctx.createMediaStreamDestination();
+      if (freshDest && freshDest !== this.inputDestination) {
+        const directTrack = freshDest.stream?.getAudioTracks?.()[0];
+        if (directTrack) {
+          this.inputGain.connect(freshDest);
+          // Kickstart Chromium's MediaStreamAudioDestinationNode track pipeline
+          // with a brief zero-offset ConstantSourceNode so WebRTC immediately
+          // registers active frames instead of marking the track silent.
+          if (typeof this.ctx.createConstantSource === 'function') {
+            try {
+              const kick = this.ctx.createConstantSource();
+              kick.offset.value = 0;
+              kick.connect(freshDest);
+              kick.start();
+              kick.stop(this.ctx.currentTime + 0.05);
+              kick.onended = () => {
+                try { kick.disconnect(); } catch { /* ignore */ }
+              };
+            } catch {
+              // Best effort — optional in headless/mock contexts
+            }
+          }
+          this.registerPublicationDestination(freshDest, directTrack);
+          return directTrack;
+        }
+      }
+    }
     const track = this.inputDestination!.stream.getAudioTracks()[0];
     if (!track) return null;
     return track.clone();
@@ -1205,6 +1298,7 @@ export class AudioManager {
     this.micLoopbackRelease = release;
     try {
       await this.resumeContext();
+      await this.ensureAudioClockAdvancing();
       if (!this.hasActiveStream()) {
         await this.setInputDevice(deviceId ?? this.currentInputDeviceId);
       }

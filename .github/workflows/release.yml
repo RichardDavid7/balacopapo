@@ -198,6 +198,10 @@ jobs:
       - name: Install Workspace Dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install Linux RPM packaging tools
+        if: startsWith(matrix.target_label, 'linux-')
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
       - name: Test & Package Electron Desktop with Bundled Native Helpers
         working-directory: packages/desktop
         shell: bash
@@ -208,6 +212,12 @@ jobs:
           pnpm exec tsc
           node -e "const fs=require('fs'),j=JSON.parse(fs.readFileSync('package.json','utf8'));j.version='${{ needs.prepare-release.outputs.version }}';fs.writeFileSync('package.json',JSON.stringify(j,null,2)+'\n');"
           pnpm exec electron-builder ${{ matrix.eb_flags }} --publish never
+
+      - name: Build Universal Self-Extracting Linux Installer (.run)
+        if: startsWith(matrix.target_label, 'linux-')
+        working-directory: packages/desktop
+        shell: bash
+        run: node scripts/build-linux-installer.mjs dist-electron
 
       - name: Sync prerelease update channel manifests (alpha <-> latest)
         if: needs.prepare-release.outputs.is_prerelease == 'true'
@@ -232,6 +242,8 @@ jobs:
             packages/desktop/dist-electron/alpha*.yml
             packages/desktop/dist-electron/*.AppImage
             packages/desktop/dist-electron/*.deb
+            packages/desktop/dist-electron/*.rpm
+            packages/desktop/dist-electron/*.run
 
   android-client:
     needs: prepare-release
@@ -343,6 +355,8 @@ jobs:
             release-artifacts/alpha*.yml
             release-artifacts/*.AppImage
             release-artifacts/*.deb
+            release-artifacts/*.rpm
+            release-artifacts/*.run
             release-artifacts/*.apk
             release-artifacts/SHA256SUMS-android.txt
             release-artifacts/obtainium.json
@@ -357,7 +371,7 @@ jobs:
 
             ### Clientes anexados nesta Release
             - **Windows:** instalador `.exe` (NSIS)
-            - **Linux:** `.AppImage` e `.deb`
+            - **Linux:** instalador universal `.run` (CachyOS/Arch, Mint, Fedora, Ubuntu — cria atalho no menu iniciar, permite apagar o arquivo e atualizar por cima), pacotes nativos `.deb` / `.rpm` (com atualizador integrado) e `.AppImage`
             - **Android:** `Balacopapo-${{ needs.prepare-release.outputs.tag_name }}-android.apk` + `SHA256SUMS-android.txt` + `obtainium.json`
 
             ### Atualizar Android pelo Obtainium

@@ -64,6 +64,7 @@
   "arm64",
   "AppImage",
   "deb",
+  "rpm",
   "{{height}}p {{fps}}fps",
   "Online — {{n}}",
   "Offline — {{n}}",

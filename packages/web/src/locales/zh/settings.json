@@ -837,7 +837,7 @@
     "covers": {
       "windows": "x64 或 arm64",
       "mac": "支持 Apple Silicon 和 Intel 处理器的 Mac",
-      "linux": "AppImage 或 deb 软件包，x64 或 arm64"
+      "linux": "通用安装程序 (.run)、deb、rpm 或 AppImage"
     },
     "download": {
       "windows": "下载 Windows 版",
@@ -855,8 +855,10 @@
       "arm64": "arm64"
     },
     "kind": {
-      "appimage": "AppImage",
-      "deb": "deb"
+      "installer": "安装程序 (.run)",
+      "deb": "deb",
+      "rpm": "rpm",
+      "appimage": "AppImage"
     },
     "archGuessed": {
       "windows": "您的浏览器未提供当前电脑的处理器类型，已预选 x64。",

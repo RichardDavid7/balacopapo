@@ -838,7 +838,7 @@
     "covers": {
       "windows": "x64 or arm64",
       "mac": "Runs on Apple Silicon and Intel Macs",
-      "linux": "AppImage or deb package, x64 or arm64"
+      "linux": "Universal installer (.run), deb, rpm or AppImage"
     },
     "download": {
       "windows": "Download for Windows",
@@ -856,8 +856,10 @@
       "arm64": "arm64"
     },
     "kind": {
-      "appimage": "AppImage",
-      "deb": "deb"
+      "installer": "Installer (.run)",
+      "deb": "deb",
+      "rpm": "rpm",
+      "appimage": "AppImage"
     },
     "archGuessed": {
       "windows": "Your browser did not say which processor this PC has, so x64 is preselected.",

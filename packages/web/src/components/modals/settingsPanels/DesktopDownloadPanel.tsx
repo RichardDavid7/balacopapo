@@ -13,8 +13,8 @@ import './DesktopDownloadPanel.css';
 /** The three platforms a release carries a build for. */
 type Platform = 'windows' | 'mac' | 'linux';
 
-/** The two Linux package formats electron-builder emits. */
-type LinuxKind = 'appimage' | 'deb';
+/** Linux package formats offered in releases (universal .run installer first). */
+type LinuxKind = 'installer' | 'deb' | 'rpm' | 'appimage';
 
 /**
  * The order the quiet tiles are offered in, and the order of the stacked three.
@@ -84,7 +84,7 @@ interface Selection {
 const DEFAULT_SELECTION: Selection = {
   windowsArch: 'x64',
   macArch: 'arm64',
-  linuxKind: 'appimage',
+  linuxKind: 'installer',
   linuxArch: 'x64',
 };
 
@@ -378,8 +378,10 @@ export function DesktopDownloadPanel({ version }: { version: string | null }) {
     { value: 'x64', label: t('desktopDownload.arch.intel') },
   ];
   const linuxKindSegments: readonly Segment<LinuxKind>[] = [
-    { value: 'appimage', label: t('desktopDownload.kind.appimage') },
+    { value: 'installer', label: t('desktopDownload.kind.installer') },
     { value: 'deb', label: t('desktopDownload.kind.deb') },
+    { value: 'rpm', label: t('desktopDownload.kind.rpm') },
+    { value: 'appimage', label: t('desktopDownload.kind.appimage') },
   ];
   // Windows and Linux name their chips the same way; macOS has its own names.
   const plainArchSegments: readonly Segment<DesktopArch>[] = [
