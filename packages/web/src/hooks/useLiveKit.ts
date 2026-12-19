@@ -607,6 +607,32 @@ function getEffectiveAudioConfigForCurrentRoom(): AudioPublishConfig {
  * track is unpublished and a cloned destination-node track is published in its
  * place with the current Opus encoding options.
  */
+/**
+ * Live check of whether the local microphone must currently be muted based on
+ * both user intent (`isMuted` / `isDeafened`) and server enforcement
+ * (`spaceMuted`, `spaceDeafened`, `permissionMuted`).
+ *
+ * Reading this helper live inside async publish/republish paths prevents a
+ * stale in-flight call (or an `onInputTrackEnded` hardware recovery) from ever
+ * unmuting a user who muted themselves in the meantime.
+ */
+function computeEffectiveMicMuted(): boolean {
+  const vs = useVoiceStore.getState();
+  if (vs.isMuted || vs.isDeafened) return true;
+  const cvId = vs.currentVoiceChannelId;
+  if (!cvId) return false;
+  const effOrigin = getChannelOrigin(cvId);
+  const effMyId = getMyUserIdForOrigin(effOrigin);
+  const effSpaceId = useSpaceStore.getState().channelToSpaceMap.get(cvId);
+  if (!effSpaceId || !effMyId) return false;
+  const effKey = `${effSpaceId}:${effMyId}`;
+  return (
+    vs.spaceMutedUserIds.has(effKey)
+    || vs.spaceDeafenedUserIds.has(effKey)
+    || vs.permissionMutedUserIds.has(effKey)
+  );
+}
+
 async function republishMicrophone(
   r: Room,
   lastMicGenRef: { current: number },
@@ -617,6 +643,7 @@ async function republishMicrophone(
   const currentGen = audioManager.getStreamGeneration();
   const effective = getEffectiveAudioConfigForCurrentRoom();
   const publishSig = `${effective.audioMode}:${effective.audioStereo}:${effective.audioBitrate}`;
+  const effectiveKeepMuted = () => keepMuted || computeEffectiveMicMuted();
 
   const micPub = r.localParticipant.getTrackPublications()
     .find(p => p.source === Track.Source.Microphone);
@@ -626,8 +653,9 @@ async function republishMicrophone(
     const sameOpus = !lastPublishSigRef || lastPublishSigRef.current === publishSig;
     if (micPub.track.mediaStreamTrack?.readyState === 'live' && lastMicGenRef.current === currentGen && sameOpus) {
       // Current and live — sync mute state if needed
-      if (Boolean(micPub.isMuted) !== keepMuted) {
-        await r.localParticipant.setMicrophoneEnabled(!keepMuted);
+      const wantMuted = effectiveKeepMuted();
+      if (Boolean(micPub.isMuted) !== wantMuted) {
+        await r.localParticipant.setMicrophoneEnabled(!wantMuted);
       }
       return;
     }
@@ -637,12 +665,19 @@ async function republishMicrophone(
       const audioTrack = audioManager.getFreshTrack();
       if (audioTrack) {
         try {
+          const initialMuted = effectiveKeepMuted();
+          // Set enabled BEFORE replaceTrack so a muted publication never leaks
+          // live audio frames on the RTCRtpSender even when micPub.isMuted is
+          // already true (which skips setMicrophoneEnabled below).
+          audioTrack.enabled = !initialMuted;
           console.log('[LiveKit] Replacing microphone track in-place (gen:', currentGen, 'opus:', publishSig, ')');
           await localAudioTrack.replaceTrack(audioTrack, true);
           lastMicGenRef.current = currentGen;
           if (lastPublishSigRef) lastPublishSigRef.current = publishSig;
-          if (Boolean(micPub.isMuted) !== keepMuted) {
-            await r.localParticipant.setMicrophoneEnabled(!keepMuted);
+          const finalMuted = effectiveKeepMuted();
+          audioTrack.enabled = !finalMuted;
+          if (Boolean(micPub.isMuted) !== finalMuted) {
+            await r.localParticipant.setMicrophoneEnabled(!finalMuted);
           }
           return;
         } catch (err) {
@@ -660,12 +695,15 @@ async function republishMicrophone(
   const audioTrack = audioManager.getFreshTrack();
   if (!audioTrack) return;
 
+  const initialMuted = effectiveKeepMuted();
+  audioTrack.enabled = !initialMuted;
   const publishOpts = buildAudioPublishOptions(effective);
   console.log('[LiveKit] Publishing fresh microphone track (gen:', currentGen, 'opus:', publishSig, ')');
   await r.localParticipant.publishTrack(audioTrack, publishOpts);
   lastMicGenRef.current = currentGen;
   if (lastPublishSigRef) lastPublishSigRef.current = publishSig;
-  if (keepMuted) {
+  if (effectiveKeepMuted()) {
+    audioTrack.enabled = false;
     await r.localParticipant.setMicrophoneEnabled(false);
   }
 }
@@ -804,6 +842,7 @@ export function useLiveKit() {
 
   const lastMicGenRef = useRef(0);
   const lastPublishSigRef = useRef('');
+  const micSyncChainRef = useRef<Promise<void>>(Promise.resolve());
   // Holds the audio session lease of an in-flight `connect()` until ownership
   // transfers to the newly created `Room` in `_roomAudioLeases`.
   const pendingAudioLeaseRef = useRef<{ gen: number; release: () => void } | null>(null);
@@ -1309,13 +1348,16 @@ export function useLiveKit() {
         return;
       }
       syncRunning = true;
-      void syncMic().finally(() => {
-        syncRunning = false;
-        if (syncPending && !cancelled) {
-          syncPending = false;
-          triggerSyncMic();
-        }
-      });
+      micSyncChainRef.current = micSyncChainRef.current
+        .then(() => syncMic())
+        .catch(() => {})
+        .finally(() => {
+          syncRunning = false;
+          if (syncPending && !cancelled) {
+            syncPending = false;
+            triggerSyncMic();
+          }
+        });
     };
 
     triggerSyncMic();
@@ -1367,7 +1409,14 @@ export function useLiveKit() {
         try {
           await am.setInputDevice(deviceId);
           if (roomRef.current !== subscriberRoom) return;
-          await republishMicrophone(subscriberRoom, lastMicGenRef, lastPublishSigRef);
+          // Preserve current mute/deafen/server-mute state on hardware recovery
+          // so a driver glitch or device replug never unmutes the user.
+          await republishMicrophone(
+            subscriberRoom,
+            lastMicGenRef,
+            lastPublishSigRef,
+            computeEffectiveMicMuted(),
+          );
           return;
         } catch {
           // copy already holds micRestoreFailed

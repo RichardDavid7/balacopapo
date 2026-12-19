@@ -58,9 +58,33 @@ export function useP2PMeshSync(): void {
   const participants = useVoiceStore((s) => s.participants);
   const isLiveKitConnected = useVoiceStore((s) => s.isLiveKitConnected);
   const isMuted = useVoiceStore((s) => s.isMuted);
+  const isDeafened = useVoiceStore((s) => s.isDeafened);
+  const spaceMutedUserIds = useVoiceStore((s) => s.spaceMutedUserIds);
+  const spaceDeafenedUserIds = useVoiceStore((s) => s.spaceDeafenedUserIds);
+  const permissionMutedUserIds = useVoiceStore((s) => s.permissionMutedUserIds);
   const p2pEnabled = useP2PStore((s) => s.enabled);
 
+  const effectiveP2pMuted = (() => {
+    if (isMuted || isDeafened) return true;
+    if (!currentVoiceChannelId || !myUserId) return false;
+    const spaceId = useSpaceStore.getState().channelToSpaceMap.get(currentVoiceChannelId);
+    if (!spaceId) return false;
+    const key = `${spaceId}:${myUserId}`;
+    return (
+      spaceMutedUserIds.has(key)
+      || spaceDeafenedUserIds.has(key)
+      || permissionMutedUserIds.has(key)
+    );
+  })();
+
+  const effectiveP2pMutedRef = useRef(effectiveP2pMuted);
+  effectiveP2pMutedRef.current = effectiveP2pMuted;
+
   useP2PGlobalBridge();
+
+  useEffect(() => {
+    P2PMeshManager.getInstance().setLocalAudioMuted(effectiveP2pMuted);
+  }, [effectiveP2pMuted]);
 
   // Keep local microphone track attached to active voice-room P2P sessions.
   // Obtain a dedicated fresh WebAudio destination track when available so P2P
@@ -69,21 +93,20 @@ export function useP2PMeshSync(): void {
   const localMicTrack = participants.find((p) => p.isLocal)?.audioTrack ?? null;
   useEffect(() => {
     const manager = P2PMeshManager.getInstance();
+    const mutedNow = effectiveP2pMutedRef.current;
+    manager.setLocalAudioMuted(mutedNow);
     if (!p2pEnabled || !localMicTrack) {
       manager.setLocalAudioTrack(null);
       return;
     }
     const dedicated = AudioManager.getInstance().getFreshTrack();
     if (dedicated) {
+      dedicated.enabled = !mutedNow;
       manager.setLocalAudioTrack(dedicated, { ownTrack: true });
     } else {
       manager.setLocalAudioTrack(localMicTrack);
     }
   }, [localMicTrack, p2pEnabled]);
-
-  useEffect(() => {
-    P2PMeshManager.getInstance().setLocalAudioMuted(isMuted);
-  }, [isMuted]);
 
   // Double failover: notify P2PMeshManager when LiveKit unexpectedly drops while in a call
   useEffect(() => {

@@ -128,6 +128,9 @@ function setupWebFallback(keybindsRef: React.MutableRefObject<Keybind[]>, dedupl
   }
 
   function onKeyDown(e: KeyboardEvent): void {
+    // Ignore OS key-repeat events so holding a toggleMute/toggleDeafen key
+    // can never fire twice after a blur or state reset.
+    if (e.repeat) return;
     // Input suppression: single character key + no modifiers + input focused → skip
     if (isInputElement(e.target) && isCharacterKey(e)) return;
 
