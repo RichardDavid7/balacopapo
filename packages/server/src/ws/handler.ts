@@ -205,6 +205,8 @@ class ConnectionManager implements ReplicaSessionHost {
   private wsActivityProbeTimers: Map<WebSocket, NodeJS.Timeout> = new Map();
   // Last sent notification_priority decision per socket (prevents redundant sends)
   private wsLastPriorityDecision: WeakMap<WebSocket, NotificationPriorityDecision> = new WeakMap();
+  // Currently elected primary notification socket per user (provides sticky hysteresis)
+  private userPrimaryNotificationWs: Map<string, WebSocket> = new Map();
   // Cached user preference (seconds; 0 = disabled, default 60)
   private userNotificationPriorityDelaySeconds: Map<string, number> = new Map();
 
@@ -248,6 +250,9 @@ class ConnectionManager implements ReplicaSessionHost {
       this.wsDeviceActivity.delete(oldWs);
       this.wsDeviceId.delete(oldWs);
       this.wsLastPriorityDecision.delete(oldWs);
+      if (this.userPrimaryNotificationWs.get(userId) === oldWs) {
+        this.userPrimaryNotificationWs.delete(userId);
+      }
       this.clearActivityProbe(oldWs);
       if (this.wsActivities.delete(oldWs)) {
         replacedHadActivities = true;
@@ -353,6 +358,9 @@ class ConnectionManager implements ReplicaSessionHost {
     this.wsDeviceActivity.delete(ws);
     this.wsDeviceId.delete(ws);
     this.wsLastPriorityDecision.delete(ws);
+    if (this.userPrimaryNotificationWs.get(userId) === ws) {
+      this.userPrimaryNotificationWs.delete(userId);
+    }
     this.clearActivityProbe(ws);
     const hadWsActivities = this.wsActivities.delete(ws);
     const userConnections = this.connections.get(userId);
@@ -1616,7 +1624,24 @@ class ConnectionManager implements ReplicaSessionHost {
     if (entries.length === 0) return;
 
     const delaySeconds = this.getUserNotificationPriorityDelaySeconds(userId);
-    const decisions = computeNotificationPriorities(entries, delaySeconds, now);
+    const currentPrimary = this.userPrimaryNotificationWs.get(userId) ?? null;
+    const decisions = computeNotificationPriorities(entries, delaySeconds, now, currentPrimary);
+
+    // Track the newly elected exclusive primary (if any) for next-tick hysteresis
+    let nextPrimary: WebSocket | null = null;
+    let primaryCount = 0;
+    for (const [ws, decision] of decisions) {
+      if (decision.isPrimary) {
+        nextPrimary = ws;
+        primaryCount++;
+      }
+    }
+    if (primaryCount === 1 && nextPrimary) {
+      this.userPrimaryNotificationWs.set(userId, nextPrimary);
+    } else {
+      this.userPrimaryNotificationWs.delete(userId);
+    }
+
     for (const [ws, decision] of decisions) {
       const prev = this.wsLastPriorityDecision.get(ws);
       if (samePriorityDecision(prev, decision)) continue;
@@ -1854,10 +1879,14 @@ class ConnectionManager implements ReplicaSessionHost {
         this.wsDeviceActivity.delete(ws);
         this.wsDeviceId.delete(ws);
         this.wsLastPriorityDecision.delete(ws);
+    if (this.userPrimaryNotificationWs.get(userId) === ws) {
+      this.userPrimaryNotificationWs.delete(userId);
+    }
         this.clearActivityProbe(ws);
         try { ws.close(4001, 'Account deleted'); } catch { /* ignore */ }
       }
       this.connections.delete(userId);
+      this.userPrimaryNotificationWs.delete(userId);
     }
 
     // Clean up user spaces

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   ACTIVE_DEVICE_FRESHNESS_MS,
   FOCUSED_DEVICE_FRESHNESS_MS,
+  PRIMARY_SWITCH_HYSTERESIS_MS,
   clampNotificationPriorityDelaySeconds,
   computeNotificationPriorities,
   selectPrimarySession,
@@ -168,5 +169,39 @@ describe('notificationPriority (Discord-style cross-device routing)', () => {
     expect(clampNotificationPriorityDelaySeconds(9999)).toBe(600);
     expect(clampNotificationPriorityDelaySeconds(60)).toBe(60);
     expect(clampNotificationPriorityDelaySeconds(undefined)).toBe(60);
+  });
+
+  it('holds the current primary within the hysteresis window to prevent same-tier flapping', () => {
+    const desk = makeSession('desk', {
+      clientKind: 'desktop',
+      focused: false,
+      active: true,
+      lastInteractionAt: now - 10_000,
+    });
+    const mob = makeSession('mob', {
+      clientKind: 'mobile',
+      focused: false,
+      active: true,
+      lastInteractionAt: now - 2_000, // only 8s fresher (< 15s hysteresis)
+    });
+    expect(selectPrimarySession([desk, mob], now, 'desk')?.id).toBe('desk');
+
+    // Once challenger leads by >= PRIMARY_SWITCH_HYSTERESIS_MS, it takes over.
+    const mobClearlyFresher = makeSession('mob', {
+      clientKind: 'mobile',
+      focused: false,
+      active: true,
+      lastInteractionAt: desk.lastInteractionAt + PRIMARY_SWITCH_HYSTERESIS_MS,
+    });
+    expect(selectPrimarySession([desk, mobClearlyFresher], now, 'desk')?.id).toBe('mob');
+
+    // A strictly higher tier (focused+active) always switches immediately regardless of hysteresis.
+    const mobFocused = makeSession('mob', {
+      clientKind: 'mobile',
+      focused: true,
+      active: true,
+      lastInteractionAt: now - 12_000,
+    });
+    expect(selectPrimarySession([desk, mobFocused], now, 'desk')?.id).toBe('mob');
   });
 });

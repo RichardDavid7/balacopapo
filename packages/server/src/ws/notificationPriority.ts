@@ -69,6 +69,15 @@ function clientKindRank(kind: ClientKind | null): number {
 }
 
 /**
+ * Minimum interaction lead (ms) another device in the SAME priority tier must
+ * have before taking over from the current primary session. Prevents ping-pong
+ * flapping between two active sessions whose periodic keep-alive heartbeats
+ * interleave every 20–45s. Higher tiers (e.g. focusing the other window or
+ * joining voice) still switch immediately.
+ */
+export const PRIMARY_SWITCH_HYSTERESIS_MS = 15_000;
+
+/**
  * Picks the currently-in-use session that should receive notifications first.
  * Returns `null` when the user has 0–1 sessions or when every session is idle,
  * meaning no session should suppress/defer any other session.
@@ -76,6 +85,7 @@ function clientKindRank(kind: ClientKind | null): number {
 export function selectPrimarySession<Id>(
   sessions: readonly SessionActivityEntry<Id>[],
   now: number,
+  currentPrimaryId?: Id | null,
 ): SessionActivityEntry<Id> | null {
   if (sessions.length <= 1) return null;
 
@@ -104,6 +114,24 @@ export function selectPrimarySession<Id>(
     }
   }
 
+  if (!winner) return null;
+
+  // Hysteresis: if the previously-primary session is still alive in the same
+  // tier and the challenger is not clearly fresher by at least
+  // PRIMARY_SWITCH_HYSTERESIS_MS, keep the current primary stable.
+  if (currentPrimaryId !== undefined && currentPrimaryId !== null && winner.id !== currentPrimaryId) {
+    const currentPrimary = sessions.find((s) => s.id === currentPrimaryId);
+    if (currentPrimary) {
+      const currentTier = sessionPriorityTier(currentPrimary, now);
+      if (
+        currentTier === winnerTier
+        && winner.lastInteractionAt - currentPrimary.lastInteractionAt < PRIMARY_SWITCH_HYSTERESIS_MS
+      ) {
+        return currentPrimary;
+      }
+    }
+  }
+
   return winner;
 }
 
@@ -115,6 +143,7 @@ export function computeNotificationPriorities<Id>(
   sessions: readonly SessionActivityEntry<Id>[],
   delaySeconds: number,
   now = Date.now(),
+  currentPrimaryId?: Id | null,
 ): Map<Id, NotificationPriorityDecision> {
   const clampedSeconds = clampNotificationPriorityDelaySeconds(delaySeconds);
   const activeSessions = sessions.length;
@@ -122,7 +151,7 @@ export function computeNotificationPriorities<Id>(
 
   if (activeSessions === 0) return result;
 
-  const primary = clampedSeconds > 0 ? selectPrimarySession(sessions, now) : null;
+  const primary = clampedSeconds > 0 ? selectPrimarySession(sessions, now, currentPrimaryId) : null;
   const delayMs = primary ? clampedSeconds * 1000 : 0;
 
   for (const session of sessions) {

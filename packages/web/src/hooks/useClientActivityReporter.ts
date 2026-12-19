@@ -41,6 +41,13 @@ export function useClientActivityReporter(): void {
     }
 
     let lastInputEventAt = 0;
+    let blurDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    // On Linux Wayland/XWayland, Electron's `powerMonitor.getSystemIdleTime()`
+    // can stay stuck at `0` even while the user is away from the PC. Track
+    // consecutive zero-idle polls while unfocused so we fall back to real local
+    // input age instead of continuously stealing notification priority.
+    let consecutiveUnfocusedZeroIdle = 0;
+    let lastLocalInputAtZeroCheck = lastLocalInputRef.current;
 
     const report = (
       focused: boolean,
@@ -71,16 +78,27 @@ export function useClientActivityReporter(): void {
     };
 
     const setFocused = (nextFocused: boolean) => {
-      focusedRef.current = nextFocused;
+      if (blurDebounceTimer !== null) {
+        clearTimeout(blurDebounceTimer);
+        blurDebounceTimer = null;
+      }
       if (nextFocused) {
+        consecutiveUnfocusedZeroIdle = 0;
+        focusedRef.current = true;
         lastLocalInputRef.current = Date.now();
         if (currentChannelRef.current) {
           cancelDeferredAlertsForChannel(currentChannelRef.current);
         }
         report(true, true, 0);
       } else {
-        const idleSec = Math.max(0, Math.floor((Date.now() - lastLocalInputRef.current) / 1000));
-        report(false, idleSec < ACTIVE_IDLE_THRESHOLD_SEC, idleSec);
+        // Short blur debounce prevents rapid priority flapping during context
+        // menus, transient overlays, or quick Alt+Tab glances.
+        blurDebounceTimer = setTimeout(() => {
+          blurDebounceTimer = null;
+          focusedRef.current = false;
+          const idleSec = Math.max(0, Math.floor((Date.now() - lastLocalInputRef.current) / 1000));
+          report(false, idleSec < ACTIVE_IDLE_THRESHOLD_SEC, idleSec);
+        }, 400);
       }
     };
 
@@ -89,6 +107,7 @@ export function useClientActivityReporter(): void {
       if (now - lastInputEventAt < ACTIVITY_EVENT_THROTTLE_MS) return;
       lastInputEventAt = now;
       lastLocalInputRef.current = now;
+      consecutiveUnfocusedZeroIdle = 0;
       report(focusedRef.current, true, 0);
     };
 
@@ -134,8 +153,24 @@ export function useClientActivityReporter(): void {
         void getSystemIdle()
           .then((idleSec) => {
             if (!Number.isFinite(idleSec) || idleSec < 0) return;
+            if (!focusedRef.current && idleSec === 0) {
+              if (lastLocalInputRef.current === lastLocalInputAtZeroCheck) {
+                consecutiveUnfocusedZeroIdle++;
+              } else {
+                consecutiveUnfocusedZeroIdle = 1;
+                lastLocalInputAtZeroCheck = lastLocalInputRef.current;
+              }
+              if (consecutiveUnfocusedZeroIdle >= 2) {
+                const localIdle = Math.max(0, Math.floor((Date.now() - lastLocalInputRef.current) / 1000));
+                report(false, localIdle < ACTIVE_IDLE_THRESHOLD_SEC, localIdle);
+                return;
+              }
+            } else {
+              consecutiveUnfocusedZeroIdle = 0;
+              lastLocalInputAtZeroCheck = lastLocalInputRef.current;
+            }
             const active = idleSec < ACTIVE_IDLE_THRESHOLD_SEC;
-            if (active) {
+            if (active && focusedRef.current) {
               lastLocalInputRef.current = Date.now() - Math.round(idleSec * 1000);
             }
             report(focusedRef.current, active, Math.round(idleSec));
@@ -153,6 +188,7 @@ export function useClientActivityReporter(): void {
 
     return () => {
       clearInterval(interval);
+      if (blurDebounceTimer !== null) clearTimeout(blurDebounceTimer);
       if (typeof unsubscribeElectronFocus === 'function') unsubscribeElectronFocus();
       unsubscribeConn();
       for (const ev of inputEvents) {

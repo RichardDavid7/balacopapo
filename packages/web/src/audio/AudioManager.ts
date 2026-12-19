@@ -96,7 +96,12 @@ export class AudioManager {
   private initContext() {
     if (this.ctx) return;
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    this.ctx = new AudioContextClass({ sampleRate: 48000 });
+    try {
+      this.ctx = new AudioContextClass({ sampleRate: 48000 });
+    } catch {
+      // Fallback for Linux ALSA/PulseAudio/PipeWire configs that reject fixed 48 kHz
+      this.ctx = new AudioContextClass();
+    }
     
     this.inputGain = this.ctx.createGain();
     this.inputDestination = this.ctx.createMediaStreamDestination();
@@ -446,15 +451,17 @@ export class AudioManager {
 
   /**
    * Detects a frozen WASAPI / PipeWire AudioContext clock (`state === 'running'`
-   * while `currentTime` stops advancing) and bounces through `suspend() -> resume()`
-   * to restore hardware audio output. Safe for jsdom where `currentTime === 0`.
+   * while `currentTime` stops advancing — including stuck at `0` on Linux
+   * PipeWire right after context creation or idle suspend) and bounces through
+   * `suspend() -> resume()` to restore hardware audio output. Skipped in jsdom.
    */
   private async ensureAudioClockAdvancing(): Promise<void> {
+    const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent ?? '');
     if (
-      !this.ctx
+      isJsdom
+      || !this.ctx
       || !this.isAudioInUse()
       || this.ctx.state !== 'running'
-      || this.ctx.currentTime <= 0
       || typeof this.ctx.suspend !== 'function'
     ) {
       return;
@@ -584,7 +591,11 @@ export class AudioManager {
     };
 
     try {
+      const wasRunning = this.ctx?.state === 'running';
       await this.resumeContext();
+      if (!wasRunning) {
+        await this.ensureAudioClockAdvancing();
+      }
       const buffer = await this.loadSound(name);
       if (!buffer || !this.ctx) {
         finishPlayback();
