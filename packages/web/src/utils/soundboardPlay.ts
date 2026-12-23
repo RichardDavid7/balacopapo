@@ -68,14 +68,14 @@ export function triggerSoundboardSound(
     || localParticipant?.username
     || '';
 
-  if (myUserId && !voice.soundboardMuted) {
-    voice.markUserPlayingSoundboard(myUserId, sound.emoji ?? '', sound.name, sound.durationMs);
-  }
-
   const clipScale = Math.max(0, Math.min(1, (sound.volumeOverride ?? 100) / 100));
   const isSoundLocallyMuted = voice.soundboardMutedSoundIds.has(sound.id);
   const clipInstanceId = `${sound.id}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
   const fallbackOverlayMs = Math.max(1200, (sound.durationMs > 0 ? sound.durationMs : 4000) + 1500);
+
+  if (myUserId && !voice.soundboardMuted) {
+    voice.markUserPlayingSoundboard(myUserId, sound.emoji ?? '', sound.name, fallbackOverlayMs, clipInstanceId);
+  }
 
   if (!voice.soundboardMuted && !isSoundLocallyMuted) {
     voice.startOverlaySoundboardClip(
@@ -101,25 +101,30 @@ export function triggerSoundboardSound(
         if (!res) {
           useVoiceStore.getState().finishSoundboardClip(sound.id);
           useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+          if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
           return;
         }
         const realDurationMs = res.source.buffer ? Math.ceil(res.source.buffer.duration * 1000) : sound.durationMs;
         if (realDurationMs > 0) {
           useVoiceStore.getState().extendOverlaySoundboardClip(clipInstanceId, realDurationMs + 350);
+          if (myUserId) useVoiceStore.getState().extendUserPlayingSoundboard(myUserId, clipInstanceId, realDurationMs + 350);
         }
         res.source.addEventListener('ended', () => {
           useVoiceStore.getState().finishSoundboardClip(sound.id);
           useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+          if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
         });
       })
       .catch(() => {
         useVoiceStore.getState().finishSoundboardClip(sound.id);
         useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+        if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
       });
   } else {
     const releaseMs = Math.max(400, Math.min(sound.durationMs > 0 ? sound.durationMs : 1500, 3000));
     setTimeout(() => {
       useVoiceStore.getState().finishSoundboardClip(sound.id);
+      if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
       if (sound.durationMs <= 0) {
         useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
       }

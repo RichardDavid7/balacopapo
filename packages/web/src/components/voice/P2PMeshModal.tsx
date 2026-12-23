@@ -90,13 +90,20 @@ export function useP2PMeshSync(): void {
   // Obtain a dedicated fresh WebAudio destination track when available so P2P
   // never relies on `.clone()` of a MediaStreamAudioDestinationNode track
   // (which can produce silent WebRTC audio on Chromium/Linux).
+  // Important: do NOT detach P2P audio when `localMicTrack` transiently flickers
+  // null during a LiveKit mic republish (e.g. channel bitrate/mono policy change)
+  // while still in a call — `replaceTrack(null)` can leave remote P2P peers silent.
+  const inVoiceCall = Boolean(currentVoiceChannelId || activeDmCall);
   const localMicTrack = participants.find((p) => p.isLocal)?.audioTrack ?? null;
   useEffect(() => {
     const manager = P2PMeshManager.getInstance();
     const mutedNow = effectiveP2pMutedRef.current;
     manager.setLocalAudioMuted(mutedNow);
-    if (!p2pEnabled || !localMicTrack) {
+    if (!p2pEnabled || !inVoiceCall) {
       manager.setLocalAudioTrack(null);
+      return;
+    }
+    if (!localMicTrack) {
       return;
     }
     const dedicated = AudioManager.getInstance().getFreshTrack();
@@ -106,7 +113,7 @@ export function useP2PMeshSync(): void {
     } else {
       manager.setLocalAudioTrack(localMicTrack);
     }
-  }, [localMicTrack, p2pEnabled]);
+  }, [localMicTrack, p2pEnabled, inVoiceCall]);
 
   // Double failover: notify P2PMeshManager when LiveKit unexpectedly drops while in a call
   useEffect(() => {

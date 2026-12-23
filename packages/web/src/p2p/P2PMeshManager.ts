@@ -58,6 +58,7 @@ interface PeerSession {
   fileChannel: RTCDataChannel | null;
   makingOffer: boolean;
   lastOfferSentAtMs: number;
+  hasReceivedSignal: boolean;
   handshakeAttempts: number;
   handshakeTimer: ReturnType<typeof setTimeout> | null;
   pingTimer: ReturnType<typeof setInterval> | null;
@@ -109,6 +110,13 @@ export class P2PMeshManager {
   private serverReconnectedAtMs = 0;
   private reconnectGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastDesiredPeerIds = new Set<string>();
+  /**
+   * Peers in the current room that never replied to P2P signaling (e.g. users
+   * on the upstream Backspace client without Balacopapo P2P support). Cleared
+   * if they leave the room or later send any P2P signal.
+   */
+  private unsupportedPeers = new Map<string, string>();
+  private rebuildCounts = new Map<string, number>();
   private pingSeq = 0;
   private transferSeq = 0;
 
@@ -329,9 +337,16 @@ export class P2PMeshManager {
           this.closePeer(peerId, true);
         }
       }
+      for (const [peerId, unsupportedRoom] of this.unsupportedPeers) {
+        if (unsupportedRoom === roomKey && !desired.has(peerId)) {
+          this.unsupportedPeers.delete(peerId);
+          this.rebuildCounts.delete(peerId);
+        }
+      }
     }
 
     for (const peerId of desired) {
+      if (this.unsupportedPeers.get(peerId) === roomKey) continue;
       if (!this.sessions.has(peerId)) {
         this.ensureSession(peerId, roomKey, true);
       }
@@ -349,6 +364,8 @@ export class P2PMeshManager {
     this.serverOnline = true;
     this.serverReconnectedAtMs = 0;
     this.lastDesiredPeerIds.clear();
+    this.unsupportedPeers.clear();
+    this.rebuildCounts.clear();
     if (this.reconnectGraceTimer) {
       clearTimeout(this.reconnectGraceTimer);
       this.reconnectGraceTimer = null;
@@ -385,7 +402,11 @@ export class P2PMeshManager {
       }
     }
 
+    // Peer proved it speaks P2P signaling — clear any earlier non-P2P classification.
+    this.unsupportedPeers.delete(signal.fromUserId);
+
     const session = this.ensureSession(signal.fromUserId, signal.roomKey, false);
+    session.hasReceivedSignal = true;
     const { pc } = session;
 
     try {
@@ -626,6 +647,7 @@ export class P2PMeshManager {
       fileChannel: null,
       makingOffer: false,
       lastOfferSentAtMs: 0,
+      hasReceivedSignal: false,
       handshakeAttempts: 0,
       handshakeTimer: null,
       pingTimer: null,
@@ -763,8 +785,20 @@ export class P2PMeshManager {
 
       session.handshakeAttempts += 1;
 
-      // If ICE/PC already failed or we tried twice without opening the channel,
-      // rebuild the RTCPeerConnection cleanly for a fresh handshake.
+      // If the peer never answered any P2P signal after 3 attempts (e.g. an
+      // official Backspace client that doesn't implement Balacopapo P2P), stop
+      // retrying instead of infinitely rebuilding RTCPeerConnections.
+      if (!session.hasReceivedSignal && session.handshakeAttempts >= 3) {
+        const { userId, roomKey } = session;
+        if (!roomKey.startsWith('dm:')) {
+          this.unsupportedPeers.set(userId, roomKey);
+        }
+        this.closePeer(userId, false);
+        return;
+      }
+
+      // If ICE/PC already failed or we tried 3 times with a P2P-capable peer
+      // without opening the channel, rebuild the RTCPeerConnection at most once.
       if (
         session.pc.connectionState === 'failed'
         || session.pc.iceConnectionState === 'failed'
@@ -772,6 +806,15 @@ export class P2PMeshManager {
       ) {
         const { userId, roomKey } = session;
         if (!roomKey.startsWith('dm:') && !this.lastDesiredPeerIds.has(userId)) return;
+        const rebuilds = this.rebuildCounts.get(userId) ?? 0;
+        if (rebuilds >= 1) {
+          if (!roomKey.startsWith('dm:')) {
+            this.unsupportedPeers.set(userId, roomKey);
+          }
+          this.closePeer(userId, false);
+          return;
+        }
+        this.rebuildCounts.set(userId, rebuilds + 1);
         this.closePeer(userId, false);
         this.ensureSession(userId, roomKey, true);
         return;

@@ -59,6 +59,13 @@ let starting: Promise<StartResult> | null = null;
 
 const WIN_PCM_SAMPLE_RATE = 48000;
 const WIN_PCM_BYTES_PER_SAMPLE = 4; // float32 little-endian
+/**
+ * Monotonic generation for the singleton Windows WASAPI helper process in Electron main.
+ * Prevents an older staged capture's `track.stop()` (e.g. when switching from the
+ * auto-staged monitor to a specific window in ScreenShareSetup) from killing the
+ * newly started helper process for the replacement window.
+ */
+let activeWinAudioSessionId = 0;
 
 /**
  * Windows 10 20348+ / 11: acquires per-window or app-excluded audio via the
@@ -79,6 +86,7 @@ async function acquireWindowsProcessAudio(opts?: {
     return null;
   }
 
+  const mySessionId = ++activeWinAudioSessionId;
   let started = false;
   let ctx: AudioContext | null = null;
   let abort: AbortController | null = null;
@@ -102,7 +110,10 @@ async function acquireWindowsProcessAudio(opts?: {
     }
     if (started) {
       started = false;
-      void api.stopWindowsProcessAudio?.().catch(() => undefined);
+      // Only stop the main-process WASAPI helper if no newer session superseded us.
+      if (mySessionId === activeWinAudioSessionId) {
+        void api.stopWindowsProcessAudio?.().catch(() => undefined);
+      }
     }
   };
 
@@ -114,6 +125,9 @@ async function acquireWindowsProcessAudio(opts?: {
       channels: requestedChannels,
     });
     if (!res.ok) return null;
+    if (mySessionId !== activeWinAudioSessionId) {
+      return null;
+    }
     started = true;
 
     const pcmChannels = res.channels === 8 ? 8 : res.channels === 6 ? 6 : 2;

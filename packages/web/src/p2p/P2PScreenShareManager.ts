@@ -70,6 +70,7 @@ interface OutboundScreenSession {
   videoSender: RTCRtpSender | null;
   audioSender: RTCRtpSender | null;
   pendingIce: RTCIceCandidateInit[];
+  answerTimer: ReturnType<typeof setTimeout> | null;
   statsTimer: ReturnType<typeof setInterval> | null;
   lastBytes: number;
   lastTimestampMs: number;
@@ -210,6 +211,7 @@ export class P2PScreenShareManager {
   private hostingAudioTrack: MediaStreamTrack | null = null;
   private outboundSessions = new Map<string, OutboundScreenSession>();
   private inboundSessions = new Map<string, InboundScreenSession>();
+  private unsupportedViewers = new Set<string>();
 
   private constructor() {}
 
@@ -273,6 +275,11 @@ export class P2PScreenShareManager {
         this.closeOutboundSession(viewerId, false);
       }
     }
+    for (const viewerId of Array.from(this.unsupportedViewers)) {
+      if (!filtered.has(viewerId)) {
+        this.unsupportedViewers.delete(viewerId);
+      }
+    }
 
     // Close inbound sessions for sharers who left the call
     for (const sharerId of Array.from(this.inboundSessions.keys())) {
@@ -285,6 +292,7 @@ export class P2PScreenShareManager {
     // MAX_P2P_OUTBOUND_SESSIONS so we never saturate GPU hardware encoder limits.
     if (this.hostingVideoTrack && this.hostingVideoTrack.readyState === 'live' && this.canUseP2PInChannel(this.activeChannelId)) {
       for (const peerId of filtered) {
+        if (this.unsupportedViewers.has(peerId)) continue;
         if (this.outboundSessions.size >= MAX_P2P_OUTBOUND_SESSIONS) break;
         if (!this.outboundSessions.has(peerId)) {
           void this.startOutboundToViewer(peerId);
@@ -346,6 +354,7 @@ export class P2PScreenShareManager {
     }
 
     for (const peerId of this.roomPeerUserIds) {
+      if (this.unsupportedViewers.has(peerId)) continue;
       if (this.outboundSessions.size >= MAX_P2P_OUTBOUND_SESSIONS) break;
       void this.startOutboundToViewer(peerId);
     }
@@ -378,6 +387,7 @@ export class P2PScreenShareManager {
       this.closeInboundSession(sharerId);
     }
     this.roomPeerUserIds.clear();
+    this.unsupportedViewers.clear();
     this.activeChannelId = null;
     this.activeRoomKey = null;
     useP2PScreenShareStore.getState().clearAll();
@@ -525,6 +535,7 @@ export class P2PScreenShareManager {
       videoSender: null,
       audioSender: null,
       pendingIce: [],
+      answerTimer: null,
       statsTimer: null,
       lastBytes: 0,
       lastTimestampMs: 0,
@@ -607,6 +618,16 @@ export class P2PScreenShareManager {
           JSON.stringify({ role: 'host', sdp: pc.localDescription } satisfies SignalEnvelope),
         );
       }
+      // If the viewer never answers (e.g. official Backspace client without
+      // Balacopapo P2P screen share), free the GPU encoder slot cleanly.
+      session.answerTimer = setTimeout(() => {
+        session.answerTimer = null;
+        if (this.outboundSessions.get(viewerUserId) !== session) return;
+        if (session.pc.signalingState === 'have-local-offer' && session.pc.connectionState !== 'connected') {
+          this.unsupportedViewers.add(viewerUserId);
+          this.closeOutboundSession(viewerUserId, false);
+        }
+      }, 12_000);
     } catch {
       this.closeOutboundSession(viewerUserId, false);
     }
@@ -1019,6 +1040,10 @@ export class P2PScreenShareManager {
     const session = this.outboundSessions.get(viewerUserId);
     if (!session) return;
     this.outboundSessions.delete(viewerUserId);
+    if (session.answerTimer) {
+      clearTimeout(session.answerTimer);
+      session.answerTimer = null;
+    }
     if (session.statsTimer) clearInterval(session.statsTimer);
     if (notifyRemote && this.sendSignal) {
       this.sendSignal(

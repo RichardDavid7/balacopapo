@@ -1650,12 +1650,12 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         </div>
       )}
 
-      {/* LIVE badge + Viewers badge + Point-on-stream toggle + Remote control + Dock flip */}
+      {/* LIVE badge + Viewers badge + (when focused) Point-on-stream + Remote control + Dock flip */}
       {!isImmersiveControl && (
       <div
         data-testid="stream-toolbar"
         {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
-        className={`absolute ${toolbarPositionClass} ${toolbarMaxWidthClass} rounded-xl bg-black/75 backdrop-blur-md border border-white/15 px-2 py-1 shadow-lg flex items-center gap-1.5 flex-wrap transition-opacity duration-300 ease-out ${toolbarVisibilityClass}`}
+        className={`absolute ${toolbarPositionClass} ${toolbarMaxWidthClass} rounded-xl bg-black/75 backdrop-blur-md border border-white/15 ${large ? 'px-2 py-1 gap-1.5' : 'px-1.5 py-0.5 gap-1'} shadow-lg flex items-center flex-wrap transition-opacity duration-300 ease-out ${toolbarVisibilityClass}`}
       >
         {!isPointingActive && (
           <div className="px-1.5 py-0.5 bg-accent-rose rounded text-[11px] font-bold text-white uppercase tracking-wide">
@@ -1669,18 +1669,18 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           >
             {/* i18n-check: allow-literal "P2P" is the protocol acronym */}
             <span>P2P</span>
-            {activeP2PMetrics.route !== 'unknown' && (
+            {large && activeP2PMetrics.route !== 'unknown' && (
               <span>
                 • {t(`voice:streamSettings.p2pDirect.route.${activeP2PMetrics.route}`)}
               </span>
             )}
-            {activeP2PMetrics.rttMs !== null && (
+            {large && activeP2PMetrics.rttMs !== null && (
               <span>
                 {/* i18n-check: allow-literal SI millisecond unit */}
                 • {`${activeP2PMetrics.rttMs}ms`}
               </span>
             )}
-            {activeP2PMetrics.bitrateKbps !== null && activeP2PMetrics.bitrateKbps > 0 && (
+            {large && activeP2PMetrics.bitrateKbps !== null && activeP2PMetrics.bitrateKbps > 0 && (
               <span>
                 {/* i18n-check: allow-literal bitrate unit */}
                 • {`${(activeP2PMetrics.bitrateKbps / 1000).toFixed(1)} Mbps`}
@@ -1710,7 +1710,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             {viewersOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute left-0 ${toolbarPlacement === 'bottom' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-30 min-w-[180px] max-w-[240px] rounded-lg bg-surface-elevated/95 backdrop-blur-md border border-border-soft shadow-xl p-2 space-y-1.5`}
+                className={`absolute left-0 ${toolbarPlacement === 'bottom' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-30 min-w-[180px] max-w-[240px] rounded-lg glass shadow-xl p-2 space-y-1.5`}
               >
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-txt-tertiary px-1">
                   {t('voice:stream.viewersHeading', { n: watcherList.length })}
@@ -1730,7 +1730,10 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             )}
           </div>
         )}
-        {hasVideo && isWatching && (
+        {(large || pointMode || isControllingThisStream) && hasVideo && isWatching && !isPointingActive && (
+          <span className="w-px h-3.5 bg-white/15 mx-0.5 flex-shrink-0" aria-hidden="true" />
+        )}
+        {(large || pointMode) && hasVideo && isWatching && (
           <button
             type="button"
             onClick={(e) => {
@@ -1757,7 +1760,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             <span>{t('voice:stream.pointMode')}</span>
           </button>
         )}
-        {!isPointingActive && !isLocal && hasVideo && isWatching && (
+        {(large || isControllingThisStream) && !isPointingActive && !isLocal && hasVideo && isWatching && (
           rcControllingHost?.hostUserId === userId ? (
             <>
               {hasRemoteMouse && (
@@ -1885,7 +1888,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             </div>
           )
         )}
-        {!isPointingActive && isLocal && hasVideo && (
+        {(large || rcActiveCount > 0) && !isPointingActive && isLocal && hasVideo && (
           <div className="relative flex items-center gap-1.5">
             <button
               type="button"
@@ -1946,7 +1949,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             {zoom.toFixed(1)}x
           </button>
         )}
-        {hasVideo && isWatching && (
+        {large && hasVideo && isWatching && (
           <button
             type="button"
             data-testid="flip-stream-toolbar-btn"

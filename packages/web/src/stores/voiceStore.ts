@@ -51,6 +51,38 @@ export interface ActiveOverlaySoundboardClip {
 
 const overlaySoundboardTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+interface ActiveUserSoundboardClipEntry {
+  emoji: string;
+  name: string;
+  until: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const activeUserSoundboardClips = new Map<string, Map<string, ActiveUserSoundboardClipEntry>>();
+let userSoundboardClipSeq = 0;
+
+function clearAllUserSoundboardClips(): void {
+  for (const clips of activeUserSoundboardClips.values()) {
+    for (const entry of clips.values()) {
+      clearTimeout(entry.timer);
+    }
+  }
+  activeUserSoundboardClips.clear();
+}
+
+function summarizeUserSoundboardClips(
+  clips: Map<string, ActiveUserSoundboardClipEntry>,
+): { emoji: string; name: string; until: number } | null {
+  let latest: { emoji: string; name: string; until: number } | null = null;
+  let maxUntil = 0;
+  for (const entry of clips.values()) {
+    if (entry.until > maxUntil) maxUntil = entry.until;
+    latest = { emoji: entry.emoji, name: entry.name, until: maxUntil };
+  }
+  if (latest) latest.until = maxUntil;
+  return latest;
+}
+
 function clearOverlaySoundboardTimer(id: string): void {
   const existing = overlaySoundboardTimers.get(id);
   if (existing) {
@@ -156,7 +188,9 @@ export interface VoiceState {
   inputVolume: number;  // 0-200 (100 = default)
   outputVolume: number; // 0-200 (100 = default)
   inputDeviceId: string;
+  inputDeviceLabel: string | null;
   outputDeviceId: string;
+  outputDeviceLabel: string | null;
   cameraDeviceId: string | null; // null = auto-select on next camera enable
   mirrorLocalCamera: boolean;
   cameraQuality: '720p30' | '1080p30' | '720p60' | '1080p60';
@@ -209,7 +243,9 @@ export interface VoiceState {
   setSoundboardSoundMuted: (soundId: string, muted: boolean) => void;
   setSoundboardSoundsMuted: (soundIds: readonly string[], muted: boolean) => void;
   activeSoundboardUsers: Map<string, { emoji: string; name: string; until: number }>;
-  markUserPlayingSoundboard: (userId: string, emoji: string, name: string, durationMs: number) => void;
+  markUserPlayingSoundboard: (userId: string, emoji: string, name: string, durationMs: number, clipId?: string) => string;
+  extendUserPlayingSoundboard: (userId: string, clipId: string, durationMs: number) => void;
+  unmarkUserPlayingSoundboard: (userId: string, clipId: string) => void;
   activeSoundboardClips: Map<string, number>;
   tryStartSoundboardClip: (soundId: string, durationMs: number, maxConcurrent: number) => boolean;
   finishSoundboardClip: (soundId: string) => void;
@@ -268,8 +304,8 @@ export interface VoiceState {
   setIsLiveKitConnected: (connected: boolean) => void;
   setInputVolume: (volume: number) => void;
   setOutputVolume: (volume: number) => void;
-  setInputDevice: (deviceId: string) => void;
-  setOutputDevice: (deviceId: string) => void;
+  setInputDevice: (deviceId: string, label?: string | null) => void;
+  setOutputDevice: (deviceId: string, label?: string | null) => void;
   setCameraDeviceId: (deviceId: string | null) => void;
   setMirrorLocalCamera: (mirror: boolean) => void;
   setCameraQuality: (quality: '720p30' | '1080p30' | '720p60' | '1080p60') => void;
@@ -393,7 +429,9 @@ export const useVoiceStore = create<VoiceState>()(
       inputVolume: 100,
       outputVolume: 100,
       inputDeviceId: 'default',
+      inputDeviceLabel: null,
       outputDeviceId: 'default',
+      outputDeviceLabel: null,
       cameraDeviceId: null,
       mirrorLocalCamera: true,
       cameraQuality: '1080p30',
@@ -460,23 +498,81 @@ export const useVoiceStore = create<VoiceState>()(
         });
       },
       activeSoundboardUsers: new Map(),
-      markUserPlayingSoundboard: (userId, emoji, name, durationMs) => {
-        const clampedMs = Math.max(600, Math.min(15_000, Math.round(durationMs || 2000)));
+      markUserPlayingSoundboard: (userId, emoji, name, durationMs, clipId) => {
+        const id = clipId ?? `sb-${++userSoundboardClipSeq}`;
+        const clampedMs = Math.max(600, Math.min(120_000, Math.round(durationMs || 2000)));
         const until = Date.now() + clampedMs;
-        set((state) => {
-          const next = new Map(state.activeSoundboardUsers);
-          next.set(userId, { emoji, name, until });
-          return { activeSoundboardUsers: next };
-        });
-        setTimeout(() => {
+
+        let userClips = activeUserSoundboardClips.get(userId);
+        if (!userClips) {
+          userClips = new Map();
+          activeUserSoundboardClips.set(userId, userClips);
+        }
+        const existing = userClips.get(id);
+        if (existing) clearTimeout(existing.timer);
+
+        const removeClip = () => {
+          const clips = activeUserSoundboardClips.get(userId);
+          if (!clips || !clips.has(id)) return;
+          const entry = clips.get(id);
+          if (entry) clearTimeout(entry.timer);
+          clips.delete(id);
+          if (clips.size === 0) {
+            activeUserSoundboardClips.delete(userId);
+          }
           set((state) => {
-            const current = state.activeSoundboardUsers.get(userId);
-            if (!current || current.until > Date.now() + 50) return state;
             const next = new Map(state.activeSoundboardUsers);
-            next.delete(userId);
+            const summary = clips.size > 0 ? summarizeUserSoundboardClips(clips) : null;
+            if (summary) next.set(userId, summary);
+            else next.delete(userId);
             return { activeSoundboardUsers: next };
           });
-        }, clampedMs + 80);
+        };
+
+        const timer = setTimeout(removeClip, clampedMs + 120);
+        userClips.set(id, { emoji, name, until, timer });
+
+        set((state) => {
+          const next = new Map(state.activeSoundboardUsers);
+          const summary = summarizeUserSoundboardClips(userClips!);
+          if (summary) next.set(userId, summary);
+          return { activeSoundboardUsers: next };
+        });
+        return id;
+      },
+      extendUserPlayingSoundboard: (userId, clipId, durationMs) => {
+        const userClips = activeUserSoundboardClips.get(userId);
+        const entry = userClips?.get(clipId);
+        if (!userClips || !entry) return;
+        const clampedMs = Math.max(400, Math.min(120_000, Math.round(durationMs || 2000)));
+        clearTimeout(entry.timer);
+        entry.until = Date.now() + clampedMs;
+        entry.timer = setTimeout(() => {
+          get().unmarkUserPlayingSoundboard(userId, clipId);
+        }, clampedMs + 120);
+        set((state) => {
+          const next = new Map(state.activeSoundboardUsers);
+          const summary = summarizeUserSoundboardClips(userClips);
+          if (summary) next.set(userId, summary);
+          return { activeSoundboardUsers: next };
+        });
+      },
+      unmarkUserPlayingSoundboard: (userId, clipId) => {
+        const userClips = activeUserSoundboardClips.get(userId);
+        const entry = userClips?.get(clipId);
+        if (!userClips || !entry) return;
+        clearTimeout(entry.timer);
+        userClips.delete(clipId);
+        if (userClips.size === 0) {
+          activeUserSoundboardClips.delete(userId);
+        }
+        set((state) => {
+          const next = new Map(state.activeSoundboardUsers);
+          const summary = userClips.size > 0 ? summarizeUserSoundboardClips(userClips) : null;
+          if (summary) next.set(userId, summary);
+          else next.delete(userId);
+          return { activeSoundboardUsers: next };
+        });
       },
       activeSoundboardClips: new Map(),
       tryStartSoundboardClip: (soundId, durationMs, maxConcurrent) => {
@@ -792,9 +888,27 @@ export const useVoiceStore = create<VoiceState>()(
       },
       setOutputVolume: (volume) => set({ outputVolume: volume }),
       
-      setInputDevice: (deviceId) => set({ inputDeviceId: deviceId }),
+      setInputDevice: (deviceId, label) => set((state) => ({
+        inputDeviceId: deviceId,
+        inputDeviceLabel: deviceId === 'default'
+          ? null
+          : label !== undefined
+            ? (label?.trim() || null)
+            : state.inputDeviceId === deviceId
+              ? state.inputDeviceLabel
+              : null,
+      })),
 
-      setOutputDevice: (deviceId) => set({ outputDeviceId: deviceId }),
+      setOutputDevice: (deviceId, label) => set((state) => ({
+        outputDeviceId: deviceId,
+        outputDeviceLabel: deviceId === 'default'
+          ? null
+          : label !== undefined
+            ? (label?.trim() || null)
+            : state.outputDeviceId === deviceId
+              ? state.outputDeviceLabel
+              : null,
+      })),
 
       setCameraDeviceId: (deviceId) => set({ cameraDeviceId: deviceId }),
       setMirrorLocalCamera: (mirror) => set({ mirrorLocalCamera: mirror }),
@@ -806,27 +920,63 @@ export const useVoiceStore = create<VoiceState>()(
       pruneStaleDevices: async () => {
         try {
           const devs = await navigator.mediaDevices.enumerateDevices();
-          // Firefox/Safari hide deviceIds pre-permission. If the enumerated set for a
-          // kind has zero non-empty deviceIds, skip pruning that kind — we cannot
-          // distinguish "stale" from "obscured".
-          const audioInIds = new Set(
-            devs.filter(d => d.kind === 'audioinput' && d.deviceId).map(d => d.deviceId)
-          );
-          const audioOutIds = new Set(
-            devs.filter(d => d.kind === 'audiooutput' && d.deviceId).map(d => d.deviceId)
-          );
+          // Pre-permission, Chromium/Electron often returns only pseudo-devices
+          // ('default', 'communications') with empty labels while hiding real
+          // concrete deviceIds. Only prune when concrete deviceIds are visible
+          // so startup never wipes the user's saved microphone back to 'default'.
+          const isConcreteId = (id: string) => Boolean(id && id !== 'default' && id !== 'communications');
+          const normalizeLabel = (label: string) =>
+            label.replace(/^(?:Default|Communications|Padrão|Comunicações)\s*-\s*/i, '').trim().toLowerCase();
+
+          const concreteAudioIn = devs.filter((d) => d.kind === 'audioinput' && isConcreteId(d.deviceId));
+          const concreteAudioOut = devs.filter((d) => d.kind === 'audiooutput' && isConcreteId(d.deviceId));
           const videoInIds = new Set(
-            devs.filter(d => d.kind === 'videoinput' && d.deviceId).map(d => d.deviceId)
+            devs.filter((d) => d.kind === 'videoinput' && d.deviceId).map((d) => d.deviceId),
           );
 
           const s = get();
           const next: Partial<VoiceState> = {};
-          if (audioInIds.size > 0 && s.inputDeviceId !== 'default' && !audioInIds.has(s.inputDeviceId)) {
-            next.inputDeviceId = 'default';
+
+          if (concreteAudioIn.length > 0 && s.inputDeviceId !== 'default') {
+            const exact = concreteAudioIn.find((d) => d.deviceId === s.inputDeviceId);
+            if (exact) {
+              if (!s.inputDeviceLabel && exact.label?.trim()) {
+                next.inputDeviceLabel = exact.label.trim();
+              }
+            } else if (s.inputDeviceLabel) {
+              const targetLabel = normalizeLabel(s.inputDeviceLabel);
+              const byLabel = concreteAudioIn.find((d) => d.label && normalizeLabel(d.label) === targetLabel);
+              if (byLabel) {
+                next.inputDeviceId = byLabel.deviceId;
+                next.inputDeviceLabel = byLabel.label.trim();
+              } else {
+                next.inputDeviceId = 'default';
+              }
+            } else {
+              next.inputDeviceId = 'default';
+            }
           }
-          if (audioOutIds.size > 0 && s.outputDeviceId !== 'default' && !audioOutIds.has(s.outputDeviceId)) {
-            next.outputDeviceId = 'default';
+
+          if (concreteAudioOut.length > 0 && s.outputDeviceId !== 'default') {
+            const exact = concreteAudioOut.find((d) => d.deviceId === s.outputDeviceId);
+            if (exact) {
+              if (!s.outputDeviceLabel && exact.label?.trim()) {
+                next.outputDeviceLabel = exact.label.trim();
+              }
+            } else if (s.outputDeviceLabel) {
+              const targetLabel = normalizeLabel(s.outputDeviceLabel);
+              const byLabel = concreteAudioOut.find((d) => d.label && normalizeLabel(d.label) === targetLabel);
+              if (byLabel) {
+                next.outputDeviceId = byLabel.deviceId;
+                next.outputDeviceLabel = byLabel.label.trim();
+              } else {
+                next.outputDeviceId = 'default';
+              }
+            } else {
+              next.outputDeviceId = 'default';
+            }
           }
+
           if (videoInIds.size > 0 && s.cameraDeviceId !== null && !videoInIds.has(s.cameraDeviceId)) {
             next.cameraDeviceId = null;
           }
@@ -1086,7 +1236,10 @@ export const useVoiceStore = create<VoiceState>()(
           watchingStreams: new Set(),
           unwatchedCameras: new Set(),
           streamWatchers: new Map(),
-          activeSoundboardUsers: new Map(),
+          activeSoundboardUsers: (() => {
+            clearAllUserSoundboardClips();
+            return new Map();
+          })(),
           activeSoundboardClips: new Map(),
           activeOverlaySoundboardClips: (() => {
             clearAllOverlaySoundboardTimers();
@@ -1115,7 +1268,9 @@ export const useVoiceStore = create<VoiceState>()(
         inputVolume: 100,
         outputVolume: 100,
         inputDeviceId: 'default',
+        inputDeviceLabel: null,
         outputDeviceId: 'default',
+        outputDeviceLabel: null,
         cameraDeviceId: null,
       mirrorLocalCamera: true,
       cameraQuality: '1080p30',
@@ -1135,7 +1290,10 @@ export const useVoiceStore = create<VoiceState>()(
         watchingStreams: new Set(),
         unwatchedCameras: new Set(),
         streamWatchers: new Map(),
-        activeSoundboardUsers: new Map(),
+        activeSoundboardUsers: (() => {
+          clearAllUserSoundboardClips();
+          return new Map();
+        })(),
         activeSoundboardClips: new Map(),
         activeOverlaySoundboardClips: (() => {
           clearAllOverlaySoundboardTimers();
@@ -1243,7 +1401,9 @@ export const useVoiceStore = create<VoiceState>()(
         inputVolume: state.inputVolume,
         outputVolume: state.outputVolume,
         inputDeviceId: state.inputDeviceId,
+        inputDeviceLabel: state.inputDeviceLabel,
         outputDeviceId: state.outputDeviceId,
+        outputDeviceLabel: state.outputDeviceLabel,
         cameraDeviceId: state.cameraDeviceId,
         mirrorLocalCamera: state.mirrorLocalCamera,
         cameraQuality: state.cameraQuality,

@@ -407,8 +407,10 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
       : sound.fileUrl;
 
     const myUserId = getMyUserIdForOrigin(origin);
+    const clipInstanceId = `${sound.id}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+    const fallbackDurationMs = Math.max(1200, (sound.durationMs > 0 ? sound.durationMs : 4000) + 1500);
     if (myUserId && !soundboardMuted) {
-      markUserPlayingSoundboard(myUserId, sound.emoji, sound.name, sound.durationMs);
+      markUserPlayingSoundboard(myUserId, sound.emoji, sound.name, fallbackDurationMs, clipInstanceId);
     }
 
     const clipScale = Math.max(0, Math.min(1, (sound.volumeOverride ?? 100) / 100));
@@ -421,14 +423,21 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
         .then((res) => {
           if (!res) {
             finishSoundboardClip(sound.id);
+            if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
             return;
+          }
+          const realDurationMs = res.source.buffer ? Math.ceil(res.source.buffer.duration * 1000) : sound.durationMs;
+          if (myUserId && realDurationMs > 0) {
+            useVoiceStore.getState().extendUserPlayingSoundboard(myUserId, clipInstanceId, realDurationMs + 350);
           }
           res.source.addEventListener('ended', () => {
             finishSoundboardClip(sound.id);
+            if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
           });
         })
         .catch(() => {
           finishSoundboardClip(sound.id);
+          if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
         });
     } else {
       // Local audio is muted/deafened so playSoundUrl won't fire `ended`; release
@@ -436,6 +445,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
       const releaseMs = Math.max(400, Math.min(sound.durationMs > 0 ? sound.durationMs : 1500, 3000));
       setTimeout(() => {
         finishSoundboardClip(sound.id);
+        if (myUserId) useVoiceStore.getState().unmarkUserPlayingSoundboard(myUserId, clipInstanceId);
       }, releaseMs);
     }
 

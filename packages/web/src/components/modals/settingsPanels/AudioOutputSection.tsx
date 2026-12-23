@@ -141,7 +141,8 @@ function AudioOutputSectionInner() {
     : outputLabels.get(outputDeviceId) ?? systemDefaultLabel;
 
   const handleSelect = (id: string) => {
-    setOutputDevice(id);
+    const rawLabel = id === 'default' ? null : (outputs.find((d) => d.deviceId === id)?.label ?? null);
+    setOutputDevice(id, rawLabel);
     AudioManager.getInstance().setOutputDevice(id).catch(() => {});
     setListOpen(false);
   };

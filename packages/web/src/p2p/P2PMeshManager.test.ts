@@ -191,4 +191,24 @@ describe('P2PMeshManager reliability fixes', () => {
     expect(pc.rollbackCount).toBe(1);
     expect(emitted.some((e) => e.kind === 'answer' && e.target === 'user-a')).toBe(true);
   });
+
+  it('stops retrying and closes idle PC when a non-P2P peer (e.g. Backspace client) never replies', async () => {
+    const mgr = P2PMeshManager.getInstance();
+    mgr.syncRoomPeers('user-a', 'ch:room-1', ['backspace-user']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeRTCPeerConnection.instances).toHaveLength(1);
+
+    // Advance past all 3 watchdog attempts (3.5s + 5.5s + 8.5s = 17.5s) + extra 30s
+    await vi.advanceTimersByTimeAsync(50_000);
+
+    // Must NOT have rebuilt RTCPeerConnection in an infinite loop
+    expect(FakeRTCPeerConnection.instances).toHaveLength(1);
+    expect(FakeRTCPeerConnection.instances[0]!.connectionState).toBe('closed');
+    expect(useP2PStore.getState().peers['backspace-user']).toBeUndefined();
+
+    // Subsequent syncRoomPeers while the peer stays in the room must NOT re-open P2P
+    mgr.syncRoomPeers('user-a', 'ch:room-1', ['backspace-user']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeRTCPeerConnection.instances).toHaveLength(1);
+  });
 });

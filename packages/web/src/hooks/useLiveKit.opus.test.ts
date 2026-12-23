@@ -38,6 +38,22 @@ describe('Opus audio publish options & store clamping', () => {
     });
   });
 
+  it('disables RED on low-bitrate (< 48 kbps) constrained mono channels to prevent unilateral decode drops', () => {
+    const opts = buildAudioPublishOptions({
+      audioMode: 'voice',
+      audioStereo: false,
+      audioBitrate: 32,
+    });
+    expect(opts).toEqual({
+      name: 'microphone',
+      source: Track.Source.Microphone,
+      audioPreset: { maxBitrate: 32_000 },
+      dtx: true,
+      red: false,
+      forceStereo: false,
+    });
+  });
+
   it('disables RED when stereo is enabled in voice mode and sets forceStereo', () => {
     const opts = buildAudioPublishOptions({
       audioMode: 'voice',

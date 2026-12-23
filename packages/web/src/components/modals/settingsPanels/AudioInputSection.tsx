@@ -195,7 +195,8 @@ export function AudioInputSection() {
     : null;
 
   const handleSelect = (id: string) => {
-    setInputDevice(id);
+    const rawLabel = id === 'default' ? null : (inputs.find((d) => d.deviceId === id)?.label ?? null);
+    setInputDevice(id, rawLabel);
     const am = AudioManager.getInstance();
     if (am.hasActiveStream?.() || am.isMicLoopbackActive?.() || isInVoiceRoom(useVoiceStore.getState())) {
       am.setInputDevice(id).catch(() => {});

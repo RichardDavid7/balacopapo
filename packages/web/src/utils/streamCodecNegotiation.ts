@@ -47,6 +47,28 @@ const CODEC_MIME_MAP: Record<PublishedVideoCodec, string> = {
   vp8: 'video/VP8',
 };
 
+/**
+ * Media-source MIME+codec strings for `navigator.mediaCapabilities.decodingInfo({ type: 'media-source' })`.
+ * Chromium's `type: 'webrtc'` decodingInfo often under-reports `powerEfficient` for H.265/H.264/AV1,
+ * whereas `type: 'media-source'` queries the GPU video decoder (DXVA/NVDEC/VAAPI/VideoToolbox) reliably.
+ */
+const MEDIA_SOURCE_DECODE_MIMES: Record<PublishedVideoCodec, readonly string[]> = {
+  av1: ['video/mp4; codecs="av01.0.08M.08"'],
+  h265: ['video/mp4; codecs="hev1.1.6.L120.90"', 'video/mp4; codecs="hvc1.1.6.L120.90"'],
+  vp9: ['video/webm; codecs="vp09.00.41.08"'],
+  h264: ['video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="avc1.42E01F"'],
+  vp8: ['video/webm; codecs="vp8"'],
+};
+
+/** WebCodecs codec strings used as a secondary HW-encoder probe when WebRTC encodingInfo omits powerEfficient. */
+const WEBCODECS_ENCODE_STRINGS: Record<PublishedVideoCodec, readonly string[]> = {
+  av1: ['av01.0.08M.08'],
+  h265: ['hev1.1.6.L120.90', 'hvc1.1.6.L120.90'],
+  vp9: ['vp09.00.41.08'],
+  h264: ['avc1.640028', 'avc1.42E01F'],
+  vp8: ['vp8'],
+};
+
 export function formatCodecLabel(codec: PublishedVideoCodec): string {
   switch (codec) {
     case 'av1': return 'AV1';
@@ -86,9 +108,32 @@ export function resetLocalCodecCapabilitiesCache(): void {
   cachedLocalCaps = null;
 }
 
+function extractRtpCodecFmtps(
+  caps: RTCRtpCapabilities | null | undefined,
+): Map<PublishedVideoCodec, string[]> {
+  const map = new Map<PublishedVideoCodec, string[]>();
+  if (!caps?.codecs) return map;
+  for (const entry of caps.codecs) {
+    const mapped = mimeToCodec(entry.mimeType);
+    if (!mapped) continue;
+    const list = map.get(mapped) ?? [];
+    if (entry.sdpFmtpLine && !list.includes(entry.sdpFmtpLine)) {
+      list.push(entry.sdpFmtpLine);
+    }
+    map.set(mapped, list);
+  }
+  return map;
+}
+
 /**
- * Probes local WebRTC encode/decode codecs and checks `navigator.mediaCapabilities`
- * (`powerEfficient: true`) to identify true hardware acceleration (NVENC/NVDEC, etc.).
+ * Probes local WebRTC encode/decode codecs and checks hardware acceleration
+ * across three complementary signals (NVENC/NVDEC, AMF, QuickSync, VideoToolbox):
+ *   1. `navigator.mediaCapabilities.encodingInfo/decodingInfo({ type: 'webrtc' })`
+ *      using the real `sdpFmtpLine` profiles advertised by `RTCRtpSender`/`RTCRtpReceiver`.
+ *   2. `navigator.mediaCapabilities.decodingInfo({ type: 'media-source' })` (`powerEfficient`)
+ *      for reliable GPU decode detection.
+ *   3. Electron Desktop GPU probe (`probeNativeStreamEngine`) + WebCodecs `VideoEncoder`
+ *      (`hardwareAcceleration: 'prefer-hardware'`) when WebRTC `encodingInfo` under-reports HW.
  */
 export async function probeLocalCodecCapabilities(): Promise<ParticipantCodecCapabilities> {
   if (cachedLocalCaps) return cachedLocalCaps;
@@ -104,35 +149,85 @@ export async function probeLocalCodecCapabilities(): Promise<ParticipantCodecCap
 
   const encode = extractRtpCodecs(senderCaps);
   const decode = extractRtpCodecs(receiverCaps);
+  const encodeFmtps = extractRtpCodecFmtps(senderCaps);
+  const decodeFmtps = extractRtpCodecFmtps(receiverCaps);
 
   // Fallback for environments where RTCRtpSender/Receiver.getCapabilities is absent (e.g. jsdom)
   if (encode.length === 0) encode.push('h264', 'vp9', 'vp8');
   if (decode.length === 0) decode.push('h264', 'vp9', 'vp8');
 
-  const encodeHw: PublishedVideoCodec[] = [];
-  const decodeHw: PublishedVideoCodec[] = [];
+  const encodeHwSet = new Set<PublishedVideoCodec>();
+  const decodeHwSet = new Set<PublishedVideoCodec>();
 
   const mc = typeof navigator !== 'undefined' ? navigator.mediaCapabilities : undefined;
 
   if (mc && typeof mc.encodingInfo === 'function') {
     await Promise.all(
       encode.map(async (codec) => {
-        try {
-          const info = await mc.encodingInfo({
-            type: 'webrtc',
-            video: {
+        const fmtps = encodeFmtps.get(codec) ?? [];
+        const queries: Array<string | undefined> = fmtps.length > 0 ? [...fmtps.slice(0, 4), undefined] : [undefined];
+        for (const sdpFmtpLine of queries) {
+          try {
+            const videoCfg: VideoConfiguration & { sdpFmtpLine?: string } = {
               contentType: CODEC_MIME_MAP[codec],
               width: 1920,
               height: 1080,
               bitrate: 6_000_000,
               framerate: 60,
-            },
-          });
-          if (info.supported && info.powerEfficient) {
-            encodeHw.push(codec);
+              ...(sdpFmtpLine ? { sdpFmtpLine } : {}),
+            };
+            const info = await mc.encodingInfo({ type: 'webrtc', video: videoCfg });
+            if (info.supported && info.powerEfficient) {
+              encodeHwSet.add(codec);
+              break;
+            }
+          } catch {
+            // Ignore unsupported MIME / platform errors
           }
-        } catch {
-          // Ignore unsupported MIME / platform errors
+        }
+      }),
+    );
+  }
+
+  // Secondary HW encode signal on Desktop (Electron): native GPU encoder probe
+  // (NVENC / AMF / QuickSync / VideoToolbox) confirms real hardware H.265 / H.264.
+  if (typeof window !== 'undefined' && typeof window.backspace?.probeNativeStreamEngine === 'function') {
+    try {
+      const nativeProbe = await window.backspace.probeNativeStreamEngine();
+      if (nativeProbe?.gpuEncoderHevc && encode.includes('h265')) {
+        encodeHwSet.add('h265');
+      }
+      if (nativeProbe?.gpuEncoderH264 && encode.includes('h264')) {
+        encodeHwSet.add('h264');
+      }
+    } catch {
+      // Best effort
+    }
+  }
+
+  // Tertiary HW encode probe via WebCodecs when WebRTC encodingInfo reported zero HW encoders.
+  if (encodeHwSet.size === 0 && typeof VideoEncoder !== 'undefined' && typeof VideoEncoder.isConfigSupported === 'function') {
+    await Promise.all(
+      encode.map(async (codec) => {
+        // Only probe codecs that commonly have dedicated GPU encoders (avoid SW-only false positives)
+        if (codec === 'vp8') return;
+        for (const codecStr of WEBCODECS_ENCODE_STRINGS[codec]) {
+          try {
+            const res = await VideoEncoder.isConfigSupported({
+              codec: codecStr,
+              width: 1920,
+              height: 1080,
+              bitrate: 6_000_000,
+              framerate: 60,
+              hardwareAcceleration: 'prefer-hardware',
+            });
+            if (res?.supported) {
+              encodeHwSet.add(codec);
+              break;
+            }
+          } catch {
+            // Ignore unsupported codec string
+          }
         }
       }),
     );
@@ -141,22 +236,48 @@ export async function probeLocalCodecCapabilities(): Promise<ParticipantCodecCap
   if (mc && typeof mc.decodingInfo === 'function') {
     await Promise.all(
       decode.map(async (codec) => {
-        try {
-          const info = await mc.decodingInfo({
-            type: 'webrtc',
-            video: {
+        // 1. WebRTC decodingInfo with real sdpFmtpLine profiles
+        const fmtps = decodeFmtps.get(codec) ?? [];
+        const queries: Array<string | undefined> = fmtps.length > 0 ? [...fmtps.slice(0, 4), undefined] : [undefined];
+        for (const sdpFmtpLine of queries) {
+          try {
+            const videoCfg: VideoConfiguration & { sdpFmtpLine?: string } = {
               contentType: CODEC_MIME_MAP[codec],
               width: 1920,
               height: 1080,
               bitrate: 6_000_000,
               framerate: 60,
-            },
-          });
-          if (info.supported && info.powerEfficient) {
-            decodeHw.push(codec);
+              ...(sdpFmtpLine ? { sdpFmtpLine } : {}),
+            };
+            const info = await mc.decodingInfo({ type: 'webrtc', video: videoCfg });
+            if (info.supported && info.powerEfficient) {
+              decodeHwSet.add(codec);
+              return;
+            }
+          } catch {
+            // Ignore
           }
-        } catch {
-          // Ignore unsupported MIME / platform errors
+        }
+        // 2. Fallback to media-source decodingInfo for reliable GPU NVDEC/DXVA/VAAPI detection
+        for (const contentType of MEDIA_SOURCE_DECODE_MIMES[codec]) {
+          try {
+            const info = await mc.decodingInfo({
+              type: 'media-source',
+              video: {
+                contentType,
+                width: 1920,
+                height: 1080,
+                bitrate: 6_000_000,
+                framerate: 60,
+              },
+            });
+            if (info.supported && info.powerEfficient) {
+              decodeHwSet.add(codec);
+              return;
+            }
+          } catch {
+            // Ignore
+          }
         }
       }),
     );
@@ -164,9 +285,9 @@ export async function probeLocalCodecCapabilities(): Promise<ParticipantCodecCap
 
   cachedLocalCaps = {
     encode,
-    encodeHw,
+    encodeHw: Array.from(encodeHwSet),
     decode,
-    decodeHw,
+    decodeHw: Array.from(decodeHwSet),
   };
   return cachedLocalCaps;
 }

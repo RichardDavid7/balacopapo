@@ -347,6 +347,34 @@ export function SoundboardManagerPanel({
     }
   };
 
+  const handleMoveFolder = async (folderName: string, direction: -1 | 1) => {
+    const entries = Array.from(folderMap.entries());
+    const idx = entries.findIndex(([name]) => name === folderName);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= entries.length) return;
+
+    const swapped = [...entries];
+    const tmp = swapped[idx]!;
+    swapped[idx] = swapped[targetIdx]!;
+    swapped[targetIdx] = tmp;
+
+    const prevSounds = sounds;
+    const next = [...ungrouped, ...swapped.flatMap(([, items]) => items)];
+    setSounds(next);
+
+    try {
+      const client = getApiForOrigin(origin);
+      await client.soundboard.reorder(
+        scopeType,
+        scopeId,
+        next.map((s) => s.id),
+      );
+    } catch {
+      setSounds(prevSounds);
+      addToast(t('soundboard.reorderFailed'), 'warning');
+    }
+  };
+
   const ungrouped = sounds.filter((s) => !s.folder?.trim());
   const folderMap = new Map<string, SoundboardSound[]>();
   for (const s of sounds) {
@@ -718,7 +746,7 @@ export function SoundboardManagerPanel({
           <div className="space-y-3">
             {ungrouped.length > 0 && renderRows(ungrouped, null)}
 
-            {Array.from(folderMap.entries()).map(([folderName, folderSounds]) => {
+            {Array.from(folderMap.entries()).map(([folderName, folderSounds], folderIdx, allFolders) => {
               const isCollapsed = collapsedFolders.has(folderName);
               return (
                 <div
@@ -798,6 +826,34 @@ export function SoundboardManagerPanel({
                           <span className="text-xs text-txt-tertiary shrink-0">{folderSounds.length}</span>
                         </button>
                         <div className="flex items-center gap-1 shrink-0">
+                          {canManage && allFolders.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={folderIdx === 0}
+                                onClick={() => void handleMoveFolder(folderName, -1)}
+                                className="p-1.5 rounded-md text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover disabled:opacity-30 transition-colors cursor-pointer"
+                                aria-label={t('soundboard.moveUp')}
+                                title={t('soundboard.moveUp')}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 19V5M5 12l7-7 7 7" />
+                                </svg>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={folderIdx === allFolders.length - 1}
+                                onClick={() => void handleMoveFolder(folderName, 1)}
+                                className="p-1.5 rounded-md text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover disabled:opacity-30 transition-colors cursor-pointer"
+                                aria-label={t('soundboard.moveDown')}
+                                title={t('soundboard.moveDown')}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M19 12l-7 7-7-7" />
+                                </svg>
+                              </button>
+                            </>
+                          )}
                           {canManage && (
                             <button
                               type="button"

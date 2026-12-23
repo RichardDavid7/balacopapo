@@ -338,6 +338,19 @@ export function ScreenShareSetup() {
     void applyStagedCaptureConfig(staged);
   }, [staged, config.height, config.fps, config.mode]);
 
+  // If the user switches between Window-only and Full-system audio while a
+  // window is already staged on Desktop, re-stage it so the WASAPI/PipeWire
+  // audio source matches the newly selected scope before clicking Start.
+  const prevAudioScopeRef = useRef(config.audioScope ?? 'window');
+  useEffect(() => {
+    const nextScope = config.audioScope ?? 'window';
+    if (prevAudioScopeRef.current === nextScope) return;
+    prevAudioScopeRef.current = nextScope;
+    if (!isOpen || !stagedRef.current || !selectedId || !selectedId.startsWith('window:')) return;
+    if (!config.shareAudio || !canListSources) return;
+    void stageSource(selectedId);
+  }, [config.audioScope, config.shareAudio, isOpen, selectedId, canListSources, stageSource]);
+
   // The closed drawer is off-canvas but still in the DOM, so its buttons,
   // sliders and toggle would stay in the tab order: tabbing through the setup
   // screen would move focus into an aria-hidden subtree, which browsers refuse

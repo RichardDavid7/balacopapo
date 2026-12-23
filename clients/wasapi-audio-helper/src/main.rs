@@ -23,7 +23,7 @@ mod win_capture {
     use std::time::Duration;
 
     use windows::core::{implement, IUnknown, Interface, HRESULT, PCWSTR, PROPVARIANT};
-    use windows::Win32::Foundation::{CloseHandle, HWND};
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
     use windows::Win32::Media::Audio::{
         ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
         IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
@@ -47,7 +47,64 @@ mod win_capture {
     };
     use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
     use windows::Win32::System::Variant::VT_BLOB;
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetClassNameW, GetWindowThreadProcessId,
+    };
+
+    /// Resolves the audio-owning PID for a window handle. For UWP / Store apps
+    /// hosted inside `ApplicationFrameHost.exe`, the top-level HWND belongs to
+    /// the frame host while the actual app process owns the child
+    /// `Windows.UI.Core.CoreWindow`. Walking child windows finds that real PID.
+    fn resolve_window_audio_pid(hwnd: HWND) -> u32 {
+        let mut root_pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut root_pid));
+        }
+        if root_pid == 0 {
+            return 0;
+        }
+        let mut class_buf = [0u16; 128];
+        let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
+        if class_len <= 0 {
+            return root_pid;
+        }
+        let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+        if class_name != "ApplicationFrameWindow" {
+            return root_pid;
+        }
+
+        struct ChildSearch {
+            host_pid: u32,
+            found_pid: u32,
+        }
+        unsafe extern "system" fn enum_proc(child: HWND, lparam: LPARAM) -> BOOL {
+            let state = &mut *(lparam.0 as *mut ChildSearch);
+            let mut child_pid: u32 = 0;
+            GetWindowThreadProcessId(child, Some(&mut child_pid));
+            if child_pid != 0 && child_pid != state.host_pid {
+                state.found_pid = child_pid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+
+        let mut search = ChildSearch {
+            host_pid: root_pid,
+            found_pid: 0,
+        };
+        unsafe {
+            let _ = EnumChildWindows(
+                hwnd,
+                Some(enum_proc),
+                LPARAM((&mut search as *mut ChildSearch) as isize),
+            );
+        }
+        if search.found_pid != 0 {
+            search.found_pid
+        } else {
+            root_pid
+        }
+    }
 
     const SAMPLE_RATE: u32 = 48_000;
 
@@ -92,10 +149,7 @@ mod win_capture {
         }
 
         if let Some(h) = hwnd {
-            let mut resolved_pid: u32 = 0;
-            unsafe {
-                GetWindowThreadProcessId(HWND(h as *mut core::ffi::c_void), Some(&mut resolved_pid));
-            }
+            let resolved_pid = resolve_window_audio_pid(HWND(h as *mut core::ffi::c_void));
             if resolved_pid == 0 {
                 return Err("could not resolve PID from HWND".to_string());
             }

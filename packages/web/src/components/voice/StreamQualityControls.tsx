@@ -125,12 +125,12 @@ export function systemAudioSwitch(
   }
 }
 
-const pillBase = 'px-2.5 py-1.5 rounded-full text-[13px] font-medium transition-colors cursor-pointer select-none text-center';
-const pillSelected = 'bg-accent-primary text-white';
-const pillUnselected = 'bg-surface-elevated text-txt-secondary hover:bg-interactive-hover';
+const pillBase = 'px-2.5 py-1.5 rounded-full text-[13px] font-medium border transition-colors cursor-pointer select-none text-center';
+const pillSelected = 'bg-accent-primary border-accent-primary text-white shadow-sm';
+const pillUnselected = 'bg-surface-channel border-border-soft text-txt-primary/85 hover:bg-interactive-hover hover:text-txt-primary';
 
 export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) {
-  void props.showAudioScope;
+  const showAudioScope = props.showAudioScope ?? true;
   const { t } = useTranslation(['voice', 'common']);
   const config = useVoiceStore((s) => s.screenShareConfig);
   const setConfig = useVoiceStore((s) => s.setScreenShareConfig);
@@ -386,9 +386,44 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
           />
         </div>
 
-        {/* Stream audio bitrate & channels (stereo default, 5.1 / 7.1 surround) */}
+        {/* Stream audio scope (window-only vs full system), bitrate & channels */}
         {audioSwitch.checked && (
           <div className="mt-2.5 pt-2.5 border-t border-white/[0.04] space-y-2.5">
+            {showAudioScope && (
+              <div>
+                <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
+                  {t('voice:streamSettings.audioScope.label')}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['window', 'system'] as const).map((scope) => {
+                    const active = (config.audioScope ?? 'window') === scope;
+                    return (
+                      <button
+                        key={scope}
+                        type="button"
+                        onClick={() => setConfig({ audioScope: scope })}
+                        aria-pressed={active}
+                        className={`px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
+                          active
+                            ? 'bg-accent-primary border-accent-primary text-white shadow-sm'
+                            : 'bg-surface-channel border-border-soft text-txt-primary/85 hover:bg-interactive-hover hover:text-txt-primary'
+                        }`}
+                      >
+                        {scope === 'window'
+                          ? t('voice:streamSettings.audioScope.window')
+                          : t('voice:streamSettings.audioScope.system')}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] text-txt-tertiary mt-1 leading-snug">
+                  {(config.audioScope ?? 'window') === 'window'
+                    ? t('voice:streamSettings.audioScope.windowHint')
+                    : t('voice:streamSettings.audioScope.systemHint')}
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="text-[10px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
                 {t('voice:streamSettings.streamAudioBitrate.label')}
@@ -402,10 +437,10 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
                       type="button"
                       onClick={() => setConfig({ streamAudioBitrateKbps: kbps })}
                       aria-pressed={active}
-                      className={`px-2 py-1 rounded text-[11px] font-medium tabular-nums transition-colors ${
+                      className={`px-2 py-1 rounded text-[11px] font-medium tabular-nums border transition-colors ${
                         active
-                          ? 'bg-accent-primary text-white'
-                          : 'bg-surface-base text-txt-secondary hover:text-txt-primary'
+                          ? 'bg-accent-primary border-accent-primary text-white shadow-sm'
+                          : 'bg-surface-channel border-border-soft text-txt-primary/85 hover:bg-interactive-hover hover:text-txt-primary'
                       }`}
                     >
                       {kbps === null
@@ -434,10 +469,10 @@ export function StreamQualityControls(props: { showAudioScope?: boolean } = {}) 
                       type="button"
                       onClick={() => setConfig({ streamAudioChannels: ch })}
                       aria-pressed={active}
-                      className={`px-2 py-1.5 rounded text-xs font-medium transition-colors ${
+                      className={`px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
                         active
-                          ? 'bg-accent-primary text-white'
-                          : 'bg-surface-base text-txt-secondary hover:text-txt-primary'
+                          ? 'bg-accent-primary border-accent-primary text-white shadow-sm'
+                          : 'bg-surface-channel border-border-soft text-txt-primary/85 hover:bg-interactive-hover hover:text-txt-primary'
                       }`}
                     >
                       {ch === 'stereo'

@@ -550,12 +550,16 @@ export function applyStreamBufferToRoom(room: Room | null, streamBufferMs: numbe
 
 export function buildAudioPublishOptions(cfg: AudioPublishConfig) {
   const isVoice = cfg.audioMode === 'voice';
+  // Opus RED (RFC 2198) duplicates audio frames for packet-loss recovery, which
+  // adds heavy overhead and causes unilateral decode/interoperability drops on
+  // low-bitrate constrained channels (< 48 kbps). Keep RED for >= 48 kbps mono voice.
+  const useRed = isVoice && !cfg.audioStereo && cfg.audioBitrate >= 48;
   return {
     name: 'microphone',
     source: Track.Source.Microphone,
     audioPreset: { maxBitrate: cfg.audioBitrate * 1000 },
     dtx: isVoice,
-    red: isVoice && !cfg.audioStereo,
+    red: useRed,
     forceStereo: cfg.audioStereo,
   } as const;
 }
@@ -642,7 +646,12 @@ async function republishMicrophone(
   const audioManager = AudioManager.getInstance();
   const currentGen = audioManager.getStreamGeneration();
   const effective = getEffectiveAudioConfigForCurrentRoom();
-  const publishSig = `${effective.audioMode}:${effective.audioStereo}:${effective.audioBitrate}`;
+  const useRed = effective.audioMode === 'voice' && !effective.audioStereo && effective.audioBitrate >= 48;
+  // Structural SDP signature (mode/stereo/RED) vs bitrate-only changes.
+  // Bitrate changes can be applied in-place on RTCRtpSender without unpublishing
+  // and republishing the microphone track (which caused unilateral silence races).
+  const structuralSig = `${effective.audioMode}:${effective.audioStereo}:${useRed}`;
+  const publishSig = `${structuralSig}:${effective.audioBitrate}`;
   const effectiveKeepMuted = () => keepMuted || computeEffectiveMicMuted();
 
   const micPub = r.localParticipant.getTrackPublications()
@@ -650,7 +659,12 @@ async function republishMicrophone(
 
   if (micPub?.track) {
     // Track already published — check if it's still current
-    const sameOpus = !lastPublishSigRef || lastPublishSigRef.current === publishSig;
+    const prevSig = lastPublishSigRef?.current ?? '';
+    const sameOpus = !lastPublishSigRef || prevSig === publishSig;
+    const sameStructuralOpus = !lastPublishSigRef
+      || prevSig === publishSig
+      || prevSig.startsWith(`${structuralSig}:`);
+
     if (micPub.track.mediaStreamTrack?.readyState === 'live' && lastMicGenRef.current === currentGen && sameOpus) {
       // Current and live — sync mute state if needed
       const wantMuted = effectiveKeepMuted();
@@ -661,6 +675,37 @@ async function republishMicrophone(
     }
 
     const localAudioTrack = micPub.track as LocalAudioTrack;
+    // Bitrate-only change on a live, current-generation track: update RTCRtpSender
+    // maxBitrate in-place so subscribers never lose their audio track subscription.
+    if (
+      !sameOpus
+      && sameStructuralOpus
+      && micPub.track.mediaStreamTrack?.readyState === 'live'
+      && lastMicGenRef.current === currentGen
+      && localAudioTrack.sender
+      && typeof localAudioTrack.sender.getParameters === 'function'
+      && typeof localAudioTrack.sender.setParameters === 'function'
+    ) {
+      try {
+        const params = localAudioTrack.sender.getParameters();
+        if (params.encodings && params.encodings.length > 0) {
+          params.encodings[0] = {
+            ...params.encodings[0],
+            maxBitrate: effective.audioBitrate * 1000,
+          };
+          await localAudioTrack.sender.setParameters(params);
+          if (lastPublishSigRef) lastPublishSigRef.current = publishSig;
+          const wantMuted = effectiveKeepMuted();
+          if (Boolean(micPub.isMuted) !== wantMuted) {
+            await r.localParticipant.setMicrophoneEnabled(!wantMuted);
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('[LiveKit] In-place mic bitrate update failed, falling back to republish:', err);
+      }
+    }
+
     if (sameOpus && typeof localAudioTrack.replaceTrack === 'function') {
       const audioTrack = audioManager.getFreshTrack();
       if (audioTrack) {
@@ -935,6 +980,13 @@ export function useLiveKit() {
         // Detect camera publication even if unsubscribed (for unwatched cameras)
         if (pub.source === Track.Source.Camera) hasCameraPublication = true;
 
+        // Safety net for `autoSubscribe: false`: if a remote microphone track
+        // was published/republished during a reconnect or race and is still
+        // unsubscribed, subscribe immediately so unilateral silence never persists.
+        if (!isLocal && pub.source === Track.Source.Microphone && !pub.isSubscribed) {
+          (pub as RemoteTrackPublication).setSubscribed(true);
+        }
+
         const track = pub.track;
         if (!track) return;
         // Strict check: Track must be subscribed AND not muted to be considered "active"
@@ -1070,7 +1122,14 @@ export function useLiveKit() {
       }
       const peerCodecCaps = parseCodecCaps(payload);
       if (peerCodecCaps) {
-        getRoomPeerCodecMap(room).set(participant.identity, peerCodecCaps);
+        const peerMap = getRoomPeerCodecMap(room);
+        const wasUnknown = !peerMap.has(participant.identity);
+        peerMap.set(participant.identity, peerCodecCaps);
+        // Reply once with our own codec caps so a peer who just joined and
+        // broadcast first learns our hardware decode/encode capabilities too.
+        if (wasUnknown) {
+          broadcastLocalCodecCaps(room);
+        }
         scheduleAutoCodecRecompute(room);
         return;
       }
@@ -1169,7 +1228,7 @@ export function useLiveKit() {
         if (!vs.tryStartSoundboardClip(sb.soundId, sb.durationMs, maxConcurrent)) {
           return;
         }
-        vs.markUserPlayingSoundboard(senderUserId, sb.emoji, sb.name, sb.durationMs);
+        vs.markUserPlayingSoundboard(senderUserId, sb.emoji, sb.name, fallbackOverlayMs, clipInstanceId);
         vs.startOverlaySoundboardClip(
           {
             id: clipInstanceId,
@@ -1191,20 +1250,24 @@ export function useLiveKit() {
             if (!res) {
               useVoiceStore.getState().finishSoundboardClip(sb.soundId);
               useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+              useVoiceStore.getState().unmarkUserPlayingSoundboard(senderUserId, clipInstanceId);
               return;
             }
             const realDurationMs = res.source.buffer ? Math.ceil(res.source.buffer.duration * 1000) : sb.durationMs;
             if (realDurationMs > 0) {
               useVoiceStore.getState().extendOverlaySoundboardClip(clipInstanceId, realDurationMs + 350);
+              useVoiceStore.getState().extendUserPlayingSoundboard(senderUserId, clipInstanceId, realDurationMs + 350);
             }
             res.source.addEventListener('ended', () => {
               useVoiceStore.getState().finishSoundboardClip(sb.soundId);
               useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+              useVoiceStore.getState().unmarkUserPlayingSoundboard(senderUserId, clipInstanceId);
             });
           })
           .catch(() => {
             useVoiceStore.getState().finishSoundboardClip(sb.soundId);
             useVoiceStore.getState().stopOverlaySoundboardClip(clipInstanceId);
+            useVoiceStore.getState().unmarkUserPlayingSoundboard(senderUserId, clipInstanceId);
           });
         return;
       }
@@ -1426,9 +1489,29 @@ export function useLiveKit() {
           copy = i18n.t('voice:deviceAlerts.micPermissionRevoked');
         } else if (err?.name === 'NotFoundError') {
           if (deviceId !== 'default') {
-            // The configured device disappeared. Fall back to default — the
-            // store update triggers syncMic via its dep array, which calls
-            // republishMicrophone with the freshly acquired default stream.
+            // Transient USB bus re-enumeration when another peripheral plugs in
+            // can briefly hide the selected mic or rotate its deviceId. Wait
+            // briefly, re-match by saved label if needed, and retry once before
+            // falling back to 'default'.
+            await new Promise<void>((resolve) => setTimeout(resolve, 500));
+            if (roomRef.current !== subscriberRoom) return;
+            await useVoiceStore.getState().pruneStaleDevices();
+            const recoveredId = useVoiceStore.getState().inputDeviceId;
+            if (recoveredId !== 'default') {
+              try {
+                await am.setInputDevice(recoveredId, { force: true });
+                if (roomRef.current !== subscriberRoom) return;
+                await republishMicrophone(
+                  subscriberRoom,
+                  lastMicGenRef,
+                  lastPublishSigRef,
+                  computeEffectiveMicMuted(),
+                );
+                return;
+              } catch {
+                // Fall through to default fallback below
+              }
+            }
             useVoiceStore.getState().setInputDevice('default');
             copy = i18n.t('voice:deviceAlerts.micDisconnectedFallback');
           } else {
@@ -2009,6 +2092,20 @@ export function useLiveKit() {
             const voiceState = useVoiceStore.getState();
             newRoom.remoteParticipants.forEach((rp) => {
               rp.trackPublications.forEach((pub) => {
+                // Reconcile subscriptions after reconnect (`autoSubscribe: false`)
+                // so any mic/camera published while reconnecting is never left unsubscribed.
+                if (
+                  !pub.isSubscribed
+                  && pub.source !== Track.Source.ScreenShare
+                  && pub.source !== Track.Source.ScreenShareAudio
+                ) {
+                  if (
+                    pub.source !== Track.Source.Camera
+                    || !voiceState.unwatchedCameras.has(resolveParticipantUserId(rp.identity))
+                  ) {
+                    (pub as RemoteTrackPublication).setSubscribed(true);
+                  }
+                }
                 if (!pub.track) return;
                 if (pub.track.kind === Track.Kind.Audio) {
                   if (pub.source === Track.Source.ScreenShareAudio) {
@@ -2109,6 +2206,12 @@ export function useLiveKit() {
       registerWithServer();
 
       updateParticipants();
+
+      // Exchange codec capabilities and compute the room's Auto video codec
+      // now that `_activeRoom` is assigned (ConnectionStateChanged fires before
+      // `_activeRoom = newRoom`, so its recompute call is skipped on initial join).
+      broadcastLocalCodecCaps(newRoom);
+      scheduleAutoCodecRecompute(newRoom, newRoom.remoteParticipants.size === 0);
 
       // Subscribe to non-screen-share tracks from existing participants (safety net)
       newRoom.remoteParticipants.forEach((rp) => {
