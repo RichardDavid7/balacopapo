@@ -224,10 +224,10 @@ export function formatDmSidebarPreview(
   if (!text) return null;
 
   const isGroup = !!dm.ownerId;
+  if (isMine(actor ?? { id: lastMessage.userId }, viewer.origin, viewer.self)) {
+    return i18n.t('dm:preview.withYou', { text });
+  }
   if (!isGroup) return text;
-
-  // Group user messages: prefix with sender display name unless it's the current user.
-  if (isMine(actor ?? { id: lastMessage.userId }, viewer.origin, viewer.self)) return text;
 
   return i18n.t('dm:preview.withSender', { name: resolveDisplayName(actor), text });
 }

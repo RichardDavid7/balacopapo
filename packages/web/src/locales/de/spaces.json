@@ -730,7 +730,9 @@
     },
     "dmUnreadMessages_one": "{{count}} ungelesene Direktnachricht",
     "dmUnreadMessages_other": "{{count}} ungelesene Direktnachrichten",
-    "dmUnreadMessagesOver99": "Mehr als 99 ungelesene Direktnachrichten"
+    "dmUnreadMessagesOver99": "Mehr als 99 ungelesene Direktnachrichten",
+    "inVoiceCount_one": "{{count}} im Sprachkanal",
+    "inVoiceCount_other": "{{count}} im Sprachkanal"
   },
   "channels": {
     "loading": "Kanäle werden geladen",

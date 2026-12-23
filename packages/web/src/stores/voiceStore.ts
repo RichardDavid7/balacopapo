@@ -164,7 +164,27 @@ export interface VoiceState {
   isMuted: boolean;
   isDeafened: boolean;
   isCameraOn: boolean;
+  isCameraPaused: boolean;
   isScreenSharing: boolean;
+  isScreenSharePaused: boolean;
+  isAfk: boolean;
+  preAfkState: {
+    isMuted: boolean;
+    isDeafened: boolean;
+    isCameraPaused: boolean;
+    isScreenSharePaused: boolean;
+  } | null;
+  setCameraPaused: (paused: boolean) => void;
+  setScreenSharePaused: (paused: boolean) => void;
+  setAfkState: (
+    afk: boolean,
+    preState?: {
+      isMuted: boolean;
+      isDeafened: boolean;
+      isCameraPaused: boolean;
+      isScreenSharePaused: boolean;
+    } | null,
+  ) => void;
   /**
    * Origin of the instance that issued the current LiveKit token (`''` = home),
    * recorded by `useLiveKit.connect`. That instance hosts the room, so its
@@ -255,11 +275,22 @@ export interface VoiceState {
   stopOverlaySoundboardClip: (clipInstanceId: string) => void;
   messageSoundAllChannels: boolean;          // false (default) = DM + mention only; true = every channel
   setMessageSoundAllChannels: (allChannels: boolean) => void;
+  muteSoundWhenFocused: boolean;             // false (default); true = suppress message.ogg when active channel is focused
+  setMuteSoundWhenFocused: (mute: boolean) => void;
+  confirmVoiceJoin: boolean;                 // false (default); true = require second click to join a voice channel
+  setConfirmVoiceJoin: (confirm: boolean) => void;
+  voiceActivationEnabled: boolean;           // false (default); true = noise gate attenuates mic below threshold
+  setVoiceActivationEnabled: (enabled: boolean) => void;
+  voiceActivationThreshold: number;          // 0-100 (15 = default)
+  setVoiceActivationThreshold: (threshold: number) => void;
   pipEnabled: boolean;                       // true (default) = floating window shows while browsing other channels
   setPipEnabled: (enabled: boolean) => void;
   hideNonVideoParticipants: boolean;         // false (default) = show everyone; true = hide tiles without active camera/stream
   setHideNonVideoParticipants: (hide: boolean) => void;
   toggleHideNonVideoParticipants: () => void;
+  hideSelfTile: boolean;                     // false (default) = show own tile in call grid; true = hide own tile
+  setHideSelfTile: (hide: boolean) => void;
+  toggleHideSelfTile: () => void;
   audioMode: AudioMode;                      // 'voice' (default) = speech DTX/RED; 'music' = high-fidelity studio
   setAudioMode: (mode: AudioMode) => void;
   audioStereo: boolean;                      // false (default) = mono; true = stereo capture + Opus forceStereo
@@ -414,7 +445,17 @@ export const useVoiceStore = create<VoiceState>()(
       pttActive: false,
       isDeafened: false,
       isCameraOn: false,
+      isCameraPaused: false,
       isScreenSharing: false,
+      isScreenSharePaused: false,
+      isAfk: false,
+      preAfkState: null,
+      setCameraPaused: (paused) => set({ isCameraPaused: paused }),
+      setScreenSharePaused: (paused) => set({ isScreenSharePaused: paused }),
+      setAfkState: (afk, preState) => set((state) => ({
+        isAfk: afk,
+        preAfkState: preState !== undefined ? preState : (afk ? state.preAfkState : null),
+      })),
       screenShareAudio: null,
       livekitHostOrigin: '',
       micPermissionDenied: false,
@@ -663,11 +704,24 @@ export const useVoiceStore = create<VoiceState>()(
       },
       messageSoundAllChannels: false,
       setMessageSoundAllChannels: (allChannels) => set({ messageSoundAllChannels: allChannels }),
+      muteSoundWhenFocused: false,
+      setMuteSoundWhenFocused: (mute) => set({ muteSoundWhenFocused: mute }),
+      confirmVoiceJoin: false,
+      setConfirmVoiceJoin: (confirm) => set({ confirmVoiceJoin: confirm }),
+      voiceActivationEnabled: false,
+      setVoiceActivationEnabled: (enabled) => set({ voiceActivationEnabled: enabled }),
+      voiceActivationThreshold: 15,
+      setVoiceActivationThreshold: (threshold) => set({
+        voiceActivationThreshold: Math.max(0, Math.min(100, Math.round(threshold))),
+      }),
       pipEnabled: true,
       setPipEnabled: (enabled) => set({ pipEnabled: enabled }),
       hideNonVideoParticipants: false,
       setHideNonVideoParticipants: (hide) => set({ hideNonVideoParticipants: hide }),
       toggleHideNonVideoParticipants: () => set((s) => ({ hideNonVideoParticipants: !s.hideNonVideoParticipants })),
+      hideSelfTile: false,
+      setHideSelfTile: (hide) => set({ hideSelfTile: hide }),
+      toggleHideSelfTile: () => set((s) => ({ hideSelfTile: !s.hideSelfTile })),
       audioMode: 'voice',
       setAudioMode: (mode) => set({ audioMode: mode }),
       audioStereo: false,
@@ -1112,7 +1166,11 @@ export const useVoiceStore = create<VoiceState>()(
         activeDmCall: null,
         // Per-session media state
         isCameraOn: false,
+        isCameraPaused: false,
         isScreenSharing: false,
+        isScreenSharePaused: false,
+        isAfk: false,
+        preAfkState: null,
         deafenedUserIds: new Set(),
         streamVolumes: new Map(),
         streamMutes: new Map(),
@@ -1168,7 +1226,11 @@ export const useVoiceStore = create<VoiceState>()(
           return {
             currentVoiceChannelId: null,
             isCameraOn: false,
+            isCameraPaused: false,
             isScreenSharing: false,
+            isScreenSharePaused: false,
+            isAfk: false,
+            preAfkState: null,
             participants: [],
             speakingParticipantIds: new Set(),
             speakingUserIds: new Set(),
@@ -1217,7 +1279,11 @@ export const useVoiceStore = create<VoiceState>()(
         set({
           currentVoiceChannelId: null,
           isCameraOn: false,
+          isCameraPaused: false,
           isScreenSharing: false,
+          isScreenSharePaused: false,
+          isAfk: false,
+          preAfkState: null,
           participants: [],
           speakingParticipantIds: new Set(),
           speakingUserIds: new Set(),
@@ -1256,7 +1322,11 @@ export const useVoiceStore = create<VoiceState>()(
         isMuted: false,
         isDeafened: false,
         isCameraOn: false,
+        isCameraPaused: false,
         isScreenSharing: false,
+        isScreenSharePaused: false,
+        isAfk: false,
+        preAfkState: null,
         participants: [],
         speakingParticipantIds: new Set(),
         speakingUserIds: new Set(),
@@ -1420,8 +1490,13 @@ export const useVoiceStore = create<VoiceState>()(
         soundboardMutedUserIds: Array.from(state.soundboardMutedUserIds),
         soundboardMutedSoundIds: Array.from(state.soundboardMutedSoundIds),
         messageSoundAllChannels: state.messageSoundAllChannels,
+        muteSoundWhenFocused: state.muteSoundWhenFocused,
+        confirmVoiceJoin: state.confirmVoiceJoin,
+        voiceActivationEnabled: state.voiceActivationEnabled,
+        voiceActivationThreshold: state.voiceActivationThreshold,
         pipEnabled: state.pipEnabled,
         hideNonVideoParticipants: state.hideNonVideoParticipants,
+        hideSelfTile: state.hideSelfTile,
         audioMode: state.audioMode,
         audioStereo: state.audioStereo,
         audioBitrateAuto: state.audioBitrateAuto,

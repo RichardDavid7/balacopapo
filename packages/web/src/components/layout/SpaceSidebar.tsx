@@ -10,6 +10,7 @@ import { resolveSpaceLayout, type ResolvedSpaceLayoutItem } from '../../utils/sp
 import { spaceInviteUrl } from '../../utils/inviteParser';
 import { activeHomeNavItem } from '../../utils/homeNav';
 import { useChatStore } from '../../stores/chatStore';
+import { useVoiceStore } from '../../stores/voiceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useInstanceStore } from '../../stores/instanceStore';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
@@ -618,6 +619,7 @@ export const SpaceSidebar = React.memo(function SpaceSidebar() {
   const currentChannelId = useChatStore((s) => s.currentChannelId);
   const setCurrentChannel = useChatStore((s) => s.setCurrentChannel);
   const unreadChannels = useChatStore((s) => s.unreadChannels);
+  const voiceUsers = useVoiceStore((s) => s.voiceUsers);
   const instances = useInstanceStore((s) => s.instances);
   const navigate = useNavigate();
   const location = useLocation();
@@ -1049,6 +1051,17 @@ export const SpaceSidebar = React.memo(function SpaceSidebar() {
 
   // ─── Helpers for rendering ──────────────────────────────────────────
 
+  const voiceCountBySpace = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const [channelId, userIds] of voiceUsers.entries()) {
+      if (!userIds.length) continue;
+      const sid = channelToSpaceMap.get(channelId);
+      if (!sid) continue;
+      counts.set(sid, (counts.get(sid) ?? 0) + userIds.length);
+    }
+    return counts;
+  }, [voiceUsers, channelToSpaceMap]);
+
   const getFederationInfo = useCallback((space: TaggedSpace) => {
     const origin = space._instanceOrigin;
     const isFederated = !!origin;
@@ -1060,8 +1073,12 @@ export const SpaceSidebar = React.memo(function SpaceSidebar() {
         tooltipText = `${space.name} \u00b7 ${hostLabel}`;
       } catch { /* ignore */ }
     }
+    const voiceCount = voiceCountBySpace.get(space.id) ?? 0;
+    if (voiceCount > 0) {
+      tooltipText = `${tooltipText} \u00b7 ${t('spaces:sidebar.inVoiceCount', { count: voiceCount })}`;
+    }
     return { isFederated, isDimmed, tooltipText };
-  }, [disconnectedOrigins]);
+  }, [disconnectedOrigins, voiceCountBySpace, t]);
 
   // Check if a folder has any unread spaces
   const folderHasUnread = useCallback((folderSpaces: TaggedSpace[]) => {

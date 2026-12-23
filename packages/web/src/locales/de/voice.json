@@ -294,7 +294,15 @@
     "disconnect": "Trennen",
     "connectionInfo": "Verbindungsinfo",
     "noiseSuppressionOff": "KI-Rauschunterdrückung ausschalten",
-    "noiseSuppressionOn": "KI-Rauschunterdrückung einschalten"
+    "noiseSuppressionOn": "KI-Rauschunterdrückung einschalten",
+    "afk": "AFK setzen (stumm, taub & Video pausieren)",
+    "exitAfk": "AFK beenden",
+    "pauseCamera": "Kamera pausieren",
+    "resumeCamera": "Kamera fortsetzen",
+    "pauseSharing": "Bildschirmfreigabe pausieren",
+    "resumeSharing": "Bildschirmfreigabe fortsetzen",
+    "hideSelfTile": "Eigene Kachel ausblenden",
+    "showSelfTile": "Eigene Kachel einblenden"
   },
   "status": {
     "dmCall": "Direktanruf",
@@ -683,5 +691,7 @@
       "killSwitch": "Fernsteuerung sofort widerrufen (Kill-Switch)",
       "disconnected": "Steuerungssitzung mit {{name}} beendet"
     }
-  }
+  },
+  "confirmJoinHint": "Zum Beitreten erneut klicken",
+  "confirmJoinLabel": "Erneut klicken, um {{channel}} beizutreten"
 }

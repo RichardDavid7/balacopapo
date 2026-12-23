@@ -748,7 +748,11 @@
     "dmUnreadMessages_few": "{{count}} непрочитанных личных сообщения",
     "dmUnreadMessages_many": "{{count}} непрочитанных личных сообщений",
     "dmUnreadMessages_other": "{{count}} непрочитанного личного сообщения",
-    "dmUnreadMessagesOver99": "Более 99 непрочитанных личных сообщений"
+    "dmUnreadMessagesOver99": "Более 99 непрочитанных личных сообщений",
+    "inVoiceCount_one": "{{count}} в голосе",
+    "inVoiceCount_few": "{{count}} в голосе",
+    "inVoiceCount_many": "{{count}} в голосе",
+    "inVoiceCount_other": "{{count}} в голосе"
   },
   "channels": {
     "loading": "Загрузка каналов",

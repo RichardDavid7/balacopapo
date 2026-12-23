@@ -7,6 +7,12 @@ export class AudioManager {
   private static instance: AudioManager | null = null;
   private ctx: AudioContext | null = null;
   private inputGain: GainNode | null = null;
+  private gateGain: GainNode | null = null;
+  private voiceGateEnabled = false;
+  private voiceGateThreshold = 15;
+  private voiceGateTimer: ReturnType<typeof setInterval> | null = null;
+  private voiceGateLastAboveMs = 0;
+  private voiceGateOpen = true;
   private inputSource: MediaStreamAudioSourceNode | null = null;
   private inputDestination: MediaStreamAudioDestinationNode | null = null;
   private publicationDestinations: Set<MediaStreamAudioDestinationNode> = new Set();
@@ -104,6 +110,8 @@ export class AudioManager {
     }
     
     this.inputGain = this.ctx.createGain();
+    this.gateGain = this.ctx.createGain();
+    this.gateGain.gain.value = 1;
     this.inputDestination = this.ctx.createMediaStreamDestination();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
@@ -132,12 +140,16 @@ export class AudioManager {
     this.soundboardGain.gain.setValueAtTime(this.desiredSoundboardGain, this.ctx.currentTime);
     this.soundboardGain.connect(this.masterBoost);
 
-    this.inputGain.connect(this.inputDestination);
+    this.inputGain.connect(this.gateGain);
+    this.gateGain.connect(this.inputDestination);
     this.inputGain.connect(this.analyser);
     this.inputGain.connect(this.silentGain);
     this.silentGain.connect(this.ctx.destination);
 
     this.inputGain.gain.setValueAtTime(this.desiredInputVolume / 100, this.ctx.currentTime);
+    if (this.voiceGateEnabled) {
+      this.startVoiceGateLoop();
+    }
 
     if (this.audioSessions.size > 0) {
       this.startKeepAlive();
@@ -1091,6 +1103,62 @@ export class AudioManager {
     return this.rnnoiseEnabled;
   }
 
+  setVoiceGate(enabled: boolean, thresholdPercent: number): void {
+    this.voiceGateEnabled = enabled;
+    this.voiceGateThreshold = Math.max(0, Math.min(100, thresholdPercent));
+    if (!enabled) {
+      this.stopVoiceGateLoop();
+      this.voiceGateOpen = true;
+      if (this.gateGain && this.ctx) {
+        this.gateGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.01);
+      }
+      return;
+    }
+    if (this.ctx) {
+      this.startVoiceGateLoop();
+    }
+  }
+
+  private startVoiceGateLoop(): void {
+    if (this.voiceGateTimer !== null) return;
+    if (!this.analyser || !this.gateGain || !this.ctx) return;
+    const data = new Uint8Array(this.analyser.frequencyBinCount);
+    const HOLD_MS = 260;
+    this.voiceGateTimer = setInterval(() => {
+      if (!this.voiceGateEnabled || !this.analyser || !this.gateGain || !this.ctx) return;
+      if (!this.currentStream?.active) {
+        if (!this.voiceGateOpen) {
+          this.voiceGateOpen = true;
+          this.gateGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.01);
+        }
+        return;
+      }
+      this.analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i]!;
+      const avg = sum / Math.max(1, data.length);
+      const levelPercent = avg < 1.5 ? 0 : Math.min(100, (avg / 128) * 100 * (this.desiredInputVolume / 100));
+      const now = Date.now();
+      if (levelPercent >= this.voiceGateThreshold) {
+        this.voiceGateLastAboveMs = now;
+        if (!this.voiceGateOpen) {
+          this.voiceGateOpen = true;
+          this.gateGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.008);
+        }
+      } else if (this.voiceGateOpen && now - this.voiceGateLastAboveMs >= HOLD_MS) {
+        this.voiceGateOpen = false;
+        this.gateGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+      }
+    }, 30);
+  }
+
+  private stopVoiceGateLoop(): void {
+    if (this.voiceGateTimer !== null) {
+      clearInterval(this.voiceGateTimer);
+      this.voiceGateTimer = null;
+    }
+  }
+
   setInputVolume(volume: number) {
     this.desiredInputVolume = volume;
     if (this.inputGain && this.ctx) {
@@ -1141,7 +1209,7 @@ export class AudioManager {
       cleaned = true;
       this.publicationDestinations.delete(dest);
       try {
-        this.inputGain?.disconnect(dest);
+        (this.gateGain ?? this.inputGain)?.disconnect(dest);
       } catch {
         // Ignore if already disconnected
       }
@@ -1180,7 +1248,7 @@ export class AudioManager {
       if (freshDest && freshDest !== this.inputDestination) {
         const directTrack = freshDest.stream?.getAudioTracks?.()[0];
         if (directTrack) {
-          this.inputGain.connect(freshDest);
+          (this.gateGain ?? this.inputGain).connect(freshDest);
           // Kickstart Chromium's MediaStreamAudioDestinationNode track pipeline
           // with a brief zero-offset ConstantSourceNode so WebRTC immediately
           // registers active frames instead of marking the track silent.

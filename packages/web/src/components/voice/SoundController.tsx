@@ -306,9 +306,22 @@ export function SoundController() {
 
       const newEvents = addedRealtimeMessageEvents(prevState.realtimeMessageEvents, state.realtimeMessageEvents);
       if (newEvents.length === 0) return;
-      const everyMessage = useVoiceStore.getState().messageSoundAllChannels;
+      const voiceState = useVoiceStore.getState();
+      const everyMessage = voiceState.messageSoundAllChannels;
       const alerting = newEvents.find((event) => messageAlertsUser(event, { everyMessage }));
       if (!alerting) return;
+
+      // Optional focus suppression: silence message.ogg when the window is focused
+      // and the user is already viewing the channel that received the message.
+      if (
+        voiceState.muteSoundWhenFocused
+        && typeof document !== 'undefined'
+        && typeof document.hasFocus === 'function'
+        && document.hasFocus()
+        && useChatStore.getState().currentChannelId === alerting.channelId
+      ) {
+        return;
+      }
 
       const origin = getChannelOrigin(alerting.channelId);
       const delayMs = getNotificationDelayForOrigin(origin);

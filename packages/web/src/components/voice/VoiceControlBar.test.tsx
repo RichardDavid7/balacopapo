@@ -15,6 +15,8 @@ vi.mock('../../utils/voiceActions', () => ({
   requestCameraToggle: vi.fn(),
   handleScreenShareAction: vi.fn(),
   handleDisconnectAction: vi.fn(),
+  toggleAfkAction: vi.fn(),
+  toggleCameraPauseAction: vi.fn(),
 }));
 
 vi.mock('./ScreenShareSettingsPopover', () => ({

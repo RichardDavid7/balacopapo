@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { useNavigate } from 'react-router-dom';
-import type { User } from '@backspace/shared';
+import type { ChosenUserStatus, User } from '@backspace/shared';
 import { Avatar } from '../ui/Avatar';
 import { Username } from '../ui/Username';
 import { ProfileBio } from './ProfileBio';
@@ -10,7 +10,7 @@ import { SocialConnectionsView } from '../profile/SocialConnectionsView';
 import { RichPresenceCard } from '../presence/RichPresenceCard';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { api } from '../../api/client';
-import { useSelfIdentity } from '../../stores/authStore';
+import { selectMyChosenStatus, useAuthStore, useSelfIdentity } from '../../stores/authStore';
 import { openDirectMessage } from '../../utils/openDirectMessage';
 import { describeError } from '../../i18n/errors';
 import { useUIStore, type ProfileMemberContext } from '../../stores/uiStore';
@@ -58,6 +58,7 @@ export function UserProfilePopout({ user: propUser, origin, onClose, anchor, pla
   const shownStatus = useShownStatus(user, origin, user.status);
   const self = useSelfIdentity();
   const isYou = isMine(user, origin, self);
+  const myChosenStatus = useAuthStore(selectMyChosenStatus);
 
   const roles = useProfileMemberRoles(member);
   const isMobile = useUIStore((s) => s.isMobile);
@@ -262,6 +263,37 @@ export function UserProfilePopout({ user: propUser, origin, onClose, anchor, pla
             </div>
           )}
         </div>
+
+        {/* Quick status picker on own profile card */}
+        {isYou && (
+          <div className="mt-3 grid grid-cols-3 gap-1.5" role="group" aria-label={t('common:statusPicker.title')}>
+            {([
+              { value: 'online' as ChosenUserStatus, dotClass: 'bg-status-online', labelKey: 'common:states.online' as const },
+              { value: 'idle' as ChosenUserStatus, dotClass: 'bg-status-idle', labelKey: 'common:states.idle' as const },
+              { value: 'dnd' as ChosenUserStatus, dotClass: 'bg-status-dnd', labelKey: 'common:states.doNotDisturb' as const },
+            ]).map((opt) => {
+              const active = myChosenStatus === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    void useAuthStore.getState().updateProfile({ status: opt.value }).catch(() => {});
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[12px] font-medium border transition-colors ${
+                    active
+                      ? 'bg-white/[0.10] border-white/[0.16] text-txt-primary'
+                      : 'bg-white/[0.03] border-white/[0.06] text-txt-secondary hover:bg-white/[0.07] hover:text-txt-primary'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`} />
+                  <span className="truncate">{t(opt.labelKey)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Actions. Nobody sends themselves a message. */}
         {!isYou && (

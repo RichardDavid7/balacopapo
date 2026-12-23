@@ -26,6 +26,8 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   const unwatchedCameras = useVoiceStore((s) => s.unwatchedCameras);
   const hideNonVideoParticipants = useVoiceStore((s) => s.hideNonVideoParticipants);
   const setHideNonVideoParticipants = useVoiceStore((s) => s.setHideNonVideoParticipants);
+  const hideSelfTile = useVoiceStore((s) => s.hideSelfTile);
+  const setHideSelfTile = useVoiceStore((s) => s.setHideSelfTile);
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
   const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
@@ -35,13 +37,20 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
 
   const tiles = useMemo(() => deriveGridTiles(participants), [participants]);
   const visibleTiles = useMemo(() => {
-    if (!hideNonVideoParticipants) return tiles;
-    return tiles.filter(
-      (tile) =>
-        tile.kind === 'stream' ||
-        (tile.participant.isCameraOn && !unwatchedCameras.has(tile.participant.userId)),
-    );
-  }, [tiles, hideNonVideoParticipants, unwatchedCameras]);
+    let filtered = tiles;
+    if (hideNonVideoParticipants) {
+      filtered = filtered.filter(
+        (tile) =>
+          tile.kind === 'stream' ||
+          (tile.participant.isCameraOn && !unwatchedCameras.has(tile.participant.userId)),
+      );
+    }
+    if (hideSelfTile) {
+      const withoutSelf = filtered.filter((tile) => !(tile.participant.isLocal && tile.kind === 'user'));
+      if (withoutSelf.length > 0) filtered = withoutSelf;
+    }
+    return filtered;
+  }, [tiles, hideNonVideoParticipants, hideSelfTile, unwatchedCameras]);
   const shouldCollectStreamStats = tiles.some((tile) =>
     tile.kind === 'stream'
     && (tile.participant.isLocal || watchingStreams.has(tile.participant.userId)),
@@ -135,6 +144,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
             type="button"
             onClick={() => {
               setHideNonVideoParticipants(false);
+              setHideSelfTile(false);
               // The empty-state button unmounts immediately; move focus to the
               // persistent filter control (VoiceControlBar or mobile voice header)
               // or fall back to the grid container so keyboard focus is never lost.

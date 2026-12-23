@@ -32,6 +32,11 @@
         "start": "Test Mic",
         "stop": "Stop Test",
         "activeHint": "Listening to your processed mic (RNNoise, AEC, and gain)."
+      },
+      "gate": {
+        "label": "Voice activation threshold",
+        "description": "Mute your microphone automatically when input level stays below the threshold.",
+        "threshold": "Activation threshold"
       }
     },
     "output": {
@@ -99,6 +104,10 @@
       "messageSound": {
         "label": "Play sound for every message",
         "description": "Off (default): only DMs and messages that mention you. On: every channel."
+      },
+      "muteFocused": {
+        "label": "Mute message sound in active channel",
+        "description": "Suppress the message chime while you are already viewing and focused on that channel."
       }
     },
     "notificationPriority": {
@@ -184,6 +193,10 @@
         "label": "Auto Gain Control",
         "description": "Auto-adjusts mic volume. Can cause voice ducking during streams."
       }
+    },
+    "confirmJoin": {
+      "label": "Confirm before joining voice",
+      "description": "Require a second click on a voice channel before connecting to avoid accidental joins."
     }
   },
   "nav": {

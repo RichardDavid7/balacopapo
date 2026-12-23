@@ -1,4 +1,4 @@
-import type { VideoCaptureOptions } from 'livekit-client';
+import { Track, type VideoCaptureOptions } from 'livekit-client';
 import { useVoiceStore, type ActiveDmCall } from '../stores/voiceStore';
 import { useUIStore } from '../stores/uiStore';
 import { getActiveRoom } from '../hooks/useLiveKit';
@@ -40,7 +40,11 @@ export function consumeIntentionalCameraOff(): boolean {
  */
 export function handleMuteAction(isSpaceMuted: boolean, isSpaceDeafened: boolean): void {
   if (isSpaceMuted || isSpaceDeafened) return;
-  const wasDeafened = useVoiceStore.getState().isDeafened;
+  const state = useVoiceStore.getState();
+  if (state.isAfk) {
+    state.setAfkState(false, null);
+  }
+  const wasDeafened = state.isDeafened;
   useVoiceStore.getState().toggleMic();
   broadcastVoiceStatus();
   if (wasDeafened && !useVoiceStore.getState().isDeafened) {
@@ -53,7 +57,103 @@ export function handleMuteAction(isSpaceMuted: boolean, isSpaceDeafened: boolean
  */
 export function handleDeafenAction(isSpaceDeafened: boolean): void {
   if (isSpaceDeafened) return;
+  const state = useVoiceStore.getState();
+  if (state.isAfk) {
+    state.setAfkState(false, null);
+  }
   useVoiceStore.getState().toggleDeafen();
+  broadcastVoiceStatus();
+  broadcastDeafenViaLiveKit();
+}
+
+/**
+ * Pauses or resumes the active local camera track without unpublishing it.
+ */
+export function setCameraPausedState(paused: boolean): void {
+  const room = getActiveRoom();
+  if (room) {
+    const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const mst = camPub?.track?.mediaStreamTrack;
+    if (mst) mst.enabled = !paused;
+  }
+  useVoiceStore.getState().setCameraPaused(paused);
+}
+
+export function toggleCameraPauseAction(): void {
+  const { isCameraOn, isCameraPaused } = useVoiceStore.getState();
+  if (!isCameraOn) return;
+  setCameraPausedState(!isCameraPaused);
+}
+
+/**
+ * Pauses or resumes the active local screen-share video (+ audio) tracks without
+ * stopping the share or dropping viewers.
+ */
+export function setScreenSharePausedState(paused: boolean): void {
+  const room = getActiveRoom();
+  if (room) {
+    const screenPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+    const screenMst = screenPub?.track?.mediaStreamTrack;
+    if (screenMst) screenMst.enabled = !paused;
+    const audioPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+    const audioMst = audioPub?.track?.mediaStreamTrack;
+    if (audioMst) audioMst.enabled = !paused;
+  }
+  useVoiceStore.getState().setScreenSharePaused(paused);
+}
+
+export function toggleScreenSharePauseAction(): void {
+  const { isScreenSharing, isScreenSharePaused } = useVoiceStore.getState();
+  if (!isScreenSharing) return;
+  setScreenSharePausedState(!isScreenSharePaused);
+}
+
+/**
+ * Toggles AFK mode in voice: mutes + deafens + pauses active camera/screen share,
+ * and restores the exact pre-AFK state when toggled back off.
+ */
+export function toggleAfkAction(isSpaceMuted: boolean, isSpaceDeafened: boolean): void {
+  const vs = useVoiceStore.getState();
+  if (!vs.isAfk) {
+    const preState = {
+      isMuted: vs.isMuted,
+      isDeafened: vs.isDeafened,
+      isCameraPaused: vs.isCameraPaused,
+      isScreenSharePaused: vs.isScreenSharePaused,
+    };
+    vs.setAfkState(true, preState);
+    if (!vs.isDeafened && !isSpaceDeafened) {
+      vs.toggleDeafen();
+    } else if (!vs.isMuted && !isSpaceMuted && !isSpaceDeafened) {
+      vs.toggleMic();
+    }
+    if (vs.isCameraOn && !vs.isCameraPaused) {
+      setCameraPausedState(true);
+    }
+    if (vs.isScreenSharing && !vs.isScreenSharePaused) {
+      setScreenSharePausedState(true);
+    }
+    broadcastVoiceStatus();
+    broadcastDeafenViaLiveKit();
+    return;
+  }
+
+  const prev = vs.preAfkState;
+  vs.setAfkState(false, null);
+  if (prev) {
+    if (!isSpaceDeafened && vs.isDeafened !== prev.isDeafened) {
+      vs.toggleDeafen();
+    }
+    if (!isSpaceMuted && !isSpaceDeafened && useVoiceStore.getState().isMuted !== prev.isMuted) {
+      vs.toggleMic();
+    }
+    if (vs.isCameraOn) {
+      setCameraPausedState(prev.isCameraPaused);
+    }
+    if (vs.isScreenSharing) {
+      setScreenSharePausedState(prev.isScreenSharePaused);
+    }
+  }
   broadcastVoiceStatus();
   broadcastDeafenViaLiveKit();
 }

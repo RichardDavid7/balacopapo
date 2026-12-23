@@ -294,7 +294,15 @@
     "disconnect": "断开连接",
     "connectionInfo": "连接信息",
     "noiseSuppressionOff": "停用 AI 噪声抑制",
-    "noiseSuppressionOn": "启用 AI 噪声抑制"
+    "noiseSuppressionOn": "启用 AI 噪声抑制",
+    "afk": "离开模式（静音、关闭声音并暂停画面）",
+    "exitAfk": "退出离开模式",
+    "pauseCamera": "暂停摄像头",
+    "resumeCamera": "恢复摄像头",
+    "pauseSharing": "暂停屏幕共享",
+    "resumeSharing": "恢复屏幕共享",
+    "hideSelfTile": "隐藏自己的画面",
+    "showSelfTile": "显示自己的画面"
   },
   "status": {
     "dmCall": "私信通话",
@@ -681,5 +689,7 @@
       "killSwitch": "已紧急收回远程控制权限",
       "disconnected": "与 {{name}} 的控制会话已结束"
     }
-  }
+  },
+  "confirmJoinHint": "再次点击以加入",
+  "confirmJoinLabel": "再次点击以加入 {{channel}}"
 }

@@ -63,6 +63,10 @@ export function VoicePanel() {
   const sfxVolumeSnap = useUnityVolumeSnap();
   const messageSoundAllChannels = useVoiceStore((s) => s.messageSoundAllChannels);
   const setMessageSoundAllChannels = useVoiceStore((s) => s.setMessageSoundAllChannels);
+  const muteSoundWhenFocused = useVoiceStore((s) => s.muteSoundWhenFocused);
+  const setMuteSoundWhenFocused = useVoiceStore((s) => s.setMuteSoundWhenFocused);
+  const confirmVoiceJoin = useVoiceStore((s) => s.confirmVoiceJoin);
+  const setConfirmVoiceJoin = useVoiceStore((s) => s.setConfirmVoiceJoin);
   const pipEnabled = useVoiceStore((s) => s.pipEnabled);
   const setPipEnabled = useVoiceStore((s) => s.setPipEnabled);
   const audioMode = useVoiceStore((s) => s.audioMode);
@@ -250,6 +254,24 @@ export function VoicePanel() {
               </div>
             </div>
             <Toggle enabled={messageSoundAllChannels} onChange={setMessageSoundAllChannels} />
+          </div>
+          <div className="flex items-center justify-between py-2 border-t border-white/[0.04]">
+            <div className="flex-1 mr-4">
+              <div className="text-sm text-txt-primary">{t('settings:voice.volume.muteFocused.label')}</div>
+              <div className="text-xs text-txt-tertiary">
+                {t('settings:voice.volume.muteFocused.description')}
+              </div>
+            </div>
+            <Toggle enabled={muteSoundWhenFocused} onChange={setMuteSoundWhenFocused} />
+          </div>
+          <div className="flex items-center justify-between py-2 border-t border-white/[0.04]">
+            <div className="flex-1 mr-4">
+              <div className="text-sm text-txt-primary">{t('settings:voice.confirmJoin.label')}</div>
+              <div className="text-xs text-txt-tertiary">
+                {t('settings:voice.confirmJoin.description')}
+              </div>
+            </div>
+            <Toggle enabled={confirmVoiceJoin} onChange={setConfirmVoiceJoin} />
           </div>
         </div>
       </div>

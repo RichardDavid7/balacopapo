@@ -294,7 +294,15 @@
     "disconnect": "Desconectar",
     "connectionInfo": "Informações da conexão",
     "noiseSuppressionOff": "Desativar supressão de ruído com IA",
-    "noiseSuppressionOn": "Ativar supressão de ruído com IA"
+    "noiseSuppressionOn": "Ativar supressão de ruído com IA",
+    "afk": "Ficar ausente (silenciar, ensurdecer e pausar vídeo)",
+    "exitAfk": "Voltar de ausente",
+    "pauseCamera": "Pausar câmera",
+    "resumeCamera": "Retomar câmera",
+    "pauseSharing": "Pausar transmissão",
+    "resumeSharing": "Retomar transmissão",
+    "hideSelfTile": "Ocultar meu quadro",
+    "showSelfTile": "Mostrar meu quadro"
   },
   "status": {
     "dmCall": "Chamada em DM",
@@ -685,5 +693,7 @@
       "killSwitch": "Controle remoto revogado imediatamente (Pânico)",
       "disconnected": "Sessão de controle encerrada com {{name}}"
     }
-  }
+  },
+  "confirmJoinHint": "Clique novamente para entrar",
+  "confirmJoinLabel": "Clique novamente para entrar em {{channel}}"
 }

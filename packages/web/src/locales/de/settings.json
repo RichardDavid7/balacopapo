@@ -32,6 +32,11 @@
         "start": "Mikrofon testen",
         "stop": "Test stoppen",
         "activeHint": "Du hörst dein verarbeitetes Mikrofon (RNNoise, AEC und Verstärkung)."
+      },
+      "gate": {
+        "label": "Sprachaktivierungsschwelle",
+        "description": "Schaltet das Mikrofon automatisch stumm, wenn der Eingangspegel unter der Schwelle liegt.",
+        "threshold": "Aktivierungsschwelle"
       }
     },
     "output": {
@@ -99,6 +104,10 @@
       "messageSound": {
         "label": "Ton bei jeder Nachricht",
         "description": "Aus (Standard): nur Direktnachrichten und Nachrichten, die dich erwähnen. An: jeder Kanal."
+      },
+      "muteFocused": {
+        "label": "Nachrichtenton im aktiven Kanal stumm",
+        "description": "Unterdrückt den Nachrichtenton, solange dieser Kanal bereits geöffnet und fokussiert ist."
       }
     },
     "notificationPriority": {
@@ -184,6 +193,10 @@
         "label": "Automatische Verstärkung",
         "description": "Passt die Mikrofonlautstärke automatisch an. Kann während Streams die Stimme leiser machen."
       }
+    },
+    "confirmJoin": {
+      "label": "Vor dem Beitritt zum Sprachkanal bestätigen",
+      "description": "Erfordert einen zweiten Klick auf einen Sprachkanal, um versehentliches Beitreten zu vermeiden."
     }
   },
   "nav": {

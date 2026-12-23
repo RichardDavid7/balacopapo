@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useVoiceStore, isInVoiceRoom } from '../../../stores/voiceStore';
 import { AudioManager } from '../../../audio/AudioManager';
 import { useAudioDevices } from '../../../hooks/useAudioDevices';
+import { Toggle } from '../../ui/Toggle';
 import { SectionShell, DropdownItem } from './_shared/SettingsPickerPrimitives';
 
 const VOLUME_SNAP_MIN = 96;
@@ -35,6 +36,10 @@ export function AudioInputSection() {
   const setInputDevice = useVoiceStore((s) => s.setInputDevice);
   const inputVolume = useVoiceStore((s) => s.inputVolume);
   const setInputVolume = useVoiceStore((s) => s.setInputVolume);
+  const voiceActivationEnabled = useVoiceStore((s) => s.voiceActivationEnabled);
+  const setVoiceActivationEnabled = useVoiceStore((s) => s.setVoiceActivationEnabled);
+  const voiceActivationThreshold = useVoiceStore((s) => s.voiceActivationThreshold);
+  const setVoiceActivationThreshold = useVoiceStore((s) => s.setVoiceActivationThreshold);
   const { permState, inputs, inputLabels, requestPermission } = useAudioDevices();
 
   const [listOpen, setListOpen] = useState(false);
@@ -279,15 +284,58 @@ export function AudioInputSection() {
               }}
             />
           </div>
-          <div className="flex items-center gap-[3px] mt-2">
+          <div className="relative flex items-center gap-[3px] mt-2">
             {Array.from({ length: micBars }).map((_, i) => (
               <div
                 key={i}
                 className={`flex-1 h-[6px] rounded-[1px] transition-colors duration-75 ${
-                  i < activeBars ? 'bg-status-online' : 'bg-interactive-muted'
+                  i < activeBars
+                    ? (voiceActivationEnabled && ((i + 1) / micBars) * 100 < voiceActivationThreshold
+                        ? 'bg-accent-amber/70'
+                        : 'bg-status-online')
+                    : 'bg-interactive-muted'
                 }`}
               />
             ))}
+            {voiceActivationEnabled && (
+              <span
+                aria-hidden="true"
+                style={{ left: `${voiceActivationThreshold}%` }}
+                className="pointer-events-none absolute -top-1 -bottom-1 w-[2px] -translate-x-1/2 rounded-full bg-accent-primary shadow"
+              />
+            )}
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-white/[0.04] space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-txt-primary">{t('voice.input.gate.label')}</div>
+                <div className="text-xs text-txt-tertiary">{t('voice.input.gate.description')}</div>
+              </div>
+              <Toggle
+                enabled={voiceActivationEnabled}
+                onChange={setVoiceActivationEnabled}
+                ariaLabel={t('voice.input.gate.label')}
+              />
+            </div>
+            {voiceActivationEnabled && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={voiceActivationThreshold}
+                  onChange={(e) => setVoiceActivationThreshold(Number(e.target.value))}
+                  aria-label={t('voice.input.gate.threshold')}
+                  className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                  style={{
+                    background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${voiceActivationThreshold}%, rgb(var(--interactive-muted)) ${voiceActivationThreshold}%, rgb(var(--interactive-muted)) 100%)`,
+                  }}
+                />
+                <span className="text-xs text-txt-tertiary tabular-nums w-9 text-right">
+                  {t('common:units.percent', { value: voiceActivationThreshold })}
+                </span>
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-2 mt-2">
             <div className="text-xs text-txt-tertiary">

@@ -32,6 +32,11 @@
         "start": "测试麦克风",
         "stop": "停止测试",
         "activeHint": "正在监听处理后的麦克风（RNNoise、AEC 与增益）。"
+      },
+      "gate": {
+        "label": "语音激活阈值",
+        "description": "当麦克风输入音量低于阈值时自动静音。",
+        "threshold": "激活阈值"
       }
     },
     "output": {
@@ -99,6 +104,10 @@
       "messageSound": {
         "label": "为每条消息播放提示音",
         "description": "关闭（默认）：仅对私信及提及您的消息播放。开启：对所有频道的消息播放。"
+      },
+      "muteFocused": {
+        "label": "在当前频道静音消息提示音",
+        "description": "当窗口处于焦点且正在查看该频道时，不播放消息提示音。"
       }
     },
     "notificationPriority": {
@@ -184,6 +193,10 @@
         "label": "自动增益控制",
         "description": "自动调节麦克风音量。直播推流时可能会导致人声压低。"
       }
+    },
+    "confirmJoin": {
+      "label": "加入语音频道前确认",
+      "description": "需要再次点击语音频道才会连接，防止误触加入。"
     }
   },
   "nav": {

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVoiceStore, type VoiceChannelElapsed } from '../../stores/voiceStore';
 import { useMusicStore } from '../../stores/musicStore';
 import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
@@ -83,6 +83,44 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
   const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
   const isActive = useVoiceStore((s) => s.currentVoiceChannelId === channelId);
+  const confirmVoiceJoin = useVoiceStore((s) => s.confirmVoiceJoin);
+  const [confirmPending, setConfirmPending] = useState(false);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isActive || !confirmVoiceJoin) {
+      setConfirmPending(false);
+    }
+  }, [isActive, confirmVoiceJoin]);
+
+  const handleRowClick = useCallback(() => {
+    if (locked || isActive || !confirmVoiceJoin) {
+      setConfirmPending(false);
+      onClick();
+      return;
+    }
+    if (!confirmPending) {
+      setConfirmPending(true);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => {
+        confirmTimerRef.current = null;
+        setConfirmPending(false);
+      }, 3000);
+      return;
+    }
+    if (confirmTimerRef.current) {
+      clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+    setConfirmPending(false);
+    onClick();
+  }, [locked, isActive, confirmVoiceJoin, confirmPending, onClick]);
   const hasAnyUsers = isActive || serverVoiceUsers.length > 0;
   const participants = useVoiceStore((s) => (isActive ? s.participants : EMPTY_PARTICIPANTS));
   const isLiveKitConnected = useVoiceStore((s) => (isActive ? s.isLiveKitConnected : false));
@@ -251,15 +289,17 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
       <button
         draggable={headerDragProps?.draggable}
         onDragStart={headerDragProps?.onDragStart}
-        onClick={onClick}
+        onClick={handleRowClick}
         className={`relative w-full flex items-center gap-1.5 px-[10px] h-8 rounded-[6px] group transition-colors ${
           locked
             ? 'text-txt-tertiary/50 cursor-not-allowed'
-            : isActive
-              ? 'bg-surface-elevated text-txt-primary'
-              : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
+            : confirmPending
+              ? 'bg-accent-primary/20 text-txt-primary ring-1 ring-accent-primary/50'
+              : isActive
+                ? 'bg-surface-elevated text-txt-primary'
+                : 'text-txt-tertiary hover:text-txt-secondary hover:bg-interactive-hover'
         }`}
-        title={locked ? t('connectLocked') : undefined}
+        title={locked ? t('connectLocked') : confirmPending ? t('confirmJoinHint') : undefined}
       >
         {isActive && !locked && (
           <div
@@ -276,7 +316,9 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
             <path d="M11 5L6 9H2V15H6L11 19V5ZM15.54 8.46C16.48 9.4 17 10.67 17 12S16.48 14.6 15.54 15.54L14.12 14.12C14.69 13.55 15 12.79 15 12S14.69 10.45 14.12 9.88L15.54 8.46ZM19.07 4.93C20.91 6.77 22 9.28 22 12C22 14.72 20.91 17.23 19.07 19.07L17.66 17.66C19.11 16.21 20 14.21 20 12C20 9.79 19.11 7.79 17.66 6.34L19.07 4.93Z" />
           </svg>
         )}
-        <span className="truncate text-[15px] font-medium flex-1 text-left">{channelName}</span>
+        <span className="truncate text-[15px] font-medium flex-1 text-left">
+          {confirmPending ? t('confirmJoinLabel', { channel: channelName }) : channelName}
+        </span>
         <span className="relative flex flex-shrink-0 items-center gap-1.5">
           {canManage && (
             <svg

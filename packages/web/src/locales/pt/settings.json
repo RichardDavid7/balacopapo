@@ -32,6 +32,11 @@
         "start": "Testar microfone",
         "stop": "Parar teste",
         "activeHint": "Ouvindo seu microfone já processado (RNNoise, AEC e ganho)."
+      },
+      "gate": {
+        "label": "Limiar de ativação por voz",
+        "description": "Silencia o microfone automaticamente quando o volume ficar abaixo do limiar.",
+        "threshold": "Limiar de ativação"
       }
     },
     "output": {
@@ -99,6 +104,10 @@
       "messageSound": {
         "label": "Tocar som a cada mensagem",
         "description": "Desligado (padrão): somente DMs e mensagens que mencionam você. Ligado: todos os canais."
+      },
+      "muteFocused": {
+        "label": "Silenciar som de mensagem no canal ativo",
+        "description": "Não toca o som de mensagem quando você já está vendo e com foco naquele canal."
       }
     },
     "notificationPriority": {
@@ -184,6 +193,10 @@
         "label": "Controle automático de ganho",
         "description": "Ajusta automaticamente o volume do microfone. Pode causar redução do volume da voz durante transmissões."
       }
+    },
+    "confirmJoin": {
+      "label": "Confirmar antes de entrar na voz",
+      "description": "Exige um segundo clique no canal de voz antes de conectar para evitar entradas acidentais."
     }
   },
   "nav": {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useUnreadCountStore } from '../../stores/unreadCountStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useStreamPointerStore } from '../../stores/streamPointerStore';
@@ -14,7 +15,7 @@ import { voiceSessionOrigin } from '../../utils/dmCall';
 import { ScreenShareSettingsPopover } from './ScreenShareSettingsPopover';
 import { SoundboardPopover } from './SoundboardPopover';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
-import { handleMuteAction, handleDeafenAction, requestCameraToggle, handleScreenShareAction, handleDisconnectAction } from '../../utils/voiceActions';
+import { handleMuteAction, handleDeafenAction, requestCameraToggle, handleScreenShareAction, handleDisconnectAction, toggleAfkAction, toggleCameraPauseAction } from '../../utils/voiceActions';
 import { VOICE_CHROME_ATTR } from '../../hooks/usePointerReveal';
 
 const btnBase = 'w-10 h-10 shrink-0 flex items-center justify-center rounded-full transition-colors';
@@ -31,10 +32,15 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   const { t } = useTranslation(['voice', 'common']);
   const isMuted = useVoiceStore((s) => s.isMuted);
   const isDeafened = useVoiceStore((s) => s.isDeafened);
+  const isAfk = useVoiceStore((s) => s.isAfk);
   const isCameraOn = useVoiceStore((s) => s.isCameraOn);
+  const isCameraPaused = useVoiceStore((s) => s.isCameraPaused);
   const isScreenSharing = useVoiceStore((s) => s.isScreenSharing);
+  const isScreenSharePaused = useVoiceStore((s) => s.isScreenSharePaused);
   const hideNonVideoParticipants = useVoiceStore((s) => s.hideNonVideoParticipants);
   const toggleHideNonVideoParticipants = useVoiceStore((s) => s.toggleHideNonVideoParticipants);
+  const hideSelfTile = useVoiceStore((s) => s.hideSelfTile);
+  const toggleHideSelfTile = useVoiceStore((s) => s.toggleHideSelfTile);
   const voiceChatOpen = useUIStore((s) => s.voiceChatOpen);
   const toggleVoiceChat = useUIStore((s) => s.toggleVoiceChat);
   const voiceFullscreen = useUIStore((s) => s.voiceFullscreen);
@@ -53,6 +59,9 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   const canSpeak = isDmCall || hasPermissionBit(channelPerms, PermissionBits.SPEAK);
   const canStream = isDmCall || hasPermissionBit(channelPerms, PermissionBits.STREAM);
   const voiceOrigin = useVoiceStore(voiceSessionOrigin);
+  const voiceChatUnread = useUnreadCountStore((s) => (
+    currentVoiceChannelId ? (s.counts[voiceOrigin]?.[currentVoiceChannelId] ?? 0) : 0
+  ));
   const soundboardEnabled = useSettingsStore((s) => selectStreamingLimits(s, voiceOrigin)?.soundboardEnabled ?? true);
   const canUseSoundboard = soundboardEnabled && (isDmCall || hasPermissionBit(channelPerms, PermissionBits.USE_SOUNDBOARD));
   // The screen-share button is the single entry point to stream settings:
@@ -118,7 +127,12 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
     handleDeafenAction(isSpaceDeafened);
   }, [isSpaceDeafened]);
 
+  const handleAfk = React.useCallback(() => {
+    toggleAfkAction(isSpaceMuted, isSpaceDeafened);
+  }, [isSpaceMuted, isSpaceDeafened]);
+
   const handleCamera = () => requestCameraToggle();
+  const handleCameraPause = () => toggleCameraPauseAction();
 
   const handleScreenShare = () => {
     if (isScreenSharing) {
@@ -213,24 +227,67 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
           </svg>
         </button>
 
+        {/* AFK Toggle */}
+        <button
+          type="button"
+          onClick={handleAfk}
+          aria-pressed={isAfk}
+          className={isAfk
+            ? `${btnBase} bg-accent-amber/20 text-accent-amber hover:bg-accent-amber/30`
+            : btnDefault
+          }
+          title={isAfk ? t('voice:controls.exitAfk') : t('voice:controls.afk')}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+
         {/* Camera */}
         {canSpeak && (
-          <button
-            onClick={handleCamera}
-            className={isCameraOn ? btnGreen : btnDefault}
-            title={isCameraOn ? t('voice:controls.cameraOff') : t('voice:controls.cameraOn')}
-          >
-            {isCameraOn ? (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M17 10.5V7C17 6.45 16.55 6 16 6H4C3.45 6 3 6.45 3 7V17C3 17.55 3.45 18 4 18H16C16.55 18 17 17.55 17 17V13.5L21 17.5V6.5L17 10.5Z" />
-              </svg>
-            ) : (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M17 10.5V7C17 6.45 16.55 6 16 6H4C3.45 6 3 6.45 3 7V17C3 17.55 3.45 18 4 18H16C16.55 18 17 17.55 17 17V13.5L21 17.5V6.5L17 10.5Z" />
-                <line x1="2" y1="2" x2="22" y2="22" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-              </svg>
+          <>
+            <button
+              onClick={handleCamera}
+              className={isCameraOn
+                ? (isCameraPaused ? `${btnBase} bg-accent-amber/20 text-accent-amber hover:bg-accent-amber/30` : btnGreen)
+                : btnDefault
+              }
+              title={isCameraOn ? t('voice:controls.cameraOff') : t('voice:controls.cameraOn')}
+            >
+              {isCameraOn ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17 10.5V7C17 6.45 16.55 6 16 6H4C3.45 6 3 6.45 3 7V17C3 17.55 3.45 18 4 18H16C16.55 18 17 17.55 17 17V13.5L21 17.5V6.5L17 10.5Z" />
+                </svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17 10.5V7C17 6.45 16.55 6 16 6H4C3.45 6 3 6.45 3 7V17C3 17.55 3.45 18 4 18H16C16.55 18 17 17.55 17 17V13.5L21 17.5V6.5L17 10.5Z" />
+                  <line x1="2" y1="2" x2="22" y2="22" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
+            {isCameraOn && (
+              <button
+                type="button"
+                onClick={handleCameraPause}
+                aria-pressed={isCameraPaused}
+                className={isCameraPaused
+                  ? `${btnBase} bg-accent-amber/20 text-accent-amber hover:bg-accent-amber/30`
+                  : btnDefault
+                }
+                title={isCameraPaused ? t('voice:controls.resumeCamera') : t('voice:controls.pauseCamera')}
+              >
+                {isCameraPaused ? (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                ) : (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                  </svg>
+                )}
+              </button>
             )}
-          </button>
+          </>
         )}
 
         {/* Screen Share — picker when idle, settings + stop menu when live */}
@@ -243,7 +300,10 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
               // only claims a popup in the state where it actually opens one.
               aria-haspopup={isScreenSharing ? 'dialog' : undefined}
               aria-expanded={isScreenSharing ? shareMenuOpen : undefined}
-              className={isScreenSharing ? btnGreen : btnDefault}
+              className={isScreenSharing
+                ? (isScreenSharePaused ? `${btnBase} bg-accent-amber/20 text-accent-amber hover:bg-accent-amber/30` : btnGreen)
+                : btnDefault
+              }
               title={isScreenSharing ? t('voice:controls.shareOptions') : t('voice:controls.shareScreen')}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -297,15 +357,21 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
         {/* Chat Toggle */}
         <button
           onClick={toggleVoiceChat}
-          className={voiceChatOpen
+          className={`relative ${voiceChatOpen
             ? `${btnBase} bg-surface-channel text-txt-primary`
             : btnDefault
-          }
+          }`}
           title={t('voice:controls.toggleChat')}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
             <path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z" />
           </svg>
+          {!voiceChatOpen && voiceChatUnread > 0 && (
+            <span
+              data-testid="voice-chat-unread-dot"
+              className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-accent-rose ring-2 ring-surface-channel"
+            />
+          )}
         </button>
 
         {/* Hide Non-Video Participants Toggle */}
@@ -324,6 +390,28 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
             {hideNonVideoParticipants && (
+              <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+            )}
+          </svg>
+        </button>
+
+        {/* Hide Own Tile Toggle */}
+        <button
+          type="button"
+          data-hide-self-tile-toggle=""
+          onClick={toggleHideSelfTile}
+          aria-pressed={hideSelfTile}
+          aria-label={hideSelfTile ? t('voice:controls.showSelfTile') : t('voice:controls.hideSelfTile')}
+          className={hideSelfTile
+            ? `${btnBase} bg-surface-channel text-txt-primary`
+            : btnDefault
+          }
+          title={hideSelfTile ? t('voice:controls.showSelfTile') : t('voice:controls.hideSelfTile')}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 8c-2.67 0-6 1.34-6 3v1h12v-1c0-1.66-3.33-3-6-3z" />
+            <rect x="2.5" y="2.5" width="19" height="19" rx="3" fill="none" stroke="currentColor" strokeWidth="1.75" />
+            {hideSelfTile && (
               <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
             )}
           </svg>

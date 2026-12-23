@@ -294,7 +294,15 @@
     "disconnect": "Disconnect",
     "connectionInfo": "Connection Info",
     "noiseSuppressionOff": "Disable AI Noise Suppression",
-    "noiseSuppressionOn": "Enable AI Noise Suppression"
+    "noiseSuppressionOn": "Enable AI Noise Suppression",
+    "afk": "Set AFK (mute, deafen & pause video)",
+    "exitAfk": "Return from AFK",
+    "pauseCamera": "Pause camera",
+    "resumeCamera": "Resume camera",
+    "pauseSharing": "Pause screen share",
+    "resumeSharing": "Resume screen share",
+    "hideSelfTile": "Hide own tile",
+    "showSelfTile": "Show own tile"
   },
   "status": {
     "dmCall": "DM Call",
@@ -683,5 +691,7 @@
       "killSwitch": "Remote control revoked immediately (Kill-Switch)",
       "disconnected": "Remote control session ended with {{name}}"
     }
-  }
+  },
+  "confirmJoinHint": "Click again to join",
+  "confirmJoinLabel": "Click again to join {{channel}}"
 }

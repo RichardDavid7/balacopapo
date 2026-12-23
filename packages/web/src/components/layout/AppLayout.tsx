@@ -210,6 +210,13 @@ export function AppLayout() {
     AudioManager.getInstance().setSoundboardVolume(soundboardVolume, soundboardMuted);
   }, [soundboardVolume, soundboardMuted]);
 
+  // Sync adjustable Voice Activation Gate (noise gate threshold) to AudioManager.
+  const voiceActivationEnabled = useVoiceStore((s) => s.voiceActivationEnabled);
+  const voiceActivationThreshold = useVoiceStore((s) => s.voiceActivationThreshold);
+  useEffect(() => {
+    AudioManager.getInstance().setVoiceGate?.(voiceActivationEnabled, voiceActivationThreshold);
+  }, [voiceActivationEnabled, voiceActivationThreshold]);
+
   // Audio device hot-plug handler.
   //
   // Three jobs on every devicechange event:

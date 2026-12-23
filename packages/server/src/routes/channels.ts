@@ -405,6 +405,25 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       createdAt: now,
     }).run();
 
+    // Sync category permission overrides onto newly created channels so channels
+    // created inside a category inherit its current permission overrides immediately.
+    let isPrivateChannel = false;
+    if (validCategoryId) {
+      const catOverrides = db.select().from(schema.categoryOverrides)
+        .where(eq(schema.categoryOverrides.categoryId, validCategoryId))
+        .all();
+      for (const ov of catOverrides) {
+        db.insert(schema.channelOverrides).values({
+          channelId,
+          targetType: ov.targetType,
+          targetId: ov.targetId,
+          allow: ov.allow,
+          deny: ov.deny,
+        }).run();
+      }
+      isPrivateChannel = isHiddenFromEveryone(catOverrides, id);
+    }
+
     const channel = db.select().from(schema.channels).where(eq(schema.channels.id, channelId)).get();
     if (!channel) {
       return sendError(reply, 500, 'internal_error');
@@ -436,7 +455,7 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       if ((perms & PermissionBits.VIEW_CHANNEL) !== 0n) {
         connectionManager.sendToUser(userId, {
           type: 'channel_created',
-          channel: { ...channelData, isPrivate: false, myPermissions: permissionsToString(perms) },
+          channel: { ...channelData, isPrivate: isPrivateChannel, myPermissions: permissionsToString(perms) },
           spaceId: id,
         });
       }
@@ -448,7 +467,7 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     const creatorPerms = computePermissions(request.userId, id, channelId);
     return reply.code(201).send({
       ...channelData,
-      isPrivate: false,
+      isPrivate: isPrivateChannel,
       myPermissions: permissionsToString(creatorPerms),
     });
   });

@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
+import { useVoiceStore } from '../../stores/voiceStore';
+import { toggleScreenSharePauseAction } from '../../utils/voiceActions';
 import { StreamQualityControls, StreamSummary, StreamHostSubtitle } from './StreamQualityControls';
 
 interface ScreenShareSettingsPopoverProps {
@@ -20,6 +22,7 @@ interface ScreenShareSettingsPopoverProps {
 
 export function ScreenShareSettingsPopover({ open, onClose, anchorRef, onStopSharing }: ScreenShareSettingsPopoverProps) {
   const { t } = useTranslation(['voice', 'common']);
+  const isScreenSharePaused = useVoiceStore((s) => s.isScreenSharePaused);
   const popoverRef = useRef<HTMLDivElement>(null);
   const portalContainer = usePortalContainer();
 
@@ -70,9 +73,26 @@ export function ScreenShareSettingsPopover({ open, onClose, anchorRef, onStopSha
         <StreamSummary />
       </div>
 
-      {/* Stop sharing — only when the host surface has no other stop control */}
+      {/* Pause/Resume & Stop sharing — only when the host surface has no other stop control */}
       {onStopSharing && (
-        <div className="flex-shrink-0 px-3 pb-3 pt-1">
+        <div className="flex-shrink-0 px-3 pb-3 pt-1 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => toggleScreenSharePauseAction()}
+            className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[13px] font-semibold transition-colors cursor-pointer ${
+              isScreenSharePaused
+                ? 'bg-accent-amber/20 hover:bg-accent-amber/30 text-accent-amber border border-accent-amber/40'
+                : 'bg-surface-channel hover:bg-interactive-hover text-txt-primary border border-border-soft'
+            }`}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="flex-shrink-0" aria-hidden="true">
+              {isScreenSharePaused
+                ? <path d="M8 5v14l11-7z" />
+                : <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+              }
+            </svg>
+            {isScreenSharePaused ? t('voice:controls.resumeSharing') : t('voice:controls.pauseSharing')}
+          </button>
           <button
             onClick={onStopSharing}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-accent-rose hover:bg-accent-rose/80 text-white text-[13px] font-semibold transition-colors"

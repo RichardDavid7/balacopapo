@@ -145,7 +145,8 @@
       "1h": "1 Std.",
       "4h": "4 Std.",
       "tomorrow": "Bis morgen"
-    }
+    },
+    "title": "Status"
   },
   "regional": {
     "label": "Regionales Format",
