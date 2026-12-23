@@ -35,7 +35,7 @@
     "htmlparser2": "^10.1.0",
     "ipaddr.js": "^2.5.0",
     "jsonwebtoken": "^9.0.2",
-    "livekit-server-sdk": "^2.20.1",
+    "livekit-server-sdk": "^2.21.0",
     "sharp": "^0.35.6",
     "tsx": "^4.23.16"
   },
@@ -48,6 +48,6 @@
     "drizzle-kit": "^0.31.11",
     "typescript": "^5.4.0",
     "vitest": "^4.1.12",
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   }
 }
