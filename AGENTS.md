@@ -83,3 +83,5 @@ O workflow `.github/workflows/ci.yml` bloqueia merge nos seguintes checks — **
   - Usuários podem entrar na mesma call usando o client oficial do **Backspace** (que não tem recursos exclusivos do Balacopapo como P2P screen share, `codec_caps`, etc.). Sempre garanta fallback seguro e compatibilidade de protocolo para clientes sem suporte às extensões do Balacopapo.
 
 - **No raw `vw`/`vh` units in `packages/web/src/`**: `src/platform/viewportTokens.test.ts` scans all production web files and fails CI on raw `100vw`/`100vh` (breaks interface scaling). Use `100%` or `var(--app-vw)` / `var(--app-vh)`.
+
+- **Never change `versionName` fallback in `clients/android/app/build.gradle.kts` independently of `package.json`**: `packages/server/test/version-consistency.test.ts` asserts that `package.json`, Rust, Tauri, Inno Setup, and Android `build.gradle.kts` all share the exact same fallback version (`1.3.0`). Release workflows pass `-PversionName` from the git tag.
