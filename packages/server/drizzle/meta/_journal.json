@@ -400,6 +400,13 @@
       "when": 1797430000000,
       "tag": "0056_user_notification_priority_delay",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1798072000000,
+      "tag": "0057_media_retention_days",
+      "breakpoints": true
     }
   ]
 }

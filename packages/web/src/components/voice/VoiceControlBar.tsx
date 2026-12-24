@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useVoicePopoutStore } from '../../stores/voicePopoutStore';
 import { useUnreadCountStore } from '../../stores/unreadCountStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -45,6 +46,9 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   const toggleVoiceChat = useUIStore((s) => s.toggleVoiceChat);
   const voiceFullscreen = useUIStore((s) => s.voiceFullscreen);
   const toggleVoiceFullscreen = useUIStore((s) => s.toggleVoiceFullscreen);
+  const callPopoutOpen = useVoicePopoutStore((s) => s.callPopoutOpen);
+  const openCallPopout = useVoicePopoutStore((s) => s.openCallPopout);
+  const closeCallPopout = useVoicePopoutStore((s) => s.closeCallPopout);
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const myUser = useAuthStore((s) => s.user);
   const spaceId = useSpaceStore((s) => currentVoiceChannelId ? s.channelToSpaceMap.get(currentVoiceChannelId) : null);
@@ -164,6 +168,22 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
     // open immediately after entering fullscreen via mouse click.
     if (e.detail > 0) e.currentTarget.blur();
     toggleVoiceFullscreen();
+  };
+
+  const handlePopoutToggle = () => {
+    if (callPopoutOpen) {
+      closeCallPopout();
+      return;
+    }
+    const chName = currentVoiceChannelId
+      ? useSpaceStore.getState().channels.find((c) => c.id === currentVoiceChannelId)?.name
+      : null;
+    const ok = openCallPopout(chName ? `${chName} — Balacopapo` : t('voice:popout.callTitle'));
+    if (!ok) {
+      useUIStore.getState().addToast(t('voice:popout.blocked'), 'warning');
+    } else if (voiceFullscreen) {
+      useUIStore.getState().setVoiceFullscreen(false);
+    }
   };
 
   useEffect(() => {
@@ -414,6 +434,24 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
             {hideSelfTile && (
               <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
             )}
+          </svg>
+        </button>
+
+        {/* Pop Out Call Window */}
+        <button
+          type="button"
+          onClick={handlePopoutToggle}
+          aria-pressed={callPopoutOpen}
+          className={callPopoutOpen
+            ? `${btnBase} bg-accent-primary/25 text-accent-primary hover:bg-accent-primary/35`
+            : btnDefault
+          }
+          title={callPopoutOpen ? t('voice:popout.returnToMain') : t('voice:popout.popOutCall')}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
           </svg>
         </button>
 

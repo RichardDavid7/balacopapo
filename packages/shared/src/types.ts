@@ -634,6 +634,7 @@ export interface Attachment {
   playable?: boolean | null;
   federationStatus?: string | null;
   federationMeta?: string | null;
+  retainFiles?: boolean;
   createdAt: number;
 }
 
@@ -1341,6 +1342,7 @@ export interface InstanceAdminSettings {
   gifApiKey?: string;
   gifEnabled?: boolean;
   maxUploadSizeMb: number;
+  mediaRetentionDays?: number | null;
   federationRelayEnabled: boolean;
   federationRelayTtlDays: number;
   defaultAutoRotateIntervalDays: number;
@@ -1568,6 +1570,23 @@ export interface AdminSpaceRetentionItem {
   memberCount?: number;
   ownerUsername?: string | null;
   createdAt?: number;
+}
+
+export interface AdminRetainedAttachment {
+  id: string;
+  filename: string;
+  originalName: string;
+  mimetype: string;
+  size: number;
+  createdAt: number;
+  messageId: string | null;
+  dmMessageId: string | null;
+  channelId: string | null;
+  channelName: string | null;
+  spaceId: string | null;
+  spaceName: string | null;
+  uploaderId: string | null;
+  uploaderUsername: string | null;
 }
 
 export interface AdminIpBan {

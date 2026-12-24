@@ -295,7 +295,9 @@
       "files_other": "{{count}} files ({{size}})",
       "deletedToast_one": "Deleted {{count}} file ({{size}})",
       "deletedToast_other": "Deleted {{count}} files ({{size}})",
-      "failed": "Media cleanup failed"
+      "failed": "Media cleanup failed",
+      "autoTitle": "Automatic deletion schedule",
+      "autoDescription": "Automatically delete chat attachments older than the configured number of days (files preserved by an instance admin are skipped)."
     },
     "retention": {
       "title": "Chat File Retention per Group",
@@ -309,6 +311,15 @@
       "memberCount": "{{total}} members",
       "deletedSpace": "Deleted group \"{{name}}\"",
       "deleteSpaceFailed": "Failed to delete group"
+    },
+    "preserved": {
+      "title": "Preserved files",
+      "description": "Files individually preserved by instance administrators are excluded from automatic expiration.",
+      "empty": "No preserved files.",
+      "dmLocation": "Direct Message",
+      "unprotect": "Remove protection",
+      "unprotectedToast": "Protection removed — file will follow normal retention.",
+      "deletedToast": "File deleted."
     }
   },
   "streaming": {

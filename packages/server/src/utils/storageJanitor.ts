@@ -14,7 +14,7 @@ import { sweepAppliedEvents } from './federationAppliedEvents.js';
 import { sweepSubjectClocks } from './federationSubjectClock.js';
 import { cleanupUnusedStickerAssets } from './stickerAssets.js';
 import { AUDIT_LOG_RETENTION_DAYS } from './auditLog.js';
-import type { StorageStats, StorageBreakdown, OrphanedFile, CleanupResult } from '@backspace/shared';
+import type { StorageStats, StorageBreakdown, OrphanedFile, CleanupResult, AdminRetainedAttachment } from '@backspace/shared';
 
 const AUDIT_SNAPSHOT_PREFIX = 'audit-prev-';
 const AUDIT_SNAPSHOT_RETENTION_MS = AUDIT_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -421,21 +421,17 @@ export function cleanupOldMedia(maxAgeDays: number, dryRun: boolean): CleanupRes
   let freedBytes = 0;
   let deletedAttachmentRecords = 0;
 
-  // Find message attachments older than the cutoff, excluding spaces where
-  // instance-authorized file retention is enabled.
+  // Find message attachments older than the cutoff, excluding files explicitly
+  // preserved by an instance administrator (per-attachment or per-message flag).
   const rawDb = getRawDb();
   const oldMedia = rawDb.prepare(`
     SELECT a.id, a.filename, a.size
     FROM attachments a
     LEFT JOIN messages m ON a.message_id = m.id
-    LEFT JOIN channels c ON m.channel_id = c.id
-    LEFT JOIN spaces s ON c.space_id = s.id
     WHERE (a.message_id IS NOT NULL OR a.dm_message_id IS NOT NULL)
       AND a.created_at < ?
-      AND NOT (
-        s.allow_file_retention = 1
-        AND (s.file_retention_enabled = 1 OR c.retain_files = 1 OR m.retain_files = 1)
-      )
+      AND COALESCE(a.retain_files, 0) = 0
+      AND COALESCE(m.retain_files, 0) = 0
   `).all(cutoff) as { id: string; filename: string; size: number }[];
 
   const oldMediaIdsToDelete: string[] = [];
@@ -467,6 +463,39 @@ export function cleanupOldMedia(maxAgeDays: number, dryRun: boolean): CleanupRes
   }
 
   return { dryRun, deletedFiles, freedBytes, deletedAttachmentRecords, errors };
+}
+
+/**
+ * List all attachments explicitly preserved by an instance administrator
+ * (via either `attachments.retain_files = 1` or `messages.retain_files = 1`).
+ */
+export function getRetainedAttachments(): AdminRetainedAttachment[] {
+  const rawDb = getRawDb();
+  const rows = rawDb.prepare(`
+    SELECT
+      a.id,
+      a.filename,
+      a.original_name AS originalName,
+      a.mimetype,
+      a.size,
+      a.created_at AS createdAt,
+      a.message_id AS messageId,
+      a.dm_message_id AS dmMessageId,
+      m.channel_id AS channelId,
+      c.name AS channelName,
+      c.space_id AS spaceId,
+      s.name AS spaceName,
+      COALESCE(a.uploader_id, m.user_id) AS uploaderId,
+      u.username AS uploaderUsername
+    FROM attachments a
+    LEFT JOIN messages m ON a.message_id = m.id
+    LEFT JOIN channels c ON m.channel_id = c.id
+    LEFT JOIN spaces s ON c.space_id = s.id
+    LEFT JOIN users u ON u.id = COALESCE(a.uploader_id, m.user_id)
+    WHERE COALESCE(a.retain_files, 0) = 1 OR COALESCE(m.retain_files, 0) = 1
+    ORDER BY a.created_at DESC
+  `).all() as AdminRetainedAttachment[];
+  return rows;
 }
 
 /**
@@ -989,6 +1018,11 @@ export function cleanupTusStragglers(thresholdMs: number = config.tusStragglerSw
 const STORAGE_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let lastStorageCleanupAt = 0;
 
+// Automatic media retention cleanup runs every hour (and on first tick after boot)
+// whenever `instance_settings.media_retention_days` is configured (>= 1).
+const MEDIA_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+let lastMediaRetentionCleanupAt = 0;
+
 /**
  * Run all periodic federation/GC cleanup tasks:
  *  - Expired outbox entries
@@ -1060,11 +1094,36 @@ export async function runFederationJanitor(): Promise<void> {
       console.warn('[storage-janitor] cleanupTusStragglers failed:', err);
     }
 
+    // Automatic media retention cleanup: when configured in instance_settings,
+    // delete chat attachments older than `media_retention_days` (skipping files
+    // explicitly preserved by an instance admin).
+    const now = Date.now();
+    if (now - lastMediaRetentionCleanupAt >= MEDIA_RETENTION_INTERVAL_MS) {
+      lastMediaRetentionCleanupAt = now;
+      try {
+        const retentionRow = getDb()
+          .select({ mediaRetentionDays: schema.instanceSettings.mediaRetentionDays })
+          .from(schema.instanceSettings)
+          .where(eq(schema.instanceSettings.id, 1))
+          .get();
+        const days = retentionRow?.mediaRetentionDays ?? null;
+        if (typeof days === 'number' && Number.isFinite(days) && days >= 1) {
+          const mediaResult = cleanupOldMedia(days, false);
+          if (mediaResult.deletedFiles > 0 || mediaResult.errors.length > 0) {
+            console.log(
+              `[storage-janitor] Auto media retention (${days}d): deletedFiles=${mediaResult.deletedFiles} freedBytes=${mediaResult.freedBytes} errors=${mediaResult.errors.length}`,
+            );
+          }
+        }
+      } catch (err) {
+        console.error('[storage-janitor] Auto media retention error:', err);
+      }
+    }
+
     // Once-per-day storage cleanup. Sweeps orphan disk files (unreferenced
     // by any DB row) + unlinked attachments (uploaded but never attached
     // to a message past the 1h grace) + dangling attachment rows. Backs up
     // the tus POST_FINISH atomicity guarantees in routes/files.ts.
-    const now = Date.now();
     if (now - lastStorageCleanupAt >= STORAGE_CLEANUP_INTERVAL_MS) {
       lastStorageCleanupAt = now;
       try {

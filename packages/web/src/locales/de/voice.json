@@ -693,5 +693,15 @@
     }
   },
   "confirmJoinHint": "Zum Beitreten erneut klicken",
-  "confirmJoinLabel": "Erneut klicken, um {{channel}} beizutreten"
+  "confirmJoinLabel": "Erneut klicken, um {{channel}} beizutreten",
+  "popout": {
+    "callTitle": "Sprachanruf",
+    "popOutCall": "Anruf in eigenem Fenster öffnen",
+    "returnToMain": "Zum Hauptfenster zurückkehren",
+    "inSeparateWindow": "Der Anruf ist in einem separaten Fenster geöffnet",
+    "blocked": "Popup-Fenster wurde vom Browser blockiert.",
+    "pinStream": "Stream als Popup anheften",
+    "pinCamera": "Kamera als Popup anheften",
+    "videoEnded": "Video-Stream beendet"
+  }
 }

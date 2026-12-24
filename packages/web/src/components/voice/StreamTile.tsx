@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useFormatters } from '../../i18n/formatters';
 import { Avatar } from '../ui/Avatar';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useVoicePopoutStore } from '../../stores/voicePopoutStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
@@ -47,6 +48,7 @@ interface StreamTileProps {
   edgeToEdge?: boolean;
   chromeVisible?: boolean;
   fullscreen?: boolean;
+  compact?: boolean;
   stats: TrackStatsSnapshot | null;
 }
 
@@ -296,7 +298,7 @@ function handleViewerWatchToggle(sharer: StreamWatchTarget, watching: boolean): 
   void room.localParticipant.publishData(payload, { reliable: true });
 }
 
-export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = true, fullscreen = false, stats }: StreamTileProps) {
+export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = true, fullscreen = false, compact = false, stats }: StreamTileProps) {
   const { t } = useTranslation(['voice', 'common']);
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -1327,9 +1329,38 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         });
       }
 
+      const canPinStream = Boolean(
+        tile.screenTrack?.readyState === 'live'
+        || useP2PScreenShareStore.getState().inboundStreams[userId]?.videoTrack?.readyState === 'live',
+      );
+      if (canPinStream) {
+        items.push({ key: 'pin-stream-sep', type: 'separator' });
+        items.push({
+          key: 'pin-stream-popup',
+          type: 'action',
+          label: t('voice:popout.pinStream'),
+          icon: React.createElement(
+            'svg',
+            { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2 },
+            React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }),
+            React.createElement('polyline', { strokeLinecap: 'round', strokeLinejoin: 'round', points: '15 3 21 3 21 9' }),
+            React.createElement('line', { strokeLinecap: 'round', strokeLinejoin: 'round', x1: 10, y1: 14, x2: 21, y2: 3 }),
+          ),
+          onClick: () => {
+            useVoicePopoutStore.getState().pinTile({
+              key: `${participant.identity}:stream`,
+              kind: 'stream',
+              identity: participant.identity,
+              userId,
+              title: `${displayName} — ${t('voice:badges.live')}`,
+            });
+          },
+        });
+      }
+
       openContextMenu({ x: e.clientX, y: e.clientY }, items);
     },
-    [hasRemoteMouse, isImmersiveControl, isLocal, userId, participant.identity, openContextMenu, t],
+    [hasRemoteMouse, tile.screenTrack, displayName, isImmersiveControl, isLocal, userId, participant.identity, openContextMenu, t],
   );
 
   const handleWatch = useCallback(() => {
@@ -1345,8 +1376,9 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
   const overlayFade = chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none';
   const passiveOverlayFade = isPointingActive ? 'opacity-0 pointer-events-none' : overlayFade;
-  const toolbarPositionClass =
-    toolbarPlacement === 'bottom'
+  const toolbarPositionClass = !large
+    ? 'top-2 left-2 z-20'
+    : toolbarPlacement === 'bottom'
       ? fullscreen
         ? 'bottom-24 left-3 z-30'
         : 'bottom-11 left-3 z-20'
@@ -1650,8 +1682,15 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         </div>
       )}
 
+      {/* Compact strip thumbnail: clean micro LIVE pill only, no toolbar clutter */}
+      {!isImmersiveControl && compact && (
+        <div className="absolute top-1.5 left-1.5 z-10 px-1.5 py-0.5 bg-accent-rose/90 rounded text-[9px] font-bold text-white uppercase tracking-wide pointer-events-none shadow">
+          {t('voice:badges.live')}
+        </div>
+      )}
+
       {/* LIVE badge + Viewers badge + (when focused) Point-on-stream + Remote control + Dock flip */}
-      {!isImmersiveControl && (
+      {!isImmersiveControl && !compact && (
       <div
         data-testid="stream-toolbar"
         {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
@@ -1952,6 +1991,31 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         {large && hasVideo && isWatching && (
           <button
             type="button"
+            data-testid="pin-stream-popup-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              useVoicePopoutStore.getState().pinTile({
+                key: `${participant.identity}:stream`,
+                kind: 'stream',
+                identity: participant.identity,
+                userId,
+                title: `${displayName} — ${t('voice:badges.live')}`,
+              });
+            }}
+            title={t('voice:popout.pinStream')}
+            aria-label={t('voice:popout.pinStream')}
+            className="inline-flex items-center justify-center w-6 h-5 rounded bg-white/10 hover:bg-white/20 border border-white/15 text-white/85 hover:text-white transition-colors cursor-pointer"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <polyline points="15 3 21 3 21 9" />
+              <line x1="10" y1="14" x2="21" y2="3" />
+            </svg>
+          </button>
+        )}
+        {large && hasVideo && isWatching && (
+          <button
+            type="button"
             data-testid="flip-stream-toolbar-btn"
             onClick={(e) => {
               e.stopPropagation();
@@ -1981,7 +2045,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
 
       {/* Stream status — in focus mode this is the visual peer of the Grid
           action: same top edge, height, radius, and surface treatment. */}
-      {!isImmersiveControl && (healthWarning || (qualityBadge && hasVideo)) && (
+      {!isImmersiveControl && !compact && (healthWarning || (qualityBadge && hasVideo)) && (
         <div className={`absolute ${fullscreen ? 'top-14' : 'top-2'} left-20 ${large ? 'right-24' : 'right-2'} flex items-start justify-end gap-1.5 pointer-events-none transition-opacity duration-300 ease-out ${passiveOverlayFade}`}>
           {healthWarning && (
             <div className={`${large ? 'h-7 rounded-lg' : 'rounded'} min-w-0 max-w-full px-2 bg-black/75 border border-status-idle/40 flex items-center text-[10px] leading-[15px] text-white/90 truncate`}>
@@ -2055,12 +2119,12 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       )}
 
       {/* Bottom overlay */}
-      {!isImmersiveControl && hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent transition-opacity duration-300 ease-out ${passiveOverlayFade}`}>
+      {!isImmersiveControl && hasVideo && isWatching && <div data-testid="stream-tile-caption" className={`absolute bottom-0 left-0 right-0 ${compact ? 'px-2 py-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent' : 'px-3 py-2 bg-gradient-to-t from-black/70 via-black/30 to-transparent'} transition-opacity duration-300 ease-out ${passiveOverlayFade}`}>
         <div className="flex items-center gap-1.5 min-w-0">
           {/* Screen icon */}
           <svg
-            width="14"
-            height="14"
+            width={compact ? 11 : 14}
+            height={compact ? 11 : 14}
             viewBox="0 0 24 24"
             fill="currentColor"
             className="text-white/70 flex-shrink-0"
@@ -2068,12 +2132,12 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
             <path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z" />
           </svg>
           <span
-            className={`font-semibold text-white truncate ${large ? 'text-base' : 'text-[13px]'}`}
+            className={`font-semibold text-white truncate ${large ? 'text-base' : compact ? 'text-[11px]' : 'text-[13px]'}`}
           >
             {displayName}
           </span>
           {isLocal && (
-            <span className="text-[10px] text-white/40 font-medium">{t('voice:badges.you')}</span>
+            <span className={`${compact ? 'text-[9px]' : 'text-[10px]'} text-white/60 font-medium flex-shrink-0`}>{t('voice:badges.you')}</span>
           )}
         </div>
       </div>}

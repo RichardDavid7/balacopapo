@@ -523,9 +523,8 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
       },
       onMarkUnread: (msgId: string) => markUnread(channelKey, msgId),
       canRetainFiles: !isDmMessage
-        && canManageMessages
-        && Boolean(message.attachments && message.attachments.length > 0)
-        && Boolean(useSpaceStore.getState().spaces.find((s) => s.id === useSpaceStore.getState().currentSpaceId)?.allowFileRetention),
+        && Boolean(currentUser?.isAdmin)
+        && Boolean(message.attachments && message.attachments.length > 0),
       onToggleRetainFiles: () => {
         const nextRetain = !message.retainFiles;
         void getApiForOrigin(messageOrigin).messages.setRetainFiles(message.id, nextRetain)

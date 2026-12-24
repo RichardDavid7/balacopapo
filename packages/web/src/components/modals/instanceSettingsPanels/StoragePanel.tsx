@@ -3,7 +3,7 @@ import { useTranslation, Trans } from 'react-i18next';
 import { useFormatters } from '../../../i18n/formatters';
 import { describeError } from '../../../i18n/errors';
 import { api } from '../../../api/client';
-import type { StorageStats, CleanupResult, AdminSpaceRetentionItem } from '@backspace/shared';
+import type { StorageStats, CleanupResult, AdminSpaceRetentionItem, AdminRetainedAttachment } from '@backspace/shared';
 import { useSettingsStore } from '../../../stores/settingsStore';
 import { useUIStore } from '../../../stores/uiStore';
 
@@ -41,11 +41,17 @@ export function StoragePanel() {
   const [uploadLimitInput, setUploadLimitInput] = useState<string>('100');
   const [uploadLimitSaving, setUploadLimitSaving] = useState(false);
 
-  // Media retention state
+  // Media retention state (auto-delete schedule + manual cleanup)
+  const [autoRetentionEnabled, setAutoRetentionEnabled] = useState(false);
   const [mediaAgeDays, setMediaAgeDays] = useState(90);
+  const [retentionScheduleSaving, setRetentionScheduleSaving] = useState(false);
   const [mediaCleanupResult, setMediaCleanupResult] = useState<CleanupResult | null>(null);
   const [mediaCleaning, setMediaCleaning] = useState(false);
   const [mediaPreviewDone, setMediaPreviewDone] = useState(false);
+
+  // Preserved files (per-message/attachment admin exemptions)
+  const [retainedFiles, setRetainedFiles] = useState<AdminRetainedAttachment[]>([]);
+  const [retainedBusyId, setRetainedBusyId] = useState<string | null>(null);
 
   // Stale tus session cleanup state
   const [tusMaxAgeHours, setTusMaxAgeHours] = useState(1);
@@ -53,9 +59,8 @@ export function StoragePanel() {
   const [tusCleaning, setTusCleaning] = useState(false);
   const [tusPreviewDone, setTusPreviewDone] = useState(false);
 
-  // Per-space file retention authorization (instance admin controls which spaces may enable retention)
+  // Instance spaces list (for admin space deletion)
   const [retentionSpaces, setRetentionSpaces] = useState<AdminSpaceRetentionItem[]>([]);
-  const [retentionSavingId, setRetentionSavingId] = useState<string | null>(null);
   const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(null);
   const [deletingSpaceId, setDeletingSpaceId] = useState<string | null>(null);
 
@@ -68,18 +73,52 @@ export function StoragePanel() {
     }
   }, []);
 
-  const handleToggleSpaceRetention = async (item: AdminSpaceRetentionItem) => {
-    setRetentionSavingId(item.id);
+  const fetchRetainedFiles = useCallback(async () => {
     try {
-      const updated = await api.admin.spacesRetention.setAllowed(item.id, !item.allowFileRetention);
-      setRetentionSpaces((prev) =>
-        prev.map((s) => (s.id === updated.id ? { ...s, allowFileRetention: updated.allowFileRetention, fileRetentionEnabled: updated.fileRetentionEnabled } : s)),
-      );
+      const res = await api.admin.retainedFiles.list();
+      setRetainedFiles(res.files);
+    } catch {
+      // Non-critical if older server
+    }
+  }, []);
+
+  const handleUnretainFile = async (file: AdminRetainedAttachment) => {
+    setRetainedBusyId(file.id);
+    try {
+      await api.admin.retainedFiles.setRetained(file.id, false);
+      setRetainedFiles((prev) => prev.filter((item) => item.id !== file.id));
+      addToast(t('admin:storage.preserved.unprotectedToast'), 'success', 2000);
+    } catch {
+      addToast(t('common:states.saveFailed'), 'warning');
+    } finally {
+      setRetainedBusyId(null);
+    }
+  };
+
+  const handleDeleteRetainedFile = async (file: AdminRetainedAttachment) => {
+    setRetainedBusyId(file.id);
+    try {
+      await api.admin.retainedFiles.delete(file.id);
+      setRetainedFiles((prev) => prev.filter((item) => item.id !== file.id));
+      addToast(t('admin:storage.preserved.deletedToast'), 'success', 2000);
+      void fetchStats();
+    } catch {
+      addToast(t('common:states.saveFailed'), 'warning');
+    } finally {
+      setRetainedBusyId(null);
+    }
+  };
+
+  const handleSaveAutoRetention = async () => {
+    setRetentionScheduleSaving(true);
+    try {
+      const nextDays = autoRetentionEnabled ? Math.max(1, Math.round(mediaAgeDays)) : null;
+      await updateInstanceSettings({ mediaRetentionDays: nextDays });
       addToast(t('common:states.settingsSaved'), 'success', 2000);
     } catch {
       addToast(t('common:states.saveFailed'), 'warning');
     } finally {
-      setRetentionSavingId(null);
+      setRetentionScheduleSaving(false);
     }
   };
 
@@ -114,7 +153,8 @@ export function StoragePanel() {
   useEffect(() => {
     fetchStats();
     void fetchRetentionSpaces();
-  }, [fetchStats, fetchRetentionSpaces]);
+    void fetchRetainedFiles();
+  }, [fetchStats, fetchRetentionSpaces, fetchRetainedFiles]);
 
   useEffect(() => {
     const mb = instanceSettings?.maxUploadSizeMb;
@@ -122,6 +162,13 @@ export function StoragePanel() {
       const unit: UploadUnit = mb >= 1024 ? 'GB' : 'MB';
       setUploadUnit(unit);
       setUploadLimitInput(unit === 'GB' ? formatUnitValue(mb / 1024) : String(mb));
+    }
+    const savedDays = instanceSettings?.mediaRetentionDays;
+    if (typeof savedDays === 'number' && savedDays >= 1) {
+      setAutoRetentionEnabled(true);
+      setMediaAgeDays(savedDays);
+    } else if (savedDays === null) {
+      setAutoRetentionEnabled(false);
     }
   }, [instanceSettings]);
 
@@ -462,22 +509,53 @@ export function StoragePanel() {
         </div>
       </div>
 
-      {/* Media Retention */}
+      {/* Media Retention (auto-delete schedule + manual cleanup) */}
       <div>
         <div className="text-[11px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">{t('admin:storage.media.label')}</div>
         <div className="rounded-lg bg-white/[0.02] p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-txt-primary">{t('admin:storage.media.autoTitle')}</div>
+              <div className="text-xs text-txt-tertiary mt-0.5">{t('admin:storage.media.autoDescription')}</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRetentionEnabled}
+              onClick={() => setAutoRetentionEnabled((v) => !v)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors flex-shrink-0 ${
+                autoRetentionEnabled ? 'bg-accent-primary' : 'bg-white/10'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                  autoRetentionEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <label className="text-sm text-txt-secondary whitespace-nowrap">{t('admin:storage.media.olderThan')}</label>
             <div className="flex items-center gap-3">
               <input
                 type="number"
                 min={1}
+                max={3650}
                 value={mediaAgeDays}
                 onChange={(e) => { setMediaAgeDays(Number(e.target.value)); setMediaPreviewDone(false); setMediaCleanupResult(null); }}
                 className="input-standard w-20 px-2 py-1 text-sm text-center"
               />
               <span className="text-sm text-txt-tertiary">{t('admin:storage.media.days')}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleSaveAutoRetention()}
+              disabled={retentionScheduleSaving || (autoRetentionEnabled && (!Number.isFinite(mediaAgeDays) || mediaAgeDays < 1))}
+              className="px-3 py-1 bg-accent-primary hover:bg-accent-primary/80 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 ml-auto"
+            >
+              {retentionScheduleSaving ? t('common:states.saving') : t('common:actions.save')}
+            </button>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -519,13 +597,80 @@ export function StoragePanel() {
         </div>
       </div>
 
-      {/* Space file retention authorization */}
+      {/* Preserved Files (per-file admin exemptions) */}
+      <div>
+        <div className="text-[11px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
+          {t('admin:storage.preserved.title')}
+        </div>
+        <div className="rounded-lg bg-white/[0.02] p-3.5 space-y-3">
+          <p className="text-xs text-txt-tertiary">{t('admin:storage.preserved.description')}</p>
+          {retainedFiles.length === 0 ? (
+            <div className="text-xs text-txt-tertiary">{t('admin:storage.preserved.empty')}</div>
+          ) : (
+            <div className="divide-y divide-border-soft border border-border-soft rounded-lg overflow-hidden bg-surface-elevated">
+              {retainedFiles.map((file) => {
+                const busy = retainedBusyId === file.id;
+                const location = file.spaceName && file.channelName
+                  ? `${file.spaceName} / #${file.channelName}`
+                  : file.dmMessageId
+                    ? t('admin:storage.preserved.dmLocation')
+                    : '';
+                return (
+                  <div key={file.id} className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <a
+                          href={`/api/uploads/${encodeURIComponent(file.filename)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sm font-medium text-txt-primary hover:underline truncate"
+                        >
+                          {file.originalName}
+                        </a>
+                        <span className="text-[11px] text-txt-tertiary shrink-0">
+                          {f.formatBytes(file.size)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-txt-tertiary truncate">
+                        {file.uploaderUsername ? `@${file.uploaderUsername}` : ''}
+                        {file.uploaderUsername && location ? ' · ' : ''}
+                        {location}
+                        {(file.uploaderUsername || location) ? ' · ' : ''}
+                        {f.formatMediumDate(file.createdAt)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleUnretainFile(file)}
+                        className="px-2.5 py-1 rounded text-xs font-medium bg-surface-overlay text-txt-secondary hover:text-txt-primary border border-border-soft transition-colors disabled:opacity-50"
+                      >
+                        {t('admin:storage.preserved.unprotect')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteRetainedFile(file)}
+                        className="px-2.5 py-1 rounded text-xs font-medium bg-accent-rose/10 text-accent-rose hover:bg-accent-rose/20 transition-colors disabled:opacity-50"
+                      >
+                        {t('common:actions.delete')}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Spaces on this instance */}
       <div>
         <div className="text-[11px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
           {t('admin:storage.retention.title')}
         </div>
         <div className="rounded-lg bg-white/[0.02] p-3.5 space-y-3">
-          <p className="text-xs text-txt-tertiary">{t('admin:storage.retention.description')}</p>
           {retentionSpaces.length === 0 ? (
             <div className="text-xs text-txt-tertiary">{t('admin:storage.retention.empty')}</div>
           ) : (
@@ -544,28 +689,13 @@ export function StoragePanel() {
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-txt-tertiary">
-                        {sp.ownerUsername ? `@${sp.ownerUsername} · ` : ''}
-                        {!sp.allowFileRetention
-                          ? t('admin:storage.retention.notAuthorized')
-                          : sp.fileRetentionEnabled
-                            ? t('admin:storage.retention.activeInSpace')
-                            : t('admin:storage.retention.authorizedWaiting')}
-                      </div>
+                      {sp.ownerUsername && (
+                        <div className="text-xs text-txt-tertiary">
+                          @{sp.ownerUsername}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={retentionSavingId === sp.id || isDeleting}
-                        onClick={() => void handleToggleSpaceRetention(sp)}
-                        className={`px-2.5 py-1 rounded text-xs font-medium transition-colors disabled:opacity-50 ${
-                          sp.allowFileRetention
-                            ? 'bg-accent-mint/15 text-accent-mint hover:bg-accent-mint/25'
-                            : 'bg-surface-overlay text-txt-secondary hover:text-txt-primary border border-border-soft'
-                        }`}
-                      >
-                        {sp.allowFileRetention ? t('admin:storage.retention.revoke') : t('admin:storage.retention.authorize')}
-                      </button>
                       {isConfirming ? (
                         <>
                           <button
@@ -605,7 +735,7 @@ export function StoragePanel() {
       </div>
 
       <button
-        onClick={() => { setCleanupResult(null); setPreviewDone(false); fetchStats(); void fetchRetentionSpaces(); }}
+        onClick={() => { setCleanupResult(null); setPreviewDone(false); fetchStats(); void fetchRetentionSpaces(); void fetchRetainedFiles(); }}
         className="text-sm text-accent-primary hover:underline"
       >
         {t('admin:storage.refresh')}

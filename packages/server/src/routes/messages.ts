@@ -562,7 +562,7 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).send(messageWithUser);
   });
 
-  // PATCH /api/messages/:id/retain - Toggle file retention on a message (MANAGE_MESSAGES, owner, or instance admin)
+  // PATCH /api/messages/:id/retain - Toggle file preservation on a message (instance admin only)
   app.patch<{ Params: { id: string }; Body: { retainFiles?: boolean } }>('/api/messages/:id/retain', {
     preHandler: authenticate,
   }, async (request, reply) => {
@@ -573,6 +573,11 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const db = getDb();
+    const actor = db.select({ isAdmin: schema.users.isAdmin }).from(schema.users).where(eq(schema.users.id, request.userId)).get();
+    if (!actor || actor.isAdmin !== 1) {
+      return sendError(reply, 403, 'forbidden');
+    }
+
     const message = db.select().from(schema.messages).where(eq(schema.messages.id, id)).get();
     if (!message) {
       return sendError(reply, 404, 'message_not_found');
@@ -583,24 +588,13 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 404, 'channel_not_found');
     }
 
-    const space = db.select().from(schema.spaces).where(eq(schema.spaces.id, channel.spaceId)).get();
-    if (!space) {
-      return sendError(reply, 404, 'space_not_found');
-    }
-
-    const canManage = hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MESSAGES, channel.id)
-      || space.ownerId === request.userId;
-    if (!canManage) {
-      return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MESSAGES' });
-    }
-
-    if (retainFiles && space.allowFileRetention !== 1) {
-      return reply.code(403).send({ error: 'File retention is not authorized for this group by the instance administrator.' });
-    }
-
     db.update(schema.messages)
       .set({ retainFiles: retainFiles ? 1 : 0 })
       .where(eq(schema.messages.id, id))
+      .run();
+    db.update(schema.attachments)
+      .set({ retainFiles: retainFiles ? 1 : 0 })
+      .where(eq(schema.attachments.messageId, id))
       .run();
 
     const updated = db.select().from(schema.messages).where(eq(schema.messages.id, id)).get();

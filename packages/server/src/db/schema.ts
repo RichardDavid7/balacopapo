@@ -182,6 +182,7 @@ export const attachments = sqliteTable('attachments', {
   sourceUrl: text('source_url'),
   federationStatus: text('federation_status'),
   federationMeta: text('federation_meta'),
+  retainFiles: integer('retain_files').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 }, (table) => ({
   messageIdx: index('idx_attachments_message_id').on(table.messageId),
@@ -452,6 +453,7 @@ export const instanceSettings = sqliteTable('instance_settings', {
   maxSoundboardSoundsPerScope: integer('max_soundboard_sounds_per_scope').notNull().default(32),
   maxConcurrentSoundboardSounds: integer('max_concurrent_soundboard_sounds').notNull().default(3),
   maxUploadSizeBytes: integer('max_upload_size_bytes'),
+  mediaRetentionDays: integer('media_retention_days'),
   federationRelayEnabled: integer('federation_relay_enabled').notNull().default(1),
   federationRelayTtlDays: integer('federation_relay_ttl_days').notNull().default(30),
   defaultAutoRotateIntervalDays: integer('default_auto_rotate_interval_days').notNull().default(90),

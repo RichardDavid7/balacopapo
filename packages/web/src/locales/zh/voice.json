@@ -691,5 +691,15 @@
     }
   },
   "confirmJoinHint": "再次点击以加入",
-  "confirmJoinLabel": "再次点击以加入 {{channel}}"
+  "confirmJoinLabel": "再次点击以加入 {{channel}}",
+  "popout": {
+    "callTitle": "语音通话",
+    "popOutCall": "在独立窗口中弹出通话",
+    "returnToMain": "返回主窗口",
+    "inSeparateWindow": "通话已在独立窗口中打开",
+    "blocked": "弹出窗口被浏览器拦截。",
+    "pinStream": "在悬浮弹窗中固定屏幕共享",
+    "pinCamera": "在悬浮弹窗中固定摄像头",
+    "videoEnded": "视频流已结束"
+  }
 }

@@ -26,6 +26,7 @@ import { ConnectAndJoinModal } from '../modals/ConnectAndJoinModal';
 import { MemberRolesModal } from '../modals/MemberRolesModal';
 import { IncomingCallModal } from '../voice/IncomingCallModal';
 import { PictureInPicture } from '../voice/PictureInPicture';
+import { VoicePopoutHost } from '../voice/VoicePopoutHost';
 import { SoundController } from '../voice/SoundController';
 import { GlobalAudioRenderer } from '../voice/GlobalAudioRenderer';
 import { CameraPreviewModal } from '../voice/CameraPreviewModal';
@@ -575,6 +576,7 @@ export function AppLayout() {
       <IncomingCallModal />
       <ImagePreview />
       <PictureInPicture />
+      <VoicePopoutHost />
       <SoundController />
       <GlobalAudioRenderer />
       <CameraPreviewModal />

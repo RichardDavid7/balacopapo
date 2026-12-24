@@ -59,6 +59,7 @@ import type {
   UserOidcStatusResponse,
   SyncOidcAvatarResponse,
   AdminSpaceRetentionItem,
+  AdminRetainedAttachment,
   AdminIpBan,
   AdminIpBanFeedInfo,
   InstanceUpdateStatus,
@@ -528,6 +529,11 @@ export class BackspaceApiClient {
       list: () => Promise<{ spaces: AdminSpaceRetentionItem[] }>;
       setAllowed: (spaceId: string, allowFileRetention: boolean) => Promise<AdminSpaceRetentionItem>;
       deleteSpace: (spaceId: string) => Promise<{ success: boolean }>;
+    };
+    retainedFiles: {
+      list: () => Promise<{ files: AdminRetainedAttachment[] }>;
+      setRetained: (attachmentId: string, retain: boolean) => Promise<{ id: string; retainFiles: boolean }>;
+      delete: (attachmentId: string) => Promise<{ deleted: boolean; id: string }>;
     };
     lastfm: {
       getConfig: () => Promise<AdminLastFmConfigResponse>;
@@ -1272,6 +1278,13 @@ export class BackspaceApiClient {
           request<AdminSpaceRetentionItem>('PATCH', `/admin/spaces/${encodeURIComponent(spaceId)}/retention`, { allowFileRetention }),
         deleteSpace: (spaceId: string) =>
           request<{ success: boolean }>('DELETE', `/admin/spaces/${encodeURIComponent(spaceId)}`),
+      },
+      retainedFiles: {
+        list: () => request<{ files: AdminRetainedAttachment[] }>('GET', '/admin/storage/retained'),
+        setRetained: (attachmentId: string, retain: boolean) =>
+          request<{ id: string; retainFiles: boolean }>('PATCH', `/admin/storage/retained/${encodeURIComponent(attachmentId)}`, { retain }),
+        delete: (attachmentId: string) =>
+          request<{ deleted: boolean; id: string }>('DELETE', `/admin/storage/retained/${encodeURIComponent(attachmentId)}`),
       },
       lastfm: {
         getConfig: () => request<AdminLastFmConfigResponse>('GET', '/admin/lastfm'),

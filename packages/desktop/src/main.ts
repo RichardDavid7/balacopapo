@@ -673,8 +673,46 @@ function createWindow(forceShow = false): void {
   });
 
   // Intercept own-instance /join/* URLs so they open in-app instead of the
-  // system browser. Other URLs continue to open externally.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  // system browser. Allow Balacopapo voice call popout and pinned stream/camera
+  // floating popup windows. Other URLs continue to open externally.
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'balacopapo-call-popout') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1120,
+          height: 680,
+          minWidth: 520,
+          minHeight: 360,
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0b10',
+          icon: path.join(__dirname, '..', 'resources', process.platform === 'win32' ? 'tray-icon.ico' : 'tray-icon.png'),
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+          },
+        },
+      };
+    }
+    if (frameName && frameName.startsWith('balacopapo-pin-')) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 480,
+          height: 290,
+          minWidth: 260,
+          minHeight: 165,
+          alwaysOnTop: true,
+          autoHideMenuBar: true,
+          backgroundColor: '#0b0b10',
+          icon: path.join(__dirname, '..', 'resources', process.platform === 'win32' ? 'tray-icon.ico' : 'tray-icon.png'),
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+          },
+        },
+      };
+    }
     try {
       const u = new URL(url);
       if (

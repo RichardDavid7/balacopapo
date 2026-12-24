@@ -295,7 +295,9 @@
       "files_other": "{{count}} Dateien ({{size}})",
       "deletedToast_one": "{{count}} Datei gelöscht ({{size}})",
       "deletedToast_other": "{{count}} Dateien gelöscht ({{size}})",
-      "failed": "Medien konnten nicht aufgeräumt werden"
+      "failed": "Medien konnten nicht aufgeräumt werden",
+      "autoTitle": "Automatische Löschung",
+      "autoDescription": "Löscht Chat-Anhänge, die älter als die festgelegten Tage sind, automatisch (von Instanz-Admins geschützte Dateien werden übersprungen)."
     },
     "retention": {
       "title": "Chat-Dateiaufbewahrung pro Gruppe",
@@ -309,6 +311,15 @@
       "memberCount": "{{total}} Mitglieder",
       "deletedSpace": "Gruppe \"{{name}}\" gelöscht",
       "deleteSpaceFailed": "Gruppe konnte nicht gelöscht werden"
+    },
+    "preserved": {
+      "title": "Geschützte Dateien",
+      "description": "Einzeln von Instanz-Administratoren geschützte Dateien sind von der automatischen Löschung ausgenommen.",
+      "empty": "Keine geschützten Dateien.",
+      "dmLocation": "Direktnachricht",
+      "unprotect": "Schutz entfernen",
+      "unprotectedToast": "Schutz entfernt — die Datei folgt wieder der normalen Aufbewahrung.",
+      "deletedToast": "Datei gelöscht."
     }
   },
   "streaming": {

@@ -693,5 +693,15 @@
     }
   },
   "confirmJoinHint": "Click again to join",
-  "confirmJoinLabel": "Click again to join {{channel}}"
+  "confirmJoinLabel": "Click again to join {{channel}}",
+  "popout": {
+    "callTitle": "Voice Call",
+    "popOutCall": "Pop out call window",
+    "returnToMain": "Return to main window",
+    "inSeparateWindow": "Call is open in a separate window",
+    "blocked": "Popup window was blocked by the browser.",
+    "pinStream": "Pin stream in popup",
+    "pinCamera": "Pin camera in popup",
+    "videoEnded": "Video stream ended"
+  }
 }

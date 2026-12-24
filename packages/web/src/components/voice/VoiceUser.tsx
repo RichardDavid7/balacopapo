@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ProfileAvatar } from '../ui/ProfileAvatar';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useVoicePopoutStore } from '../../stores/voicePopoutStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useContextMenuStore, type ContextMenuItem } from '../../stores/contextMenuStore';
 import { buildViewProfileMenuItem, buildVoiceModMenuItems, VolumeSliderItem } from './voiceMenuItems';
@@ -114,6 +115,33 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
         }
       }
 
+      if (hasVideo) {
+        if (items.length > 0) {
+          items.push({ key: 'pin-camera-sep', type: 'separator' });
+        }
+        items.push({
+          key: 'pin-camera-popup',
+          type: 'action',
+          label: t('voice:popout.pinCamera'),
+          icon: React.createElement(
+            'svg',
+            { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2 },
+            React.createElement('path', { strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }),
+            React.createElement('polyline', { strokeLinecap: 'round', strokeLinejoin: 'round', points: '15 3 21 3 21 9' }),
+            React.createElement('line', { strokeLinecap: 'round', strokeLinejoin: 'round', x1: 10, y1: 14, x2: 21, y2: 3 }),
+          ),
+          onClick: () => {
+            useVoicePopoutStore.getState().pinTile({
+              key: `${participant.identity}:camera`,
+              kind: 'camera',
+              identity: participant.identity,
+              userId: participant.userId,
+              title: displayName,
+            });
+          },
+        });
+      }
+
       if (!isLocal) {
         if (items.length > 0) {
           items.push({ key: 'mod-end-sep', type: 'separator' });
@@ -206,7 +234,7 @@ export function VoiceUser({ tile, large, edgeToEdge = false, chromeVisible = tru
       if (items.length === 0) return;
       openContextMenu({ x: e.clientX, y: e.clientY }, items, targetKey);
     },
-    [isLocal, currentVoiceChannelId, participant.userId, displayName, openContextMenu, t, tSocial, user, userOrigin, spaceId, targetKey],
+    [hasVideo, isLocal, currentVoiceChannelId, participant.identity, participant.userId, displayName, openContextMenu, t, tSocial, user, userOrigin, spaceId, targetKey],
   );
 
   return (

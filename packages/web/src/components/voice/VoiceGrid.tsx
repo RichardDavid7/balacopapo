@@ -186,7 +186,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   // Render a single tile polymorphically
   const renderTile = (
     tile: GridTile,
-    opts?: { large?: boolean; edgeToEdge?: boolean; chromeVisible?: boolean; fullscreen?: boolean },
+    opts?: { large?: boolean; edgeToEdge?: boolean; chromeVisible?: boolean; fullscreen?: boolean; compact?: boolean },
   ) =>
     tile.kind === 'user' ? (
       <VoiceUser
@@ -202,6 +202,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
         edgeToEdge={opts?.edgeToEdge}
         chromeVisible={opts?.chromeVisible}
         fullscreen={opts?.fullscreen ?? fullscreen}
+        compact={opts?.compact}
         stats={streamStats}
       />
     );
@@ -321,7 +322,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
                 onClick={() => setFocusedParticipant(t.key)}
                 className="h-full aspect-video flex-shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
               >
-                {renderTile(t, { fullscreen: false })}
+                {renderTile(t, { fullscreen: false, compact: true })}
               </div>
             ))}
           </div>

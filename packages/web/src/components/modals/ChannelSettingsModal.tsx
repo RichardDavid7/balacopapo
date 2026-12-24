@@ -16,7 +16,6 @@ import { PrivacySetting } from './PrivacySetting';
 import { ChannelTopicEditor } from './ChannelTopicEditor';
 import { VoiceAudioSettingsCard, type VoiceAudioSettingsPatch } from './VoiceAudioSettingsCard';
 import { LOCK_ICON } from '../ui/LockNote';
-import { Toggle } from '../ui/Toggle';
 import { useFormatters } from '../../i18n/formatters';
 import { CHANNEL_NAME_MAX_LENGTH, normalizeChannelName } from '@backspace/shared/src/constants';
 
@@ -65,9 +64,7 @@ function OverviewTab({
   channelMaxAudioBitrateKbps,
   channelAllowMusicMode,
   channelAllowStereoAudio,
-  channelRetainFiles,
   channelSlowmodeSeconds,
-  spaceAllowsFileRetention,
   parentAudioPolicy,
   isPrivate,
   isFetching,
@@ -76,7 +73,6 @@ function OverviewTab({
   canManageChannels,
   canManageRoles,
   onTogglePrivate,
-  onToggleRetainFiles,
   onSaveSlowmode,
   onDeleteChannel,
   onRename,
@@ -91,9 +87,7 @@ function OverviewTab({
   channelMaxAudioBitrateKbps: number | null;
   channelAllowMusicMode: boolean | null;
   channelAllowStereoAudio: boolean | null;
-  channelRetainFiles: boolean;
   channelSlowmodeSeconds: number;
-  spaceAllowsFileRetention: boolean;
   parentAudioPolicy: ResolvedAudioPolicy;
   isPrivate: boolean;
   isFetching: boolean;
@@ -102,7 +96,6 @@ function OverviewTab({
   canManageChannels: boolean;
   canManageRoles: boolean;
   onTogglePrivate: () => void;
-  onToggleRetainFiles: (retainFiles: boolean) => Promise<void>;
   onSaveSlowmode: (slowmodeSeconds: number) => Promise<void>;
   onDeleteChannel: () => void;
   onRename: (name: string) => Promise<void>;
@@ -184,25 +177,6 @@ function OverviewTab({
               </option>
             ))}
           </select>
-        </div>
-      )}
-
-      {/* Text channels: per-channel file retention (only when instance authorized the group) */}
-      {channelType === 'text' && spaceAllowsFileRetention && canManageChannels && (
-        <div className="p-3 rounded-lg bg-surface-elevated border border-border-soft flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-txt-primary">
-              {t('spaces:channel.settings.retainFiles.title')}
-            </div>
-            <div className="text-xs text-txt-tertiary mt-0.5">
-              {t('spaces:channel.settings.retainFiles.description')}
-            </div>
-          </div>
-          <Toggle
-            enabled={channelRetainFiles}
-            onChange={(val) => { void onToggleRetainFiles(val); }}
-            ariaLabel={t('spaces:channel.settings.retainFiles.title')}
-          />
         </div>
       )}
 
@@ -352,15 +326,6 @@ export function ChannelSettingsModal() {
     }
   };
 
-  const handleToggleRetainFiles = async (retainFiles: boolean): Promise<void> => {
-    setError('');
-    try {
-      await useSpaceStore.getState().updateChannel(channelId, { retainFiles });
-    } catch (err) {
-      setError(describeError(err));
-    }
-  };
-
   const handleSaveSlowmode = async (slowmodeSeconds: number): Promise<void> => {
     setError('');
     try {
@@ -424,9 +389,7 @@ export function ChannelSettingsModal() {
                   channelMaxAudioBitrateKbps={channel.maxAudioBitrateKbps ?? null}
                   channelAllowMusicMode={channel.allowMusicMode ?? null}
                   channelAllowStereoAudio={channel.allowStereoAudio ?? null}
-                  channelRetainFiles={Boolean(channel.retainFiles)}
                   channelSlowmodeSeconds={channel.slowmodeSeconds ?? 0}
-                  spaceAllowsFileRetention={Boolean(space?.allowFileRetention)}
                   parentAudioPolicy={parentAudioPolicy}
                   isPrivate={isPrivate}
                   isFetching={isFetching}
@@ -435,7 +398,6 @@ export function ChannelSettingsModal() {
                   canManageChannels={canManageChannels}
                   canManageRoles={canManageRoles}
                   onTogglePrivate={handleToggle}
-                  onToggleRetainFiles={handleToggleRetainFiles}
                   onSaveSlowmode={handleSaveSlowmode}
                   onDeleteChannel={() => setShowDeleteConfirm(true)}
                   onRename={handleRenameChannel}
@@ -468,9 +430,7 @@ export function ChannelSettingsModal() {
             channelMaxAudioBitrateKbps={channel.maxAudioBitrateKbps ?? null}
             channelAllowMusicMode={channel.allowMusicMode ?? null}
             channelAllowStereoAudio={channel.allowStereoAudio ?? null}
-            channelRetainFiles={Boolean(channel.retainFiles)}
             channelSlowmodeSeconds={channel.slowmodeSeconds ?? 0}
-            spaceAllowsFileRetention={Boolean(space?.allowFileRetention)}
             parentAudioPolicy={parentAudioPolicy}
             isPrivate={isPrivate}
             isFetching={isFetching}
@@ -479,7 +439,6 @@ export function ChannelSettingsModal() {
             canManageChannels={canManageChannels}
             canManageRoles={canManageRoles}
             onTogglePrivate={handleToggle}
-            onToggleRetainFiles={handleToggleRetainFiles}
             onSaveSlowmode={handleSaveSlowmode}
             onDeleteChannel={() => setShowDeleteConfirm(true)}
             onRename={handleRenameChannel}

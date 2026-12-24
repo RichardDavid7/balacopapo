@@ -69,6 +69,7 @@ function rowToAdminSettings(row: SettingsRow, sqlite: Database.Database): Instan
     gifApiKey: gifKey ? `****${gifKey.slice(-4)}` : undefined,
     gifEnabled: !!gifKey,
     maxUploadSizeMb: Math.round(maxUploadBytes / (1024 * 1024)),
+    mediaRetentionDays: row.mediaRetentionDays ?? null,
     federationRelayEnabled: row.federationRelayEnabled === 1,
     federationRelayTtlDays: row.federationRelayTtlDays,
     defaultAutoRotateIntervalDays: row.defaultAutoRotateIntervalDays,
@@ -438,6 +439,18 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 400, 'upload_limit_out_of_range', { min: 1, max: MAX_MB });
       }
       updateData.maxUploadSizeBytes = mb * 1024 * 1024;
+    }
+
+    if (body.mediaRetentionDays !== undefined) {
+      if (body.mediaRetentionDays === null) {
+        updateData.mediaRetentionDays = null;
+      } else {
+        const days = Number(body.mediaRetentionDays);
+        if (!Number.isFinite(days) || !Number.isInteger(days) || days < 1 || days > 3650) {
+          return sendError(reply, 400, 'cleanup_age_invalid', { field: 'mediaRetentionDays' });
+        }
+        updateData.mediaRetentionDays = days;
+      }
     }
 
     if (body.federationRelayEnabled !== undefined) {

@@ -21,6 +21,7 @@ import { ProjectHubPage } from '../projectHub/ProjectHubPage';
 import { Avatar } from '../ui/Avatar';
 import { AvatarStack } from '../ui/AvatarStack';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useVoicePopoutStore } from '../../stores/voicePopoutStore';
 import { useRemoteControlStore } from '../../stores/remoteControlStore';
 import { useP2PScreenShareStore } from '../../stores/p2pScreenShareStore';
 import { useStreamPointerStore } from '../../stores/streamPointerStore';
@@ -73,7 +74,33 @@ const ConnectedVoiceGrid = React.memo(function ConnectedVoiceGrid({
   fullscreen: boolean;
   chromeRevealed: boolean;
 }) {
+  const { t } = useTranslation('voice');
   const participants = useVoiceStore((s) => s.participants);
+  const callPopoutOpen = useVoicePopoutStore((s) => s.callPopoutOpen);
+  const closeCallPopout = useVoicePopoutStore((s) => s.closeCallPopout);
+
+  if (callPopoutOpen) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="w-12 h-12 rounded-2xl bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-accent-primary">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline strokeLinecap="round" strokeLinejoin="round" points="15 3 21 3 21 9" />
+            <line strokeLinecap="round" strokeLinejoin="round" x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </div>
+        <div className="text-sm font-medium text-txt-primary">{t('popout.inSeparateWindow')}</div>
+        <button
+          type="button"
+          onClick={closeCallPopout}
+          className="px-3.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary/85 text-white text-xs font-medium transition-colors"
+        >
+          {t('popout.returnToMain')}
+        </button>
+      </div>
+    );
+  }
+
   return <VoiceGrid participants={participants} fullscreen={fullscreen} chromeRevealed={chromeRevealed} />;
 });
 

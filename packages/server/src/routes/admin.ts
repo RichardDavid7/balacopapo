@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'crypto';
 import { eq, like, or, and, ne, sql, isNull, isNotNull, gte, lte, asc, desc, inArray } from 'drizzle-orm';
 import { authenticate, requireAdmin, hashPassword } from '../utils/auth.js';
-import { getStorageStats, getOrphanedFiles, cleanupStorage, cleanupOldMedia, cleanupStaleTusSessions } from '../utils/storageJanitor.js';
+import { getStorageStats, getOrphanedFiles, cleanupStorage, cleanupOldMedia, cleanupStaleTusSessions, getRetainedAttachments } from '../utils/storageJanitor.js';
 import { getDb, getRawDb, schema } from '../db/index.js';
 import { connectionManager } from '../ws/handler.js';
 import { checkVoicePermissions } from '../ws/events.js';
@@ -134,6 +134,78 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 500, 'media_cleanup_failed', { reason: reasonOf(err) });
     }
   });
+
+  // GET /api/admin/storage/retained — list files preserved by instance admins
+  app.get('/api/admin/storage/retained', { preHandler: [authenticate, requireAdmin] }, async (_request, reply) => {
+    try {
+      const files = getRetainedAttachments();
+      return reply.code(200).send({ files });
+    } catch (err: unknown) {
+      return sendError(reply, 500, 'storage_stats_failed', { reason: reasonOf(err) });
+    }
+  });
+
+  // PATCH /api/admin/storage/retained/:attachmentId — preserve or unpreserve a specific attachment
+  app.patch<{ Params: { attachmentId: string }; Body: { retain?: boolean } }>(
+    '/api/admin/storage/retained/:attachmentId',
+    { preHandler: [authenticate, requireAdmin] },
+    async (request, reply) => {
+      const { attachmentId } = request.params;
+      const { retain } = request.body ?? {};
+      if (typeof retain !== 'boolean') {
+        return sendError(reply, 400, 'field_not_boolean', { field: 'retain' });
+      }
+      const db = getDb();
+      const att = db.select().from(schema.attachments).where(eq(schema.attachments.id, attachmentId)).get();
+      if (!att) {
+        return sendError(reply, 404, 'attachment_not_found');
+      }
+      db.update(schema.attachments)
+        .set({ retainFiles: retain ? 1 : 0 })
+        .where(eq(schema.attachments.id, attachmentId))
+        .run();
+      if (att.messageId) {
+        if (retain) {
+          db.update(schema.messages).set({ retainFiles: 1 }).where(eq(schema.messages.id, att.messageId)).run();
+        } else {
+          const remaining = db.select({ id: schema.attachments.id })
+            .from(schema.attachments)
+            .where(and(eq(schema.attachments.messageId, att.messageId), eq(schema.attachments.retainFiles, 1)))
+            .all();
+          if (remaining.length === 0) {
+            db.update(schema.messages).set({ retainFiles: 0 }).where(eq(schema.messages.id, att.messageId)).run();
+          }
+        }
+      }
+      return reply.code(200).send({ id: attachmentId, retainFiles: retain });
+    },
+  );
+
+  // DELETE /api/admin/storage/retained/:attachmentId — immediately delete a preserved attachment
+  app.delete<{ Params: { attachmentId: string } }>(
+    '/api/admin/storage/retained/:attachmentId',
+    { preHandler: [authenticate, requireAdmin] },
+    async (request, reply) => {
+      const { attachmentId } = request.params;
+      const db = getDb();
+      const att = db.select().from(schema.attachments).where(eq(schema.attachments.id, attachmentId)).get();
+      if (!att) {
+        return sendError(reply, 404, 'attachment_not_found');
+      }
+      deleteUploadFile(att.filename);
+      db.delete(schema.attachments).where(eq(schema.attachments.id, attachmentId)).run();
+      if (att.messageId) {
+        const remaining = db.select({ id: schema.attachments.id })
+          .from(schema.attachments)
+          .where(and(eq(schema.attachments.messageId, att.messageId), eq(schema.attachments.retainFiles, 1)))
+          .all();
+        if (remaining.length === 0) {
+          db.update(schema.messages).set({ retainFiles: 0 }).where(eq(schema.messages.id, att.messageId)).run();
+        }
+      }
+      return reply.code(200).send({ deleted: true, id: attachmentId });
+    },
+  );
 
   // POST /api/admin/storage/cleanup-tus — admin-driven sweep of stale tus
   // upload sessions. Defaults: maxAgeHours=1 (matches the staleTusSessions

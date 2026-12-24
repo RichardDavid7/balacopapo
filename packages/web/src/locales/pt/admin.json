@@ -309,7 +309,9 @@
       "deletedToast_one": "{{count}} arquivo excluído ({{size}})",
       "deletedToast_many": "{{count}} arquivos excluídos ({{size}})",
       "deletedToast_other": "{{count}} arquivos excluídos ({{size}})",
-      "failed": "Falha na limpeza de mídia"
+      "failed": "Falha na limpeza de mídia",
+      "autoTitle": "Exclusão automática programada",
+      "autoDescription": "Apaga automaticamente anexos de mensagens mais antigos que o número de dias configurado (arquivos preservados por um administrador da instância são ignorados)."
     },
     "retention": {
       "title": "Retenção de Arquivos por Grupo",
@@ -323,6 +325,15 @@
       "memberCount": "{{total}} membros",
       "deletedSpace": "Grupo \"{{name}}\" excluído",
       "deleteSpaceFailed": "Falha ao excluir grupo"
+    },
+    "preserved": {
+      "title": "Arquivos preservados",
+      "description": "Arquivos preservados individualmente por administradores da instância ficam protegidos da exclusão automática.",
+      "empty": "Nenhum arquivo preservado.",
+      "dmLocation": "Mensagem Direta",
+      "unprotect": "Remover proteção",
+      "unprotectedToast": "Proteção removida — o arquivo seguirá o tempo normal de expiração.",
+      "deletedToast": "Arquivo apagado."
     }
   },
   "streaming": {

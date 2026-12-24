@@ -695,5 +695,15 @@
     }
   },
   "confirmJoinHint": "Clique novamente para entrar",
-  "confirmJoinLabel": "Clique novamente para entrar em {{channel}}"
+  "confirmJoinLabel": "Clique novamente para entrar em {{channel}}",
+  "popout": {
+    "callTitle": "Chamada de voz",
+    "popOutCall": "Separar chamada em janela",
+    "returnToMain": "Voltar para a janela principal",
+    "inSeparateWindow": "A chamada está aberta em outra janela",
+    "blocked": "A janela popup foi bloqueada pelo navegador.",
+    "pinStream": "Fixar transmissão em popup",
+    "pinCamera": "Fixar câmera em popup",
+    "videoEnded": "Transmissão encerrada"
+  }
 }

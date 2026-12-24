@@ -281,7 +281,9 @@
       "running": "正在删除…",
       "files_other": "{{count}} 个文件 ({{size}})",
       "deletedToast_other": "已删除 {{count}} 个文件 ({{size}})",
-      "failed": "媒体清理失败"
+      "failed": "媒体清理失败",
+      "autoTitle": "自动清理计划",
+      "autoDescription": "自动删除超过设定天数的聊天附件（由实例管理员单独保留的文件除外）。"
     },
     "retention": {
       "title": "按群组控制聊天文件保留",
@@ -295,6 +297,15 @@
       "memberCount": "{{total}} 位成员",
       "deletedSpace": "已删除群组「{{name}}」",
       "deleteSpaceFailed": "删除群组失败"
+    },
+    "preserved": {
+      "title": "已保留的文件",
+      "description": "由实例管理员单独保护的文件不会被自动过期清理。",
+      "empty": "暂无已保留的文件。",
+      "dmLocation": "私信",
+      "unprotect": "取消保护",
+      "unprotectedToast": "已取消保护，该文件将遵循常规清理策略。",
+      "deletedToast": "文件已删除。"
     }
   },
   "streaming": {
