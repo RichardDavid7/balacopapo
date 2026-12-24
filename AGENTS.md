@@ -81,3 +81,5 @@ O workflow `.github/workflows/ci.yml` bloqueia merge nos seguintes checks — **
   - `uiohook-napi` no `postinstall` pode avisar que pulou o rebuild nativo sem build tools — isso não afeta `server`, `web` nem `build:ts` do `desktop`.
 - **Interop Backspace ↔ Balacopapo:**
   - Usuários podem entrar na mesma call usando o client oficial do **Backspace** (que não tem recursos exclusivos do Balacopapo como P2P screen share, `codec_caps`, etc.). Sempre garanta fallback seguro e compatibilidade de protocolo para clientes sem suporte às extensões do Balacopapo.
+
+- **No raw `vw`/`vh` units in `packages/web/src/`**: `src/platform/viewportTokens.test.ts` scans all production web files and fails CI on raw `100vw`/`100vh` (breaks interface scaling). Use `100%` or `var(--app-vw)` / `var(--app-vh)`.

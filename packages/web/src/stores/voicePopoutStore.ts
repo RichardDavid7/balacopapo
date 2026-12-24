@@ -28,8 +28,12 @@ export function syncStylesToPopout(childWin: Window, title: string): HTMLElement
   doc.title = title;
   doc.documentElement.className = document.documentElement.className;
   doc.documentElement.style.cssText = document.documentElement.style.cssText;
+  doc.documentElement.style.width = '100%';
+  doc.documentElement.style.height = '100%';
   doc.body.className = 'bg-surface-base text-txt-primary overflow-hidden m-0 p-0 select-none';
   doc.body.style.margin = '0';
+  doc.body.style.width = '100%';
+  doc.body.style.height = '100%';
   doc.body.style.overflow = 'hidden';
 
   // Copy stylesheets & inline styles once (or refresh if empty)
@@ -46,8 +50,8 @@ export function syncStylesToPopout(childWin: Window, title: string): HTMLElement
   if (!mount) {
     mount = doc.createElement('div');
     mount.id = 'popout-root';
-    mount.style.width = '100vw';
-    mount.style.height = '100vh';
+    mount.style.width = '100%';
+    mount.style.height = '100%';
     mount.style.display = 'flex';
     mount.style.flexDirection = 'column';
     doc.body.appendChild(mount);
