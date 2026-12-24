@@ -705,5 +705,14 @@
     "pinStream": "Fixar transmissão em popup",
     "pinCamera": "Fixar câmera em popup",
     "videoEnded": "Transmissão encerrada"
+  },
+  "viewMenu": {
+    "title": "Visualização e grade",
+    "hideOwnStream": "Ocultar minha transmissão",
+    "tileOrder": "Ordem dos quadros",
+    "orderDefault": "Padrão",
+    "orderCustom": "Personalizada",
+    "dragHint": "Arraste os quadros na grade para reordenar",
+    "resetOrder": "Resetar"
   }
 }

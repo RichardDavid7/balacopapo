@@ -1220,11 +1220,11 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
   // Role Management
   
   // POST /api/spaces/:id/roles - Create a new role
-  app.post<{ Params: { id: string }; Body: { name: string; color?: string; permissions?: string } }>('/api/spaces/:id/roles', {
+  app.post<{ Params: { id: string }; Body: { name: string; color?: string; permissions?: string; hoist?: boolean; mentionable?: boolean } }>('/api/spaces/:id/roles', {
     preHandler: authenticate,
   }, async (request, reply) => {
     const { id } = request.params;
-    const { name, color, permissions } = request.body;
+    const { name, color, permissions, hoist, mentionable } = request.body;
     const db = getDb();
 
     if (!hasPermission(request.userId, id, PermissionBits.MANAGE_ROLES)) {
@@ -1280,6 +1280,8 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
       // below places the newest role last, at 1, and moves the others up.
       position: 0,
       permissions: permStr,
+      hoist: hoist ? 1 : 0,
+      mentionable: mentionable ? 1 : 0,
       createdAt: Date.now(),
     }).run();
     normalizeRolePositions(rawDb, id);
@@ -1296,11 +1298,11 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // PATCH /api/spaces/:id/roles/:roleId - Update a role
-  app.patch<{ Params: { id: string; roleId: string }; Body: { name?: string; color?: string; position?: number; above?: unknown; below?: unknown; permissions?: string; denyPermissions?: string; permissionsVersion?: unknown } }>('/api/spaces/:id/roles/:roleId', {
+  app.patch<{ Params: { id: string; roleId: string }; Body: { name?: string; color?: string; position?: number; above?: unknown; below?: unknown; permissions?: string; denyPermissions?: string; permissionsVersion?: unknown; hoist?: boolean; mentionable?: boolean } }>('/api/spaces/:id/roles/:roleId', {
     preHandler: authenticate,
   }, async (request, reply) => {
     const { id, roleId } = request.params;
-    const { name, color, permissions, denyPermissions, above, below, permissionsVersion } = request.body;
+    const { name, color, permissions, denyPermissions, above, below, permissionsVersion, hoist, mentionable } = request.body;
     let position = request.body.position;
     const db = getDb();
 
@@ -1416,6 +1418,13 @@ export async function spaceRoutes(app: FastifyInstance): Promise<void> {
         : stringToPermissions(role.permissions);
       // A bit cannot be simultaneously allowed and denied on the same role.
       updates.denyPermissions = permissionsToString(requestedDeny & ~effectiveAllow);
+    }
+
+    if (typeof hoist === 'boolean') {
+      updates.hoist = hoist ? 1 : 0;
+    }
+    if (typeof mentionable === 'boolean') {
+      updates.mentionable = mentionable ? 1 : 0;
     }
 
     if (Object.keys(updates).length === 0 && position === undefined) {

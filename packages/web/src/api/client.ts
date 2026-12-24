@@ -183,6 +183,8 @@ export interface RoleUpdateBody {
   permissions?: string;
   denyPermissions?: string;
   permissionsVersion?: string;
+  hoist?: boolean;
+  mentionable?: boolean;
 }
 
 /** The `?version=` of an override delete, or nothing when there is no version to send. */
@@ -373,6 +375,8 @@ export class BackspaceApiClient {
     update: (id: string, data: UpdateMessageRequest) => Promise<MessageWithUser>;
     delete: (id: string) => Promise<{ success: boolean }>;
     setRetainFiles: (id: string, retainFiles: boolean) => Promise<MessageWithUser>;
+    setPinned: (id: string, pinned: boolean) => Promise<MessageWithUser>;
+    getPins: (channelId: string) => Promise<{ messages: MessageWithUser[] }>;
   };
 
   readonly uploads: {
@@ -433,7 +437,7 @@ export class BackspaceApiClient {
   };
 
   readonly roles: {
-    create: (spaceId: string, data: { name: string; color?: string; permissions?: string }) => Promise<Role>;
+    create: (spaceId: string, data: { name: string; color?: string; permissions?: string; hoist?: boolean; mentionable?: boolean }) => Promise<Role>;
     update: (spaceId: string, roleId: string, data: RoleUpdateBody) => Promise<Role>;
     delete: (spaceId: string, roleId: string) => Promise<{ success: boolean }>;
   };
@@ -945,6 +949,10 @@ export class BackspaceApiClient {
       delete: (id: string) => request<{ success: boolean }>('DELETE', `/messages/${id}`),
       setRetainFiles: (id: string, retainFiles: boolean) =>
         request<MessageWithUser>('PATCH', `/messages/${id}/retain`, { retainFiles }),
+      setPinned: (id: string, pinned: boolean) =>
+        request<MessageWithUser>('PATCH', `/messages/${id}/pin`, { pinned }),
+      getPins: (channelId: string) =>
+        request<{ messages: MessageWithUser[] }>('GET', `/channels/${channelId}/pins`),
     };
 
     this.uploads = {

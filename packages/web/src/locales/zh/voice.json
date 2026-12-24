@@ -701,5 +701,14 @@
     "pinStream": "在悬浮弹窗中固定屏幕共享",
     "pinCamera": "在悬浮弹窗中固定摄像头",
     "videoEnded": "视频流已结束"
+  },
+  "viewMenu": {
+    "title": "视图与布局",
+    "hideOwnStream": "隐藏我自己的屏幕共享",
+    "tileOrder": "画面排序",
+    "orderDefault": "默认",
+    "orderCustom": "自定义",
+    "dragHint": "在网格中拖动画面以重新排序",
+    "resetOrder": "重置"
   }
 }

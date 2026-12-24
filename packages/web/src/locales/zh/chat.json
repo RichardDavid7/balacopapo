@@ -114,7 +114,9 @@
     "linkCopyFailed": "复制链接失败",
     "retainFiles": "保留文件",
     "unretainFiles": "取消保留文件",
-    "reportMessage": "举报消息"
+    "reportMessage": "举报消息",
+    "pinMessage": "置顶消息",
+    "unpinMessage": "取消置顶"
   },
   "attachment": {
     "progress": {
@@ -266,5 +268,12 @@
     "hideResultsLabel": "仅在投票结束后显示结果",
     "hideResultsHint": "在投票截止前隐藏票数和百分比",
     "resultsHiddenUntilClosed": "投票结束前结果已隐藏"
+  },
+  "pins": {
+    "title": "置顶消息",
+    "empty": "此频道暂无置顶消息。",
+    "jump": "跳转",
+    "unpin": "取消置顶",
+    "attachmentsCount_other": "{{count}} 个附件"
   }
 }

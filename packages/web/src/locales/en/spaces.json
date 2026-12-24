@@ -584,7 +584,15 @@
     "unheldLocked": "You can only switch permissions you have yourself. The others are locked.",
     "unheldPermission": "You do not have this permission",
     "copyUnheld": "This role has permissions you do not have, so you cannot copy it.",
-    "copyDeleteUnheld": "This role has permissions you do not have, so you cannot copy or delete it."
+    "copyDeleteUnheld": "This role has permissions you do not have, so you cannot copy or delete it.",
+    "hoist": {
+      "label": "Display members separately",
+      "description": "Group online members with this role under its own heading in the member list."
+    },
+    "mentionable": {
+      "label": "Allow anyone to @mention this role",
+      "description": "Let all members ping this role in chat without needing the Mention Everyone permission."
+    }
   },
   "memberRoles": {
     "title": "Edit roles for {{name}}",

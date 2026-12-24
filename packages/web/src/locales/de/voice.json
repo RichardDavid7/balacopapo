@@ -703,5 +703,14 @@
     "pinStream": "Stream als Popup anheften",
     "pinCamera": "Kamera als Popup anheften",
     "videoEnded": "Video-Stream beendet"
+  },
+  "viewMenu": {
+    "title": "Ansicht & Layout",
+    "hideOwnStream": "Eigenen Stream ausblenden",
+    "tileOrder": "Kachelreihenfolge",
+    "orderDefault": "Standard",
+    "orderCustom": "Benutzerdefiniert",
+    "dragHint": "Kacheln im Raster ziehen zum Sortieren",
+    "resetOrder": "Zurücksetzen"
   }
 }

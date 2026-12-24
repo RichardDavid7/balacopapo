@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type RefObject, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useComposerStore } from '../../stores/composerStore';
 import { useSpaceStore } from '../../stores/spaceStore';
+import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
 import {
   filterMentionCandidates,
   useChannelMentionCandidates,
@@ -41,6 +42,41 @@ export function useMentionComposer({ channelId, draftText, textareaRef }: Option
   // resolves them in the sent message; a DM has none.
   const spaceId = useSpaceStore((s) => s.channelToSpaceMap.get(channelId));
   const roles = useSpaceStore((s) => s.roles);
+  const channelPerms = useSpaceStore((s) => s.channelPermissions.get(channelId));
+  const canMentionAnyRole = hasPermissionBit(channelPerms, PermissionBits.MENTION_EVERYONE);
+  const roleCandidates = useMemo<ChannelUser[]>(() => {
+    if (!spaceId) return [];
+    return roles
+      .filter((r) => r.spaceId === spaceId && !r.isEveryone && r.id !== spaceId && (r.mentionable || canMentionAnyRole))
+      .sort((a, b) => b.position - a.position)
+      .map((r) => ({
+        userId: `&${r.id}`,
+        origin: '',
+        member: null,
+        nameColor: r.color ?? null,
+        user: {
+          id: `&${r.id}`,
+          username: r.name.replace(/^@/, ''),
+          displayName: r.name.replace(/^@/, ''),
+          avatar: null,
+          banner: null,
+          accentColor: null,
+          avatarColor: null,
+          bio: null,
+          status: 'offline',
+          customStatus: null,
+          isAdmin: false,
+          createdAt: r.createdAt,
+          homeInstance: null,
+          homeUserId: null,
+          replicatedInstances: [],
+        },
+      }));
+  }, [spaceId, roles, canMentionAnyRole]);
+  const allCandidates = useMemo(
+    () => (roleCandidates.length > 0 ? [...mentionCandidates, ...roleCandidates] : mentionCandidates),
+    [mentionCandidates, roleCandidates],
+  );
   const modelFor = useCallback(
     (value: string): ComposerMentions =>
       composerMentions(
@@ -61,8 +97,8 @@ export function useMentionComposer({ channelId, draftText, textareaRef }: Option
   const mentionModel = useMemo(() => modelFor(draftText), [modelFor, draftText]);
   // The popover's rows; keyboard navigation indexes the same list.
   const mentionMatches = useMemo(
-    () => (mentionState ? filterMentionCandidates(mentionCandidates, mentionState.query) : []),
-    [mentionCandidates, mentionState],
+    () => (mentionState ? filterMentionCandidates(allCandidates, mentionState.query) : []),
+    [allCandidates, mentionState],
   );
 
   const selectMention = useCallback(

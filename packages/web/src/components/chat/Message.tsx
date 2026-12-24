@@ -522,6 +522,17 @@ export const Message = React.memo(function Message({ message, isCompact, isFirst
         setReactionPicker('row');
       },
       onMarkUnread: (msgId: string) => markUnread(channelKey, msgId),
+      canPinMessage: !isDmMessage && canManageMessages,
+      onTogglePinMessage: () => {
+        const nextPinned = !message.pinned;
+        void getApiForOrigin(messageOrigin).messages.setPinned(message.id, nextPinned)
+          .then((updated) => {
+            useChatStore.getState().updateMessage(updated);
+          })
+          .catch(() => {
+            useUIStore.getState().addToast(t('common:states.saveFailed'), 'warning');
+          });
+      },
       canRetainFiles: !isDmMessage
         && Boolean(currentUser?.isAdmin)
         && Boolean(message.attachments && message.attachments.length > 0),

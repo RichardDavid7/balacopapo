@@ -407,6 +407,13 @@
       "when": 1798072000000,
       "tag": "0057_media_retention_days",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1798076000000,
+      "tag": "0058_pins_and_roles",
+      "breakpoints": true
     }
   ]
 }

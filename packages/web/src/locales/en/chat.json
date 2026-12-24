@@ -117,7 +117,9 @@
     "linkCopyFailed": "Failed to copy link",
     "retainFiles": "Retain Files",
     "unretainFiles": "Remove File Retention",
-    "reportMessage": "Report Message"
+    "reportMessage": "Report Message",
+    "pinMessage": "Pin message",
+    "unpinMessage": "Unpin message"
   },
   "attachment": {
     "progress": {
@@ -274,5 +276,13 @@
     "hideResultsLabel": "Show votes only after poll ends",
     "hideResultsHint": "Hides counts and percentages until voting closes",
     "resultsHiddenUntilClosed": "Votes hidden until poll ends"
+  },
+  "pins": {
+    "title": "Pinned messages",
+    "empty": "No pinned messages in this channel.",
+    "jump": "Jump",
+    "unpin": "Unpin",
+    "attachmentsCount_one": "{{count}} attachment",
+    "attachmentsCount_other": "{{count}} attachments"
   }
 }

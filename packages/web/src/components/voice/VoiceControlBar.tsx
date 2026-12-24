@@ -42,6 +42,13 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   const toggleHideNonVideoParticipants = useVoiceStore((s) => s.toggleHideNonVideoParticipants);
   const hideSelfTile = useVoiceStore((s) => s.hideSelfTile);
   const toggleHideSelfTile = useVoiceStore((s) => s.toggleHideSelfTile);
+  const hideOwnStream = useVoiceStore((s) => s.hideOwnStream);
+  const toggleHideOwnStream = useVoiceStore((s) => s.toggleHideOwnStream);
+  const customTileOrderEnabled = useVoiceStore((s) => s.customTileOrderEnabled);
+  const setCustomTileOrderEnabled = useVoiceStore((s) => s.setCustomTileOrderEnabled);
+  const customTileOrder = useVoiceStore((s) => s.customTileOrder);
+  const resetCustomTileOrder = useVoiceStore((s) => s.resetCustomTileOrder);
+  const hasActiveViewOptions = hideNonVideoParticipants || hideSelfTile || hideOwnStream || customTileOrderEnabled;
   const voiceChatOpen = useUIStore((s) => s.voiceChatOpen);
   const toggleVoiceChat = useUIStore((s) => s.toggleVoiceChat);
   const voiceFullscreen = useUIStore((s) => s.voiceFullscreen);
@@ -76,11 +83,19 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const soundboardBtnRef = useRef<HTMLButtonElement>(null);
   const soundboardPopoverRef = useRef<HTMLDivElement>(null);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const viewMenuPopoverRef = useRef<HTMLDivElement>(null);
   const portalContainer = usePortalContainer();
   const { style: soundboardStyle } = useFloatingPosition(soundboardBtnRef, soundboardPopoverRef, {
     placement: 'top',
     offset: 12,
     enabled: soundboardOpen,
+  });
+  const { style: viewMenuStyle } = useFloatingPosition(viewMenuBtnRef, viewMenuPopoverRef, {
+    placement: 'top',
+    offset: 12,
+    enabled: viewMenuOpen,
   });
   const soundboardMuted = useVoiceStore((s) => s.soundboardMuted);
   const pointMode = useStreamPointerStore((s) => s.pointMode);
@@ -109,10 +124,31 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
     };
   }, [soundboardOpen]);
 
-  // An open share menu or soundboard pins the bar: the popover hangs off it, so letting the
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (viewMenuBtnRef.current?.contains(target)) return;
+      if (viewMenuPopoverRef.current?.contains(target)) return;
+      setViewMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [viewMenuOpen]);
+
+  // An open share menu, soundboard, or view menu pins the bar: the popover hangs off it, so letting the
   // idle timer pull it away would take the menu with it.
-  const suppressBarForInteraction = isInteracting && !shareMenuOpen && !soundboardOpen;
-  const fullscreenVisibility = (revealed && !isInteracting) || shareMenuOpen || soundboardOpen
+  const suppressBarForInteraction = isInteracting && !shareMenuOpen && !soundboardOpen && !viewMenuOpen;
+  const fullscreenVisibility = (revealed && !isInteracting) || shareMenuOpen || soundboardOpen || viewMenuOpen
     ? 'opacity-100'
     : suppressBarForInteraction
       ? 'opacity-0 pointer-events-none'
@@ -394,48 +430,121 @@ export function VoiceControlBar({ revealed = false }: { revealed?: boolean }) {
           )}
         </button>
 
-        {/* Hide Non-Video Participants Toggle */}
+        {/* View & Layout Options Menu (consolidated filters + custom tile ordering) */}
         <button
+          ref={viewMenuBtnRef}
           type="button"
           data-hide-non-video-toggle=""
-          onClick={toggleHideNonVideoParticipants}
-          aria-pressed={hideNonVideoParticipants}
-          aria-label={hideNonVideoParticipants ? t('voice:controls.showNonVideo') : t('voice:controls.hideNonVideo')}
-          className={hideNonVideoParticipants
+          onClick={() => setViewMenuOpen((open) => !open)}
+          aria-haspopup="dialog"
+          aria-expanded={viewMenuOpen}
+          aria-label={t('voice:viewMenu.title')}
+          className={`relative ${viewMenuOpen || hasActiveViewOptions
             ? `${btnBase} bg-surface-channel text-txt-primary`
             : btnDefault
-          }
-          title={hideNonVideoParticipants ? t('voice:controls.showNonVideo') : t('voice:controls.hideNonVideo')}
+          }`}
+          title={t('voice:viewMenu.title')}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-            {hideNonVideoParticipants && (
-              <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-            )}
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
           </svg>
+          {hasActiveViewOptions && (
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-accent-primary ring-2 ring-surface-channel" />
+          )}
         </button>
 
-        {/* Hide Own Tile Toggle */}
-        <button
-          type="button"
-          data-hide-self-tile-toggle=""
-          onClick={toggleHideSelfTile}
-          aria-pressed={hideSelfTile}
-          aria-label={hideSelfTile ? t('voice:controls.showSelfTile') : t('voice:controls.hideSelfTile')}
-          className={hideSelfTile
-            ? `${btnBase} bg-surface-channel text-txt-primary`
-            : btnDefault
-          }
-          title={hideSelfTile ? t('voice:controls.showSelfTile') : t('voice:controls.hideSelfTile')}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 8c-2.67 0-6 1.34-6 3v1h12v-1c0-1.66-3.33-3-6-3z" />
-            <rect x="2.5" y="2.5" width="19" height="19" rx="3" fill="none" stroke="currentColor" strokeWidth="1.75" />
-            {hideSelfTile && (
-              <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-            )}
-          </svg>
-        </button>
+        {viewMenuOpen && createPortal(
+          <div
+            ref={viewMenuPopoverRef}
+            style={viewMenuStyle}
+            {...(voiceFullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
+            className="z-[200] w-[250px] glass shadow-2xl rounded-xl border border-border-soft p-2.5 space-y-2 text-txt-primary"
+          >
+            <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
+              {t('voice:viewMenu.title')}
+            </div>
+
+            <div className="space-y-1">
+              <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-interactive-hover cursor-pointer text-xs">
+                <span className="text-txt-primary">{t('voice:controls.hideNonVideo')}</span>
+                <input
+                  type="checkbox"
+                  checked={hideNonVideoParticipants}
+                  onChange={toggleHideNonVideoParticipants}
+                  className="accent-accent-primary w-3.5 h-3.5 rounded cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-interactive-hover cursor-pointer text-xs">
+                <span className="text-txt-primary">{t('voice:controls.hideSelfTile')}</span>
+                <input
+                  type="checkbox"
+                  checked={hideSelfTile}
+                  onChange={toggleHideSelfTile}
+                  className="accent-accent-primary w-3.5 h-3.5 rounded cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-interactive-hover cursor-pointer text-xs">
+                <span className="text-txt-primary">{t('voice:viewMenu.hideOwnStream')}</span>
+                <input
+                  type="checkbox"
+                  checked={hideOwnStream}
+                  onChange={toggleHideOwnStream}
+                  className="accent-accent-primary w-3.5 h-3.5 rounded cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className="border-t border-border-soft pt-2 space-y-1.5">
+              <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
+                {t('voice:viewMenu.tileOrder')}
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-surface-input">
+                <button
+                  type="button"
+                  onClick={() => setCustomTileOrderEnabled(false)}
+                  className={`py-1 px-2 rounded-md text-xs font-medium transition-colors ${
+                    !customTileOrderEnabled
+                      ? 'bg-accent-primary text-white'
+                      : 'text-txt-secondary hover:text-txt-primary'
+                  }`}
+                >
+                  {t('voice:viewMenu.orderDefault')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomTileOrderEnabled(true)}
+                  className={`py-1 px-2 rounded-md text-xs font-medium transition-colors ${
+                    customTileOrderEnabled
+                      ? 'bg-accent-primary text-white'
+                      : 'text-txt-secondary hover:text-txt-primary'
+                  }`}
+                >
+                  {t('voice:viewMenu.orderCustom')}
+                </button>
+              </div>
+              {customTileOrderEnabled && (
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-txt-tertiary">{t('voice:viewMenu.dragHint')}</span>
+                  {customTileOrder.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetCustomTileOrder}
+                      className="text-[11px] font-medium text-accent-primary hover:underline shrink-0"
+                    >
+                      {t('voice:viewMenu.resetOrder')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          portalContainer,
+        )}
 
         {/* Pop Out Call Window */}
         <button

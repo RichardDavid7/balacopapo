@@ -117,7 +117,9 @@
     "linkCopyFailed": "Link konnte nicht kopiert werden",
     "retainFiles": "Dateien behalten",
     "unretainFiles": "Dateiaufbewahrung entfernen",
-    "reportMessage": "Nachricht melden"
+    "reportMessage": "Nachricht melden",
+    "pinMessage": "Nachricht anheften",
+    "unpinMessage": "Nachricht lösen"
   },
   "attachment": {
     "progress": {
@@ -274,5 +276,13 @@
     "hideResultsLabel": "Stimmen erst nach Ende der Umfrage anzeigen",
     "hideResultsHint": "Verbirgt Stimmenzahlen und Prozentsätze bis zum Ende der Abstimmung",
     "resultsHiddenUntilClosed": "Stimmen bis zum Ende der Umfrage verborgen"
+  },
+  "pins": {
+    "title": "Angeheftete Nachrichten",
+    "empty": "Keine angehefteten Nachrichten in diesem Kanal.",
+    "jump": "Springen",
+    "unpin": "Lösen",
+    "attachmentsCount_one": "{{count}} Anhang",
+    "attachmentsCount_other": "{{count}} Anhänge"
   }
 }

@@ -703,5 +703,14 @@
     "pinStream": "Pin stream in popup",
     "pinCamera": "Pin camera in popup",
     "videoEnded": "Video stream ended"
+  },
+  "viewMenu": {
+    "title": "View & layout",
+    "hideOwnStream": "Hide my own stream",
+    "tileOrder": "Tile order",
+    "orderDefault": "Default",
+    "orderCustom": "Custom",
+    "dragHint": "Drag tiles in the grid to reorder",
+    "resetOrder": "Reset"
   }
 }

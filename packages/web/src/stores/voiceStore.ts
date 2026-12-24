@@ -291,6 +291,14 @@ export interface VoiceState {
   hideSelfTile: boolean;                     // false (default) = show own tile in call grid; true = hide own tile
   setHideSelfTile: (hide: boolean) => void;
   toggleHideSelfTile: () => void;
+  hideOwnStream: boolean;                    // false (default) = show own stream tile in call grid; true = hide own stream
+  setHideOwnStream: (hide: boolean) => void;
+  toggleHideOwnStream: () => void;
+  customTileOrderEnabled: boolean;           // false (default) = default grid ordering; true = drag-to-reorder tiles
+  setCustomTileOrderEnabled: (enabled: boolean) => void;
+  customTileOrder: string[];                 // ordered tile keys when customTileOrderEnabled is true
+  setCustomTileOrder: (order: string[]) => void;
+  resetCustomTileOrder: () => void;
   audioMode: AudioMode;                      // 'voice' (default) = speech DTX/RED; 'music' = high-fidelity studio
   setAudioMode: (mode: AudioMode) => void;
   audioStereo: boolean;                      // false (default) = mono; true = stereo capture + Opus forceStereo
@@ -722,6 +730,14 @@ export const useVoiceStore = create<VoiceState>()(
       hideSelfTile: false,
       setHideSelfTile: (hide) => set({ hideSelfTile: hide }),
       toggleHideSelfTile: () => set((s) => ({ hideSelfTile: !s.hideSelfTile })),
+      hideOwnStream: false,
+      setHideOwnStream: (hide) => set({ hideOwnStream: hide }),
+      toggleHideOwnStream: () => set((s) => ({ hideOwnStream: !s.hideOwnStream })),
+      customTileOrderEnabled: false,
+      setCustomTileOrderEnabled: (enabled) => set({ customTileOrderEnabled: enabled }),
+      customTileOrder: [],
+      setCustomTileOrder: (order) => set({ customTileOrder: order }),
+      resetCustomTileOrder: () => set({ customTileOrder: [] }),
       audioMode: 'voice',
       setAudioMode: (mode) => set({ audioMode: mode }),
       audioStereo: false,
@@ -1497,6 +1513,9 @@ export const useVoiceStore = create<VoiceState>()(
         pipEnabled: state.pipEnabled,
         hideNonVideoParticipants: state.hideNonVideoParticipants,
         hideSelfTile: state.hideSelfTile,
+        hideOwnStream: state.hideOwnStream,
+        customTileOrderEnabled: state.customTileOrderEnabled,
+        customTileOrder: state.customTileOrder,
         audioMode: state.audioMode,
         audioStereo: state.audioStereo,
         audioBitrateAuto: state.audioBitrateAuto,
@@ -1546,6 +1565,9 @@ export const useVoiceStore = create<VoiceState>()(
         merged.soundboardMutedSoundIds = Array.isArray(persistedState?.soundboardMutedSoundIds)
           ? new Set(persistedState.soundboardMutedSoundIds.filter((id: unknown): id is string => typeof id === 'string'))
           : currentState.soundboardMutedSoundIds;
+        merged.customTileOrder = Array.isArray(persistedState?.customTileOrder)
+          ? persistedState.customTileOrder.filter((id: unknown): id is string => typeof id === 'string')
+          : [];
         return merged;
       },
     }

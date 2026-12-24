@@ -190,6 +190,8 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
   };
 
   const [draftColor, setDraftColor] = useState(role.color);
+  const [draftHoist, setDraftHoist] = useState(Boolean(role.hoist));
+  const [draftMentionable, setDraftMentionable] = useState(Boolean(role.mentionable));
   // The permissions this edit started from, and the draft made from them.
   // The save names the version of the base (permissions.md, "Concurrent
   // edits"), so a change someone else saved meanwhile is refused rather than
@@ -228,9 +230,11 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
 
   const hasNameChange = !isEveryone && draftName.trim() !== role.name;
   const hasColorChange = !isEveryone && draftColor !== role.color;
+  const hasHoistChange = !isEveryone && draftHoist !== Boolean(role.hoist);
+  const hasMentionableChange = !isEveryone && draftMentionable !== Boolean(role.mentionable);
   const hasPermChange = draftPermissions !== stringToPermissions(basePermissions);
   const hasDenyChange = !isEveryone && draftDenyPermissions !== stringToPermissions(baseDenyPermissions);
-  const hasChanges = hasNameChange || hasColorChange || hasPermChange || hasDenyChange;
+  const hasChanges = hasNameChange || hasColorChange || hasHoistChange || hasMentionableChange || hasPermChange || hasDenyChange;
 
   const togglePermission = (bit: bigint) => {
     if (!canEdit || !viewerCanSwitchBit(held, bit)) return;
@@ -259,6 +263,8 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
       const data: RoleUpdateBody = {};
       if (hasNameChange) data.name = draftName.trim();
       if (hasColorChange) data.color = draftColor;
+      if (hasHoistChange) data.hoist = draftHoist;
+      if (hasMentionableChange) data.mentionable = draftMentionable;
       if (hasPermChange) {
         data.permissions = permissionsToString(draftPermissions);
         data.permissionsVersion = rolePermissionsVersion(basePermissions);
@@ -304,6 +310,8 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
   const handleDiscard = () => {
     setDraftName(role.name);
     setDraftColor(role.color);
+    setDraftHoist(Boolean(role.hoist));
+    setDraftMentionable(Boolean(role.mentionable));
     setBasePermissions(storedPermissions);
     setBaseDenyPermissions(storedDenyPermissions);
     setDraftPermissions(stringToPermissions(storedPermissions));
@@ -346,6 +354,8 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
         name: uniqueName,
         color: role.color,
         permissions: role.permissions ?? undefined,
+        hoist: Boolean(role.hoist),
+        mentionable: Boolean(role.mentionable),
       });
       // The editor moves to the copy, so it has to be in the list now.
       await loadSpaceDetail(spaceId, { quiet: true });
@@ -456,6 +466,34 @@ function RoleEditView({ role, spaceId, isNew, onBack, onDeleted, onCopied }: Rol
                   maxLength={7}
                 />
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/[0.06] space-y-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-txt-primary">{t('spaces:roles.hoist.label')}</div>
+                  <div className="text-xs text-txt-tertiary">{t('spaces:roles.hoist.description')}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draftHoist}
+                  onChange={(e) => setDraftHoist(e.target.checked)}
+                  className="accent-accent-primary w-4 h-4 rounded cursor-pointer shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-txt-primary">{t('spaces:roles.mentionable.label')}</div>
+                  <div className="text-xs text-txt-tertiary">{t('spaces:roles.mentionable.description')}</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draftMentionable}
+                  onChange={(e) => setDraftMentionable(e.target.checked)}
+                  className="accent-accent-primary w-4 h-4 rounded cursor-pointer shrink-0"
+                />
+              </label>
             </div>
           </fieldset>
         </div>

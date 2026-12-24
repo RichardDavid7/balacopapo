@@ -587,7 +587,15 @@
     "unheldLocked": "Você só pode alternar permissões que você mesmo tem. As outras ficam bloqueadas.",
     "unheldPermission": "Você não tem esta permissão",
     "copyUnheld": "Este cargo tem permissões que você não tem, então você não pode copiá-lo.",
-    "copyDeleteUnheld": "Este cargo tem permissões que você não tem, então você não pode copiá-lo nem excluí-lo."
+    "copyDeleteUnheld": "Este cargo tem permissões que você não tem, então você não pode copiá-lo nem excluí-lo.",
+    "hoist": {
+      "label": "Exibir membros separadamente",
+      "description": "Agrupa membros online com este cargo em uma seção própria na lista de membros."
+    },
+    "mentionable": {
+      "label": "Permitir mencionar este cargo (@cargo)",
+      "description": "Permite que qualquer membro mencione este cargo no chat sem precisar da permissão de mencionar todos."
+    }
   },
   "memberRoles": {
     "title": "Editar cargos de {{name}}",

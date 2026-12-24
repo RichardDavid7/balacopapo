@@ -27,6 +27,8 @@ interface MessageMenuParams {
   onMarkUnread: (messageId: string) => void;
   canRetainFiles?: boolean;
   onToggleRetainFiles?: () => void;
+  canPinMessage?: boolean;
+  onTogglePinMessage?: () => void;
   imageUrl?: string | null;
   stickerSource?: string | null;
   stickerName?: string;
@@ -57,6 +59,8 @@ export function buildMessageMenuItems(params: MessageMenuParams): ContextMenuIte
     onMarkUnread,
     canRetainFiles,
     onToggleRetainFiles,
+    canPinMessage,
+    onTogglePinMessage,
     imageUrl,
     sourceUrl,
     videoUrl,
@@ -243,7 +247,24 @@ export function buildMessageMenuItems(params: MessageMenuParams): ContextMenuIte
     });
   }
 
-  // ── Retain Message Files (authorized space + MANAGE_MESSAGES + attachments) ──
+  // ── Pin / Unpin Message (MANAGE_MESSAGES in space text channels) ────────
+  if (canPinMessage && onTogglePinMessage) {
+    items.push({
+      key: 'pin-message',
+      type: 'action',
+      label: message.pinned
+        ? i18n.t('chat:menu.unpinMessage')
+        : i18n.t('chat:menu.pinMessage'),
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
+        </svg>
+      ),
+      onClick: onTogglePinMessage,
+    });
+  }
+
+  // ── Retain Message Files (instance admin + attachments) ─────────────────
   if (canRetainFiles && onToggleRetainFiles) {
     items.push({
       key: 'retain-files',

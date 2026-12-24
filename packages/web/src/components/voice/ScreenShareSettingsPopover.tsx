@@ -5,6 +5,7 @@ import { useFloatingPosition } from '../../hooks/useFloatingPosition';
 import { usePortalContainer } from '../../hooks/usePortalContainer';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { toggleScreenSharePauseAction } from '../../utils/voiceActions';
+import { changeScreenShare } from '../../utils/screenShare';
 import { StreamQualityControls, StreamSummary, StreamHostSubtitle } from './StreamQualityControls';
 
 interface ScreenShareSettingsPopoverProps {
@@ -73,9 +74,23 @@ export function ScreenShareSettingsPopover({ open, onClose, anchorRef, onStopSha
         <StreamSummary />
       </div>
 
-      {/* Pause/Resume & Stop sharing — only when the host surface has no other stop control */}
+      {/* Switch window, Pause/Resume & Stop sharing — only when the host surface has no other stop control */}
       {onStopSharing && (
         <div className="flex-shrink-0 px-3 pb-3 pt-1 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              void changeScreenShare();
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-primary border border-border-soft text-[13px] font-semibold transition-colors cursor-pointer"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M8 21h8M12 17v4M9 10l3-3 3 3M15 10l-3 3-3-3" />
+            </svg>
+            {t('voice:stream.change')}
+          </button>
           <button
             type="button"
             onClick={() => toggleScreenSharePauseAction()}

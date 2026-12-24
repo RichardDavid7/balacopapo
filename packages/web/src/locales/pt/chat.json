@@ -120,7 +120,9 @@
     "linkCopyFailed": "Falha ao copiar o link",
     "retainFiles": "Manter arquivos",
     "unretainFiles": "Remover retenção de arquivos",
-    "reportMessage": "Denunciar mensagem"
+    "reportMessage": "Denunciar mensagem",
+    "pinMessage": "Fixar mensagem",
+    "unpinMessage": "Desafixar mensagem"
   },
   "attachment": {
     "progress": {
@@ -282,5 +284,14 @@
     "hideResultsLabel": "Mostrar votos apenas ao encerrar",
     "hideResultsHint": "Oculta contagens e porcentagens até o fim da votação",
     "resultsHiddenUntilClosed": "Votos ocultos até o encerramento"
+  },
+  "pins": {
+    "title": "Mensagens fixadas",
+    "empty": "Nenhuma mensagem fixada neste canal.",
+    "jump": "Ir",
+    "unpin": "Desafixar",
+    "attachmentsCount_one": "{{count}} anexo",
+    "attachmentsCount_many": "{{count}} anexos",
+    "attachmentsCount_other": "{{count}} anexos"
   }
 }

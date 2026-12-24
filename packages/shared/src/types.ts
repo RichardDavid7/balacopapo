@@ -308,6 +308,8 @@ export interface Role {
   position: number;
   permissions?: string; // BigInt decimal string (bitwise allow)
   denyPermissions?: string; // BigInt decimal string (bitwise explicit deny)
+  hoist?: boolean;
+  mentionable?: boolean;
   isEveryone?: boolean; // UI hint: true when role.id === space.id
   createdAt: number;
 }
@@ -579,6 +581,9 @@ export interface Message {
   type?: 'user' | 'system';
   /** When true (and space has allowFileRetention), this message's attachments are protected from auto-cleanup. */
   retainFiles?: boolean;
+  pinned?: boolean;
+  pinnedAt?: number | null;
+  pinnedBy?: string | null;
   editedAt: number | null;
   createdAt: number;
   /**

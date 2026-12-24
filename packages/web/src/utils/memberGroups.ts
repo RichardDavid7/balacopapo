@@ -63,12 +63,22 @@ export interface MemberGroup {
   position: number;
 }
 
+/** The member's highest hoisted role (or undefined if none are hoisted). Legacy roles without `hoist` default to hoisted. */
+export function memberHoistedRole(member: Pick<MemberWithUser, 'roles'>): Role | undefined {
+  let top: Role | undefined;
+  for (const role of member.roles ?? []) {
+    if (role.hoist === false) continue;
+    if (!top || role.position > top.position) top = role;
+  }
+  return top;
+}
+
 /** The group `member` is listed under. */
 export function memberGroup(member: MemberWithUser, ownerId: string | undefined): MemberGroup {
   if (ownerId !== undefined && member.userId === ownerId) {
     return { key: '__owner__', kind: 'owner', label: null, position: Infinity };
   }
-  const top = memberTopRole(member);
+  const top = memberHoistedRole(member);
   if (top) return { key: top.id, kind: 'role', label: top.name.toUpperCase(), position: top.position };
   return { key: '__online__', kind: 'online', label: null, position: -1 };
 }

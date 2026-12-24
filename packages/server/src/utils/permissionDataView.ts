@@ -41,6 +41,8 @@ export function roleView(row: RoleRow, withPermissions: boolean): Role {
     name: row.name,
     color: row.color ?? '#b9bbbe',
     position: row.position ?? 0,
+    hoist: row.hoist === 1,
+    mentionable: row.mentionable === 1,
     isEveryone: row.id === row.spaceId,
     createdAt: row.createdAt,
   };

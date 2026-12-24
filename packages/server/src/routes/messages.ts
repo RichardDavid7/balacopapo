@@ -207,6 +207,9 @@ export function buildMessageWithUser(
     content: message.content,
     type: message.type,
     retainFiles: message.retainFiles === 1,
+    pinned: message.pinned === 1,
+    pinnedAt: message.pinnedAt ?? null,
+    pinnedBy: message.pinnedBy ?? null,
     editedAt: message.editedAt,
     createdAt: message.createdAt,
     ...storedMassMentionFields(message),
@@ -358,10 +361,23 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 400, 'content_too_long', { max: MAX_MESSAGE_LENGTH });
     }
 
-    // @everyone, @here and role mentions alert many people; only MENTION_EVERYONE
-    // may send them (permissions.md, "Mass mentions").
+    // @everyone, @here and non-mentionable role mentions alert many people;
+    // only MENTION_EVERYONE may send them. Roles explicitly marked `mentionable = 1`
+    // may be mentioned by any member who can post in the channel.
     if (hasMassMention(content) && !hasPermission(request.userId, spaceId, PermissionBits.MENTION_EVERYONE, id)) {
-      return sendError(reply, 403, 'missing_permission', { permission: 'MENTION_EVERYONE' });
+      const mm = massMentionFields(content);
+      let allowedByMentionableRoles = !mm.mentionEveryone && mm.mentionRoleIds.length > 0;
+      if (allowedByMentionableRoles) {
+        const mentionedRoles = getDb().select({ id: schema.roles.id, mentionable: schema.roles.mentionable })
+          .from(schema.roles)
+          .where(and(eq(schema.roles.spaceId, spaceId), inArray(schema.roles.id, mm.mentionRoleIds)))
+          .all();
+        const mentionableIds = new Set(mentionedRoles.filter((r) => r.mentionable === 1).map((r) => r.id));
+        allowedByMentionableRoles = mm.mentionRoleIds.every((rid) => mentionableIds.has(rid));
+      }
+      if (!allowedByMentionableRoles) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'MENTION_EVERYONE' });
+      }
     }
 
     // A reply may only target a message in the channel it is posted into.
@@ -487,7 +503,19 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     // one. Keeping the ones the message already has does not.
     const mentionSpaceId = getChannelSpaceId(message.channelId);
     if (addsMassMention(message.content, content) && (!mentionSpaceId || !hasPermission(request.userId, mentionSpaceId, PermissionBits.MENTION_EVERYONE, message.channelId))) {
-      return sendError(reply, 403, 'missing_permission', { permission: 'MENTION_EVERYONE' });
+      const mm = massMentionFields(content);
+      let allowedByMentionableRoles = Boolean(mentionSpaceId) && !mm.mentionEveryone && mm.mentionRoleIds.length > 0;
+      if (allowedByMentionableRoles && mentionSpaceId) {
+        const mentionedRoles = db.select({ id: schema.roles.id, mentionable: schema.roles.mentionable })
+          .from(schema.roles)
+          .where(and(eq(schema.roles.spaceId, mentionSpaceId), inArray(schema.roles.id, mm.mentionRoleIds)))
+          .all();
+        const mentionableIds = new Set(mentionedRoles.filter((r) => r.mentionable === 1).map((r) => r.id));
+        allowedByMentionableRoles = mm.mentionRoleIds.every((rid) => mentionableIds.has(rid));
+      }
+      if (!allowedByMentionableRoles) {
+        return sendError(reply, 403, 'missing_permission', { permission: 'MENTION_EVERYONE' });
+      }
     }
 
     const now = Date.now();
@@ -595,6 +623,122 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     db.update(schema.attachments)
       .set({ retainFiles: retainFiles ? 1 : 0 })
       .where(eq(schema.attachments.messageId, id))
+      .run();
+
+    const updated = db.select().from(schema.messages).where(eq(schema.messages.id, id)).get();
+    if (!updated) {
+      return sendError(reply, 404, 'message_not_found');
+    }
+    const user = db.select().from(schema.users).where(eq(schema.users.id, updated.userId)).get();
+    if (!user) {
+      return sendError(reply, 500, 'internal_error');
+    }
+    const attachmentRows = db.select().from(schema.attachments).where(eq(schema.attachments.messageId, id)).all();
+    const reactions = fetchReactionsForMessages([id]).get(id) ?? [];
+    const replyTo = updated.replyToId
+      ? (fetchReplyToMessages(updated.channelId, [updated]).get(updated.replyToId) ?? null)
+      : null;
+    const embeds = fetchEmbedsForMessages([id]).get(id) ?? [];
+    const enriched = buildMessageWithUser(updated, user, attachmentRows, reactions, replyTo, embeds);
+    connectionManager.sendToChannel(channel.spaceId, message.channelId, {
+      type: 'message_updated',
+      message: enriched,
+    });
+    return reply.code(200).send(enriched);
+  });
+
+  // GET /api/channels/:id/pins - List pinned messages in a channel
+  app.get<{ Params: { id: string } }>('/api/channels/:id/pins', {
+    preHandler: authenticate,
+  }, async (request, reply) => {
+    const { id } = request.params;
+    const db = getDb();
+
+    const channel = db.select().from(schema.channels).where(eq(schema.channels.id, id)).get();
+    if (!channel) {
+      return sendError(reply, 404, 'channel_not_found');
+    }
+    if (!hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, id)) {
+      return sendError(reply, 403, 'missing_permission', { permission: 'VIEW_CHANNEL' });
+    }
+
+    const pinnedRows = db.select()
+      .from(schema.messages)
+      .where(and(eq(schema.messages.channelId, id), eq(schema.messages.pinned, 1)))
+      .all()
+      .sort((a, b) => (b.pinnedAt ?? b.createdAt) - (a.pinnedAt ?? a.createdAt));
+
+    if (pinnedRows.length === 0) {
+      return reply.code(200).send({ messages: [] });
+    }
+
+    const userIds = [...new Set(pinnedRows.map((m) => m.userId))];
+    const users = db.select().from(schema.users).where(inArray(schema.users.id, userIds)).all();
+    const userMap = new Map(users.map((u) => [u.id, u]));
+
+    const msgIds = pinnedRows.map((m) => m.id);
+    const attRows = db.select().from(schema.attachments).where(inArray(schema.attachments.messageId, msgIds)).all();
+    const attMap = new Map<string, (typeof schema.attachments.$inferSelect)[]>();
+    for (const a of attRows) {
+      const mid = a.messageId ?? '';
+      if (!attMap.has(mid)) attMap.set(mid, []);
+      attMap.get(mid)!.push(a);
+    }
+
+    const reactionsMap = fetchReactionsForMessages(msgIds);
+    const replyMap = fetchReplyToMessages(id, pinnedRows);
+    const embedsMap = fetchEmbedsForMessages(msgIds);
+
+    const enriched: MessageWithUser[] = [];
+    for (const row of pinnedRows) {
+      const author = userMap.get(row.userId);
+      if (!author) continue;
+      enriched.push(
+        buildMessageWithUser(
+          row,
+          author,
+          attMap.get(row.id) ?? [],
+          reactionsMap.get(row.id) ?? [],
+          row.replyToId ? (replyMap.get(row.replyToId) ?? null) : null,
+          embedsMap.get(row.id) ?? [],
+        ),
+      );
+    }
+    return reply.code(200).send({ messages: enriched });
+  });
+
+  // PATCH /api/messages/:id/pin - Pin or unpin a message in a text channel (MANAGE_MESSAGES)
+  app.patch<{ Params: { id: string }; Body: { pinned?: boolean } }>('/api/messages/:id/pin', {
+    preHandler: authenticate,
+  }, async (request, reply) => {
+    const { id } = request.params;
+    const { pinned } = request.body ?? {};
+    if (typeof pinned !== 'boolean') {
+      return sendError(reply, 400, 'field_not_boolean', { field: 'pinned' });
+    }
+
+    const db = getDb();
+    const message = db.select().from(schema.messages).where(eq(schema.messages.id, id)).get();
+    if (!message) {
+      return sendError(reply, 404, 'message_not_found');
+    }
+
+    const channel = db.select().from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
+    if (!channel) {
+      return sendError(reply, 404, 'channel_not_found');
+    }
+
+    if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MESSAGES, channel.id)) {
+      return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MESSAGES' });
+    }
+
+    db.update(schema.messages)
+      .set({
+        pinned: pinned ? 1 : 0,
+        pinnedAt: pinned ? Date.now() : null,
+        pinnedBy: pinned ? request.userId : null,
+      })
+      .where(eq(schema.messages.id, id))
       .run();
 
     const updated = db.select().from(schema.messages).where(eq(schema.messages.id, id)).get();

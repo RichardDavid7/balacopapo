@@ -584,7 +584,15 @@
     "unheldLocked": "Du kannst nur Berechtigungen umschalten, die du selbst hast. Die anderen sind gesperrt.",
     "unheldPermission": "Du hast diese Berechtigung nicht",
     "copyUnheld": "Diese Rolle hat Berechtigungen, die du nicht hast. Du kannst sie deshalb nicht kopieren.",
-    "copyDeleteUnheld": "Diese Rolle hat Berechtigungen, die du nicht hast. Du kannst sie deshalb weder kopieren noch löschen."
+    "copyDeleteUnheld": "Diese Rolle hat Berechtigungen, die du nicht hast. Du kannst sie deshalb weder kopieren noch löschen.",
+    "hoist": {
+      "label": "Mitglieder separat anzeigen",
+      "description": "Gruppiert Online-Mitglieder mit dieser Rolle unter einer eigenen Überschrift in der Mitgliederliste."
+    },
+    "mentionable": {
+      "label": "Erwähnen dieser Rolle erlauben",
+      "description": "Erlaubt allen Mitgliedern, diese Rolle im Chat mit @ zu erwähnen."
+    }
   },
   "memberRoles": {
     "title": "Rollen von {{name}} bearbeiten",

@@ -123,7 +123,9 @@
     "linkCopyFailed": "Не удалось скопировать ссылку",
     "retainFiles": "Сохранять файлы",
     "unretainFiles": "Отменить сохранение файлов",
-    "reportMessage": "Пожаловаться на сообщение"
+    "reportMessage": "Пожаловаться на сообщение",
+    "pinMessage": "Закрепить сообщение",
+    "unpinMessage": "Открепить сообщение"
   },
   "attachment": {
     "progress": {
@@ -290,5 +292,15 @@
     "hideResultsLabel": "Показывать голоса только после завершения",
     "hideResultsHint": "Скрывает количество и проценты до окончания голосования",
     "resultsHiddenUntilClosed": "Голоса скрыты до завершения опроса"
+  },
+  "pins": {
+    "title": "Закреплённые сообщения",
+    "empty": "В этом канале нет закреплённых сообщений.",
+    "jump": "Перейти",
+    "unpin": "Открепить",
+    "attachmentsCount_one": "{{count}} вложение",
+    "attachmentsCount_few": "{{count}} вложения",
+    "attachmentsCount_many": "{{count}} вложений",
+    "attachmentsCount_other": "{{count}} вложений"
   }
 }

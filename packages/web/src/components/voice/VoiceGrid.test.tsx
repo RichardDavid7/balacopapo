@@ -227,7 +227,7 @@ describe('VoiceGrid participant strip', () => {
     expect(screen.getByText('ada')).toBeInTheDocument();
     expect(screen.getByText('bob')).toBeInTheDocument();
     // Focus handed off from the unmounted empty-state button to the persistent filter toggle
-    const persistentToggle = screen.getByRole('button', { name: /hide non-video/i });
+    const persistentToggle = screen.getByRole('button', { name: /view & layout/i });
     expect(document.activeElement).toBe(persistentToggle);
   });
 

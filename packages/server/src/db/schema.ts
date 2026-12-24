@@ -144,6 +144,9 @@ export const messages = sqliteTable('messages', {
   content: text('content'),
   type: text('type', { enum: ['user', 'system'] }).notNull().default('user'),
   retainFiles: integer('retain_files').notNull().default(0),
+  pinned: integer('pinned').notNull().default(0),
+  pinnedAt: integer('pinned_at'),
+  pinnedBy: text('pinned_by'),
   editedAt: integer('edited_at'),
   createdAt: integer('created_at').notNull(),
 }, (table) => ({
@@ -321,6 +324,8 @@ export const roles = sqliteTable('roles', {
   position: integer('position').default(0),
   permissions: text('permissions'), // Decimal string bitmask (allow)
   denyPermissions: text('deny_permissions').default('0'), // Decimal string bitmask (explicit deny)
+  hoist: integer('hoist').notNull().default(0),
+  mentionable: integer('mentionable').notNull().default(0),
   createdAt: integer('created_at').notNull(),
 }, (table) => ({
   spaceIdx: index('idx_roles_space_id').on(table.spaceId),

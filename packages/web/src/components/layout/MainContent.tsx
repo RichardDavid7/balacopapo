@@ -38,6 +38,7 @@ import type { User } from '@backspace/shared';
 import { Tooltip } from '../ui/Tooltip';
 import { joinVoiceChannel } from '../../utils/voice';
 import { SearchPopover } from '../chat/SearchPopover';
+import { PinnedMessagesPopover } from '../chat/PinnedMessagesPopover';
 import { ChannelNotificationButton } from '../notifications/ChannelNotificationButton';
 import { ChannelHeaderTopic } from './ChannelHeaderTopic';
 import { isDmChannel } from '../../stores/spaceStore';
@@ -106,7 +107,7 @@ const ConnectedVoiceGrid = React.memo(function ConnectedVoiceGrid({
 
 export const MainContent = React.memo(function MainContent() {
   // 1. ALL HOOKS AT THE TOP
-  const { t } = useTranslation(['spaces', 'social', 'common']);
+  const { t } = useTranslation(['spaces', 'social', 'common', 'chat']);
   const currentChannelId = useChatStore((s) => s.currentChannelId);
   const channel = useSpaceStore((s) => (currentChannelId ? s.channels.find((c) => c.id === currentChannelId) : undefined));
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
@@ -166,6 +167,8 @@ export const MainContent = React.memo(function MainContent() {
   const effectiveChromeRevealed = chromeRevealed && !isInteractingWithStream;
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const pinsButtonRef = useRef<HTMLButtonElement>(null);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const [jumpToMessageId, setJumpToMessageId] = useState<string | null>(null);
   const clearJumpRequest = useCallback(() => setJumpToMessageId(null), []);
 
@@ -581,7 +584,14 @@ export const MainContent = React.memo(function MainContent() {
         {dmPartnerDeleted
           ? <DmDeletedNotice />
           : <MessageInput channelId={currentChannelId} channelName={`@${dmName}`} placeholder={dmInputPlaceholder} />}
-        <SearchPopover
+        <PinnedMessagesPopover
+        open={pinsOpen}
+        onClose={() => setPinsOpen(false)}
+        anchorRef={pinsButtonRef}
+        channelId={currentChannelId}
+        onJumpToMessage={(id) => { setJumpToMessageId(id); setPinsOpen(false); }}
+      />
+      <SearchPopover
           open={searchOpen}
           onClose={() => setSearchOpen(false)}
           anchorRef={searchButtonRef}
@@ -716,6 +726,17 @@ export const MainContent = React.memo(function MainContent() {
         <div className="flex items-center gap-1 flex-shrink-0">
           <ChannelNotificationButton channelId={currentChannelId} channelName={channel.name} />
           <button
+            ref={pinsButtonRef}
+            type="button"
+            onClick={() => setPinsOpen((v) => !v)}
+            className={`w-8 h-8 flex items-center justify-center transition-colors rounded-[6px] ${pinsOpen ? 'text-txt-primary bg-interactive-active' : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover'}`}
+            title={t('chat:pins.title')}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
+            </svg>
+          </button>
+          <button
             ref={searchButtonRef}
             onClick={() => setSearchOpen(!searchOpen)}
             className={`w-8 h-8 flex items-center justify-center transition-colors rounded-[6px] ${searchOpen ? 'text-txt-primary bg-interactive-active' : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover'}`}
@@ -732,6 +753,13 @@ export const MainContent = React.memo(function MainContent() {
       </div>
       <MessageList channelId={currentChannelId} jumpToMessageId={jumpToMessageId} onJumpHandled={clearJumpRequest} />
       <MessageInput channelId={currentChannelId} channelName={channel.name} />
+      <PinnedMessagesPopover
+        open={pinsOpen}
+        onClose={() => setPinsOpen(false)}
+        anchorRef={pinsButtonRef}
+        channelId={currentChannelId}
+        onJumpToMessage={(id) => { setJumpToMessageId(id); setPinsOpen(false); }}
+      />
       <SearchPopover
         open={searchOpen}
         onClose={() => setSearchOpen(false)}

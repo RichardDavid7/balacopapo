@@ -28,6 +28,13 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
   const setHideNonVideoParticipants = useVoiceStore((s) => s.setHideNonVideoParticipants);
   const hideSelfTile = useVoiceStore((s) => s.hideSelfTile);
   const setHideSelfTile = useVoiceStore((s) => s.setHideSelfTile);
+  const hideOwnStream = useVoiceStore((s) => s.hideOwnStream);
+  const setHideOwnStream = useVoiceStore((s) => s.setHideOwnStream);
+  const customTileOrderEnabled = useVoiceStore((s) => s.customTileOrderEnabled);
+  const customTileOrder = useVoiceStore((s) => s.customTileOrder);
+  const setCustomTileOrder = useVoiceStore((s) => s.setCustomTileOrder);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const rcControllingHost = useRemoteControlStore((s) => s.controllingHost);
   const rcImmersiveMode = useRemoteControlStore((s) => s.immersiveMode);
   const p2pInboundStreams = useP2PScreenShareStore((s) => s.inboundStreams);
@@ -45,12 +52,47 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
           (tile.participant.isCameraOn && !unwatchedCameras.has(tile.participant.userId)),
       );
     }
+    if (hideOwnStream) {
+      filtered = filtered.filter((tile) => !(tile.participant.isLocal && tile.kind === 'stream'));
+    }
     if (hideSelfTile) {
       const withoutSelf = filtered.filter((tile) => !(tile.participant.isLocal && tile.kind === 'user'));
       if (withoutSelf.length > 0) filtered = withoutSelf;
     }
+    if (customTileOrderEnabled && customTileOrder.length > 0) {
+      const rank = new Map(customTileOrder.map((k, idx) => [k, idx]));
+      filtered = [...filtered].sort((a, b) => {
+        const ra = rank.get(a.key);
+        const rb = rank.get(b.key);
+        if (ra !== undefined && rb !== undefined) return ra - rb;
+        if (ra !== undefined) return -1;
+        if (rb !== undefined) return 1;
+        return 0;
+      });
+    }
     return filtered;
-  }, [tiles, hideNonVideoParticipants, hideSelfTile, unwatchedCameras]);
+  }, [tiles, hideNonVideoParticipants, hideOwnStream, hideSelfTile, unwatchedCameras, customTileOrderEnabled, customTileOrder]);
+
+  const handleTileDrop = useCallback((targetKey: string) => {
+    if (!customTileOrderEnabled || !draggingKey || draggingKey === targetKey) {
+      setDraggingKey(null);
+      setDragOverKey(null);
+      return;
+    }
+    const keys = visibleTiles.map((t) => t.key);
+    const fromIdx = keys.indexOf(draggingKey);
+    const toIdx = keys.indexOf(targetKey);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const next = [...keys];
+      const [moved] = next.splice(fromIdx, 1);
+      if (moved) {
+        next.splice(toIdx, 0, moved);
+        setCustomTileOrder(next);
+      }
+    }
+    setDraggingKey(null);
+    setDragOverKey(null);
+  }, [customTileOrderEnabled, draggingKey, visibleTiles, setCustomTileOrder]);
   const shouldCollectStreamStats = tiles.some((tile) =>
     tile.kind === 'stream'
     && (tile.participant.isLocal || watchingStreams.has(tile.participant.userId)),
@@ -145,6 +187,7 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
             onClick={() => {
               setHideNonVideoParticipants(false);
               setHideSelfTile(false);
+              setHideOwnStream(false);
               // The empty-state button unmounts immediately; move focus to the
               // persistent filter control (VoiceControlBar or mobile voice header)
               // or fall back to the grid container so keyboard focus is never lost.
@@ -347,8 +390,35 @@ export function VoiceGrid({ participants, fullscreen = false, chromeRevealed = t
         {visibleTiles.map((t) => (
           <div
             key={t.key}
+            draggable={customTileOrderEnabled}
+            onDragStart={(e) => {
+              if (!customTileOrderEnabled) return;
+              setDraggingKey(t.key);
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', t.key);
+            }}
+            onDragOver={(e) => {
+              if (!customTileOrderEnabled || !draggingKey || draggingKey === t.key) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dragOverKey !== t.key) setDragOverKey(t.key);
+            }}
+            onDragLeave={() => {
+              if (dragOverKey === t.key) setDragOverKey(null);
+            }}
+            onDrop={(e) => {
+              if (!customTileOrderEnabled) return;
+              e.preventDefault();
+              handleTileDrop(t.key);
+            }}
+            onDragEnd={() => {
+              setDraggingKey(null);
+              setDragOverKey(null);
+            }}
             onClick={() => setFocusedParticipant(t.key)}
-            className="cursor-pointer hover:opacity-90 transition-opacity"
+            className={`cursor-pointer hover:opacity-90 transition-all rounded-xl ${
+              draggingKey === t.key ? 'opacity-50 scale-[0.98]' : ''
+            } ${dragOverKey === t.key ? 'ring-2 ring-accent-primary' : ''}`}
           >
             {renderTile(t)}
           </div>

@@ -581,7 +581,15 @@
     "unheldLocked": "您只能切换自己拥有的权限，其他权限已锁定。",
     "unheldPermission": "您没有此权限",
     "copyUnheld": "此身份组拥有您没有的权限，因此您无法复制它。",
-    "copyDeleteUnheld": "此身份组拥有您没有的权限，因此您无法复制或删除它。"
+    "copyDeleteUnheld": "此身份组拥有您没有的权限，因此您无法复制或删除它。",
+    "hoist": {
+      "label": "在成员列表中分开显示",
+      "description": "在成员列表中将拥有此身份组的在线成员归入单独分组。"
+    },
+    "mentionable": {
+      "label": "允许所有人 @提及此身份组",
+      "description": "允许所有成员在聊天中提及此身份组，无需提及所有人权限。"
+    }
   },
   "memberRoles": {
     "title": "编辑 {{name}} 的身份组",
