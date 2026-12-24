@@ -915,8 +915,8 @@ fun VoiceRoomScreen(
         return
     }
 
-    // Modo Leigo: interface dedicada, acessível e intuitiva para chamadas diretas (1:1 / DM)
-    if (state.userPrefs.easyModeEnabled && state.isDmCall) {
+    // Modo Leigo: interface dedicada, acessível e intuitiva para chamadas diretas e canais de voz
+    if (state.userPrefs.easyModeEnabled) {
         EasyModeDmCallScreen(
             state = state,
             voiceEngine = voiceEngine,
@@ -3247,7 +3247,11 @@ private fun EasyModeDmCallScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (state.isOutgoingRinging) "Chamando..." else "Em chamada",
+                        text = when {
+                            state.isOutgoingRinging -> "Chamando..."
+                            !state.isDmCall -> "Em chamada · ${state.participants.size} na sala"
+                            else -> "Em chamada"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = if (state.isOutgoingRinging) colors.accentAmber else colors.accentMint,
                     )

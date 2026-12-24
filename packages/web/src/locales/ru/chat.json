@@ -152,7 +152,8 @@
     "searchPlaceholder": "Поиск GIF",
     "noResults": "GIF не найдены",
     "noTrending": "Нет популярных GIF",
-    "attribution": "При поддержке Klipy"
+    "attribution": "При поддержке Klipy",
+    "browseTab": "Популярное"
   },
   "preview": {
     "save": "Сохранить изображение",
@@ -302,5 +303,18 @@
     "attachmentsCount_few": "{{count}} вложения",
     "attachmentsCount_many": "{{count}} вложений",
     "attachmentsCount_other": "{{count}} вложений"
+  },
+  "mentions": {
+    "rolesHeader": "Роли",
+    "roleTag": "Роль",
+    "massHeader": "Массовые упоминания",
+    "everyoneDescription": "Уведомить всех в этом канале",
+    "hereDescription": "Уведомить участников в сети в этом канале"
+  },
+  "favorites": {
+    "tab": "Избранное",
+    "add": "Добавить в избранное",
+    "remove": "Удалить из избранного",
+    "emptyGifs": "Пока нет избранных GIF. Нажмите на звёздочку на любом GIF, чтобы сохранить."
   }
 }

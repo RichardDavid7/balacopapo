@@ -489,7 +489,11 @@
     "importFailedReason": "Could not import sound to instance: {{reason}}",
     "muteFolder": "Mute all sounds in {{folder}}",
     "unmuteFolder": "Unmute all sounds in {{folder}}",
-    "rawUploadFallbackHint": "Waveform preview unavailable for this format — audio will be imported and converted by the instance (max 10s)."
+    "rawUploadFallbackHint": "Waveform preview unavailable for this format — audio will be imported and converted by the instance (max 10s).",
+    "enterFavoriteMode": "Favorite sounds",
+    "exitFavoriteMode": "Done favoriting",
+    "favoriteModeHint": "Click any sound to pin or unpin it in Favorites.",
+    "favoritesSection": "Favorites"
   },
   "p2p": {
     "openMeshTitle": "Open P2P mesh latency map",

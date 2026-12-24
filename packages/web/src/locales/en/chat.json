@@ -146,7 +146,8 @@
     "searchPlaceholder": "Search GIFs",
     "noResults": "No GIFs found",
     "noTrending": "No trending GIFs",
-    "attribution": "Powered by Klipy"
+    "attribution": "Powered by Klipy",
+    "browseTab": "Trending"
   },
   "preview": {
     "save": "Save image",
@@ -284,5 +285,18 @@
     "unpin": "Unpin",
     "attachmentsCount_one": "{{count}} attachment",
     "attachmentsCount_other": "{{count}} attachments"
+  },
+  "mentions": {
+    "rolesHeader": "Roles",
+    "roleTag": "Role",
+    "massHeader": "Everyone",
+    "everyoneDescription": "Notify everyone in this channel",
+    "hereDescription": "Notify online members in this channel"
+  },
+  "favorites": {
+    "tab": "Favorites",
+    "add": "Add to favorites",
+    "remove": "Remove from favorites",
+    "emptyGifs": "No favorite GIFs yet. Click the star on any GIF to save it here."
   }
 }

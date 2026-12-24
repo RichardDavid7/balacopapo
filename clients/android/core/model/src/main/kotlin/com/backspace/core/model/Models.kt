@@ -269,6 +269,8 @@ data class Role(
     val position: Int = 0,
     val permissions: String = "0",
     val permissionsVersion: String? = null,
+    val hoist: Boolean = false,
+    val mentionable: Boolean = false,
     val isEveryone: Boolean = false,
     val isDefault: Boolean = false,
 )

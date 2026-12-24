@@ -487,7 +487,11 @@
     "importFailedReason": "无法将音效导入到实例：{{reason}}",
     "muteFolder": "静音 {{folder}} 中的所有音效",
     "unmuteFolder": "取消静音 {{folder}} 中的所有音效",
-    "rawUploadFallbackHint": "此格式不支持波形预览 — 音频将由实例自动导入并转换（最长 10 秒）。"
+    "rawUploadFallbackHint": "此格式不支持波形预览 — 音频将由实例自动导入并转换（最长 10 秒）。",
+    "enterFavoriteMode": "收藏音效",
+    "exitFavoriteMode": "完成收藏",
+    "favoriteModeHint": "点击任意音效以添加到收藏或取消收藏。",
+    "favoritesSection": "收藏"
   },
   "p2p": {
     "openMeshTitle": "打开 P2P 网格延迟地图",

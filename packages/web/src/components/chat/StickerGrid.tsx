@@ -8,6 +8,8 @@ interface StickerGridProps {
   noMatches: boolean;
   managing: boolean;
   removing: string | null;
+  favoriteIds?: ReadonlySet<string>;
+  onToggleFavorite?: (id: string) => void;
   onSelect: (token: string) => void;
   onRename: (sticker: PersonalSticker) => void;
   onRemove: (id: string) => void;
@@ -29,7 +31,7 @@ function PencilIcon() {
  * tile: the desktop context menu draws at z-index 200, under the z-index 300
  * popovers the picker opens in, so it would be hidden behind the picker.
  */
-export function StickerGrid({ items, noMatches, managing, removing, onSelect, onRename, onRemove }: StickerGridProps) {
+export function StickerGrid({ items, noMatches, managing, removing, favoriteIds, onToggleFavorite, onSelect, onRename, onRemove }: StickerGridProps) {
   const { t } = useTranslation('chat');
 
   if (noMatches) {
@@ -64,6 +66,26 @@ export function StickerGrid({ items, noMatches, managing, removing, onSelect, on
               />
               <span className="mt-1 block truncate text-[10px] text-txt-tertiary">{item.name}</span>
             </button>
+            {!managing && onToggleFavorite && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFavorite(item.id);
+                }}
+                aria-label={favoriteIds?.has(item.id) ? t('favorites.remove') : t('favorites.add')}
+                title={favoriteIds?.has(item.id) ? t('favorites.remove') : t('favorites.add')}
+                className={`absolute top-1 right-1 w-5 h-5 rounded-full flex items-center justify-center transition-opacity ${
+                  favoriteIds?.has(item.id)
+                    ? 'bg-black/70 text-accent-amber opacity-100'
+                    : 'bg-black/55 text-white/80 hover:text-accent-amber opacity-0 group-hover:opacity-100'
+                }`}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill={favoriteIds?.has(item.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+                </svg>
+              </button>
+            )}
             {managing && (
               <>
                 <button

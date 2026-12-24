@@ -173,6 +173,7 @@ export interface VoiceState {
     isDeafened: boolean;
     isCameraPaused: boolean;
     isScreenSharePaused: boolean;
+    previousStatus?: 'online' | 'idle' | 'dnd' | null;
   } | null;
   setCameraPaused: (paused: boolean) => void;
   setScreenSharePaused: (paused: boolean) => void;
@@ -183,6 +184,7 @@ export interface VoiceState {
       isDeafened: boolean;
       isCameraPaused: boolean;
       isScreenSharePaused: boolean;
+      previousStatus?: 'online' | 'idle' | 'dnd' | null;
     } | null,
   ) => void;
   /**

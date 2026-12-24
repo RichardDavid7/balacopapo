@@ -8,6 +8,7 @@ export interface VoiceUserRowProps {
   avatarColor?: string;
   isMuted?: boolean;
   isDeafened?: boolean;
+  isAfk?: boolean;
   isCameraOn?: boolean;
   isUnwatchedCamera?: boolean;
   isScreenSharing?: boolean;
@@ -30,6 +31,7 @@ export function VoiceUserRow({
   avatarColor,
   isMuted,
   isDeafened,
+  isAfk,
   isCameraOn,
   isUnwatchedCamera,
   isScreenSharing,
@@ -94,6 +96,15 @@ export function VoiceUserRow({
       )}
       {/* Status badges */}
       <div className="flex items-center gap-1 flex-shrink-0">
+        {isAfk && (
+          <span
+            className="inline-flex items-center px-1 py-0.5 rounded bg-status-idle/20 text-status-idle text-[10px] font-bold leading-none tracking-tight"
+            title={t('voice:controls.afk')}
+          >
+            {/* i18n-check: allow-literal "zZz" is the universal AFK/sleep glyph */}
+            zZz
+          </span>
+        )}
         {activeSoundboard && (
           <span
             className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-surface-elevated text-[16px] leading-none shadow-sm"

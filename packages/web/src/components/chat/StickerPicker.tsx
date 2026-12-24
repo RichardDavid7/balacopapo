@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { MAX_PERSONAL_STICKERS, type PersonalSticker } from '@backspace/shared/src/stickers';
 import { api } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
+import { useFavoritesStore } from '../../stores/favoritesStore';
 import { StickerUploadForm } from './StickerUploadForm';
 import { StickerRenameForm } from './StickerRenameForm';
 import { StickerGrid } from './StickerGrid';
@@ -25,6 +26,9 @@ export function StickerPicker({ onSelect, mobile = false }: { onSelect: (token: 
   const [uploading, setUploading] = useState(false);
   const [renaming, setRenaming] = useState<PersonalSticker | null>(null);
   const [managing, setManaging] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const favoriteStickerIds = useFavoritesStore((s) => s.favoriteStickerIds);
+  const toggleFavoriteSticker = useFavoritesStore((s) => s.toggleFavoriteSticker);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -77,7 +81,11 @@ export function StickerPicker({ onSelect, mobile = false }: { onSelect: (token: 
   };
 
   const full = items.length >= MAX_PERSONAL_STICKERS;
-  const visible = filterStickers(items, search);
+  const favSet = new Set(favoriteStickerIds);
+  const filtered = filterStickers(items, search);
+  const visible = (favoritesOnly ? filtered.filter((s) => favSet.has(s.id)) : filtered)
+    .slice()
+    .sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
 
   const startUpload = () => {
     setError('');
@@ -131,6 +139,23 @@ export function StickerPicker({ onSelect, mobile = false }: { onSelect: (token: 
         <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-3 pb-2">
           <h3 className="text-sm font-semibold">{t('stickers.title')} <span className="ml-1 text-xs font-normal text-txt-tertiary">{!loading && items.length}</span></h3>
           <div className="flex items-center gap-1">
+            {items.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={favoritesOnly}
+                onClick={() => setFavoritesOnly((v) => !v)}
+                title={t('chat:favorites.tab')}
+                className={`p-1.5 rounded-md border transition-colors ${
+                  favoritesOnly
+                    ? 'bg-accent-amber/20 text-accent-amber border-accent-amber/40'
+                    : 'text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover border-transparent'
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill={favoritesOnly ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+                </svg>
+              </button>
+            )}
             {items.length > 0 && <button type="button" disabled={!!removing} aria-pressed={managing}
               className="sticker-secondary-button" onClick={() => setManaging(!managing)}>{t(managing ? 'stickers.done' : 'stickers.manage')}</button>}
             <button type="button" data-sticker-upload disabled={loading || !!removing || full} onClick={startUpload} className="sticker-primary-button">
@@ -169,6 +194,7 @@ export function StickerPicker({ onSelect, mobile = false }: { onSelect: (token: 
             <button type="button" onClick={startUpload} className="sticker-secondary-button">{t('stickers.chooseImage')}</button>
           </div>}
         </div> : <StickerGrid items={visible} noMatches={visible.length === 0} managing={managing} removing={removing}
+          favoriteIds={favSet} onToggleFavorite={toggleFavoriteSticker}
           onSelect={onSelect} onRename={startRename} onRemove={id => void remove(id)} />}
         <div className="shrink-0 border-t border-border-soft px-4 py-2.5 text-[11px] text-txt-tertiary">{t('stickers.limits')}</div>
       </>}

@@ -8,6 +8,16 @@ import { spaceMemberName } from '../../utils/identity';
 import { useUIStore } from '../../stores/uiStore';
 import type { ChannelUser } from '../../utils/channelUser';
 
+export type MentionCandidate =
+  | { kind: 'user'; key: string; user: ChannelUser }
+  | { kind: 'role'; key: string; roleId: string; name: string; color: string | null }
+  | { kind: 'mass'; key: string; token: '@everyone' | '@here'; label: string; description: string };
+
+function normalizeCandidate(item: MentionCandidate | ChannelUser): MentionCandidate {
+  if ('kind' in item) return item;
+  return { kind: 'user', key: `user:${item.userId}`, user: item };
+}
+
 function MentionMemberRow({
   candidate,
   isSelected,
@@ -15,19 +25,17 @@ function MentionMemberRow({
   onSelect,
   mobile,
 }: {
-  candidate: ChannelUser;
+  candidate: Extract<MentionCandidate, { kind: 'user' }>;
   isSelected: boolean;
   selectedRef: React.RefObject<HTMLDivElement>;
-  onSelect: (candidate: ChannelUser) => void;
+  onSelect: (candidate: MentionCandidate) => void;
   mobile: boolean;
 }) {
-  const canonical = useCanonicalUserView(candidate.user, candidate.origin);
-  const roleColor = candidate.nameColor;
-  const displayName = spaceMemberName(candidate.member, canonical);
-  // The username is the second label whenever it says more than the name:
-  // a display name is set, or the name is the base of a federated username.
+  const cu = candidate.user;
+  const canonical = useCanonicalUserView(cu.user, cu.origin);
+  const roleColor = cu.nameColor;
+  const displayName = spaceMemberName(cu.member, canonical);
   const showUsername = canonical.username !== displayName;
-  // Mobile: ≥44 px tap target per Apple HIG; desktop: compact list.
   const rowSizing = mobile
     ? 'gap-3 px-3 py-2.5 min-h-[44px]'
     : 'gap-2.5 px-2 py-1.5';
@@ -47,10 +55,6 @@ function MentionMemberRow({
         userId={canonical.homeUserId ?? canonical.id}
         user={canonical}
       />
-      {/* The name keeps its width while the username has any to give: the
-          username truncates first, and the name only once it alone is wider
-          than the row. The spacing is padding inside the username's clipping
-          box, so a username squeezed to nothing takes its gap with it. */}
       <div className="flex items-center min-w-0 flex-1">
         <span
           className={`${mobile ? 'text-[15px]' : 'text-[14px]'} font-medium shrink-0 max-w-full truncate`}
@@ -70,27 +74,112 @@ function MentionMemberRow({
   );
 }
 
+function MentionRoleRow({
+  candidate,
+  isSelected,
+  selectedRef,
+  onSelect,
+  mobile,
+}: {
+  candidate: Extract<MentionCandidate, { kind: 'role' }>;
+  isSelected: boolean;
+  selectedRef: React.RefObject<HTMLDivElement>;
+  onSelect: (candidate: MentionCandidate) => void;
+  mobile: boolean;
+}) {
+  const { t } = useTranslation(['chat']);
+  const rowSizing = mobile
+    ? 'gap-3 px-3 py-2.5 min-h-[44px]'
+    : 'gap-2.5 px-2 py-1.5';
+  const color = candidate.color || '#b9bbbe';
+  return (
+    <div
+      ref={isSelected ? selectedRef : undefined}
+      onClick={() => onSelect(candidate)}
+      className={`flex items-center mx-1 rounded cursor-pointer transition-colors ${rowSizing} ${
+        isSelected ? 'bg-interactive-selected' : 'hover:bg-interactive-hover'
+      }`}
+    >
+      <span
+        className={`${mobile ? 'w-7 h-7 text-xs' : 'w-6 h-6 text-[11px]'} rounded-full flex items-center justify-center font-bold shrink-0 border`}
+        style={{ backgroundColor: `${color}22`, borderColor: `${color}66`, color }}
+        aria-hidden="true"
+      >
+        @
+      </span>
+      <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
+        <span
+          className={`${mobile ? 'text-[15px]' : 'text-[14px]'} font-medium truncate`}
+          style={{ color }}
+        >
+          @{candidate.name}
+        </span>
+        <span className="text-[11px] text-txt-tertiary shrink-0">
+          {t('chat:mentions.roleTag')}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function MentionMassRow({
+  candidate,
+  isSelected,
+  selectedRef,
+  onSelect,
+  mobile,
+}: {
+  candidate: Extract<MentionCandidate, { kind: 'mass' }>;
+  isSelected: boolean;
+  selectedRef: React.RefObject<HTMLDivElement>;
+  onSelect: (candidate: MentionCandidate) => void;
+  mobile: boolean;
+}) {
+  const rowSizing = mobile
+    ? 'gap-3 px-3 py-2.5 min-h-[44px]'
+    : 'gap-2.5 px-2 py-1.5';
+  return (
+    <div
+      ref={isSelected ? selectedRef : undefined}
+      onClick={() => onSelect(candidate)}
+      className={`flex items-center mx-1 rounded cursor-pointer transition-colors ${rowSizing} ${
+        isSelected ? 'bg-interactive-selected' : 'hover:bg-interactive-hover'
+      }`}
+    >
+      <span
+        className={`${mobile ? 'w-7 h-7 text-xs' : 'w-6 h-6 text-[11px]'} rounded-full bg-accent-amber/20 border border-accent-amber/40 text-accent-amber flex items-center justify-center font-bold shrink-0`}
+        aria-hidden="true"
+      >
+        @
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className={`${mobile ? 'text-[15px]' : 'text-[14px]'} font-semibold text-txt-primary truncate`}>
+          {candidate.label}
+        </div>
+        <div className="text-[11px] text-txt-tertiary truncate">
+          {candidate.description}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface MentionPopoverProps {
-  /**
-   * The channel's matching candidates, already filtered and capped
-   * (`filterMentionCandidates`). The composer owns the list so its keyboard
-   * navigation and this popover index the same rows.
-   */
-  candidates: ChannelUser[];
+  candidates: (MentionCandidate | ChannelUser)[];
   selectedIndex: number;
-  onSelect: (candidate: ChannelUser) => void;
+  onSelect: (candidate: MentionCandidate) => void;
   anchorRef: React.RefObject<HTMLElement | null>;
 }
 
 interface ResolvedListProps {
-  candidates: ChannelUser[];
+  candidates: (MentionCandidate | ChannelUser)[];
   selectedIndex: number;
   selectedRef: React.RefObject<HTMLDivElement>;
-  onSelect: (candidate: ChannelUser) => void;
+  onSelect: (candidate: MentionCandidate) => void;
   mobile: boolean;
 }
 
-function MemberList({
+function CandidateList({
   candidates,
   selectedIndex,
   selectedRef,
@@ -98,22 +187,66 @@ function MemberList({
   mobile,
 }: ResolvedListProps) {
   const { t } = useTranslation(['chat', 'common']);
+
+  const indexed = candidates.map((raw, idx) => ({ c: normalizeCandidate(raw), idx }));
+  const users = indexed.filter((x): x is { c: Extract<MentionCandidate, { kind: 'user' }>; idx: number } => x.c.kind === 'user');
+  const roles = indexed.filter((x): x is { c: Extract<MentionCandidate, { kind: 'role' }>; idx: number } => x.c.kind === 'role');
+  const masses = indexed.filter((x): x is { c: Extract<MentionCandidate, { kind: 'mass' }>; idx: number } => x.c.kind === 'mass');
+
   return (
-    <>
-      <div className="px-2 py-1.5 text-[11px] font-bold text-txt-tertiary uppercase tracking-wider">
-        {t('common:labels.members')}
-      </div>
-      {candidates.map((candidate, i) => (
-        <MentionMemberRow
-          key={candidate.userId}
-          candidate={candidate}
-          isSelected={i === selectedIndex}
-          selectedRef={selectedRef}
-          onSelect={onSelect}
-          mobile={mobile}
-        />
-      ))}
-    </>
+    <div className="py-1">
+      {users.length > 0 && (
+        <>
+          <div className="px-2 py-1 text-[11px] font-bold text-txt-tertiary uppercase tracking-wider">
+            {t('common:labels.members')}
+          </div>
+          {users.map(({ c, idx }) => (
+            <MentionMemberRow
+              key={c.key}
+              candidate={c}
+              isSelected={idx === selectedIndex}
+              selectedRef={selectedRef}
+              onSelect={onSelect}
+              mobile={mobile}
+            />
+          ))}
+        </>
+      )}
+      {roles.length > 0 && (
+        <>
+          <div className={`px-2 py-1 text-[11px] font-bold text-txt-tertiary uppercase tracking-wider ${users.length > 0 ? 'mt-1 border-t border-border-soft pt-1.5' : ''}`}>
+            {t('chat:mentions.rolesHeader')}
+          </div>
+          {roles.map(({ c, idx }) => (
+            <MentionRoleRow
+              key={c.key}
+              candidate={c}
+              isSelected={idx === selectedIndex}
+              selectedRef={selectedRef}
+              onSelect={onSelect}
+              mobile={mobile}
+            />
+          ))}
+        </>
+      )}
+      {masses.length > 0 && (
+        <>
+          <div className={`px-2 py-1 text-[11px] font-bold text-txt-tertiary uppercase tracking-wider ${(users.length > 0 || roles.length > 0) ? 'mt-1 border-t border-border-soft pt-1.5' : ''}`}>
+            {t('chat:mentions.massHeader')}
+          </div>
+          {masses.map(({ c, idx }) => (
+            <MentionMassRow
+              key={c.key}
+              candidate={c}
+              isSelected={idx === selectedIndex}
+              selectedRef={selectedRef}
+              onSelect={onSelect}
+              mobile={mobile}
+            />
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -131,19 +264,17 @@ function DesktopMention({
     align: 'start',
     offset: 4,
     enabled: candidates.length > 0,
-    // The anchor is the marker at the typed `@`; text before it can move it.
     followAnchor: true,
   });
 
-  // Scroll selected item into view
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
 
   return createPortal(
-    <div ref={floatingRef} style={style} className="w-[280px]">
-      <div className="glass rounded-lg overflow-hidden max-h-[320px] overflow-y-auto scrollbar-thin">
-        <MemberList
+    <div ref={floatingRef} style={style} className="w-[300px]">
+      <div className="glass rounded-lg overflow-hidden max-h-[340px] overflow-y-auto scrollbar-thin">
+        <CandidateList
           candidates={candidates}
           selectedIndex={selectedIndex}
           selectedRef={selectedRef}
@@ -163,16 +294,10 @@ function MobileMention({
 }: MentionPopoverProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
 
-  // Scroll selected item into view as the user types/arrows
   useEffect(() => {
     selectedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
 
-  // Mention is auto-driven by composer text. Tapping the backdrop should NOT
-  // commit a selection; it should simply let the user keep typing. The mention
-  // popover dismisses naturally when the @-token is deleted/closed by composer
-  // logic. We render a transparent backdrop only to visually scrim, and rely
-  // on the composer's own dismissal flow rather than a click-to-close handler.
   return createPortal(
     <>
       <div className="fixed inset-0 z-[300] bg-black/30 pointer-events-none" />
@@ -184,11 +309,9 @@ function MobileMention({
           maxHeight: 'min(calc(50*var(--app-dvh)), calc(50*var(--app-vh)))',
         }}
       >
-        {/* Drag handle */}
         <div className="w-10 h-1 bg-txt-tertiary/30 rounded-full mx-auto mt-2 mb-1 shrink-0" />
-
         <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin">
-          <MemberList
+          <CandidateList
             candidates={candidates}
             selectedIndex={selectedIndex}
             selectedRef={selectedRef}

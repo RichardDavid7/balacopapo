@@ -143,7 +143,8 @@
     "searchPlaceholder": "搜索 GIF",
     "noResults": "未找到 GIF",
     "noTrending": "暂无热门 GIF",
-    "attribution": "由 Klipy 提供支持"
+    "attribution": "由 Klipy 提供支持",
+    "browseTab": "热门"
   },
   "preview": {
     "save": "保存图片",
@@ -275,5 +276,18 @@
     "jump": "跳转",
     "unpin": "取消置顶",
     "attachmentsCount_other": "{{count}} 个附件"
+  },
+  "mentions": {
+    "rolesHeader": "身份组",
+    "roleTag": "身份组",
+    "massHeader": "群发提及",
+    "everyoneDescription": "通知此频道中的所有人",
+    "hereDescription": "通知此频道中的在线成员"
+  },
+  "favorites": {
+    "tab": "收藏",
+    "add": "添加到收藏",
+    "remove": "取消收藏",
+    "emptyGifs": "暂无收藏的 GIF，点击任意 GIF 上的星标即可保存。"
   }
 }

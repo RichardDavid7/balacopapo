@@ -3508,35 +3508,48 @@ fun ChatChannelScreen(
             }
         }
 
-        // Autocomplete de @menções quando o usuário digita @ no Grupo
+        // Autocomplete de @menções quando o usuário digita @ no Grupo (membros, cargos e @everyone/@here)
         val mentionToken = remember(draft, isDm) {
             if (isDm) null else Regex("""(?:^|\s)@([a-zA-Z0-9_.-]*)$""").find(draft)?.groupValues?.get(1)
         }
         if (mentionToken != null && currentSpace != null) {
             val suggestions = remember(mentionToken, currentSpace) {
                 val q = mentionToken.lowercase()
-                val base = buildList {
-                    if ("everyone".startsWith(q)) add("everyone" to "Todos no canal")
-                    if ("here".startsWith(q)) add("here" to "Online agora")
+                val base = buildList<Triple<String, String, String>> {
                     currentSpace.members.forEach { m ->
                         val uname = m.user?.username ?: return@forEach
-                        if (uname.lowercase().contains(q) || m.label.lowercase().contains(q)) {
-                            add(uname to m.label)
+                        if (q.isEmpty() || uname.lowercase().contains(q) || m.label.lowercase().contains(q)) {
+                            add(Triple("user:${m.userId}", "@${m.label}", "<@${m.userId}> "))
                         }
                     }
+                    currentSpace.roles
+                        .filter { it.id != currentSpace.id }
+                        .sortedByDescending { it.position }
+                        .forEach { role ->
+                            val cleanName = role.name.removePrefix("@")
+                            if (q.isEmpty() || cleanName.lowercase().contains(q)) {
+                                add(Triple("role:${role.id}", "@$cleanName · Cargo", "<@&${role.id}> "))
+                            }
+                        }
+                    if (q.isEmpty() || "everyone".contains(q) || "todos".contains(q)) {
+                        add(Triple("mass:everyone", "@everyone · Todos no canal", "@everyone "))
+                    }
+                    if (q.isEmpty() || "here".contains(q) || "aqui".contains(q)) {
+                        add(Triple("mass:here", "@here · Online agora", "@here "))
+                    }
                 }
-                base.take(5)
+                base.take(8)
             }
             if (suggestions.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(suggestions, key = { it.first }) { (uname, label) ->
+                    items(suggestions, key = { it.first }) { (_, label, insertion) ->
                         FilterChip(
                             selected = false,
                             onClick = {
-                                draft = draft.replace(Regex("""@([a-zA-Z0-9_.-]*)$"""), "@$uname ")
+                                draft = draft.replace(Regex("""@([a-zA-Z0-9_.-]*)$"""), insertion)
                             },
-                            label = { Text("@$uname ($label)") },
+                            label = { Text(label) },
                         )
                     }
                 }

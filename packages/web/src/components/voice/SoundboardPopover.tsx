@@ -6,6 +6,7 @@ import { api, HttpError } from '../../api/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useFavoritesStore } from '../../stores/favoritesStore';
 import { getApiForOrigin, getMyUserIdForOrigin, useSpaceStore } from '../../stores/spaceStore';
 import { useUIStore } from '../../stores/uiStore';
 import { AudioManager } from '../../audio/AudioManager';
@@ -320,6 +321,10 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [blockMode, setBlockMode] = useState(false);
+  const [favoriteMode, setFavoriteMode] = useState(false);
+  const favoriteSoundIds = useFavoritesStore((s) => s.favoriteSoundIds);
+  const toggleFavoriteSound = useFavoritesStore((s) => s.toggleFavoriteSound);
+  const favoriteSoundSet = new Set(favoriteSoundIds);
   const [downloadMode, setDownloadMode] = useState(false);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
   const [importMode, setImportMode] = useState(false);
@@ -582,7 +587,9 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
             type="button"
             disabled={isDisabled}
             onClick={() => {
-              if (blockMode) {
+              if (favoriteMode) {
+                toggleFavoriteSound(sound.id);
+              } else if (blockMode) {
                 setSoundboardSoundMuted(sound.id, !isMutedLocally);
               } else if (downloadMode) {
                 void handleDownload(sound);
@@ -599,7 +606,11 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
             // to onContextMenu avoids double-firing and 1px touch-move cancellations.
             onContextMenu={(e) => handlePreviewOnly(e, sound)}
             className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors ${
-              blockMode
+              favoriteMode
+                ? favoriteSoundSet.has(sound.id)
+                  ? 'bg-accent-amber/15 border-accent-amber/50 text-accent-amber hover:bg-accent-amber/20 cursor-pointer'
+                  : 'bg-surface-channel border-white/[0.08] hover:border-accent-amber/40 hover:bg-accent-amber/10 text-txt-primary cursor-pointer'
+                : blockMode
                 ? isMutedLocally
                   ? 'bg-accent-rose/15 border-accent-rose/50 text-txt-danger hover:bg-accent-rose/20 cursor-pointer'
                   : 'bg-surface-channel border-white/[0.08] hover:border-accent-rose/40 hover:bg-accent-rose/10 text-txt-primary cursor-pointer'
@@ -633,6 +644,18 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
             <span className={`text-xs font-medium truncate flex-1 ${isMutedLocally ? 'line-through text-txt-tertiary' : 'text-txt-primary'}`}>
               {sound.name}
             </span>
+            {favoriteMode && (
+              <svg
+                className={`w-3.5 h-3.5 shrink-0 ${favoriteSoundSet.has(sound.id) ? 'text-accent-amber' : 'text-txt-tertiary/60'}`}
+                viewBox="0 0 24 24"
+                fill={favoriteSoundSet.has(sound.id) ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+              </svg>
+            )}
             {blockMode && isMutedLocally && (
               <svg className="w-3.5 h-3.5 shrink-0 text-txt-danger" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" />
@@ -775,9 +798,34 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
         <div className="flex items-center gap-1">
           <button
             type="button"
+            onClick={() => setFavoriteMode((v) => {
+              const next = !v;
+              if (next) {
+                setBlockMode(false);
+                setDownloadMode(false);
+                setImportMode(false);
+              }
+              return next;
+            })}
+            aria-pressed={favoriteMode}
+            aria-label={favoriteMode ? t('soundboard.exitFavoriteMode') : t('soundboard.enterFavoriteMode')}
+            title={favoriteMode ? t('soundboard.exitFavoriteMode') : t('soundboard.enterFavoriteMode')}
+            className={`p-1 rounded-md border transition-colors cursor-pointer ${
+              favoriteMode
+                ? 'text-accent-amber bg-accent-amber/15 border-accent-amber/35'
+                : 'text-txt-tertiary hover:text-accent-amber hover:bg-interactive-hover border-transparent'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill={favoriteMode ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
+              <path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+            </svg>
+          </button>
+          <button
+            type="button"
             onClick={() => setBlockMode((v) => {
               const next = !v;
               if (next) {
+                setFavoriteMode(false);
                 setDownloadMode(false);
                 setImportMode(false);
               }
@@ -802,6 +850,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
             onClick={() => setDownloadMode((v) => {
               const next = !v;
               if (next) {
+                setFavoriteMode(false);
                 setBlockMode(false);
                 setImportMode(false);
               }
@@ -826,6 +875,7 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
               onClick={() => setImportMode((v) => {
                 const next = !v;
                 if (next) {
+                  setFavoriteMode(false);
                   setBlockMode(false);
                   setDownloadMode(false);
                 }
@@ -915,6 +965,20 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
         </span>
       </div>
 
+      {/* Favorite Mode Banner */}
+      {favoriteMode && (
+        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-accent-amber/10 border border-accent-amber/25 text-[11px] text-accent-amber">
+          <span>{t('soundboard.favoriteModeHint')}</span>
+          <button
+            type="button"
+            onClick={() => setFavoriteMode(false)}
+            className="shrink-0 font-semibold underline hover:opacity-80 cursor-pointer"
+          >
+            {t('soundboard.blockModeDone')}
+          </button>
+        </div>
+      )}
+
       {/* Block Mode Banner */}
       {blockMode && (
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-accent-rose/10 border border-accent-rose/25 text-[11px] text-txt-danger">
@@ -980,6 +1044,20 @@ export function SoundboardPopover({ isOpen, onClose, className = '' }: Soundboar
           </div>
         ) : (
           <>
+            {(() => {
+              const allVisible = [
+                ...(spaceId ? scopeSounds : []),
+                ...(allowInstanceSounds ? instanceSounds : []),
+              ];
+              const favSounds = allVisible.filter((s) => favoriteSoundSet.has(s.id));
+              if (favSounds.length === 0) return null;
+              return renderSection(
+                t('soundboard.favoritesSection'),
+                favSounds.map((s) => ({ ...s, folder: null })),
+                'instance',
+                'favorites',
+              );
+            })()}
             {spaceId && renderSection(
               t('soundboard.spaceSection'),
               scopeSounds,

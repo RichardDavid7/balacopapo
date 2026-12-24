@@ -1,5 +1,6 @@
 import { Track, type VideoCaptureOptions } from 'livekit-client';
 import { useVoiceStore, type ActiveDmCall } from '../stores/voiceStore';
+import { selectMyChosenStatus, useAuthStore } from '../stores/authStore';
 import { useUIStore } from '../stores/uiStore';
 import { getActiveRoom } from '../hooks/useLiveKit';
 import { wsSend } from '../hooks/useWebSocket';
@@ -115,13 +116,18 @@ export function toggleScreenSharePauseAction(): void {
 export function toggleAfkAction(isSpaceMuted: boolean, isSpaceDeafened: boolean): void {
   const vs = useVoiceStore.getState();
   if (!vs.isAfk) {
+    const previousStatus = selectMyChosenStatus(useAuthStore.getState());
     const preState = {
       isMuted: vs.isMuted,
       isDeafened: vs.isDeafened,
       isCameraPaused: vs.isCameraPaused,
       isScreenSharePaused: vs.isScreenSharePaused,
+      previousStatus,
     };
     vs.setAfkState(true, preState);
+    if (previousStatus !== 'idle') {
+      void useAuthStore.getState().updateProfile({ status: 'idle' }).catch(() => {});
+    }
     if (!vs.isDeafened && !isSpaceDeafened) {
       vs.toggleDeafen();
     } else if (!vs.isMuted && !isSpaceMuted && !isSpaceDeafened) {
@@ -141,6 +147,9 @@ export function toggleAfkAction(isSpaceMuted: boolean, isSpaceDeafened: boolean)
   const prev = vs.preAfkState;
   vs.setAfkState(false, null);
   if (prev) {
+    if (prev.previousStatus && prev.previousStatus !== 'idle') {
+      void useAuthStore.getState().updateProfile({ status: prev.previousStatus }).catch(() => {});
+    }
     if (!isSpaceDeafened && vs.isDeafened !== prev.isDeafened) {
       vs.toggleDeafen();
     }
@@ -457,6 +466,9 @@ export function reconnectVoice(): void {
  */
 export function handleDisconnectAction(): void {
   const voice = useVoiceStore.getState();
+  if (voice.isAfk && voice.preAfkState?.previousStatus && voice.preAfkState.previousStatus !== 'idle') {
+    void useAuthStore.getState().updateProfile({ status: voice.preAfkState.previousStatus }).catch(() => {});
+  }
   const { activeDmCall, currentVoiceChannelId, disconnectFn } = voice;
 
   if (activeDmCall) {

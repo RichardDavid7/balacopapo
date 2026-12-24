@@ -123,6 +123,7 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
   }, [locked, isActive, confirmVoiceJoin, confirmPending, onClick]);
   const hasAnyUsers = isActive || serverVoiceUsers.length > 0;
   const participants = useVoiceStore((s) => (isActive ? s.participants : EMPTY_PARTICIPANTS));
+  const isSelfAfk = useVoiceStore((s) => s.isAfk);
   const isLiveKitConnected = useVoiceStore((s) => (isActive ? s.isLiveKitConnected : false));
   const channelElapsedSeconds = useVoiceStore((s) => s.voiceChannelElapsedSeconds.get(channelId) ?? null);
   const musicState = useMusicStore((s) => s.byChannel[channelId] ?? null);
@@ -465,6 +466,7 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   avatarColor={avatarColor ?? undefined}
                   isMuted={isMuted}
                   isDeafened={isParticipantDeafened}
+                  isAfk={userId === myIdHere ? isSelfAfk : Boolean(isParticipantDeafened && profileUser?.status === 'idle')}
                   isCameraOn={hasCamera}
                   isUnwatchedCamera={userId !== myIdHere && unwatchedCameras.has(userId)}
                   isScreenSharing={isScreenSharing}

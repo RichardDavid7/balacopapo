@@ -149,7 +149,8 @@
     "searchPlaceholder": "Pesquisar GIFs",
     "noResults": "Nenhum GIF encontrado",
     "noTrending": "Nenhum GIF em alta",
-    "attribution": "Fornecido pelo Klipy"
+    "attribution": "Fornecido pelo Klipy",
+    "browseTab": "Em alta"
   },
   "preview": {
     "save": "Salvar imagem",
@@ -293,5 +294,18 @@
     "attachmentsCount_one": "{{count}} anexo",
     "attachmentsCount_many": "{{count}} anexos",
     "attachmentsCount_other": "{{count}} anexos"
+  },
+  "mentions": {
+    "rolesHeader": "Cargos",
+    "roleTag": "Cargo",
+    "massHeader": "Menções em massa",
+    "everyoneDescription": "Notificar todos neste canal",
+    "hereDescription": "Notificar membros online neste canal"
+  },
+  "favorites": {
+    "tab": "Favoritos",
+    "add": "Adicionar aos favoritos",
+    "remove": "Remover dos favoritos",
+    "emptyGifs": "Nenhum GIF favorito ainda. Clique na estrela em qualquer GIF para salvar aqui."
   }
 }

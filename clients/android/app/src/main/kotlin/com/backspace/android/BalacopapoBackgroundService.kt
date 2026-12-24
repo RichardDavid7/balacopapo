@@ -26,6 +26,7 @@ class BalacopapoBackgroundService : Service() {
     )
     private lateinit var notificationManager: BalacopapoNotificationManager
     private var notificationsJob: Job? = null
+    private var clearNotificationsJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -39,6 +40,12 @@ class BalacopapoBackgroundService : Service() {
         notificationsJob = serviceScope.launch {
             container.wsClient.notifications.collect { event ->
                 runCatching { notificationManager.showNotification(event) }
+            }
+        }
+        clearNotificationsJob?.cancel()
+        clearNotificationsJob = serviceScope.launch {
+            container.wsClient.clearedNotificationChannels.collect { channelId ->
+                runCatching { notificationManager.clearConversation(channelId) }
             }
         }
     }
@@ -103,6 +110,8 @@ class BalacopapoBackgroundService : Service() {
     override fun onDestroy() {
         notificationsJob?.cancel()
         notificationsJob = null
+        clearNotificationsJob?.cancel()
+        clearNotificationsJob = null
         serviceScope.cancel()
         super.onDestroy()
     }

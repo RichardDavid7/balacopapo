@@ -146,7 +146,8 @@
     "searchPlaceholder": "GIFs suchen",
     "noResults": "Keine GIFs gefunden",
     "noTrending": "Keine beliebten GIFs",
-    "attribution": "Bereitgestellt von Klipy"
+    "attribution": "Bereitgestellt von Klipy",
+    "browseTab": "Beliebt"
   },
   "preview": {
     "save": "Bild speichern",
@@ -284,5 +285,18 @@
     "unpin": "Lösen",
     "attachmentsCount_one": "{{count}} Anhang",
     "attachmentsCount_other": "{{count}} Anhänge"
+  },
+  "mentions": {
+    "rolesHeader": "Rollen",
+    "roleTag": "Rolle",
+    "massHeader": "Alle",
+    "everyoneDescription": "Alle in diesem Kanal benachrichtigen",
+    "hereDescription": "Online-Mitglieder in diesem Kanal benachrichtigen"
+  },
+  "favorites": {
+    "tab": "Favoriten",
+    "add": "Zu Favoriten hinzufügen",
+    "remove": "Aus Favoriten entfernen",
+    "emptyGifs": "Noch keine Lieblings-GIFs. Klicke auf den Stern, um ein GIF zu speichern."
   }
 }

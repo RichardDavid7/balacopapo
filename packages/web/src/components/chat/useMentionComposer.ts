@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, type RefObject, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useComposerStore } from '../../stores/composerStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { hasPermissionBit, PermissionBits } from '../../utils/permissions';
@@ -6,10 +7,10 @@ import {
   filterMentionCandidates,
   useChannelMentionCandidates,
   useChannelUserResolver,
-  type ChannelUser,
 } from '../../utils/channelUser';
 import { spaceMemberName } from '../../utils/identity';
 import { composerMentions, mentionInsertion, type ComposerMentions } from './composerMentions';
+import type { MentionCandidate } from './MentionPopover';
 
 interface MentionState {
   query: string;
@@ -31,60 +32,22 @@ interface Options {
  * works on it and converts textarea offsets with `mentionModel`.
  */
 export function useMentionComposer({ channelId, draftText, textareaRef }: Options) {
+  const { t } = useTranslation(['chat']);
   const [mentionState, setMentionState] = useState<MentionState | null>(null);
   const setDraft = useComposerStore((s) => s.setDraft);
   const mentionCandidates = useChannelMentionCandidates(channelId);
-  // Labels come from the channel's people, as the sent message's badges do,
-  // so a DM shows its own members (the signed-in user included) and never the
-  // roster of the space loaded last.
   const resolveUser = useChannelUserResolver(channelId);
-  // Role labels come from the channel's own space, as MassMentionBadge
-  // resolves them in the sent message; a DM has none.
   const spaceId = useSpaceStore((s) => s.channelToSpaceMap.get(channelId));
   const roles = useSpaceStore((s) => s.roles);
   const channelPerms = useSpaceStore((s) => s.channelPermissions.get(channelId));
   const canMentionAnyRole = hasPermissionBit(channelPerms, PermissionBits.MENTION_EVERYONE);
-  const roleCandidates = useMemo<ChannelUser[]>(() => {
-    if (!spaceId) return [];
-    return roles
-      .filter((r) => r.spaceId === spaceId && !r.isEveryone && r.id !== spaceId && (r.mentionable || canMentionAnyRole))
-      .sort((a, b) => b.position - a.position)
-      .map((r) => ({
-        userId: `&${r.id}`,
-        origin: '',
-        member: null,
-        nameColor: r.color ?? null,
-        user: {
-          id: `&${r.id}`,
-          username: r.name.replace(/^@/, ''),
-          displayName: r.name.replace(/^@/, ''),
-          avatar: null,
-          banner: null,
-          accentColor: null,
-          avatarColor: null,
-          bio: null,
-          status: 'offline',
-          customStatus: null,
-          isAdmin: false,
-          createdAt: r.createdAt,
-          homeInstance: null,
-          homeUserId: null,
-          replicatedInstances: [],
-        },
-      }));
-  }, [spaceId, roles, canMentionAnyRole]);
-  const allCandidates = useMemo(
-    () => (roleCandidates.length > 0 ? [...mentionCandidates, ...roleCandidates] : mentionCandidates),
-    [mentionCandidates, roleCandidates],
-  );
+
   const modelFor = useCallback(
     (value: string): ComposerMentions =>
       composerMentions(
         value,
         (userId) => {
           const found = resolveUser(userId);
-          // The name the sent message's MentionBadge shows: the space
-          // nickname where there is one.
           return found ? spaceMemberName(found.member, found.user) : null;
         },
         (roleId) => {
@@ -95,20 +58,71 @@ export function useMentionComposer({ channelId, draftText, textareaRef }: Option
     [resolveUser, spaceId, roles],
   );
   const mentionModel = useMemo(() => modelFor(draftText), [modelFor, draftText]);
-  // The popover's rows; keyboard navigation indexes the same list.
-  const mentionMatches = useMemo(
-    () => (mentionState ? filterMentionCandidates(allCandidates, mentionState.query) : []),
-    [allCandidates, mentionState],
-  );
+
+  // Flat ordered candidates: Members -> Mentionable Roles -> @everyone / @here
+  const mentionMatches = useMemo<MentionCandidate[]>(() => {
+    if (!mentionState) return [];
+    const q = mentionState.query.trim().toLowerCase();
+    const out: MentionCandidate[] = [];
+
+    const matchedUsers = filterMentionCandidates(mentionCandidates, mentionState.query);
+    for (const u of matchedUsers) {
+      out.push({ kind: 'user', key: `user:${u.userId}`, user: u });
+    }
+
+    if (spaceId) {
+      const matchedRoles = roles
+        .filter((r) => r.spaceId === spaceId && !r.isEveryone && r.id !== spaceId && (r.mentionable || canMentionAnyRole))
+        .filter((r) => !q || r.name.toLowerCase().includes(q))
+        .sort((a, b) => b.position - a.position)
+        .slice(0, 8);
+      for (const r of matchedRoles) {
+        out.push({
+          kind: 'role',
+          key: `role:${r.id}`,
+          roleId: r.id,
+          name: r.name.replace(/^@/, ''),
+          color: r.color ?? null,
+        });
+      }
+
+      if (canMentionAnyRole) {
+        if (!q || 'everyone'.includes(q) || 'todos'.includes(q)) {
+          out.push({
+            kind: 'mass',
+            key: 'mass:everyone',
+            token: '@everyone',
+            label: '@everyone',
+            description: t('chat:mentions.everyoneDescription'),
+          });
+        }
+        if (!q || 'here'.includes(q) || 'aqui'.includes(q)) {
+          out.push({
+            kind: 'mass',
+            key: 'mass:here',
+            token: '@here',
+            label: '@here',
+            description: t('chat:mentions.hereDescription'),
+          });
+        }
+      }
+    }
+
+    return out;
+  }, [mentionState, mentionCandidates, spaceId, roles, canMentionAnyRole, t]);
 
   const selectMention = useCallback(
-    (candidate: ChannelUser) => {
+    (candidate: MentionCandidate) => {
       if (!mentionState) return;
       const textarea = textareaRef.current;
       const cursorPos = textarea ? mentionModel.toWire(textarea.selectionStart, true) : draftText.length;
       const before = draftText.slice(0, mentionState.startIndex);
       const after = draftText.slice(cursorPos);
-      const insertion = mentionInsertion(candidate.userId);
+      const insertion = candidate.kind === 'user'
+        ? mentionInsertion(candidate.user.userId)
+        : candidate.kind === 'role'
+          ? mentionInsertion(`&${candidate.roleId}`)
+          : `${candidate.token} `;
       const newContent = before + insertion + after;
       setDraft(channelId, newContent);
       setMentionState(null);

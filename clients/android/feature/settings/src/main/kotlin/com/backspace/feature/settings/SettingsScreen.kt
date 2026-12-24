@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -101,6 +102,7 @@ fun SettingsScreen(
 ) {
     val colors = AetherTheme.colors
     val snapshot by wsClient.snapshot.collectAsStateWithLifecycle()
+    val voiceState by voiceEngine.state.collectAsStateWithLifecycle()
     val currentUser = snapshot.currentUser
     val isInstanceAdmin = currentUser?.isAdmin == true
 
@@ -294,6 +296,37 @@ fun SettingsScreen(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = colors.textTertiary,
+                )
+            }
+        }
+
+        // Atalho rápido para Modo Leigo (Chamadas simplificadas)
+        AetherSurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    Text(
+                        text = "Modo Leigo",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "Botões grandes, alto contraste e controles simples nas chamadas",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = voiceState.userPrefs.easyModeEnabled,
+                    onCheckedChange = { next -> voiceEngine.setEasyModeEnabled(next) },
                 )
             }
         }

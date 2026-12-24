@@ -79,6 +79,8 @@ data class IncomingNotificationEvent(
     val targetId: String,
     val title: String,
     val body: String,
+    val senderName: String? = null,
+    val timestampMs: Long = System.currentTimeMillis(),
 )
 
 data class NotificationPriorityState(
@@ -142,8 +144,10 @@ class BackspaceWebSocketClient(
 
     private val _p2pSignals = MutableSharedFlow<P2PSignalEvent>(extraBufferCapacity = 64)
     val p2pSignals: SharedFlow<P2PSignalEvent> = _p2pSignals.asSharedFlow()
-    private val _notifications = MutableSharedFlow<IncomingNotificationEvent>(extraBufferCapacity = 32)
+    private val _notifications = MutableSharedFlow<IncomingNotificationEvent>(extraBufferCapacity = 64)
     val notifications: SharedFlow<IncomingNotificationEvent> = _notifications.asSharedFlow()
+    private val _clearedNotificationChannels = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val clearedNotificationChannels: SharedFlow<String> = _clearedNotificationChannels.asSharedFlow()
     private val _voiceMovedEvents = MutableSharedFlow<VoiceMovedEvent>(extraBufferCapacity = 16)
     val voiceMovedEvents: SharedFlow<VoiceMovedEvent> = _voiceMovedEvents.asSharedFlow()
     private val _voiceModerationEvents = MutableSharedFlow<String>(extraBufferCapacity = 32)
@@ -161,7 +165,7 @@ class BackspaceWebSocketClient(
     private data class DeferredNotificationEntry(
         val channelId: String,
         val messageId: String,
-        val event: IncomingNotificationEvent,
+        val events: List<IncomingNotificationEvent>,
         val job: Job,
     )
     private val deferredNotifications = ConcurrentHashMap<String, DeferredNotificationEntry>()
@@ -246,9 +250,10 @@ class BackspaceWebSocketClient(
 
         val existing = deferredNotifications[channelId]
         if (existing != null) {
-            // Keep original delay countdown running while refreshing preview to newest message
+            // Keep original delay countdown running while accumulating ALL messages so none are dropped
             val newestId = if (isMessageIdAtLeast(messageId, existing.messageId)) messageId else existing.messageId
-            deferredNotifications[channelId] = existing.copy(messageId = newestId, event = event)
+            val updatedEvents = (existing.events + event).takeLast(12)
+            deferredNotifications[channelId] = existing.copy(messageId = newestId, events = updatedEvents)
             return
         }
 
@@ -260,12 +265,14 @@ class BackspaceWebSocketClient(
             val me = snap.currentUser ?: return@launch
             if (me.status == "dnd") return@launch
             if (appInForeground && activeOpenChannelId == channelId) return@launch
-            _notifications.tryEmit(entry.event)
+            for (ev in entry.events) {
+                _notifications.tryEmit(ev)
+            }
         }
         deferredNotifications[channelId] = DeferredNotificationEntry(
             channelId = channelId,
             messageId = messageId,
-            event = event,
+            events = listOf(event),
             job = job,
         )
     }
@@ -295,7 +302,9 @@ class BackspaceWebSocketClient(
             val entry = deferredNotifications.remove(channelId) ?: continue
             entry.job.cancel()
             if (me != null && me.status != "dnd" && !(appInForeground && activeOpenChannelId == channelId)) {
-                _notifications.tryEmit(entry.event)
+                for (ev in entry.events) {
+                    _notifications.tryEmit(ev)
+                }
             }
         }
     }
@@ -575,6 +584,7 @@ class BackspaceWebSocketClient(
         activeOpenChannelId = channelId
         if (channelId != null) {
             cancelDeferredNotification(channelId, null)
+            _clearedNotificationChannels.tryEmit(channelId)
             _snapshot.update { cur ->
                 cur.copy(
                     unreadDmCounts = cur.unreadDmCounts - channelId,
@@ -1810,7 +1820,7 @@ class BackspaceWebSocketClient(
 
         val snapshotNow = _snapshot.value
         val me = snapshotNow.currentUser
-        if (me != null && msg.userId != me.id && activeOpenChannelId != msg.channelId) {
+        if (me != null && msg.userId != me.id && !(appInForeground && activeOpenChannelId == msg.channelId)) {
             val content = msg.safeContent
             val parentSpace = snapshotNow.spaces.firstOrNull { sp -> sp.channels.any { it.id == msg.channelId } }
             val parentChannel = parentSpace?.channels?.firstOrNull { it.id == msg.channelId }
@@ -1864,11 +1874,12 @@ class BackspaceWebSocketClient(
                     event = IncomingNotificationEvent(
                         kind = NotificationKind.SPACE_MENTION,
                         targetId = msg.channelId,
-                        title = "#$channelName · $authorName",
+                        title = "#$channelName",
                         body = buildMessageNotificationPreview(
                             content = msg.content,
                             hasAttachments = msg.attachments.isNotEmpty(),
                         ),
+                        senderName = authorName,
                     ),
                 )
             }
@@ -2093,15 +2104,16 @@ class BackspaceWebSocketClient(
         val snapshotNow = _snapshot.value
         val me = snapshotNow.currentUser
         val myId = me?.id
-        if (myId != null && dmMsg.userId != myId && activeOpenChannelId != dmMsg.dmChannelId) {
+        if (myId != null && dmMsg.userId != myId && !(appInForeground && activeOpenChannelId == dmMsg.dmChannelId)) {
             _snapshot.update { cur ->
                 val prev = cur.unreadDmCounts[dmMsg.dmChannelId] ?: 0
                 cur.copy(unreadDmCounts = cur.unreadDmCounts + (dmMsg.dmChannelId to (prev + 1)))
             }
             if (me.status != "dnd") {
                 val dmChannel = snapshotNow.dmChannels.firstOrNull { it.id == dmMsg.dmChannelId }
+                val authorName = dmMsg.authorLabel.ifBlank { "Alguém" }
                 val title = dmChannel?.displayTitle(myId)?.takeIf { it.isNotBlank() }
-                    ?: dmMsg.authorLabel.ifBlank { "Nova mensagem" }
+                    ?: authorName
                 emitOrDeferNotification(
                     channelId = dmMsg.dmChannelId,
                     messageId = dmMsg.id,
@@ -2113,6 +2125,7 @@ class BackspaceWebSocketClient(
                             content = dmMsg.content,
                             hasAttachments = dmMsg.attachments.isNotEmpty(),
                         ),
+                        senderName = authorName,
                     ),
                 )
             }
