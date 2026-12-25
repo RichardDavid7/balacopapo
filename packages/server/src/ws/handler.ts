@@ -171,9 +171,10 @@ class ConnectionManager implements ReplicaSessionHost {
   private spaceDeafenedUsers: Set<string> = new Set(); // Stores spaceId:userId
   // Permission-muted users (SPEAK permission revoked while in voice)
   private permissionMutedUsers: Set<string> = new Set(); // Stores spaceId:userId
-  // The specific WebSocket that initiated voice_join / DM call for this user.
-  // When THIS socket closes, voice cleanup enters the reconnect grace period.
+  // The WebSocket(s) that initiated voice_join / DM call for this user.
+  // Supports up to 2 simultaneous devices in the same voice channel (e.g. PC + Phone).
   private voiceWs: Map<string, WebSocket> = new Map();
+  private voiceWsSet: Map<string, Set<WebSocket>> = new Map();
   // Per-user WebSocket rate limiters (shared across all tabs/connections)
   private userRateLimiters: Map<string, WsRateLimiter> = new Map();
   // Separate higher-capacity bucket for WebRTC ICE/SDP signaling bursts
@@ -257,8 +258,7 @@ class ConnectionManager implements ReplicaSessionHost {
       if (this.wsActivities.delete(oldWs)) {
         replacedHadActivities = true;
       }
-      if (this.voiceWs.get(userId) === oldWs) {
-        this.voiceWs.delete(userId);
+      if (this.detachVoiceSocket(userId, oldWs)) {
         this.scheduleVoiceDisconnect(userId);
       }
       try {
@@ -367,10 +367,9 @@ class ConnectionManager implements ReplicaSessionHost {
     if (userConnections) {
       userConnections.delete(ws);
 
-      // Only the socket that owns voice starts the voice grace period. Closing
-      // another tab must not disturb the active voice session.
-      if (this.voiceWs.get(userId) === ws) {
-        this.voiceWs.delete(userId);
+      // Only enter voice grace period when the user's LAST voice-owning socket
+      // closes — closing a secondary device leaves the primary device in call.
+      if (this.detachVoiceSocket(userId, ws)) {
         this.scheduleVoiceDisconnect(userId);
       }
 
@@ -747,7 +746,7 @@ class ConnectionManager implements ReplicaSessionHost {
     if (current && current.room.roomType === 'space') {
       const meta = current.room.metadata as SpaceRoomMeta;
       if (meta.spaceId === spaceId) {
-        const voiceWs = this.voiceWs.get(userId);
+        const voiceSockets = this.getVoiceSockets(userId);
         this.clearVoiceUserStatus(userId);
         this.clearVoiceWs(userId);
         this.cancelVoiceDisconnect(userId);
@@ -758,8 +757,8 @@ class ConnectionManager implements ReplicaSessionHost {
           channelId: current.roomId,
           reason: 'session_closed',
         };
-        if (voiceWs) {
-          this.sendToWs(voiceWs, disconnectEvent);
+        if (voiceSockets.length > 0) {
+          for (const sock of voiceSockets) this.sendToWs(sock, disconnectEvent);
         } else {
           this.sendToUser(userId, disconnectEvent);
         }
@@ -1534,22 +1533,95 @@ class ConnectionManager implements ReplicaSessionHost {
 
   // ─── Voice WebSocket Binding ───────────────────────────────────────────────
 
-  /** Store which ws owns the voice session for this user. */
+  /**
+   * Detach a single socket from the user's voice set.
+   * Returns true ONLY if the socket was in the set AND no other voice sockets remain.
+   */
+  private detachVoiceSocket(userId: string, ws: WebSocket): boolean {
+    const set = this.voiceWsSet.get(userId);
+    const wasPrimary = this.voiceWs.get(userId) === ws;
+    let removed = false;
+    if (set) {
+      removed = set.delete(ws);
+      if (set.size === 0) {
+        this.voiceWsSet.delete(userId);
+        this.voiceWs.delete(userId);
+      } else if (wasPrimary) {
+        const next = Array.from(set).at(-1);
+        if (next) this.voiceWs.set(userId, next);
+      }
+    } else if (wasPrimary) {
+      this.voiceWs.delete(userId);
+      removed = true;
+    }
+    if (!removed) return false;
+    return !this.voiceWs.has(userId);
+  }
+
+  /** Store which ws owns the voice session for this user (replaces previous set). */
   setVoiceWs(userId: string, ws: WebSocket): void {
     this.cancelVoiceDisconnect(userId);
     this.voiceWs.set(userId, ws);
+    this.voiceWsSet.set(userId, new Set([ws]));
     this.syncNotificationPriority(userId);
   }
 
-  /** Get the voice-owning ws for this user. */
+  /**
+   * Attach a socket to the user's voice session in the same channel, keeping up
+   * to `maxSessions` (default 2) concurrent devices active. Returns any evicted
+   * oldest sockets that exceeded the limit.
+   */
+  addVoiceWs(userId: string, ws: WebSocket, maxSessions = 2): WebSocket[] {
+    this.cancelVoiceDisconnect(userId);
+    let set = this.voiceWsSet.get(userId);
+    if (!set) {
+      set = new Set();
+      const existing = this.voiceWs.get(userId);
+      if (existing) set.add(existing);
+      this.voiceWsSet.set(userId, set);
+    }
+    set.delete(ws);
+    set.add(ws);
+    const evicted: WebSocket[] = [];
+    while (set.size > maxSessions) {
+      const oldest = set.values().next().value;
+      if (!oldest) break;
+      set.delete(oldest);
+      evicted.push(oldest);
+    }
+    this.voiceWs.set(userId, ws);
+    this.syncNotificationPriority(userId);
+    return evicted;
+  }
+
+  /**
+   * Remove a single socket from the user's active voice set.
+   * Returns true if at least one OTHER voice socket for this user remains active.
+   */
+  removeVoiceWs(userId: string, ws: WebSocket): boolean {
+    const emptyAfter = this.detachVoiceSocket(userId, ws);
+    this.syncNotificationPriority(userId);
+    return !emptyAfter && this.voiceWs.has(userId);
+  }
+
+  /** Get all voice-owning sockets for this user. */
+  getVoiceSockets(userId: string): WebSocket[] {
+    const set = this.voiceWsSet.get(userId);
+    if (set && set.size > 0) return Array.from(set);
+    const single = this.voiceWs.get(userId);
+    return single ? [single] : [];
+  }
+
+  /** Get the most recent voice-owning ws for this user. */
   getVoiceWs(userId: string): WebSocket | undefined {
     return this.voiceWs.get(userId);
   }
 
-  /** Clear the voice ws binding for this user. */
+  /** Clear all voice ws bindings for this user. */
   clearVoiceWs(userId: string): void {
     this.cancelVoiceDisconnect(userId);
-    const had = this.voiceWs.delete(userId);
+    const had = this.voiceWs.delete(userId) || this.voiceWsSet.delete(userId);
+    this.voiceWsSet.delete(userId);
     if (had) this.syncNotificationPriority(userId);
   }
 
@@ -1614,7 +1686,7 @@ class ConnectionManager implements ReplicaSessionHost {
     const conns = this.connections.get(userId);
     if (!conns || conns.size === 0) return;
 
-    const voiceOwner = this.voiceWs.get(userId);
+    const voiceSockets = new Set(this.getVoiceSockets(userId));
     const entries: SessionActivityEntry<WebSocket>[] = [];
     for (const ws of conns) {
       if (ws.readyState !== 1) continue;
@@ -1629,7 +1701,7 @@ class ConnectionManager implements ReplicaSessionHost {
       entries.push({
         ...base,
         id: ws,
-        inVoiceCall: voiceOwner === ws,
+        inVoiceCall: voiceSockets.has(ws),
       });
     }
     if (entries.length === 0) return;

@@ -317,9 +317,22 @@ export function setCameraSubscription(room: Room | null, targetIdentity: string,
   });
 }
 
-export function parseIdentity(identity: string): { userId: string; username: string } {
+export function parseIdentity(identity: string): { userId: string; username: string; deviceTag?: string } {
   const parts = identity.split(':');
-  return { userId: parts[0] ?? identity, username: parts[1] ?? identity };
+  return {
+    userId: parts[0] ?? identity,
+    username: parts[1] ?? identity,
+    ...(parts[2] ? { deviceTag: parts[2] } : {}),
+  };
+}
+
+function formatDeviceTagSuffix(deviceTag?: string): string {
+  if (!deviceTag) return '';
+  if (deviceTag.startsWith('pc-')) return ' (PC)';
+  if (deviceTag.startsWith('android-')) return ' (Android)';
+  if (deviceTag.startsWith('mobile-')) return ' (Mobile)';
+  if (deviceTag.startsWith('web-')) return ' (Web)';
+  return '';
 }
 
 /**
@@ -919,8 +932,12 @@ export function useLiveKit() {
     const allParticipants: ParticipantInfo[] = [];
     const processParticipant = (p: Participant, isLocal: boolean) => {
       if (!p.identity) return;
-      const { username } = parseIdentity(p.identity);
+      const { username: rawUsername, deviceTag } = parseIdentity(p.identity);
       const userId = resolveParticipantUserId(p.identity);
+      const hasSiblingSession = Array.from(r.remoteParticipants.values()).some(
+        (other) => other.identity !== p.identity && resolveParticipantUserId(other.identity) === userId,
+      ) || (!isLocal && resolveParticipantUserId(r.localParticipant.identity) === userId);
+      const username = hasSiblingSession ? `${rawUsername}${formatDeviceTagSuffix(deviceTag)}` : rawUsername;
 
       const memberMatch = useSpaceStore.getState().members.find(m => m.userId === userId);
       let cachedUser: User | null;

@@ -111,7 +111,11 @@ export function GlobalAudioRenderer() {
     <>
       {remoteParticipants.map((p: ParticipantInfo) => {
         const micVolume = participantVolumes.get(p.userId) ?? 100;
-        const isMicMuted = participantMutes.get(p.userId) ?? false;
+        // Auto-mute our own sibling device (e.g. PC + Phone in the same call)
+        // unless the user explicitly unmuted/overrode it, preventing acoustic feedback loops.
+        const isOwnSiblingDevice = Boolean(myOriginId && p.userId === myOriginId);
+        const explicitMute = participantMutes.get(p.userId);
+        const isMicMuted = explicitMute !== undefined ? explicitMute : isOwnSiblingDevice;
         const streamVol = streamVolumes.get(p.userId) ?? 100;
         const isStreamMuted = streamMutes.get(p.userId) ?? false;
 

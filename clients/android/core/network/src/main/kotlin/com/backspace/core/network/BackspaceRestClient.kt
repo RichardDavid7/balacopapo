@@ -153,6 +153,7 @@ typealias AuthResponse = LoginResponse
 data class LiveKitTokenRequest(
     val channelId: String? = null,
     val dmChannelId: String? = null,
+    val deviceTag: String? = null,
 )
 
 @Serializable
@@ -285,6 +286,9 @@ class BackspaceRestClient(
         return executeGet("$base/api/settings/streaming", token = token)
     }
 
+    private val androidVoiceDeviceTag: String =
+        "android-${java.util.UUID.randomUUID().toString().replace("-", "").take(6)}"
+
     suspend fun requestLiveKitToken(
         instanceUrl: String,
         token: String,
@@ -293,7 +297,10 @@ class BackspaceRestClient(
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePost(
             url = "$base/api/livekit/token",
-            body = json.encodeToString(LiveKitTokenRequest.serializer(), LiveKitTokenRequest(channelId = channelId)),
+            body = json.encodeToString(
+                LiveKitTokenRequest.serializer(),
+                LiveKitTokenRequest(channelId = channelId, deviceTag = androidVoiceDeviceTag),
+            ),
             token = token,
         )
     }
@@ -306,7 +313,10 @@ class BackspaceRestClient(
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePost(
             url = "$base/api/livekit/token",
-            body = json.encodeToString(LiveKitTokenRequest.serializer(), LiveKitTokenRequest(dmChannelId = dmChannelId)),
+            body = json.encodeToString(
+                LiveKitTokenRequest.serializer(),
+                LiveKitTokenRequest(dmChannelId = dmChannelId, deviceTag = androidVoiceDeviceTag),
+            ),
             token = token,
         )
     }

@@ -181,7 +181,7 @@ export function handleClientEvent(
       handleVoiceJoin(event, userId, ws);
       break;
     case 'voice_leave':
-      handleVoiceLeave(userId);
+      handleVoiceLeave(userId, ws);
       break;
     case 'dm_message_create':
       connectionManager.noteSocketInteraction?.(userId, ws, typeof event.dmChannelId === 'string' ? event.dmChannelId : undefined);
@@ -654,26 +654,40 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
     return;
   }
 
-  // ── Device switch guardrail ──
-  // If this user already has a voice session on a different socket,
-  // notify that socket to tear down its LiveKit connection.
-  {
-    const oldVoiceWs = connectionManager.getVoiceWs(userId);
-    if (oldVoiceWs && oldVoiceWs !== ws) {
-      const oldRoom = connectionManager.getUserRoom(userId);
-      connectionManager.sendToWs(oldVoiceWs, {
-        type: 'voice_disconnected',
-        userId,
-        channelId: oldRoom?.roomId ?? channelId,
-        reason: 'displaced',
-      });
+  // ── Multi-device guardrail ──
+  // Allow up to 2 simultaneous devices in the SAME voice channel (e.g. PC + Phone
+  // for companion camera/audio). Joining a DIFFERENT channel displaces all older
+  // devices cleanly; a 3rd device in the same channel evicts only the oldest one.
+  const currentRoom = connectionManager.getUserRoom(userId);
+  if (currentRoom && currentRoom.roomId === channelId) {
+    const evicted = connectionManager.addVoiceWs(userId, ws, 2);
+    for (const oldWs of evicted) {
+      if (oldWs !== ws) {
+        connectionManager.sendToWs(oldWs, {
+          type: 'voice_disconnected',
+          userId,
+          channelId,
+          reason: 'displaced',
+        });
+      }
+    }
+  } else {
+    const prevSockets = connectionManager.getVoiceSockets(userId);
+    for (const oldWs of prevSockets) {
+      if (oldWs !== ws) {
+        connectionManager.sendToWs(oldWs, {
+          type: 'voice_disconnected',
+          userId,
+          channelId: currentRoom?.roomId ?? channelId,
+          reason: 'displaced',
+        });
+      }
     }
     connectionManager.setVoiceWs(userId, ws);
   }
 
-  // If the user is already in this exact room (e.g. WS reconnect re-registration),
-  // skip the leave+join broadcast to avoid visual flicker for other users.
-  const currentRoom = connectionManager.getUserRoom(userId);
+  // If the user is already in this exact room (e.g. WS reconnect re-registration
+  // or 2nd device joining the same call), skip the leave+join broadcast.
   if (currentRoom && currentRoom.roomId === channelId) {
     const status = connectionManager.getVoiceUserStatus(userId);
     if (status) {
@@ -850,7 +864,12 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
   });
 }
 
-function handleVoiceLeave(userId: string): void {
+function handleVoiceLeave(userId: string, ws?: WebSocket): void {
+  // If this user has another device still connected to the same call, only
+  // detach this socket and leave the room intact for the sibling device.
+  if (ws && connectionManager.removeVoiceWs(userId, ws)) {
+    return;
+  }
   // A call hosted on a peer, joined through this instance, is voice the user
   // holds here too: the client leaves it this way when it joins voice on
   // another instance, which tells this one nothing else.

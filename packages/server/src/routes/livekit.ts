@@ -48,7 +48,11 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 503, 'voice_disabled');
     }
 
-    const { channelId, dmChannelId } = request.body as { channelId?: string; dmChannelId?: string };
+    const { channelId, dmChannelId, deviceTag } = request.body as {
+      channelId?: string;
+      dmChannelId?: string;
+      deviceTag?: string;
+    };
 
     // Determine room name based on channel type
     let roomName: string;
@@ -101,7 +105,13 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 400, 'validation_failed');
     }
 
-    const identity = `${request.userId}:${request.username}`;
+    const cleanDeviceTag =
+      typeof deviceTag === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(deviceTag.trim())
+        ? deviceTag.trim()
+        : null;
+    const identity = cleanDeviceTag
+      ? `${request.userId}:${request.username}:${cleanDeviceTag}`
+      : `${request.userId}:${request.username}`;
 
     const token = new AccessToken(config.livekit.apiKey, config.livekit.apiSecret, {
       identity,

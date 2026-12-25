@@ -1032,11 +1032,26 @@ export class BackspaceApiClient {
       },
     };
 
+    const getVoiceDeviceTag = (): string => {
+      const globalKey = '__balacopapoVoiceDeviceTag';
+      const w = globalThis as unknown as Record<string, string | undefined>;
+      if (!w[globalKey]) {
+        const prefix = typeof window !== 'undefined' && 'backspace' in window
+          ? 'pc'
+          : typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+            ? 'mobile'
+            : 'web';
+        const suffix = Math.random().toString(36).slice(2, 6);
+        w[globalKey] = `${prefix}-${suffix}`;
+      }
+      return w[globalKey]!;
+    };
+
     this.livekit = {
       token: (channelId: string) =>
-        request<LiveKitTokenResponse>('POST', '/livekit/token', { channelId }),
+        request<LiveKitTokenResponse>('POST', '/livekit/token', { channelId, deviceTag: getVoiceDeviceTag() }),
       dmToken: (dmChannelId: string) =>
-        request<LiveKitTokenResponse>('POST', '/livekit/token', { dmChannelId }),
+        request<LiveKitTokenResponse>('POST', '/livekit/token', { dmChannelId, deviceTag: getVoiceDeviceTag() }),
     };
 
     this.settings = {
