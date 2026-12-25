@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useActivityGameStore } from '../../../stores/activityGameStore';
+import {
+  useActivityGameStore,
+  subscribeActivityMove,
+} from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
 
-const W = 340;
+const W = 360;
 const H = 440;
 
 interface Bullet {
@@ -13,6 +16,7 @@ interface Bullet {
   vx: number;
   vy: number;
   enemy?: boolean;
+  ally?: boolean;
 }
 
 interface Enemy {
@@ -20,6 +24,7 @@ interface Enemy {
   y: number;
   vy: number;
   hp: number;
+  maxHp: number;
   big: boolean;
   fireCd: number;
 }
@@ -30,6 +35,22 @@ interface PowerUp {
   kind: 'spread' | 'heal';
 }
 
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  color: string;
+}
+
+interface Wingman {
+  x: number;
+  y: number;
+  name: string;
+  updatedAt: number;
+}
+
 export function Plane1943Game() {
   const { t } = useTranslation('voice');
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,9 +59,14 @@ export function Plane1943Game() {
   const [gameOver, setGameOver] = useState(false);
   const [runId, setRunId] = useState(0);
 
+  const session = useActivityGameStore((s) => s.session);
+  const sendMove = useActivityGameStore((s) => s.sendMove);
   const reportScore = useActivityGameStore((s) => s.reportScore);
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
+  const isCoop = Boolean(session && session.role !== 'solo');
+  const wingmanRef = useRef<Wingman | null>(null);
+  const allyFireQueueRef = useRef<Array<{ x: number; y: number }>>([]);
 
   const restart = useCallback(() => {
     setScore(0);
@@ -50,16 +76,43 @@ export function Plane1943Game() {
   }, []);
 
   useEffect(() => {
+    const unsub = subscribeActivityMove((msg) => {
+      if (msg.gameId !== 'plane1943' || msg.senderId === userId) return;
+      const x = msg.payload.x;
+      const y = msg.payload.y;
+      if (typeof x === 'number' && typeof y === 'number') {
+        wingmanRef.current = {
+          x,
+          y,
+          name: typeof msg.payload.name === 'string' ? msg.payload.name : 'Ally',
+          updatedAt: Date.now(),
+        };
+        if (msg.payload.fired) {
+          allyFireQueueRef.current.push({ x, y });
+        }
+      }
+    });
+    return unsub;
+  }, [userId]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
     const keys = new Set<string>();
-    const player = { x: W / 2, y: H - 56, hp: 5, spreadUntil: 0, invulnUntil: 0 };
+    const player = {
+      x: session?.role === 'guest' ? W * 0.65 : W * 0.35,
+      y: H - 56,
+      hp: 5,
+      spreadUntil: 0,
+      invulnUntil: 0,
+    };
     const bullets: Bullet[] = [];
     const enemies: Enemy[] = [];
     const powerUps: PowerUp[] = [];
+    const particles: Particle[] = [];
     const clouds = Array.from({ length: 8 }, (_, i) => ({
       x: Math.random() * W,
       y: (i * H) / 8,
@@ -71,8 +124,17 @@ export function Plane1943Game() {
     let over = false;
     let lastShot = 0;
     let lastSpawn = 0;
+    let lastSync = 0;
     let scrollY = 0;
     let rafId = 0;
+
+    const spawnExplosion = (x: number, y: number, color: string, count = 12) => {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 3.2;
+        particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 22, color });
+      }
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) e.preventDefault();
@@ -82,63 +144,80 @@ export function Plane1943Game() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    const drawPlane = (x: number, y: number, color: string, facingDown: boolean, scale = 1) => {
+    const drawPlane = (x: number, y: number, color: string, facingDown: boolean, scale = 1, label?: string) => {
       ctx.save();
       ctx.translate(x, y);
       if (facingDown) ctx.rotate(Math.PI);
       ctx.scale(scale, scale);
       ctx.fillStyle = color;
-      // Fuselage
-      ctx.fillRect(-3, -14, 6, 26);
-      // Wings
-      ctx.fillRect(-16, -2, 32, 6);
-      // Tail
-      ctx.fillRect(-7, 9, 14, 4);
-      // Cockpit
+      ctx.fillRect(-3, -15, 6, 28);
+      ctx.fillRect(-17, -2, 34, 6);
+      ctx.fillRect(-8, 10, 16, 4);
       ctx.fillStyle = '#e0f7fa';
-      ctx.fillRect(-2, -6, 4, 6);
+      ctx.fillRect(-2, -7, 4, 7);
       ctx.restore();
+      if (label) {
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label.slice(0, 12), x, y + 26);
+      }
     };
 
     const loop = (now: number) => {
-      scrollY = (scrollY + 1.4) % 40;
+      scrollY = (scrollY + 1.5) % 40;
 
       if (!over) {
-        const speed = 3.6;
+        const speed = 4.0;
         if (keys.has('arrowleft') || keys.has('a')) player.x = Math.max(18, player.x - speed);
         if (keys.has('arrowright') || keys.has('d')) player.x = Math.min(W - 18, player.x + speed);
         if (keys.has('arrowup') || keys.has('w')) player.y = Math.max(24, player.y - speed);
         if (keys.has('arrowdown') || keys.has('s')) player.y = Math.min(H - 22, player.y + speed);
 
-        // Auto-fire or Space
-        const firing = keys.has(' ') || keys.has('j') || true;
-        if (firing && now - lastShot > 155) {
+        let firedThisTick = false;
+        if (now - lastShot > 150) {
           lastShot = now;
+          firedThisTick = true;
           if (now < player.spreadUntil) {
-            bullets.push({ x: player.x, y: player.y - 14, vx: 0, vy: -7.5 });
-            bullets.push({ x: player.x - 6, y: player.y - 10, vx: -1.6, vy: -7.2 });
-            bullets.push({ x: player.x + 6, y: player.y - 10, vx: 1.6, vy: -7.2 });
+            bullets.push({ x: player.x, y: player.y - 14, vx: 0, vy: -8 });
+            bullets.push({ x: player.x - 6, y: player.y - 10, vx: -1.7, vy: -7.5 });
+            bullets.push({ x: player.x + 6, y: player.y - 10, vx: 1.7, vy: -7.5 });
           } else {
-            bullets.push({ x: player.x - 5, y: player.y - 12, vx: 0, vy: -7.5 });
-            bullets.push({ x: player.x + 5, y: player.y - 12, vx: 0, vy: -7.5 });
+            bullets.push({ x: player.x - 5, y: player.y - 12, vx: 0, vy: -8 });
+            bullets.push({ x: player.x + 5, y: player.y - 12, vx: 0, vy: -8 });
           }
         }
 
-        const spawnEvery = Math.max(420, 980 - Math.floor(curScore / 200) * 40);
+        if (isCoop && (now - lastSync > 85 || firedThisTick)) {
+          lastSync = now;
+          sendMove({ x: Math.round(player.x), y: Math.round(player.y), name: userName, fired: firedThisTick }, userId);
+        }
+
+        // Drain ally co-op bullets
+        while (allyFireQueueRef.current.length > 0) {
+          const pos = allyFireQueueRef.current.shift();
+          if (pos) {
+            bullets.push({ x: pos.x - 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
+            bullets.push({ x: pos.x + 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
+          }
+        }
+
+        const spawnEvery = Math.max(400, 920 - Math.floor(curScore / 200) * 40);
         if (now - lastSpawn > spawnEvery) {
           lastSpawn = now;
-          const big = Math.random() < 0.22;
+          const big = Math.random() < 0.24;
+          const maxHp = big ? 4 : 1;
           enemies.push({
             x: 24 + Math.random() * (W - 48),
             y: -24,
             vy: big ? 1.25 : 2.1 + Math.random() * 1.1,
-            hp: big ? 4 : 1,
+            hp: maxHp,
+            maxHp,
             big,
             fireCd: 40 + Math.floor(Math.random() * 60),
           });
         }
 
-        // Update bullets
         for (let i = bullets.length - 1; i >= 0; i--) {
           const b = bullets[i];
           if (!b) continue;
@@ -154,6 +233,7 @@ export function Plane1943Game() {
               player.hp--;
               player.invulnUntil = now + 900;
               setHp(player.hp);
+              spawnExplosion(player.x, player.y, '#4fc3f7', 10);
               if (player.hp <= 0) {
                 over = true;
                 setGameOver(true);
@@ -172,7 +252,8 @@ export function Plane1943Game() {
                   curScore += en.big ? 150 : 50;
                   setScore(curScore);
                   reportScore('plane1943', userId, userName, curScore);
-                  if (en.big || Math.random() < 0.12) {
+                  spawnExplosion(en.x, en.y, en.big ? '#ff5252' : '#ffab40', en.big ? 18 : 10);
+                  if (en.big || Math.random() < 0.14) {
                     powerUps.push({
                       x: en.x,
                       y: en.y,
@@ -187,7 +268,6 @@ export function Plane1943Game() {
           }
         }
 
-        // Update enemies
         for (let i = enemies.length - 1; i >= 0; i--) {
           const en = enemies[i];
           if (!en) continue;
@@ -205,6 +285,7 @@ export function Plane1943Game() {
             player.hp--;
             player.invulnUntil = now + 900;
             setHp(player.hp);
+            spawnExplosion(player.x, player.y, '#ff5252', 14);
             if (player.hp <= 0) {
               over = true;
               setGameOver(true);
@@ -215,13 +296,12 @@ export function Plane1943Game() {
           if (en.y > H + 30) enemies.splice(i, 1);
         }
 
-        // Power-ups
         for (let i = powerUps.length - 1; i >= 0; i--) {
           const p = powerUps[i];
           if (!p) continue;
           p.y += 1.6;
           if (Math.hypot(p.x - player.x, p.y - player.y) < 18) {
-            if (p.kind === 'spread') player.spreadUntil = now + 7000;
+            if (p.kind === 'spread') player.spreadUntil = now + 7500;
             else {
               player.hp = Math.min(5, player.hp + 1);
               setHp(player.hp);
@@ -233,8 +313,8 @@ export function Plane1943Game() {
         }
       }
 
-      // Draw ocean background
-      ctx.fillStyle = '#0c3559';
+      // Draw ocean
+      ctx.fillStyle = '#092c4d';
       ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = 'rgba(255,255,255,0.06)';
       for (let y = scrollY; y < H; y += 40) {
@@ -243,7 +323,6 @@ export function Plane1943Game() {
         ctx.lineTo(W, y);
         ctx.stroke();
       }
-      // Clouds
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       for (const cl of clouds) {
         cl.y = (cl.y + cl.speed) % (H + 60);
@@ -252,28 +331,47 @@ export function Plane1943Game() {
         ctx.fill();
       }
 
-      // Power-ups
       for (const p of powerUps) {
         ctx.fillStyle = p.kind === 'spread' ? '#ffd600' : '#00e676';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = '#09090b';
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.kind === 'spread' ? 'S' : '+', p.x, p.y + 3.5);
       }
 
-      // Enemies
       for (const en of enemies) {
         drawPlane(en.x, en.y, en.big ? '#ef5350' : '#ff9800', true, en.big ? 1.35 : 0.9);
       }
 
-      // Player
-      if (now > player.invulnUntil || Math.floor(now / 80) % 2 === 0) {
-        drawPlane(player.x, player.y, '#4fc3f7', false, 1);
+      // Wingman co-op plane!
+      const wm = wingmanRef.current;
+      if (wm && Date.now() - wm.updatedAt < 4000) {
+        drawPlane(wm.x, wm.y, '#69f0ae', false, 1, wm.name);
       }
 
-      // Bullets
+      if (now > player.invulnUntil || Math.floor(now / 80) % 2 === 0) {
+        drawPlane(player.x, player.y, '#4fc3f7', false, 1, isCoop ? userName : undefined);
+      }
+
       for (const b of bullets) {
-        ctx.fillStyle = b.enemy ? '#ff5252' : '#fff176';
+        ctx.fillStyle = b.enemy ? '#ff5252' : b.ally ? '#69f0ae' : '#fff176';
         ctx.fillRect(b.x - 2, b.y - 4, 4, 8);
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        if (!pt) continue;
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.life--;
+        ctx.globalAlpha = Math.max(0, pt.life / 22);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
+        ctx.globalAlpha = 1;
+        if (pt.life <= 0) particles.splice(i, 1);
       }
 
       rafId = requestAnimationFrame(loop);
@@ -285,11 +383,11 @@ export function Plane1943Game() {
       window.removeEventListener('keyup', onKeyUp);
       cancelAnimationFrame(rafId);
     };
-  }, [reportScore, runId, userId, userName]);
+  }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
 
   return (
     <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[340px] text-xs">
+      <div className="flex items-center justify-between w-full max-w-[360px] text-xs">
         <span className="font-semibold text-txt-primary tabular-nums">
           {t('activities.arcade.score', { value: score })}
         </span>
@@ -300,21 +398,21 @@ export function Plane1943Game() {
         <button
           type="button"
           onClick={restart}
-          className="px-2 py-1 rounded bg-surface-base hover:bg-interactive-hover text-txt-primary font-medium"
+          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
         >
           {t('activities.restart')}
         </button>
       </div>
 
-      <div className="relative rounded-lg overflow-hidden border border-white/10 shadow-lg">
-        <canvas ref={canvasRef} width={W} height={H} className="block" />
+      <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
+        <canvas ref={canvasRef} width={W} height={H} className="block max-w-full h-auto" />
         {gameOver && (
-          <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-2">
+          <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2">
             <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>
             <button
               type="button"
               onClick={restart}
-              className="px-3 py-1.5 rounded-md bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium"
+              className="px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
             >
               {t('activities.restart')}
             </button>

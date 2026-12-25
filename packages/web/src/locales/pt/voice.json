@@ -747,7 +747,8 @@
     },
     "battleship": {
       "enemyFleet": "Radar Inimigo",
-      "yourFleet": "Sua Frota"
+      "yourFleet": "Sua Frota",
+      "shuffleFleet": "Reorganizar Frota"
     },
     "arcade": {
       "score": "Pontos: {{value}}",
@@ -756,10 +757,12 @@
     },
     "tetris": {
       "lines": "Linhas: {{value}}",
-      "controls": "Setas / WASD movem e giram · Espaço derruba"
+      "controls": "Setas / WASD movem e giram · Espaço derruba",
+      "next": "Próxima",
+      "level": "Nível {{value}}"
     },
     "snake": {
-      "controls": "Setas / WASD controlam a cobrinha"
+      "controls": "Setas / WASD controlam · Segure Espaço para turbo!"
     },
     "plane1943": {
       "controls": "Setas / WASD pilotam · Tiro automático · Pegue os upgrades"
@@ -800,6 +803,13 @@
         "name": "Tanque 1990",
         "description": "Batalha clássica de tanques defendendo a base."
       }
-    }
+    },
+    "botLabel": "Robô",
+    "waitingShort": "Aguardando...",
+    "playCoop": "Co-op Online",
+    "playArena": "Arena Online",
+    "playBattle": "Batalha 1v1",
+    "playSolo": "Sozinho",
+    "onlineCount": "{{players}} na arena"
   }
 }

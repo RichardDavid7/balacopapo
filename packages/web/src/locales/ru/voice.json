@@ -749,7 +749,8 @@
     },
     "battleship": {
       "enemyFleet": "Радар врага",
-      "yourFleet": "Ваш флот"
+      "yourFleet": "Ваш флот",
+      "shuffleFleet": "Переставить флот"
     },
     "arcade": {
       "score": "Счёт: {{value}}",
@@ -758,10 +759,12 @@
     },
     "tetris": {
       "lines": "Линии: {{value}}",
-      "controls": "Стрелки / WASD — движение и поворот · Пробел — сброс"
+      "controls": "Стрелки / WASD — движение и поворот · Пробел — сброс",
+      "next": "Далее",
+      "level": "Ур. {{value}}"
     },
     "snake": {
-      "controls": "Стрелки / WASD — управление змейкой"
+      "controls": "Стрелки / WASD — рулить · Пробел — ускорение!"
     },
     "plane1943": {
       "controls": "Стрелки / WASD — полёт · Автоогонь · Собирайте бонусы"
@@ -802,6 +805,13 @@
         "name": "Танки 1990",
         "description": "Классическая битва танков и защита базы."
       }
-    }
+    },
+    "botLabel": "Бот",
+    "waitingShort": "Ожидание...",
+    "playCoop": "Кооп 2P",
+    "playArena": "Арена онлайн",
+    "playBattle": "Баттл 1v1",
+    "playSolo": "Соло",
+    "onlineCount": "{{players}} в игре"
   }
 }

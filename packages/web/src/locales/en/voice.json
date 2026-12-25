@@ -745,7 +745,8 @@
     },
     "battleship": {
       "enemyFleet": "Enemy Radar",
-      "yourFleet": "Your Fleet"
+      "yourFleet": "Your Fleet",
+      "shuffleFleet": "Shuffle Fleet"
     },
     "arcade": {
       "score": "Score: {{value}}",
@@ -754,10 +755,12 @@
     },
     "tetris": {
       "lines": "Lines: {{value}}",
-      "controls": "Arrows / WASD to move & rotate · Space to hard drop"
+      "controls": "Arrows / WASD to move & rotate · Space to hard drop",
+      "next": "Next",
+      "level": "Lvl {{value}}"
     },
     "snake": {
-      "controls": "Arrows / WASD to steer the snake"
+      "controls": "Arrows / WASD to steer · Hold Space to boost!"
     },
     "plane1943": {
       "controls": "Arrows / WASD to fly · Auto-fire active · Collect power-ups"
@@ -798,6 +801,13 @@
         "name": "Tank 1990",
         "description": "Classic brick-arena tank battle defending your base."
       }
-    }
+    },
+    "botLabel": "Bot",
+    "waitingShort": "Waiting...",
+    "playCoop": "Co-op 2P",
+    "playArena": "Online Arena",
+    "playBattle": "Battle 1v1",
+    "playSolo": "Solo",
+    "onlineCount": "{{players}} online"
   }
 }

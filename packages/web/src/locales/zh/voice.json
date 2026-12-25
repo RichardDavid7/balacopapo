@@ -743,7 +743,8 @@
     },
     "battleship": {
       "enemyFleet": "敌方雷达",
-      "yourFleet": "我方舰队"
+      "yourFleet": "我方舰队",
+      "shuffleFleet": "重新布阵"
     },
     "arcade": {
       "score": "得分：{{value}}",
@@ -752,10 +753,12 @@
     },
     "tetris": {
       "lines": "消除行数：{{value}}",
-      "controls": "方向键 / WASD 移动与旋转 · 空格键快速下落"
+      "controls": "方向键 / WASD 移动与旋转 · 空格键快速下落",
+      "next": "下一个",
+      "level": "等级 {{value}}"
     },
     "snake": {
-      "controls": "方向键 / WASD 控制贪吃蛇方向"
+      "controls": "方向键 / WASD 控制方向 · 按住空格键加速！"
     },
     "plane1943": {
       "controls": "方向键 / WASD 飞行 · 自动射击 · 拾取道具"
@@ -796,6 +799,13 @@
         "name": "坦克 1990",
         "description": "经典砖墙坦克大战，守护基地。"
       }
-    }
+    },
+    "botLabel": "机器人",
+    "waitingShort": "等待中...",
+    "playCoop": "双人合作",
+    "playArena": "在线竞技场",
+    "playBattle": "1v1 对战",
+    "playSolo": "单人",
+    "onlineCount": "{{players}} 人在线"
   }
 }

@@ -15,18 +15,19 @@ import { Tank1990Game } from './Tank1990Game';
 interface GameMeta {
   id: ActivityGameId;
   category: 'multiplayer' | 'arcade';
+  onlineMode: '1v1' | 'coop' | 'arena';
   icon: string;
 }
 
 const GAMES: readonly GameMeta[] = [
-  { id: 'tictactoe', category: 'multiplayer', icon: '⭕' },
-  { id: 'battleship', category: 'multiplayer', icon: '🚢' },
-  { id: 'checkers', category: 'multiplayer', icon: '🔴' },
-  { id: 'chess', category: 'multiplayer', icon: '♟️' },
-  { id: 'tetris', category: 'arcade', icon: '🧱' },
-  { id: 'snake', category: 'arcade', icon: '🐍' },
-  { id: 'plane1943', category: 'arcade', icon: '✈️' },
-  { id: 'tank1990', category: 'arcade', icon: '🛡️' },
+  { id: 'tictactoe', category: 'multiplayer', onlineMode: '1v1', icon: '⭕' },
+  { id: 'battleship', category: 'multiplayer', onlineMode: '1v1', icon: '🚢' },
+  { id: 'checkers', category: 'multiplayer', onlineMode: '1v1', icon: '🔴' },
+  { id: 'chess', category: 'multiplayer', onlineMode: '1v1', icon: '♟️' },
+  { id: 'tetris', category: 'arcade', onlineMode: '1v1', icon: '🧱' },
+  { id: 'snake', category: 'arcade', onlineMode: 'arena', icon: '🐍' },
+  { id: 'plane1943', category: 'arcade', onlineMode: 'coop', icon: '✈️' },
+  { id: 'tank1990', category: 'arcade', onlineMode: 'coop', icon: '🛡️' },
 ] as const;
 
 export function ActivitiesModal() {
@@ -81,7 +82,7 @@ export function ActivitiesModal() {
         if (e.target === e.currentTarget) setModalOpen(false);
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90%] flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[92%] flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -250,13 +251,26 @@ export function ActivitiesModal() {
                             </div>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openSoloGame(game.id, userId, userName)}
-                          className="w-full px-3 py-1.5 rounded-lg bg-accent-primary/20 hover:bg-accent-primary/30 text-accent-primary text-xs font-semibold transition-colors"
-                        >
-                          {t('voice:activities.play')}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => hostMultiplayerGame(game.id, userId, userName)}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold transition-colors"
+                          >
+                            {game.onlineMode === 'coop'
+                              ? t('voice:activities.playCoop')
+                              : game.onlineMode === 'arena'
+                                ? t('voice:activities.playArena')
+                                : t('voice:activities.playBattle')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openSoloGame(game.id, userId, userName)}
+                            className="px-3 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
+                          >
+                            {t('voice:activities.playSolo')}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

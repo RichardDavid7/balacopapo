@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useActivityGameStore } from '../../../stores/activityGameStore';
+import {
+  useActivityGameStore,
+  subscribeActivityMove,
+} from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
 
@@ -33,32 +36,69 @@ function rotateMatrix(m: number[][]): number[][] {
   return firstRow.map((_, c) => m.map((row) => row[c] ?? 0).reverse());
 }
 
-function randomPiece(): Piece {
-  const idx = Math.floor(Math.random() * SHAPES.length);
+function createPiece(idx: number): Piece {
   const template = SHAPES[idx] ?? SHAPES[0]!;
   const shape = template.map((r) => [...r]);
   const width = shape[0]?.length ?? 1;
   return { shape, color: COLORS[idx] ?? '#00e5ff', x: Math.floor((COLS - width) / 2), y: 0 };
 }
 
+function drawBeveledCell(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, color: string) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(x + 1, y + 1, size - 2, 3);
+  ctx.fillRect(x + 1, y + 1, 3, size - 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(x + 1, y + size - 4, size - 2, 3);
+  ctx.fillRect(x + size - 4, y + 1, 3, size - 2);
+}
+
 export function TetrisGame() {
   const { t } = useTranslation('voice');
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const nextCanvasRef = useRef<HTMLCanvasElement>(null);
   const [score, setScore] = useState(0);
   const [lines, setLines] = useState(0);
+  const [level, setLevel] = useState(1);
   const [gameOver, setGameOver] = useState(false);
   const [runId, setRunId] = useState(0);
+  const [opponentStatus, setOpponentStatus] = useState<{ name: string; score: number; lines: number } | null>(null);
+  const pendingGarbageRef = useRef(0);
 
+  const session = useActivityGameStore((s) => s.session);
+  const sendMove = useActivityGameStore((s) => s.sendMove);
   const reportScore = useActivityGameStore((s) => s.reportScore);
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
+  const isBattle = Boolean(session && session.role !== 'solo');
 
   const restart = useCallback(() => {
     setScore(0);
     setLines(0);
+    setLevel(1);
     setGameOver(false);
+    pendingGarbageRef.current = 0;
     setRunId((r) => r + 1);
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeActivityMove((msg) => {
+      if (msg.gameId !== 'tetris' || msg.senderId === userId) return;
+      const attack = typeof msg.payload.attack === 'number' ? msg.payload.attack : 0;
+      if (attack > 0) {
+        pendingGarbageRef.current += Math.min(4, Math.floor(attack));
+      }
+      if (typeof msg.payload.score === 'number') {
+        setOpponentStatus({
+          name: typeof msg.payload.name === 'string' ? msg.payload.name : 'Rival',
+          score: msg.payload.score,
+          lines: typeof msg.payload.lines === 'number' ? msg.payload.lines : 0,
+        });
+      }
+    });
+    return unsub;
+  }, [userId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -67,12 +107,36 @@ export function TetrisGame() {
     if (!ctx) return;
 
     const board: (string | null)[][] = Array.from({ length: ROWS }, () => Array<string | null>(COLS).fill(null));
-    let current = randomPiece();
+    let nextIdx = Math.floor(Math.random() * SHAPES.length);
+    let current = createPiece(Math.floor(Math.random() * SHAPES.length));
     let curScore = 0;
     let curLines = 0;
     let over = false;
     let lastDrop = performance.now();
     let rafId = 0;
+
+    const drawNextPreview = () => {
+      const nc = nextCanvasRef.current;
+      if (!nc) return;
+      const nctx = nc.getContext('2d');
+      if (!nctx) return;
+      nctx.fillStyle = '#0f1219';
+      nctx.fillRect(0, 0, nc.width, nc.height);
+      const preview = createPiece(nextIdx);
+      const cellSz = 16;
+      const w = (preview.shape[0]?.length ?? 1) * cellSz;
+      const h = preview.shape.length * cellSz;
+      const ox = Math.floor((nc.width - w) / 2);
+      const oy = Math.floor((nc.height - h) / 2);
+      for (let r = 0; r < preview.shape.length; r++) {
+        const row = preview.shape[r];
+        if (!row) continue;
+        for (let c = 0; c < row.length; c++) {
+          if (row[c]) drawBeveledCell(nctx, ox + c * cellSz, oy + r * cellSz, cellSz, preview.color);
+        }
+      }
+    };
+    drawNextPreview();
 
     const collides = (p: Piece, dx = 0, dy = 0, shape = p.shape) => {
       for (let r = 0; r < shape.length; r++) {
@@ -87,6 +151,16 @@ export function TetrisGame() {
         }
       }
       return false;
+    };
+
+    const pushGarbageRows = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        board.shift();
+        const hole = Math.floor(Math.random() * COLS);
+        const garbageRow = Array<string | null>(COLS).fill('#64748b');
+        garbageRow[hole] = null;
+        board.push(garbageRow);
+      }
     };
 
     const mergeAndSpawn = () => {
@@ -116,9 +190,20 @@ export function TetrisGame() {
         curLines += cleared;
         setScore(curScore);
         setLines(curLines);
+        setLevel(1 + Math.floor(curLines / 5));
         reportScore('tetris', userId, userName, curScore);
+        if (isBattle) {
+          const attack = cleared >= 2 ? cleared - 1 : 0;
+          sendMove({ name: userName, score: curScore, lines: curLines, attack }, userId);
+        }
       }
-      current = randomPiece();
+      if (pendingGarbageRef.current > 0) {
+        pushGarbageRows(pendingGarbageRef.current);
+        pendingGarbageRef.current = 0;
+      }
+      current = createPiece(nextIdx);
+      nextIdx = Math.floor(Math.random() * SHAPES.length);
+      drawNextPreview();
       if (collides(current)) {
         over = true;
         setGameOver(true);
@@ -130,7 +215,7 @@ export function TetrisGame() {
       ctx.fillStyle = '#0f1219';
       ctx.fillRect(0, 0, COLS * CELL, ROWS * CELL);
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.045)';
       for (let x = 0; x <= COLS; x++) {
         ctx.beginPath();
         ctx.moveTo(x * CELL, 0);
@@ -149,45 +234,37 @@ export function TetrisGame() {
         if (!boardRow) continue;
         for (let c = 0; c < COLS; c++) {
           const col = boardRow[c];
-          if (col) {
-            ctx.fillStyle = col;
-            ctx.fillRect(c * CELL + 1, r * CELL + 1, CELL - 2, CELL - 2);
-          }
+          if (col) drawBeveledCell(ctx, c * CELL, r * CELL, CELL, col);
         }
       }
 
       // Ghost piece
       let ghostDy = 0;
       while (!collides(current, 0, ghostDy + 1)) ghostDy++;
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
       for (let r = 0; r < current.shape.length; r++) {
         const row = current.shape[r];
         if (!row) continue;
         for (let c = 0; c < row.length; c++) {
           if (row[c]) {
-            ctx.fillRect((current.x + c) * CELL + 1, (current.y + r + ghostDy) * CELL + 1, CELL - 2, CELL - 2);
+            ctx.fillRect((current.x + c) * CELL + 2, (current.y + r + ghostDy) * CELL + 2, CELL - 4, CELL - 4);
           }
         }
       }
 
       // Active piece
-      ctx.fillStyle = current.color;
       for (let r = 0; r < current.shape.length; r++) {
         const row = current.shape[r];
         if (!row) continue;
         for (let c = 0; c < row.length; c++) {
-          if (row[c]) {
-            ctx.fillRect((current.x + c) * CELL + 1, (current.y + r) * CELL + 1, CELL - 2, CELL - 2);
-          }
+          if (row[c]) drawBeveledCell(ctx, (current.x + c) * CELL, (current.y + r) * CELL, CELL, current.color);
         }
       }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (over) return;
-      if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) {
-        e.preventDefault();
-      }
+      if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) e.preventDefault();
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         if (!collides(current, -1, 0)) current.x--;
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
@@ -209,7 +286,7 @@ export function TetrisGame() {
     window.addEventListener('keydown', onKeyDown);
 
     const loop = (now: number) => {
-      const interval = Math.max(110, 560 - Math.floor(curLines / 5) * 45);
+      const interval = Math.max(95, 520 - Math.floor(curLines / 5) * 45);
       if (!over && now - lastDrop >= interval) {
         if (!collides(current, 0, 1)) current.y++;
         else mergeAndSpawn();
@@ -224,40 +301,57 @@ export function TetrisGame() {
       window.removeEventListener('keydown', onKeyDown);
       cancelAnimationFrame(rafId);
     };
-  }, [reportScore, runId, userId, userName]);
+  }, [isBattle, reportScore, runId, sendMove, userId, userName]);
 
   return (
     <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[260px] text-xs">
-        <span className="font-semibold text-txt-primary tabular-nums">
-          {t('activities.arcade.score', { value: score })}
-        </span>
-        <span className="text-txt-tertiary tabular-nums">
-          {t('activities.tetris.lines', { value: lines })}
-        </span>
-        <button
-          type="button"
-          onClick={restart}
-          className="px-2 py-1 rounded bg-surface-base hover:bg-interactive-hover text-txt-primary font-medium"
-        >
-          {t('activities.restart')}
-        </button>
-      </div>
+      <div className="flex items-start gap-4">
+        <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
+          <canvas ref={canvasRef} width={COLS * CELL} height={ROWS * CELL} className="block" />
+          {gameOver && (
+            <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2">
+              <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>
+              <button
+                type="button"
+                onClick={restart}
+                className="px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
+              >
+                {t('activities.restart')}
+              </button>
+            </div>
+          )}
+        </div>
 
-      <div className="relative rounded-lg overflow-hidden border border-white/10 shadow-lg">
-        <canvas ref={canvasRef} width={COLS * CELL} height={ROWS * CELL} className="block" />
-        {gameOver && (
-          <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-2">
-            <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>
-            <button
-              type="button"
-              onClick={restart}
-              className="px-3 py-1.5 rounded-md bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium"
-            >
-              {t('activities.restart')}
-            </button>
+        {/* Side HUD: Next piece + Stats + Rival Battle status */}
+        <div className="flex flex-col gap-2.5 w-[112px]">
+          <div className="p-2 rounded-xl bg-surface-base/80 border border-white/[0.08] flex flex-col items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-txt-tertiary">
+              {t('activities.tetris.next')}
+            </span>
+            <canvas ref={nextCanvasRef} width={84} height={64} className="rounded-md block" />
           </div>
-        )}
+
+          <div className="p-2.5 rounded-xl bg-surface-base/80 border border-white/[0.08] space-y-1 text-xs">
+            <div className="font-bold text-txt-primary tabular-nums">{t('activities.arcade.score', { value: score })}</div>
+            <div className="text-txt-secondary tabular-nums">{t('activities.tetris.lines', { value: lines })}</div>
+            <div className="text-accent-primary font-semibold tabular-nums">{t('activities.tetris.level', { value: level })}</div>
+          </div>
+
+          {isBattle && opponentStatus && (
+            <div className="p-2 rounded-xl bg-accent-rose/10 border border-accent-rose/35 space-y-0.5 text-[11px]">
+              <div className="font-semibold text-accent-rose truncate">{opponentStatus.name}</div>
+              <div className="text-txt-primary tabular-nums">{opponentStatus.score}</div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={restart}
+            className="w-full py-1.5 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-primary"
+          >
+            {t('activities.restart')}
+          </button>
+        </div>
       </div>
 
       <TouchDPad showAction actionLabel="⤓" />

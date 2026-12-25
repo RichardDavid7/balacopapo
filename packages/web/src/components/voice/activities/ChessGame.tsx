@@ -7,7 +7,6 @@ import {
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 
-// Uppercase = White (bottom, host), Lowercase = Black (top, guest/bot)
 type ChessPiece = 'P' | 'R' | 'N' | 'B' | 'Q' | 'K' | 'p' | 'r' | 'n' | 'b' | 'q' | 'k' | null;
 type ChessSide = 'w' | 'b';
 
@@ -153,7 +152,6 @@ function pickBotChessMove(board: ChessPiece[]): ChessMove | null {
     let score = captured ? (PIECE_VALUES[captured.toLowerCase()] ?? 0) * 10 : 0;
     const toRow = Math.floor(m.to / 8);
     const toCol = m.to % 8;
-    // Slight center bonus
     if (toRow >= 2 && toRow <= 5 && toCol >= 2 && toCol <= 5) score += 1;
     const after = applyChessMove(board, m);
     if (isKingInCheck(after, 'w')) score += 3;
@@ -172,18 +170,32 @@ export function ChessGame() {
   const session = useActivityGameStore((s) => s.session);
   const sendMove = useActivityGameStore((s) => s.sendMove);
   const sendReset = useActivityGameStore((s) => s.sendReset);
-  const userId = useAuthStore((s) => s.user?.id ?? 'local');
+  const user = useAuthStore((s) => s.user);
+  const userId = user?.id ?? 'local';
+  const myDisplayName = user?.displayName || user?.username || 'You';
 
   const isSolo = !session || session.role === 'solo';
   const mySide: ChessSide = session?.role === 'guest' ? 'b' : 'w';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
 
+  const whiteName = isSolo ? myDisplayName : (session?.hostName ?? myDisplayName);
+  const blackName = isSolo
+    ? t('activities.botLabel')
+    : (session?.guestName ?? t('activities.waitingShort'));
+
   const [board, setBoard] = useState<ChessPiece[]>(() => initialChessBoard());
   const [turn, setTurn] = useState<ChessSide>('w');
   const [selected, setSelected] = useState<number | null>(null);
+  const [lastMove, setLastMove] = useState<ChessMove | null>(null);
+  const [capturedByWhite, setCapturedByWhite] = useState<Exclude<ChessPiece, null>[]>([]);
+  const [capturedByBlack, setCapturedByBlack] = useState<Exclude<ChessPiece, null>[]>([]);
 
   const legalMoves = useMemo(() => getLegalChessMoves(board, turn), [board, turn]);
   const inCheck = useMemo(() => isKingInCheck(board, turn), [board, turn]);
+  const kingInCheckIdx = useMemo(
+    () => (inCheck ? board.indexOf(turn === 'w' ? 'K' : 'k') : -1),
+    [board, inCheck, turn],
+  );
   const gameResult: 'w' | 'b' | 'draw' | null =
     legalMoves.length === 0 ? (inCheck ? (turn === 'w' ? 'b' : 'w') : 'draw') : null;
 
@@ -193,10 +205,27 @@ export function ChessGame() {
     [legalMoves, selected],
   );
 
+  const commitMove = useCallback((move: ChessMove, movingSide: ChessSide) => {
+    setBoard((prev) => {
+      const cap = prev[move.to];
+      if (cap) {
+        if (movingSide === 'w') setCapturedByWhite((c) => [...c, cap]);
+        else setCapturedByBlack((c) => [...c, cap]);
+      }
+      return applyChessMove(prev, move);
+    });
+    setLastMove(move);
+    setTurn(movingSide === 'w' ? 'b' : 'w');
+    setSelected(null);
+  }, []);
+
   const resetGame = useCallback((broadcast: boolean) => {
     setBoard(initialChessBoard());
     setTurn('w');
     setSelected(null);
+    setLastMove(null);
+    setCapturedByWhite([]);
+    setCapturedByBlack([]);
     if (broadcast && !isSolo) sendReset(userId);
   }, [isSolo, sendReset, userId]);
 
@@ -206,40 +235,41 @@ export function ChessGame() {
       const from = msg.payload.from;
       const to = msg.payload.to;
       if (typeof from !== 'number' || typeof to !== 'number') return;
-      setBoard((prev) => applyChessMove(prev, { from, to }));
-      setTurn((prev) => (prev === 'w' ? 'b' : 'w'));
-      setSelected(null);
+      setTurn((curTurn) => {
+        commitMove({ from, to }, curTurn);
+        return curTurn === 'w' ? 'b' : 'w';
+      });
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'chess') return;
       setBoard(initialChessBoard());
       setTurn('w');
       setSelected(null);
+      setLastMove(null);
+      setCapturedByWhite([]);
+      setCapturedByBlack([]);
     });
     return () => {
       unsubMove();
       unsubReset();
     };
-  }, []);
+  }, [commitMove]);
 
   useEffect(() => {
     if (!isSolo || gameResult || turn !== 'b') return;
     const timer = window.setTimeout(() => {
       const move = pickBotChessMove(board);
       if (!move) return;
-      setBoard((prev) => applyChessMove(prev, move));
-      setTurn('w');
+      commitMove(move, 'b');
     }, 380);
     return () => window.clearTimeout(timer);
-  }, [board, gameResult, isSolo, turn]);
+  }, [board, commitMove, gameResult, isSolo, turn]);
 
   const handleSquareClick = (idx: number) => {
     if (!isMyTurn) return;
     const targetMove = selectedMoves.find((m) => m.to === idx);
     if (targetMove) {
-      setBoard((prev) => applyChessMove(prev, targetMove));
-      setTurn(turn === 'w' ? 'b' : 'w');
-      setSelected(null);
+      commitMove(targetMove, turn);
       if (!isSolo) sendMove({ from: targetMove.from, to: targetMove.to }, userId);
       return;
     }
@@ -261,25 +291,68 @@ export function ChessGame() {
           : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[380px]">
-        <span className="text-sm font-medium text-txt-primary">{statusText}</span>
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[400px]">
+      {/* Player cards with captured pieces */}
+      <div className="grid grid-cols-2 gap-2 w-full">
+        <div
+          className={`px-3 py-2 rounded-xl border transition-colors ${
+            !gameResult && turn === 'w'
+              ? 'bg-accent-primary/15 border-accent-primary/60'
+              : 'bg-surface-base/80 border-white/[0.06]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-sm text-white" aria-hidden="true">♔</span>
+            <span className="text-xs font-semibold text-txt-primary truncate">{whiteName}</span>
+          </div>
+          {capturedByWhite.length > 0 && (
+            <div className="text-xs text-txt-secondary truncate mt-0.5 leading-none">
+              {capturedByWhite.map((p) => PIECE_GLYPHS[p]).join('')}
+            </div>
+          )}
+        </div>
+
+        <div
+          className={`px-3 py-2 rounded-xl border transition-colors ${
+            !gameResult && turn === 'b'
+              ? 'bg-accent-amber/15 border-accent-amber/60'
+              : 'bg-surface-base/80 border-white/[0.06]'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-sm text-zinc-400" aria-hidden="true">♚</span>
+            <span className="text-xs font-semibold text-txt-primary truncate">{blackName}</span>
+          </div>
+          {capturedByBlack.length > 0 && (
+            <div className="text-xs text-txt-secondary truncate mt-0.5 leading-none">
+              {capturedByBlack.map((p) => PIECE_GLYPHS[p]).join('')}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between w-full px-0.5">
+        <span className={`text-sm font-semibold ${gameResult === mySide ? 'text-status-online' : gameResult && gameResult !== 'draw' ? 'text-accent-rose' : 'text-txt-primary'}`}>
+          {statusText}
+        </span>
         <button
           type="button"
           onClick={() => resetGame(true)}
-          className="px-2.5 py-1 rounded-md bg-surface-base hover:bg-interactive-hover text-xs font-medium text-txt-primary transition-colors"
+          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-primary transition-colors"
         >
           {t('activities.restart')}
         </button>
       </div>
 
-      <div className="grid grid-cols-8 w-full max-w-[380px] aspect-square rounded-lg overflow-hidden border border-white/10 select-none">
+      <div className="grid grid-cols-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl select-none">
         {board.map((piece, i) => {
           const r = Math.floor(i / 8);
           const c = i % 8;
           const dark = (r + c) % 2 === 1;
           const isSelected = selected === i;
           const isTarget = selectedMoves.some((m) => m.to === i);
+          const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
+          const isCheckedKing = i === kingInCheckIdx;
           const isWhitePiece = sideOf(piece) === 'w';
           return (
             <button
@@ -287,8 +360,10 @@ export function ChessGame() {
               type="button"
               onClick={() => handleSquareClick(i)}
               className={`relative flex items-center justify-center text-2xl desktop:text-3xl leading-none transition-colors ${
-                dark ? 'bg-slate-700' : 'bg-slate-400/70'
-              } ${isSelected ? 'ring-2 ring-inset ring-accent-primary bg-accent-primary/35' : ''} ${
+                dark ? 'bg-slate-700' : 'bg-slate-400/75'
+              } ${isLast ? 'bg-accent-amber/30' : ''} ${
+                isCheckedKing ? 'bg-accent-rose/65 ring-2 ring-inset ring-rose-300' : ''
+              } ${isSelected ? 'ring-2 ring-inset ring-accent-primary bg-accent-primary/40' : ''} ${
                 isTarget ? 'bg-status-online/40' : ''
               }`}
             >
@@ -296,15 +371,15 @@ export function ChessGame() {
                 <span
                   className={
                     isWhitePiece
-                      ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]'
-                      : 'text-zinc-950 drop-shadow-[0_1px_1px_rgba(255,255,255,0.4)]'
+                      ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
+                      : 'text-zinc-950 drop-shadow-[0_1px_1px_rgba(255,255,255,0.45)]'
                   }
                 >
                   {PIECE_GLYPHS[piece]}
                 </span>
               )}
               {!piece && isTarget && (
-                <span className="w-2.5 h-2.5 rounded-full bg-status-online/90" />
+                <span className="w-2.5 h-2.5 rounded-full bg-status-online shadow" />
               )}
             </button>
           );

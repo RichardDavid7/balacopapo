@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useActivityGameStore } from '../../../stores/activityGameStore';
+import {
+  useActivityGameStore,
+  subscribeActivityMove,
+} from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
 
@@ -8,7 +11,6 @@ const GRID = 13;
 const TILE = 28;
 const SIZE = GRID * TILE;
 
-// 0=empty, 1=brick (destructible), 2=steel (indestructible), 3=base eagle
 function createArena(): number[][] {
   const m = Array.from({ length: GRID }, () => Array<number>(GRID).fill(0));
   const bricks: [number, number][] = [
@@ -29,11 +31,11 @@ function createArena(): number[][] {
     if (row) row[c] = 2;
   }
   const baseRow = m[12];
-  if (baseRow) baseRow[6] = 3; // Base eagle
+  if (baseRow) baseRow[6] = 3;
   return m;
 }
 
-type Dir = 0 | 1 | 2 | 3; // 0=up, 1=right, 2=down, 3=left
+type Dir = 0 | 1 | 2 | 3;
 const DX: Record<Dir, number> = { 0: 0, 1: 1, 2: 0, 3: -1 };
 const DY: Record<Dir, number> = { 0: -1, 1: 0, 2: 1, 3: 0 };
 
@@ -53,6 +55,23 @@ interface Shell {
   enemy: boolean;
 }
 
+interface AllyTank {
+  x: number;
+  y: number;
+  dir: Dir;
+  name: string;
+  updatedAt: number;
+}
+
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  color: string;
+}
+
 export function Tank1990Game() {
   const { t } = useTranslation('voice');
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -61,9 +80,14 @@ export function Tank1990Game() {
   const [gameOver, setGameOver] = useState(false);
   const [runId, setRunId] = useState(0);
 
+  const session = useActivityGameStore((s) => s.session);
+  const sendMove = useActivityGameStore((s) => s.sendMove);
   const reportScore = useActivityGameStore((s) => s.reportScore);
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
+  const isCoop = Boolean(session && session.role !== 'solo');
+  const allyRef = useRef<AllyTank | null>(null);
+  const allyShotQueueRef = useRef<Array<{ x: number; y: number; dir: Dir }>>([]);
 
   const restart = useCallback(() => {
     setScore(0);
@@ -73,6 +97,28 @@ export function Tank1990Game() {
   }, []);
 
   useEffect(() => {
+    const unsub = subscribeActivityMove((msg) => {
+      if (msg.gameId !== 'tank1990' || msg.senderId === userId) return;
+      const x = msg.payload.x;
+      const y = msg.payload.y;
+      const dir = msg.payload.dir;
+      if (typeof x === 'number' && typeof y === 'number' && (dir === 0 || dir === 1 || dir === 2 || dir === 3)) {
+        allyRef.current = {
+          x,
+          y,
+          dir,
+          name: typeof msg.payload.name === 'string' ? msg.payload.name : 'Ally',
+          updatedAt: Date.now(),
+        };
+        if (msg.payload.fired) {
+          allyShotQueueRef.current.push({ x, y, dir });
+        }
+      }
+    });
+    return unsub;
+  }, [userId]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -80,16 +126,27 @@ export function Tank1990Game() {
 
     const map = createArena();
     const keys = new Set<string>();
-    const player: Tank = { x: 4 * TILE + 4, y: 12 * TILE + 4, dir: 0, enemy: false, cd: 0, turnTimer: 0 };
+    const spawnCol = session?.role === 'guest' ? 8 : 4;
+    const player: Tank = { x: spawnCol * TILE + 4, y: 12 * TILE + 4, dir: 0, enemy: false, cd: 0, turnTimer: 0 };
     const enemies: Tank[] = [];
     const shells: Shell[] = [];
+    const sparks: Spark[] = [];
     let curScore = 0;
     let curLives = 3;
     let over = false;
     let spawnTimer = 30;
+    let lastSync = 0;
     let rafId = 0;
 
     const TANK_SIZE = 20;
+
+    const boom = (x: number, y: number, color: string) => {
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 2.6;
+        sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 18, color });
+      }
+    };
 
     const blocked = (x: number, y: number) => {
       if (x < 0 || y < 0 || x + TANK_SIZE > SIZE || y + TANK_SIZE > SIZE) return true;
@@ -116,26 +173,30 @@ export function Tank1990Game() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    const drawTank = (tk: Tank) => {
+    const drawTank = (x: number, y: number, dir: Dir, bodyColor: string, treadColor: string, turretColor: string, label?: string) => {
       ctx.save();
-      ctx.translate(tk.x + TANK_SIZE / 2, tk.y + TANK_SIZE / 2);
-      ctx.rotate((tk.dir * Math.PI) / 2);
-      ctx.fillStyle = tk.enemy ? '#e53935' : '#fbc02d';
+      ctx.translate(x + TANK_SIZE / 2, y + TANK_SIZE / 2);
+      ctx.rotate((dir * Math.PI) / 2);
+      ctx.fillStyle = bodyColor;
       ctx.fillRect(-9, -9, 18, 18);
-      ctx.fillStyle = tk.enemy ? '#b71c1c' : '#f57f17';
+      ctx.fillStyle = treadColor;
       ctx.fillRect(-10, -9, 3, 18);
       ctx.fillRect(7, -9, 3, 18);
-      // Turret + barrel
-      ctx.fillStyle = tk.enemy ? '#ffcdd2' : '#fff59d';
+      ctx.fillStyle = turretColor;
       ctx.fillRect(-4, -4, 8, 8);
       ctx.fillRect(-2, -13, 4, 10);
       ctx.restore();
+      if (label) {
+        ctx.font = 'bold 9px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label.slice(0, 10), x + TANK_SIZE / 2, y - 3);
+      }
     };
 
-    const loop = () => {
+    const loop = (now: number) => {
       if (!over) {
-        // Player movement
-        const pSpeed = 2.0;
+        const pSpeed = 2.2;
         let moveDir: Dir | null = null;
         if (keys.has('arrowup') || keys.has('w')) moveDir = 0;
         else if (keys.has('arrowright') || keys.has('d')) moveDir = 1;
@@ -152,8 +213,10 @@ export function Tank1990Game() {
           }
         }
         if (player.cd > 0) player.cd--;
+        let fired = false;
         if (keys.has(' ') && player.cd <= 0) {
-          player.cd = 18;
+          player.cd = 16;
+          fired = true;
           shells.push({
             x: player.x + TANK_SIZE / 2 + DX[player.dir] * 12,
             y: player.y + TANK_SIZE / 2 + DY[player.dir] * 12,
@@ -162,10 +225,26 @@ export function Tank1990Game() {
           });
         }
 
-        // Spawn enemy tanks (max 4 on field)
+        if (isCoop && (now - lastSync > 85 || fired)) {
+          lastSync = now;
+          sendMove({ x: Math.round(player.x), y: Math.round(player.y), dir: player.dir, name: userName, fired }, userId);
+        }
+
+        while (allyShotQueueRef.current.length > 0) {
+          const s = allyShotQueueRef.current.shift();
+          if (s) {
+            shells.push({
+              x: s.x + TANK_SIZE / 2 + DX[s.dir] * 12,
+              y: s.y + TANK_SIZE / 2 + DY[s.dir] * 12,
+              dir: s.dir,
+              enemy: false,
+            });
+          }
+        }
+
         spawnTimer--;
         if (spawnTimer <= 0 && enemies.length < 4) {
-          spawnTimer = 110;
+          spawnTimer = 105;
           const spawnCols = [0, 6, 12];
           const col = spawnCols[Math.floor(Math.random() * spawnCols.length)] ?? 0;
           enemies.push({
@@ -178,7 +257,6 @@ export function Tank1990Game() {
           });
         }
 
-        // Enemy AI
         for (const en of enemies) {
           const eSpeed = 1.25;
           const nx = en.x + DX[en.dir] * eSpeed;
@@ -203,12 +281,11 @@ export function Tank1990Game() {
           }
         }
 
-        // Shells
         for (let i = shells.length - 1; i >= 0; i--) {
           const sh = shells[i];
           if (!sh) continue;
-          sh.x += DX[sh.dir] * 4.5;
-          sh.y += DY[sh.dir] * 4.5;
+          sh.x += DX[sh.dir] * 4.8;
+          sh.y += DY[sh.dir] * 4.8;
           if (sh.x < 0 || sh.x >= SIZE || sh.y < 0 || sh.y >= SIZE) {
             shells.splice(i, 1);
             continue;
@@ -219,13 +296,16 @@ export function Tank1990Game() {
           const tileVal = mapRow?.[c] ?? 0;
           if (tileVal === 1 && mapRow) {
             mapRow[c] = 0;
+            boom(sh.x, sh.y, '#d97706');
             shells.splice(i, 1);
             continue;
           } else if (tileVal === 2) {
+            boom(sh.x, sh.y, '#cbd5e1');
             shells.splice(i, 1);
             continue;
           } else if (tileVal === 3 && mapRow) {
             mapRow[c] = 0;
+            boom(sh.x, sh.y, '#ef4444');
             over = true;
             setGameOver(true);
             if (curScore > 0) reportScore('tank1990', userId, userName, curScore);
@@ -234,13 +314,9 @@ export function Tank1990Game() {
           }
 
           if (sh.enemy) {
-            if (
-              sh.x > player.x &&
-              sh.x < player.x + TANK_SIZE &&
-              sh.y > player.y &&
-              sh.y < player.y + TANK_SIZE
-            ) {
+            if (sh.x > player.x && sh.x < player.x + TANK_SIZE && sh.y > player.y && sh.y < player.y + TANK_SIZE) {
               shells.splice(i, 1);
+              boom(player.x + 10, player.y + 10, '#fbc02d');
               curLives--;
               setLives(curLives);
               if (curLives <= 0) {
@@ -248,7 +324,7 @@ export function Tank1990Game() {
                 setGameOver(true);
                 if (curScore > 0) reportScore('tank1990', userId, userName, curScore);
               } else {
-                player.x = 4 * TILE + 4;
+                player.x = spawnCol * TILE + 4;
                 player.y = 12 * TILE + 4;
                 player.dir = 0;
               }
@@ -259,6 +335,7 @@ export function Tank1990Game() {
               if (!en) continue;
               if (sh.x > en.x && sh.x < en.x + TANK_SIZE && sh.y > en.y && sh.y < en.y + TANK_SIZE) {
                 shells.splice(i, 1);
+                boom(en.x + 10, en.y + 10, '#ef5350');
                 enemies.splice(j, 1);
                 curScore += 100;
                 setScore(curScore);
@@ -270,8 +347,7 @@ export function Tank1990Game() {
         }
       }
 
-      // Render arena
-      ctx.fillStyle = '#111318';
+      ctx.fillStyle = '#0d1016';
       ctx.fillRect(0, 0, SIZE, SIZE);
 
       for (let r = 0; r < GRID; r++) {
@@ -290,7 +366,6 @@ export function Tank1990Game() {
             ctx.fillStyle = '#cfd8dc';
             ctx.fillRect(c * TILE + 5, r * TILE + 5, TILE - 10, TILE - 10);
           } else if (cell === 3) {
-            // Base eagle
             ctx.fillStyle = '#ffd54f';
             ctx.beginPath();
             ctx.moveTo(c * TILE + TILE / 2, r * TILE + 3);
@@ -302,12 +377,28 @@ export function Tank1990Game() {
         }
       }
 
-      drawTank(player);
-      for (const en of enemies) drawTank(en);
+      const ally = allyRef.current;
+      if (ally && Date.now() - ally.updatedAt < 4000) {
+        drawTank(ally.x, ally.y, ally.dir, '#29b6f6', '#0277bd', '#b3e5fc', ally.name);
+      }
+
+      drawTank(player.x, player.y, player.dir, '#fbc02d', '#f57f17', '#fff59d', isCoop ? userName : undefined);
+      for (const en of enemies) drawTank(en.x, en.y, en.dir, '#e53935', '#b71c1c', '#ffcdd2');
 
       ctx.fillStyle = '#ffffff';
-      for (const sh of shells) {
-        ctx.fillRect(sh.x - 2, sh.y - 2, 4, 4);
+      for (const sh of shells) ctx.fillRect(sh.x - 2, sh.y - 2, 4, 4);
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        if (!sp) continue;
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.life--;
+        ctx.globalAlpha = Math.max(0, sp.life / 18);
+        ctx.fillStyle = sp.color;
+        ctx.fillRect(sp.x - 2, sp.y - 2, 4, 4);
+        ctx.globalAlpha = 1;
+        if (sp.life <= 0) sparks.splice(i, 1);
       }
 
       rafId = requestAnimationFrame(loop);
@@ -319,7 +410,7 @@ export function Tank1990Game() {
       window.removeEventListener('keyup', onKeyUp);
       cancelAnimationFrame(rafId);
     };
-  }, [reportScore, runId, userId, userName]);
+  }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
 
   return (
     <div className="flex flex-col items-center gap-3 py-1">
@@ -334,21 +425,21 @@ export function Tank1990Game() {
         <button
           type="button"
           onClick={restart}
-          className="px-2 py-1 rounded bg-surface-base hover:bg-interactive-hover text-txt-primary font-medium"
+          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
         >
           {t('activities.restart')}
         </button>
       </div>
 
-      <div className="relative rounded-lg overflow-hidden border border-white/10 shadow-lg">
-        <canvas ref={canvasRef} width={SIZE} height={SIZE} className="block" />
+      <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
+        <canvas ref={canvasRef} width={SIZE} height={SIZE} className="block max-w-full h-auto" />
         {gameOver && (
-          <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-2">
+          <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2">
             <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>
             <button
               type="button"
               onClick={restart}
-              className="px-3 py-1.5 rounded-md bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium"
+              className="px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
             >
               {t('activities.restart')}
             </button>

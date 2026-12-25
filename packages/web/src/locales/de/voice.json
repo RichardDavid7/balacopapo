@@ -745,7 +745,8 @@
     },
     "battleship": {
       "enemyFleet": "Feindradar",
-      "yourFleet": "Deine Flotte"
+      "yourFleet": "Deine Flotte",
+      "shuffleFleet": "Flotte mischen"
     },
     "arcade": {
       "score": "Punkte: {{value}}",
@@ -754,10 +755,12 @@
     },
     "tetris": {
       "lines": "Reihen: {{value}}",
-      "controls": "Pfeile / WASD bewegen & drehen · Leertaste fallen lassen"
+      "controls": "Pfeile / WASD bewegen & drehen · Leertaste fallen lassen",
+      "next": "Nächster",
+      "level": "Stufe {{value}}"
     },
     "snake": {
-      "controls": "Pfeile / WASD steuern die Schlange"
+      "controls": "Pfeile / WASD lenken · Leertaste für Turbo!"
     },
     "plane1943": {
       "controls": "Pfeile / WASD fliegen · Autofeuer aktiv · Power-ups sammeln"
@@ -798,6 +801,13 @@
         "name": "Panzer 1990",
         "description": "Klassische Panzerschlacht zum Schutz deiner Basis."
       }
-    }
+    },
+    "botLabel": "KI-Gegner",
+    "waitingShort": "Warten...",
+    "playCoop": "Koop 2P",
+    "playArena": "Online-Arena",
+    "playBattle": "Duell 1v1",
+    "playSolo": "Einzel",
+    "onlineCount": "{{players}} aktiv"
   }
 }
