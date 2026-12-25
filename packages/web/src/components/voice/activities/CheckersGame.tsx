@@ -203,7 +203,7 @@ export function CheckersGame() {
         : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[380px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[500px]">
       {/* Player cards with avatar + name */}
       <div className="grid grid-cols-2 gap-2 w-full">
         <PlayerAvatarCard

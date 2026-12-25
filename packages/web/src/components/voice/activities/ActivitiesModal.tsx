@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GAME_MAX_PLAYERS, useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
@@ -54,6 +54,7 @@ export function ActivitiesModal() {
 
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -90,12 +91,20 @@ export function ActivitiesModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 desktop:p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setModalOpen(false);
       }}
     >
-      <div className="w-full max-w-3xl max-h-[92%] flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden">
+      <div
+        className={`w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
+          expanded
+            ? 'max-w-[96%] h-[94%]'
+            : activeGameId
+              ? 'max-w-5xl max-h-[94%]'
+              : 'max-w-4xl max-h-[92%]'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -127,16 +136,33 @@ export function ActivitiesModal() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setModalOpen(false)}
-            aria-label={t('common:actions.close')}
-            className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-            </svg>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
+              title={expanded ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
+              className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                {expanded ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                )}
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              aria-label={t('common:actions.close')}
+              className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* Body */}

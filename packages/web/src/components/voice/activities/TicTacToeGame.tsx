@@ -169,7 +169,7 @@ export function TicTacToeGame() {
           : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-4 py-1 w-full max-w-[340px]">
+    <div className="flex flex-col items-center gap-4 py-1 w-full max-w-[440px]">
       {/* Player cards showing avatar + name + X vs O + score */}
       <div className="grid grid-cols-2 gap-2.5 w-full">
         <PlayerAvatarCard

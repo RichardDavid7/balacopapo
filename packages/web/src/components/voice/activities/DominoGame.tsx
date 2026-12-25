@@ -397,7 +397,7 @@ export function DominoGame() {
           : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[640px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[840px]">
       {/* All players in room (2-4) with avatars + team badge when 4P teams */}
       <div className={`grid gap-2 w-full ${state.players.length > 2 ? 'grid-cols-2 desktop:grid-cols-4' : 'grid-cols-2'}`}>
         {state.players.map((p, idx) => (
@@ -461,7 +461,7 @@ export function DominoGame() {
       </div>
 
       {/* Table chain */}
-      <div className="w-full min-h-[120px] p-4 rounded-2xl bg-emerald-950/60 border-2 border-emerald-700/40 flex flex-wrap items-center justify-center gap-1.5 shadow-inner">
+      <div className="w-full min-h-[160px] p-4 rounded-2xl bg-emerald-950/60 border-2 border-emerald-700/40 flex flex-wrap items-center justify-center gap-1.5 shadow-inner">
         {state.chain.length === 0 ? (
           <span className="text-xs text-emerald-200/70">{t('activities.domino.emptyTable')}</span>
         ) : (

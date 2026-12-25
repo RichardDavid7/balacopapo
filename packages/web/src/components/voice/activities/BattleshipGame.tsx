@@ -264,7 +264,7 @@ export function BattleshipGame() {
     : (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')));
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[600px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[820px]">
       {/* Player cards with avatar + name + remaining ships */}
       <div className="grid grid-cols-2 gap-2.5 w-full">
         <PlayerAvatarCard

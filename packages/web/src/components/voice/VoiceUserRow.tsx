@@ -23,6 +23,7 @@ export interface VoiceUserRowProps {
   size?: 'compact' | 'default';
   className?: string;
   onNameClick?: (e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => void;
+  onWatchStream?: () => void;
 }
 
 export function VoiceUserRow({
@@ -47,6 +48,7 @@ export function VoiceUserRow({
   size = 'default',
   className = '',
   onNameClick,
+  onWatchStream,
 }: VoiceUserRowProps) {
   const { t } = useTranslation(['voice', 'common']);
   const avatarSize = size === 'compact' ? 20 : 24;
@@ -188,9 +190,24 @@ export function VoiceUserRow({
             )}
           </svg>
         )}
-        {/* Screen sharing LIVE badge */}
+        {/* Screen sharing LIVE badge (turns into "Watch" on hover when clickable) */}
         {isScreenSharing && (
-          <span className="bg-accent-rose text-white text-[9px] font-bold px-1 rounded leading-[14px]">{t('voice:badges.live')}</span>
+          onWatchStream ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onWatchStream();
+              }}
+              title={t('voice:stream.watch')}
+              className="group/live bg-accent-rose hover:bg-accent-primary text-white text-[9px] font-bold px-1.5 py-0.5 rounded leading-[12px] cursor-pointer transition-colors"
+            >
+              <span className="group-hover/live:hidden">{t('voice:badges.live')}</span>
+              <span className="hidden group-hover/live:inline">{t('voice:stream.watchShort')}</span>
+            </button>
+          ) : (
+            <span className="bg-accent-rose text-white text-[9px] font-bold px-1 rounded leading-[14px]">{t('voice:badges.live')}</span>
+          )
         )}
         {/* Locally muted — volume X icon */}
         {isLocallyMuted && (

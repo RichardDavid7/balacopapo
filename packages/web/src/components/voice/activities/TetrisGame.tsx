@@ -310,7 +310,7 @@ export function TetrisGame() {
     : null;
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[400px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[540px]">
       {isBattle && (
         <div className="grid grid-cols-2 gap-2 w-full">
           <PlayerAvatarCard
@@ -334,7 +334,7 @@ export function TetrisGame() {
       )}
       <div className="flex items-start gap-4">
         <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
-          <canvas ref={canvasRef} width={COLS * CELL} height={ROWS * CELL} className="block" />
+          <canvas ref={canvasRef} width={COLS * CELL} height={ROWS * CELL} className="block w-[280px] h-[560px]" />
           {gameOver && (
             <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2">
               <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>

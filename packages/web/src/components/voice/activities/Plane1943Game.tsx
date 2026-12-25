@@ -426,7 +426,7 @@ export function Plane1943Game() {
   };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[440px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[540px]">
       {isOnline && (
         <div className="flex flex-wrap items-center gap-2 w-full">
           {roster.map((p, idx) => (
@@ -479,7 +479,7 @@ export function Plane1943Game() {
       </div>
 
       <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
-        <canvas ref={canvasRef} width={W} height={H} className="block max-w-full h-auto" />
+        <canvas ref={canvasRef} width={W} height={H} className="block w-[460px] max-w-full h-auto" />
         {gameOver && (
           <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2">
             <div className="text-base font-bold text-white">{t('activities.arcade.gameOver')}</div>

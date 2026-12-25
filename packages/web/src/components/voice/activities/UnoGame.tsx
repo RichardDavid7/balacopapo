@@ -438,7 +438,7 @@ export function UnoGame() {
         : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[640px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[840px]">
       {/* All players in the circle (2-6) with avatars + UNO badge */}
       <div className={`grid gap-2 w-full ${state.players.length >= 3 ? 'grid-cols-2 desktop:grid-cols-3' : 'grid-cols-2'}`}>
         {state.players.map((p, idx) => (

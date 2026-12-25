@@ -372,7 +372,7 @@ export function SnakeGame() {
   }, [isOnline, myColorIdx, myPalette, reportScore, runId, sendMove, session?.role, userId, userName]);
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[416px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[540px]">
       <div className="flex items-center gap-2 w-full">
         <PlayerAvatarCard
           userId={userId}
@@ -404,7 +404,7 @@ export function SnakeGame() {
       </div>
 
       <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
-        <canvas ref={canvasRef} width={CANVAS_SIZE} height={CANVAS_SIZE} className="block max-w-full h-auto" />
+        <canvas ref={canvasRef} width={CANVAS_SIZE} height={CANVAS_SIZE} className="block w-[500px] max-w-full h-auto" />
         {gameOver && (
           <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-2.5">
             <div className="text-lg font-bold text-white">{t('activities.arcade.gameOver')}</div>

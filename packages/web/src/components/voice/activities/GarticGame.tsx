@@ -272,7 +272,7 @@ export function GarticGame() {
   const scoreList = Object.values(scores).sort((a, b) => b.points - a.points);
 
   return (
-    <div className="flex flex-col gap-3 py-1 w-full max-w-[660px]">
+    <div className="flex flex-col gap-3 py-1 w-full max-w-[920px]">
       {/* Drawer card + secret word / hint */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PlayerAvatarCard
@@ -327,7 +327,7 @@ export function GarticGame() {
       )}
 
       {/* Main layout: Canvas + Guess chat */}
-      <div className="grid grid-cols-1 desktop:grid-cols-[1fr_210px] gap-3">
+      <div className="grid grid-cols-1 desktop:grid-cols-[1fr_270px] gap-4">
         <div className="space-y-2">
           <div className="rounded-xl overflow-hidden border-2 border-white/15 bg-white shadow-xl">
             <canvas
@@ -387,7 +387,7 @@ export function GarticGame() {
         </div>
 
         {/* Guesses + Scoreboard */}
-        <div className="flex flex-col rounded-xl bg-surface-base/75 border border-white/[0.08] overflow-hidden h-[340px]">
+        <div className="flex flex-col rounded-xl bg-surface-base/75 border border-white/[0.08] overflow-hidden h-[420px]">
           <div className="px-3 py-2 border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
             {t('activities.gartic.guesses')}
           </div>

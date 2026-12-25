@@ -211,7 +211,7 @@ export function GarticPhoneGame() {
   };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[580px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[760px]">
       {/* All players in room (2-8) */}
       <div className="flex items-start justify-between w-full gap-2">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">

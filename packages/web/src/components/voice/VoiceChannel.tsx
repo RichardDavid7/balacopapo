@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVoiceStore, type VoiceChannelElapsed } from '../../stores/voiceStore';
+import { getActiveRoom, setStreamSubscription } from '../../hooks/useLiveKit';
 import { useActivityGameStore } from '../../stores/activityGameStore';
 import { activitiesFor, useActivityStore } from '../../stores/activityStore';
 import { useMusicStore } from '../../stores/musicStore';
@@ -493,6 +494,18 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   activeSoundboard={activeSoundboardUsers.get(userId) ?? null}
                   activeGame={activeGame}
                   connectionWarning={connectionWarning}
+                  onWatchStream={
+                    isScreenSharing && userId !== myIdHere
+                      ? () => {
+                          onClick();
+                          useVoiceStore.getState().watchStream(userId);
+                          if (participant) {
+                            setStreamSubscription(getActiveRoom(), participant.identity, true);
+                            useVoiceStore.getState().setFocusedParticipant(`${participant.identity}:stream`);
+                          }
+                        }
+                      : undefined
+                  }
                   onNameClick={profileUser ? (e) => {
                     useContextMenuStore.getState().close();
                     useUIStore.getState().openUserProfile(

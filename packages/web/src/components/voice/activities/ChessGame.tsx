@@ -292,7 +292,7 @@ export function ChessGame() {
           : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[400px]">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[520px]">
       {/* Player cards with avatar + name + captured pieces */}
       <div className="grid grid-cols-2 gap-2 w-full">
         <PlayerAvatarCard
