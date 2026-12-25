@@ -766,7 +766,14 @@
     "arcade": {
       "score": "Счёт: {{value}}",
       "gameOver": "Игра окончена",
-      "callLeaderboard": "Рейтинг звонка"
+      "callLeaderboard": "Рейтинг звонка",
+      "leaderboardTitle": "Рейтинг и рекорды",
+      "noScoresYet": "Пока нет сохранённых рекордов.",
+      "tabs": {
+        "monthly": "За месяц",
+        "allTime": "За всё время",
+        "call": "В звонке"
+      }
     },
     "tetris": {
       "lines": "Линии: {{value}}",

@@ -762,7 +762,14 @@
     "arcade": {
       "score": "Score: {{value}}",
       "gameOver": "Game Over",
-      "callLeaderboard": "Call Leaderboard"
+      "callLeaderboard": "Call Leaderboard",
+      "leaderboardTitle": "Leaderboard & Records",
+      "noScoresYet": "No scores recorded yet.",
+      "tabs": {
+        "monthly": "Monthly",
+        "allTime": "All-Time",
+        "call": "In Call"
+      }
     },
     "tetris": {
       "lines": "Lines: {{value}}",

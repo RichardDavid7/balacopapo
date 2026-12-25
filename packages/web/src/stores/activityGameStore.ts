@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import i18n from '../i18n';
 import { getActiveRoom } from '../hooks/useLiveKit';
 import { useActivityStore } from './activityStore';
+import { useAuthStore } from './authStore';
 import {
   encodeActivityMessage,
   type ActivityGameId,
@@ -96,8 +97,57 @@ export interface ActivityInvite {
 export interface LeaderboardEntry {
   userId: string;
   userName: string;
+  avatar?: string | null;
   score: number;
   updatedAt: number;
+}
+
+const activeRunTokens: Partial<Record<ActivityGameId, string>> = {};
+const lastSubmittedScore: Partial<Record<ActivityGameId, { score: number; at: number }>> = {};
+
+interface PersistentLeaderboardRow {
+  userId: string;
+  userName: string;
+  avatar?: string | null;
+  score: number;
+  achievedAt: number;
+}
+
+interface PersistentLeaderboardResponse {
+  monthKey: string;
+  monthly: Record<string, PersistentLeaderboardRow[]>;
+  allTime: Record<string, PersistentLeaderboardRow[]>;
+}
+
+async function activityApiRequest<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T | null> {
+  const token = useAuthStore.getState().token;
+  if (!token) return null;
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as T;
+}
+
+async function requestSignedRunToken(gameId: ActivityGameId): Promise<void> {
+  try {
+    const res = await activityApiRequest<{ runToken: string; startedAt: number }>(
+      'POST',
+      '/api/activities/runs/start',
+      { gameId },
+    );
+    if (res?.runToken) {
+      activeRunTokens[gameId] = res.runToken;
+      lastSubmittedScore[gameId] = { score: 0, at: 0 };
+    }
+  } catch {
+    // Offline or older server without /api/activities — graceful fallback to call-only leaderboard
+  }
 }
 
 type MoveListener = (msg: ActivityMoveMessage) => void;
@@ -141,9 +191,13 @@ interface ActivityGameState {
   queues: Partial<Record<ActivityGameId, SessionPlayer[]>>;
   activePlayers: Record<string, ActiveGamePlayer>;
   leaderboard: Partial<Record<ActivityGameId, LeaderboardEntry[]>>;
+  monthlyLeaderboard: Partial<Record<ActivityGameId, LeaderboardEntry[]>>;
+  allTimeLeaderboard: Partial<Record<ActivityGameId, LeaderboardEntry[]>>;
+  leaderboardMonthKey: string | null;
 
   setModalOpen: (open: boolean) => void;
   toggleModal: () => void;
+  fetchPersistentLeaderboards: (gameId?: ActivityGameId) => Promise<void>;
   openSoloGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   hostMultiplayerGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   joinInvite: (sessionId: string, userId: string, userName: string) => void;
@@ -186,9 +240,46 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   queues: {},
   activePlayers: {},
   leaderboard: {},
+  monthlyLeaderboard: {},
+  allTimeLeaderboard: {},
+  leaderboardMonthKey: null,
 
   setModalOpen: (open) => set({ modalOpen: open }),
   toggleModal: () => set((s) => ({ modalOpen: !s.modalOpen })),
+
+  fetchPersistentLeaderboards: async (gameId) => {
+    try {
+      const url = gameId
+        ? `/api/activities/leaderboard?gameId=${encodeURIComponent(gameId)}`
+        : '/api/activities/leaderboard';
+      const data = await activityApiRequest<PersistentLeaderboardResponse>('GET', url);
+      if (!data) return;
+      const toEntries = (map: Record<string, PersistentLeaderboardRow[]> | undefined) => {
+        const out: Partial<Record<ActivityGameId, LeaderboardEntry[]>> = {};
+        for (const [gid, rows] of Object.entries(map ?? {})) {
+          out[gid as ActivityGameId] = rows.map((r) => ({
+            userId: r.userId,
+            userName: r.userName,
+            avatar: r.avatar ?? null,
+            score: r.score,
+            updatedAt: r.achievedAt,
+          }));
+        }
+        return out;
+      };
+      set((state) => ({
+        leaderboardMonthKey: data.monthKey,
+        monthlyLeaderboard: gameId
+          ? { ...state.monthlyLeaderboard, ...toEntries(data.monthly) }
+          : toEntries(data.monthly),
+        allTimeLeaderboard: gameId
+          ? { ...state.allTimeLeaderboard, ...toEntries(data.allTime) }
+          : toEntries(data.allTime),
+      }));
+    } catch {
+      // Older server without persistent leaderboard route
+    }
+  },
 
   openSoloGame: (gameId, userId, userName) => {
     const prev = get().session;
@@ -219,6 +310,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       },
     }));
     syncCallGameRichPresence(gameId);
+    void requestSignedRunToken(gameId);
   },
 
   hostMultiplayerGame: (gameId, userId, userName) => {
@@ -251,6 +343,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       },
     }));
     syncCallGameRichPresence(gameId);
+    void requestSignedRunToken(gameId);
     publishActivityMessage({
       type: 'activity_announce',
       gameId,
@@ -308,6 +401,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       },
     }));
     syncCallGameRichPresence(invite.gameId);
+    void requestSignedRunToken(invite.gameId);
     publishActivityMessage({
       type: 'activity_join',
       gameId: invite.gameId,
@@ -382,6 +476,27 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       userName,
       score: cleanScore,
     });
+
+    // Persist validated score to server (anti-cheat signed runToken, throttled to >=1.5s)
+    const runToken = activeRunTokens[gameId];
+    const prevSub = lastSubmittedScore[gameId];
+    const now = Date.now();
+    if (runToken && (!prevSub || (cleanScore > prevSub.score && now - prevSub.at >= 1500))) {
+      lastSubmittedScore[gameId] = { score: cleanScore, at: now };
+      void activityApiRequest<{ accepted: boolean }>('POST', '/api/activities/scores', {
+        gameId,
+        score: cleanScore,
+        runToken,
+      })
+        .then((res) => {
+          if (res?.accepted) {
+            void get().fetchPersistentLeaderboards(gameId);
+          }
+        })
+        .catch(() => {
+          // Ignore network / rate rejection silently
+        });
+    }
   },
 
   leaveGame: (senderId) => {

@@ -47,6 +47,10 @@ export function ActivitiesModal() {
   const invites = useActivityGameStore((s) => s.invites);
   const queues = useActivityGameStore((s) => s.queues);
   const leaderboard = useActivityGameStore((s) => s.leaderboard);
+  const monthlyLeaderboard = useActivityGameStore((s) => s.monthlyLeaderboard);
+  const allTimeLeaderboard = useActivityGameStore((s) => s.allTimeLeaderboard);
+  const leaderboardMonthKey = useActivityGameStore((s) => s.leaderboardMonthKey);
+  const fetchPersistentLeaderboards = useActivityGameStore((s) => s.fetchPersistentLeaderboards);
   const setModalOpen = useActivityGameStore((s) => s.setModalOpen);
   const openSoloGame = useActivityGameStore((s) => s.openSoloGame);
   const hostMultiplayerGame = useActivityGameStore((s) => s.hostMultiplayerGame);
@@ -58,21 +62,31 @@ export function ActivitiesModal() {
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
   const [expanded, setExpanded] = useState(false);
+  const [lbTab, setLbTab] = useState<'monthly' | 'allTime' | 'call'>('monthly');
 
   useEffect(() => {
     if (!modalOpen) return;
+    void fetchPersistentLeaderboards();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen, setModalOpen]);
+  }, [fetchPersistentLeaderboards, modalOpen, setModalOpen]);
 
   if (!modalOpen) return null;
 
   const inviteList = Object.values(invites).sort((a, b) => b.createdAt - a.createdAt);
   const activeMeta = activeGameId ? GAMES.find((g) => g.id === activeGameId) : null;
-  const activeScores = activeGameId ? (leaderboard[activeGameId] ?? []) : [];
+  const activeCallScores = activeGameId ? (leaderboard[activeGameId] ?? []) : [];
+  const activeMonthlyScores = activeGameId ? (monthlyLeaderboard[activeGameId] ?? []) : [];
+  const activeAllTimeScores = activeGameId ? (allTimeLeaderboard[activeGameId] ?? []) : [];
+  const displayedScores =
+    lbTab === 'monthly'
+      ? activeMonthlyScores
+      : lbTab === 'allTime'
+        ? activeAllTimeScores
+        : activeCallScores;
 
   const renderActiveGame = () => {
     switch (activeGameId) {
@@ -323,7 +337,7 @@ export function ActivitiesModal() {
                 </div>
                 <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3">
                   {GAMES.filter((g) => g.category === 'arcade').map((game) => {
-                    const top = leaderboard[game.id]?.[0];
+                    const top = allTimeLeaderboard[game.id]?.[0] ?? monthlyLeaderboard[game.id]?.[0] ?? leaderboard[game.id]?.[0];
                     return (
                       <div
                         key={game.id}
@@ -378,25 +392,63 @@ export function ActivitiesModal() {
             <div className="flex flex-col items-center gap-4">
               {renderActiveGame()}
 
-              {activeMeta?.category === 'arcade' && activeScores.length > 0 && (
-                <div className="w-full max-w-sm rounded-xl bg-surface-base/70 border border-white/[0.06] p-3 space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
-                    {t('voice:activities.arcade.callLeaderboard')}
+              {activeMeta?.category === 'arcade' && (
+                <div className="w-full max-w-md rounded-xl bg-surface-base/75 border border-white/[0.08] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
+                      {t('voice:activities.arcade.leaderboardTitle')}
+                      {lbTab === 'monthly' && leaderboardMonthKey ? ` · ${leaderboardMonthKey}` : ''}
+                    </div>
+                    <div className="inline-flex rounded-lg bg-surface-channel p-0.5 border border-white/[0.06] text-[11px]">
+                      {(['monthly', 'allTime', 'call'] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          type="button"
+                          onClick={() => setLbTab(tab)}
+                          className={`px-2 py-0.5 rounded-md font-semibold transition-colors ${
+                            lbTab === tab
+                              ? 'bg-accent-primary text-white'
+                              : 'text-txt-tertiary hover:text-txt-primary'
+                          }`}
+                        >
+                          {t(`voice:activities.arcade.tabs.${tab}`)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  {activeScores.map((entry, idx) => (
-                    <PlayerAvatarCard
-                      key={entry.userId}
-                      userId={entry.userId}
-                      name={entry.userName}
-                      className="py-1.5 px-2.5"
-                      roleBadge={
-                        <span className="w-4 h-4 rounded-full bg-accent-amber text-zinc-950 text-[9px] font-black flex items-center justify-center ring-2 ring-surface-channel">
-                          {idx + 1}
-                        </span>
-                      }
-                      trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{entry.score}</span>}
-                    />
-                  ))}
+
+                  {displayedScores.length === 0 ? (
+                    <div className="text-xs text-txt-tertiary text-center py-3">
+                      {t('voice:activities.arcade.noScoresYet')}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {displayedScores.map((entry, idx) => (
+                        <PlayerAvatarCard
+                          key={`${lbTab}-${entry.userId}`}
+                          userId={entry.userId}
+                          name={entry.userName}
+                          className="py-1.5 px-2.5"
+                          roleBadge={
+                            <span
+                              className={`w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center ring-2 ring-surface-channel ${
+                                idx === 0
+                                  ? 'bg-amber-400 text-zinc-950'
+                                  : idx === 1
+                                    ? 'bg-zinc-300 text-zinc-950'
+                                    : idx === 2
+                                      ? 'bg-amber-700 text-white'
+                                      : 'bg-surface-elevated text-txt-secondary'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                          }
+                          trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{entry.score}</span>}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

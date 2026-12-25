@@ -762,7 +762,14 @@
     "arcade": {
       "score": "Punkte: {{value}}",
       "gameOver": "Spiel vorbei",
-      "callLeaderboard": "Anruf-Bestenliste"
+      "callLeaderboard": "Anruf-Bestenliste",
+      "leaderboardTitle": "Rangliste & Rekorde",
+      "noScoresYet": "Noch keine Punkte gespeichert.",
+      "tabs": {
+        "monthly": "Monat",
+        "allTime": "Rekorde",
+        "call": "Im Anruf"
+      }
     },
     "tetris": {
       "lines": "Reihen: {{value}}",

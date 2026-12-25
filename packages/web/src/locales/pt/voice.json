@@ -764,7 +764,14 @@
     "arcade": {
       "score": "Pontos: {{value}}",
       "gameOver": "Fim de Jogo",
-      "callLeaderboard": "Ranking da Call"
+      "callLeaderboard": "Ranking da Call",
+      "leaderboardTitle": "Ranking & Recordes",
+      "noScoresYet": "Nenhuma pontuação registrada ainda.",
+      "tabs": {
+        "monthly": "Mês",
+        "allTime": "Recordes",
+        "call": "Na Call"
+      }
     },
     "tetris": {
       "lines": "Linhas: {{value}}",

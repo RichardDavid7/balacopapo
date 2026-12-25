@@ -760,7 +760,14 @@
     "arcade": {
       "score": "得分：{{value}}",
       "gameOver": "游戏结束",
-      "callLeaderboard": "通话排行榜"
+      "callLeaderboard": "通话排行榜",
+      "leaderboardTitle": "排行榜与纪录",
+      "noScoresYet": "暂无得分记录。",
+      "tabs": {
+        "monthly": "本月",
+        "allTime": "总纪录",
+        "call": "通话中"
+      }
     },
     "tetris": {
       "lines": "消除行数：{{value}}",

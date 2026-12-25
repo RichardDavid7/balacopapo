@@ -12,6 +12,7 @@ import { oidcRoutes } from './routes/oidc.js';
 import { musicRoutes } from './routes/music.js';
 import { spaceApiKeyRoutes } from './routes/spaceApiKeys.js';
 import { lastfmRoutes } from './routes/lastfm.js';
+import { activityRoutes } from './routes/activities.js';
 import { reportRoutes } from './routes/reports.js';
 import { pollRoutes } from './routes/polls.js';
 import { auditLogRoutes } from './routes/auditLogs.js';
@@ -235,6 +236,7 @@ async function main(): Promise<void> {
   await app.register(musicRoutes);
   await app.register(spaceApiKeyRoutes);
   await app.register(lastfmRoutes);
+  await app.register(activityRoutes);
   await app.register(reportRoutes);
   await app.register(pollRoutes);
   await app.register(auditLogRoutes);
