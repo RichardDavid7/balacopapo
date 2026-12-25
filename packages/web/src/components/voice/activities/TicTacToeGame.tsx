@@ -6,6 +6,7 @@ import {
   subscribeActivityReset,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 type Cell = 'X' | 'O' | null;
 
@@ -169,41 +170,36 @@ export function TicTacToeGame() {
 
   return (
     <div className="flex flex-col items-center gap-4 py-1 w-full max-w-[340px]">
-      {/* Player cards showing X vs O + score */}
+      {/* Player cards showing avatar + name + X vs O + score */}
       <div className="grid grid-cols-2 gap-2.5 w-full">
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
-            !winner && turn === 'X'
-              ? 'bg-accent-primary/15 border-accent-primary/60 shadow-sm'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-md bg-accent-primary/20 text-accent-primary font-extrabold text-xs flex items-center justify-center shrink-0">
+        <PlayerAvatarCard
+          userId={isSolo ? userId : session?.hostId}
+          name={playerXName}
+          active={!winner && turn === 'X'}
+          accentClass="bg-accent-primary/15 border-accent-primary/60 shadow-sm"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-accent-primary text-white font-extrabold text-[10px] flex items-center justify-center ring-2 ring-surface-channel">
               {/* i18n-check: allow-literal tic-tac-toe X symbol */}
               X
             </span>
-            <span className="text-xs font-semibold text-txt-primary truncate">{playerXName}</span>
-          </div>
-          <span className="text-sm font-bold text-accent-primary tabular-nums">{scores.X}</span>
-        </div>
+          }
+          trailing={<span className="text-sm font-bold text-accent-primary tabular-nums">{scores.X}</span>}
+        />
 
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
-            !winner && turn === 'O'
-              ? 'bg-accent-amber/15 border-accent-amber/60 shadow-sm'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-md bg-accent-amber/20 text-accent-amber font-extrabold text-xs flex items-center justify-center shrink-0">
+        <PlayerAvatarCard
+          userId={isSolo ? null : session?.guestId}
+          isBot={isSolo}
+          name={playerOName}
+          active={!winner && turn === 'O'}
+          accentClass="bg-accent-amber/15 border-accent-amber/60 shadow-sm"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-accent-amber text-zinc-950 font-extrabold text-[10px] flex items-center justify-center ring-2 ring-surface-channel">
               {/* i18n-check: allow-literal tic-tac-toe O symbol */}
               O
             </span>
-            <span className="text-xs font-semibold text-txt-primary truncate">{playerOName}</span>
-          </div>
-          <span className="text-sm font-bold text-accent-amber tabular-nums">{scores.O}</span>
-        </div>
+          }
+          trailing={<span className="text-sm font-bold text-accent-amber tabular-nums">{scores.O}</span>}
+        />
       </div>
 
       {/* Status + Restart */}

@@ -6,6 +6,7 @@ import {
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 const W = 360;
 const H = 440;
@@ -385,9 +386,31 @@ export function Plane1943Game() {
     };
   }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
 
+  const partnerId = isCoop ? (session?.role === 'host' ? session.guestId : session?.hostId) : null;
+  const partnerName = isCoop
+    ? (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')))
+    : null;
+
   return (
-    <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[360px] text-xs">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[360px]">
+      {isCoop && (
+        <div className="grid grid-cols-2 gap-2 w-full">
+          <PlayerAvatarCard
+            userId={userId}
+            name={userName}
+            active={!gameOver}
+            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-sky-400 ring-2 ring-surface-channel" />}
+          />
+          <PlayerAvatarCard
+            userId={partnerId}
+            name={partnerName ?? t('activities.waitingShort')}
+            active={Boolean(partnerId)}
+            accentClass="bg-emerald-500/15 border-emerald-400/60"
+            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-emerald-400 ring-2 ring-surface-channel" />}
+          />
+        </div>
+      )}
+      <div className="flex items-center justify-between w-full text-xs">
         <span className="font-semibold text-txt-primary tabular-nums">
           {t('activities.arcade.score', { value: score })}
         </span>

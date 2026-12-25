@@ -798,6 +798,22 @@
       "tank1990": {
         "name": "坦克 1990",
         "description": "经典砖墙坦克大战，守护基地。"
+      },
+      "domino": {
+        "name": "多米诺骨牌",
+        "description": "经典28张骨牌 — 1v1或对战机器人。"
+      },
+      "uno": {
+        "name": "UNO 纸牌",
+        "description": "彩色牌、+2、+4、跳过、反转与 UNO 按钮！"
+      },
+      "gartic": {
+        "name": "你画我猜 (Gartic)",
+        "description": "实时绘画，让通话里的好友猜出秘密词。"
+      },
+      "garticphone": {
+        "name": "传话画画 (Gartic Phone)",
+        "description": "写句子、接力画画并揭晓搞笑相册。"
       }
     },
     "botLabel": "机器人",
@@ -806,6 +822,65 @@
     "playArena": "在线竞技场",
     "playBattle": "1v1 对战",
     "playSolo": "单人",
-    "onlineCount": "{{players}} 人在线"
+    "onlineCount": "{{players}} 人在线",
+    "domino": {
+      "tilesCount": "{{n}} 张",
+      "boneyard": "牌堆: {{n}}",
+      "emptyTable": "牌桌为空 — 出任意一张开始！",
+      "chooseSide": "选择放置的一端：",
+      "leftEnd": "左端 ({{value}})",
+      "rightEnd": "右端 ({{value}})",
+      "yourHand": "你的手牌 ({{n}}) · 对手: {{opp}}",
+      "draw": "摸牌",
+      "pass": "跳过"
+    },
+    "uno": {
+      "cardsCount": "{{n}} 张",
+      "drawCard": "摸牌",
+      "pickColor": "选择颜色：",
+      "colors": {
+        "red": "红",
+        "yellow": "黄",
+        "green": "绿",
+        "blue": "蓝"
+      }
+    },
+    "gartic": {
+      "drawingNow": "正在绘画",
+      "yourWord": "你的词语",
+      "guessWord": "猜词语",
+      "takeTurn": "轮到我画",
+      "nextWord": "换一个词",
+      "solvedBanner": "🎉 {{name}} 猜对了！词语是 {{word}}",
+      "clear": "清空",
+      "guesses": "猜测记录",
+      "waitingGuesses": "等待大家猜测...",
+      "typeGuessHint": "在下方输入你的猜测！",
+      "gotIt": "猜对了词语！",
+      "guessPlaceholder": "输入猜测...",
+      "send": "发送"
+    },
+    "garticphone": {
+      "phases": {
+        "write": "写词",
+        "draw": "画画",
+        "describe": "猜词",
+        "album": "相册"
+      },
+      "waitingFriend": "等待好友完成...",
+      "waitingFriendDesc": "对方提交后将自动进入下一阶段。",
+      "writeTitle": "写一个有趣的句子：",
+      "writePlaceholder": "例如：穿西装滑滑板的水豚...",
+      "sendPhrase": "发送句子",
+      "drawThis": "画出这个句子：",
+      "sendDrawing": "发送画作",
+      "describeTitle": "这幅画画的是什么？",
+      "describePlaceholder": "描述你看到的内容...",
+      "revealAlbum": "揭晓相册！",
+      "albumTitle": "📖 传话画画相册",
+      "stepWrote": "写了",
+      "stepDrew": "画了",
+      "playAgain": "再来一局"
+    }
   }
 }

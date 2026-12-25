@@ -6,6 +6,7 @@ import {
   subscribeActivityReset,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 type ChessPiece = 'P' | 'R' | 'N' | 'B' | 'Q' | 'K' | 'p' | 'r' | 'n' | 'b' | 'q' | 'k' | null;
 type ChessSide = 'w' | 'b';
@@ -292,43 +293,42 @@ export function ChessGame() {
 
   return (
     <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[400px]">
-      {/* Player cards with captured pieces */}
+      {/* Player cards with avatar + name + captured pieces */}
       <div className="grid grid-cols-2 gap-2 w-full">
-        <div
-          className={`px-3 py-2 rounded-xl border transition-colors ${
-            !gameResult && turn === 'w'
-              ? 'bg-accent-primary/15 border-accent-primary/60'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-sm text-white" aria-hidden="true">♔</span>
-            <span className="text-xs font-semibold text-txt-primary truncate">{whiteName}</span>
-          </div>
-          {capturedByWhite.length > 0 && (
-            <div className="text-xs text-txt-secondary truncate mt-0.5 leading-none">
-              {capturedByWhite.map((p) => PIECE_GLYPHS[p]).join('')}
-            </div>
-          )}
-        </div>
+        <PlayerAvatarCard
+          userId={isSolo ? userId : session?.hostId}
+          name={whiteName}
+          active={!gameResult && turn === 'w'}
+          accentClass="bg-accent-primary/15 border-accent-primary/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-zinc-100 text-zinc-900 text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
+              ♔
+            </span>
+          }
+          subtitle={
+            capturedByWhite.length > 0
+              ? capturedByWhite.map((p) => PIECE_GLYPHS[p]).join('')
+              : undefined
+          }
+        />
 
-        <div
-          className={`px-3 py-2 rounded-xl border transition-colors ${
-            !gameResult && turn === 'b'
-              ? 'bg-accent-amber/15 border-accent-amber/60'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-sm text-zinc-400" aria-hidden="true">♚</span>
-            <span className="text-xs font-semibold text-txt-primary truncate">{blackName}</span>
-          </div>
-          {capturedByBlack.length > 0 && (
-            <div className="text-xs text-txt-secondary truncate mt-0.5 leading-none">
-              {capturedByBlack.map((p) => PIECE_GLYPHS[p]).join('')}
-            </div>
-          )}
-        </div>
+        <PlayerAvatarCard
+          userId={isSolo ? null : session?.guestId}
+          isBot={isSolo}
+          name={blackName}
+          active={!gameResult && turn === 'b'}
+          accentClass="bg-accent-amber/15 border-accent-amber/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-zinc-900 text-zinc-200 text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
+              ♚
+            </span>
+          }
+          subtitle={
+            capturedByBlack.length > 0
+              ? capturedByBlack.map((p) => PIECE_GLYPHS[p]).join('')
+              : undefined
+          }
+        />
       </div>
 
       <div className="flex items-center justify-between w-full px-0.5">

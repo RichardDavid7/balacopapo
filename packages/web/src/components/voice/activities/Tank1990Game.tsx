@@ -6,6 +6,7 @@ import {
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 const GRID = 13;
 const TILE = 28;
@@ -412,9 +413,32 @@ export function Tank1990Game() {
     };
   }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
 
+  const partnerId = isCoop ? (session?.role === 'host' ? session.guestId : session?.hostId) : null;
+  const partnerName = isCoop
+    ? (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')))
+    : null;
+
   return (
-    <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[364px] text-xs">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[364px]">
+      {isCoop && (
+        <div className="grid grid-cols-2 gap-2 w-full">
+          <PlayerAvatarCard
+            userId={userId}
+            name={userName}
+            active={!gameOver}
+            accentClass="bg-accent-amber/15 border-accent-amber/60"
+            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-amber-400 ring-2 ring-surface-channel" />}
+          />
+          <PlayerAvatarCard
+            userId={partnerId}
+            name={partnerName ?? t('activities.waitingShort')}
+            active={Boolean(partnerId)}
+            accentClass="bg-sky-500/15 border-sky-400/60"
+            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-sky-400 ring-2 ring-surface-channel" />}
+          />
+        </div>
+      )}
+      <div className="flex items-center justify-between w-full text-xs">
         <span className="font-semibold text-txt-primary tabular-nums">
           {t('activities.arcade.score', { value: score })}
         </span>

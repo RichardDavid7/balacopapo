@@ -6,6 +6,7 @@ import {
   subscribeActivityReset,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 type Piece = 'r' | 'R' | 'b' | 'B' | null;
 type Side = 'r' | 'b';
@@ -203,35 +204,29 @@ export function CheckersGame() {
 
   return (
     <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[380px]">
-      {/* Player cards */}
+      {/* Player cards with avatar + name */}
       <div className="grid grid-cols-2 gap-2 w-full">
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
-            !winner && turn === 'r'
-              ? 'bg-accent-rose/15 border-accent-rose/60'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-4 h-4 rounded-full bg-rose-500 border-2 border-rose-300 shrink-0" />
-            <span className="text-xs font-semibold text-txt-primary truncate">{redName}</span>
-          </div>
-          <span className="text-xs font-bold text-txt-secondary tabular-nums">{redCount}</span>
-        </div>
-
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors ${
-            !winner && turn === 'b'
-              ? 'bg-accent-amber/15 border-accent-amber/60'
-              : 'bg-surface-base/80 border-white/[0.06]'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-4 h-4 rounded-full bg-zinc-900 border-2 border-zinc-400 shrink-0" />
-            <span className="text-xs font-semibold text-txt-primary truncate">{blackName}</span>
-          </div>
-          <span className="text-xs font-bold text-txt-secondary tabular-nums">{blackCount}</span>
-        </div>
+        <PlayerAvatarCard
+          userId={isSolo ? userId : session?.hostId}
+          name={redName}
+          active={!winner && turn === 'r'}
+          accentClass="bg-accent-rose/15 border-accent-rose/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-rose-500 border-2 border-rose-200 ring-2 ring-surface-channel" />
+          }
+          trailing={<span className="text-xs font-bold text-txt-secondary tabular-nums">{redCount}</span>}
+        />
+        <PlayerAvatarCard
+          userId={isSolo ? null : session?.guestId}
+          isBot={isSolo}
+          name={blackName}
+          active={!winner && turn === 'b'}
+          accentClass="bg-accent-amber/15 border-accent-amber/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-zinc-900 border-2 border-zinc-400 ring-2 ring-surface-channel" />
+          }
+          trailing={<span className="text-xs font-bold text-txt-secondary tabular-nums">{blackCount}</span>}
+        />
       </div>
 
       <div className="flex items-center justify-between w-full px-0.5">

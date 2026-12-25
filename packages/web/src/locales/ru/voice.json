@@ -804,6 +804,22 @@
       "tank1990": {
         "name": "Танки 1990",
         "description": "Классическая битва танков и защита базы."
+      },
+      "domino": {
+        "name": "Домино",
+        "description": "Классическое домино на 28 костяшек — 1v1 или Бот."
+      },
+      "uno": {
+        "name": "УНО",
+        "description": "Цветные карты, +2, +4, пропуск хода и кнопка UNO!"
+      },
+      "gartic": {
+        "name": "Крокодил (Gartic)",
+        "description": "Рисуйте в реальном времени, пока друзья угадывают слово."
+      },
+      "garticphone": {
+        "name": "Сломанный телефон (Gartic Phone)",
+        "description": "Напишите фразу, нарисуйте и посмотрите альбом."
       }
     },
     "botLabel": "Бот",
@@ -812,6 +828,65 @@
     "playArena": "Арена онлайн",
     "playBattle": "Баттл 1v1",
     "playSolo": "Соло",
-    "onlineCount": "{{players}} в игре"
+    "onlineCount": "{{players}} в игре",
+    "domino": {
+      "tilesCount": "{{n}} шт.",
+      "boneyard": "Базар: {{n}}",
+      "emptyTable": "Стол пуст — положите любую костяшку!",
+      "chooseSide": "Выберите край:",
+      "leftEnd": "Слева ({{value}})",
+      "rightEnd": "Справа ({{value}})",
+      "yourHand": "Ваша рука ({{n}}) · Соперник: {{opp}}",
+      "draw": "Взять",
+      "pass": "Пас"
+    },
+    "uno": {
+      "cardsCount": "{{n}} карт",
+      "drawCard": "Взять",
+      "pickColor": "Выберите цвет:",
+      "colors": {
+        "red": "Красный",
+        "yellow": "Жёлтый",
+        "green": "Зелёный",
+        "blue": "Синий"
+      }
+    },
+    "gartic": {
+      "drawingNow": "Рисует сейчас",
+      "yourWord": "Ваше слово",
+      "guessWord": "Угадайте",
+      "takeTurn": "Я рисую",
+      "nextWord": "Новое слово",
+      "solvedBanner": "🎉 {{name}} угадал! Слово: {{word}}",
+      "clear": "Очистить",
+      "guesses": "Догадки",
+      "waitingGuesses": "Ждём догадки...",
+      "typeGuessHint": "Введите догадку ниже!",
+      "gotIt": "угадал слово!",
+      "guessPlaceholder": "Ваш вариант...",
+      "send": "ОК"
+    },
+    "garticphone": {
+      "phases": {
+        "write": "Фраза",
+        "draw": "Рисунок",
+        "describe": "Догадка",
+        "album": "Альбом"
+      },
+      "waitingFriend": "Ждём друга...",
+      "waitingFriendDesc": "Следующий этап откроется автоматически.",
+      "writeTitle": "Придумайте смешную фразу:",
+      "writePlaceholder": "Например: капибара в костюме на скейте...",
+      "sendPhrase": "Отправить фразу",
+      "drawThis": "Нарисуйте это:",
+      "sendDrawing": "Отправить рисунок",
+      "describeTitle": "Что на этом рисунке?",
+      "describePlaceholder": "Опишите, что вы видите...",
+      "revealAlbum": "Показать альбом!",
+      "albumTitle": "📖 Альбом игры",
+      "stepWrote": "Написал",
+      "stepDrew": "Нарисовал",
+      "playAgain": "Ещё раз"
+    }
   }
 }

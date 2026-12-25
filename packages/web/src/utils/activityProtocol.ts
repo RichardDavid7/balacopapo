@@ -8,6 +8,10 @@ export type ActivityGameId =
   | 'battleship'
   | 'checkers'
   | 'chess'
+  | 'domino'
+  | 'uno'
+  | 'gartic'
+  | 'garticphone'
   | 'tetris'
   | 'snake'
   | 'plane1943'
@@ -18,6 +22,10 @@ const VALID_GAME_IDS = new Set<string>([
   'battleship',
   'checkers',
   'chess',
+  'domino',
+  'uno',
+  'gartic',
+  'garticphone',
   'tetris',
   'snake',
   'plane1943',
@@ -90,7 +98,7 @@ function isNonEmptyStr(v: unknown, maxLen = 128): v is string {
 }
 
 export function decodeActivityMessage(payload: Uint8Array): ActivityMessage | null {
-  if (payload.byteLength > 16384) return null;
+  if (payload.byteLength > 65536) return null;
   try {
     const parsed: unknown = JSON.parse(decoder.decode(payload));
     if (!parsed || typeof parsed !== 'object') return null;

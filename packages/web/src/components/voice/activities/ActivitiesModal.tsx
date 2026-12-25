@@ -7,10 +7,15 @@ import { TicTacToeGame } from './TicTacToeGame';
 import { BattleshipGame } from './BattleshipGame';
 import { CheckersGame } from './CheckersGame';
 import { ChessGame } from './ChessGame';
+import { DominoGame } from './DominoGame';
+import { UnoGame } from './UnoGame';
+import { GarticGame } from './GarticGame';
+import { GarticPhoneGame } from './GarticPhoneGame';
 import { TetrisGame } from './TetrisGame';
 import { SnakeGame } from './SnakeGame';
 import { Plane1943Game } from './Plane1943Game';
 import { Tank1990Game } from './Tank1990Game';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 interface GameMeta {
   id: ActivityGameId;
@@ -20,6 +25,10 @@ interface GameMeta {
 }
 
 const GAMES: readonly GameMeta[] = [
+  { id: 'domino', category: 'multiplayer', onlineMode: '1v1', icon: '🁣' },
+  { id: 'uno', category: 'multiplayer', onlineMode: '1v1', icon: '🃏' },
+  { id: 'gartic', category: 'multiplayer', onlineMode: '1v1', icon: '🎨' },
+  { id: 'garticphone', category: 'multiplayer', onlineMode: '1v1', icon: '📞' },
   { id: 'tictactoe', category: 'multiplayer', onlineMode: '1v1', icon: '⭕' },
   { id: 'battleship', category: 'multiplayer', onlineMode: '1v1', icon: '🚢' },
   { id: 'checkers', category: 'multiplayer', onlineMode: '1v1', icon: '🔴' },
@@ -63,6 +72,10 @@ export function ActivitiesModal() {
 
   const renderActiveGame = () => {
     switch (activeGameId) {
+      case 'domino': return <DominoGame />;
+      case 'uno': return <UnoGame />;
+      case 'gartic': return <GarticGame />;
+      case 'garticphone': return <GarticPhoneGame />;
       case 'tictactoe': return <TicTacToeGame />;
       case 'battleship': return <BattleshipGame />;
       case 'checkers': return <CheckersGame />;
@@ -287,13 +300,18 @@ export function ActivitiesModal() {
                     {t('voice:activities.arcade.callLeaderboard')}
                   </div>
                   {activeScores.map((entry, idx) => (
-                    <div key={entry.userId} className="flex items-center justify-between text-xs">
-                      <span className="text-txt-primary truncate">
-                        {/* i18n-check: allow-literal rank index */}
-                        {idx + 1}. {entry.userName}
-                      </span>
-                      <span className="font-semibold text-accent-amber tabular-nums">{entry.score}</span>
-                    </div>
+                    <PlayerAvatarCard
+                      key={entry.userId}
+                      userId={entry.userId}
+                      name={entry.userName}
+                      className="py-1.5 px-2.5"
+                      roleBadge={
+                        <span className="w-4 h-4 rounded-full bg-accent-amber text-zinc-950 text-[9px] font-black flex items-center justify-center ring-2 ring-surface-channel">
+                          {idx + 1}
+                        </span>
+                      }
+                      trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{entry.score}</span>}
+                    />
                   ))}
                 </div>
               )}

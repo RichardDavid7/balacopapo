@@ -720,7 +720,7 @@
     "resetOrder": "Resetar"
   },
   "activities": {
-    "title": "Atividades da Call",
+    "title": "Jogos da Call",
     "backToLobby": "Jogos",
     "activeInvites": "Partidas abertas nesta call",
     "inviteBy": "Criada por {{name}}",
@@ -732,10 +732,10 @@
     "waitingForOpponent": "Aguardando alguém da call entrar...",
     "matchVs": "{{host}} x {{guest}}",
     "categories": {
-      "multiplayer": "Multijogador 1v1",
-      "multiplayerDesc": "Desafie alguém da call em tempo real ou jogue contra o bot.",
-      "arcade": "Arcade Retrô",
-      "arcadeDesc": "Clássicos de antigamente com ranking ao vivo de pontuação na call."
+      "multiplayer": "Mesa, Cartas & Galera",
+      "multiplayerDesc": "Jogue online na call em tempo real ou contra o Bot.",
+      "arcade": "Fliperama & Co-op",
+      "arcadeDesc": "Clássicos retrô em co-op, arena online ou batalha 1v1 com placar da call."
     },
     "status": {
       "yourTurn": "Sua vez",
@@ -773,35 +773,51 @@
     "games": {
       "tictactoe": {
         "name": "Jogo da Velha",
-        "description": "Duelo rápido clássico 3x3."
+        "description": "Clássico 3×3 rápido com placar de rodadas."
       },
       "battleship": {
         "name": "Batalha Naval",
-        "description": "Afunde a frota inimiga no radar 8x8."
+        "description": "Afunde a frota inimiga antes que destruam seus navios."
       },
       "checkers": {
-        "name": "Damas",
-        "description": "Capturas clássicas e coroação de damas."
+        "name": "Jogo de Damas",
+        "description": "Capturas obrigatórias, coroação de dama e 1v1 na call."
       },
       "chess": {
         "name": "Xadrez",
-        "description": "Tabuleiro 8x8 completo com detecção de xeque."
+        "description": "Partida completa com aviso de xeque e peças capturadas."
       },
       "tetris": {
-        "name": "Blocos (Tetris)",
-        "description": "Encaixe as peças e limpe linhas."
+        "name": "Tetris Clássico",
+        "description": "Limpe linhas e mande blocos de lixo na Batalha 1v1."
       },
       "snake": {
-        "name": "Cobrinha (Snake)",
-        "description": "Coma as maçãs e cresça sem bater."
+        "name": "Cobrinha Neon (Slither)",
+        "description": "Arena neon multiplayer com turbo e cobra rival."
       },
       "plane1943": {
-        "name": "1943 Avião",
-        "description": "Tiro vertical clássico de avião sobre o oceano."
+        "name": "1943: Combate Aéreo",
+        "description": "Tiro de aviãozinho retrô em Co-op 2P com power-ups."
       },
       "tank1990": {
-        "name": "Tanque 1990",
-        "description": "Batalha clássica de tanques defendendo a base."
+        "name": "Tanquinho 1990",
+        "description": "Defenda a águia da base em Co-op 2P contra tanques inimigos."
+      },
+      "domino": {
+        "name": "Dominó",
+        "description": "Clássico de 28 pedras com compra do dormindo — 1v1 ou Bot."
+      },
+      "uno": {
+        "name": "UNO da Galera",
+        "description": "Cartas coloridas, +2, +4, Inverter, Coringa e botão UNO!"
+      },
+      "gartic": {
+        "name": "Desenha & Adivinha (Gartic)",
+        "description": "Desenhe ao vivo no quadro enquanto a galera tenta acertar a palavra."
+      },
+      "garticphone": {
+        "name": "Telefone Sem Fio (Gartic Phone)",
+        "description": "Invente uma frase, desenhe a do amigo e ria com o álbum final."
       }
     },
     "botLabel": "Robô",
@@ -810,6 +826,65 @@
     "playArena": "Arena Online",
     "playBattle": "Batalha 1v1",
     "playSolo": "Sozinho",
-    "onlineCount": "{{players}} na arena"
+    "onlineCount": "{{players}} na arena",
+    "domino": {
+      "tilesCount": "{{n}} pedras",
+      "boneyard": "Dormindo: {{n}}",
+      "emptyTable": "Mesa vazia — jogue qualquer pedra para começar!",
+      "chooseSide": "Escolha o lado da mesa:",
+      "leftEnd": "Esquerda ({{value}})",
+      "rightEnd": "Direita ({{value}})",
+      "yourHand": "Sua mão ({{n}}) · Rival: {{opp}}",
+      "draw": "Comprar pedra",
+      "pass": "Passar a vez"
+    },
+    "uno": {
+      "cardsCount": "{{n}} cartas",
+      "drawCard": "Comprar",
+      "pickColor": "Escolha a cor:",
+      "colors": {
+        "red": "Vermelho",
+        "yellow": "Amarelo",
+        "green": "Verde",
+        "blue": "Azul"
+      }
+    },
+    "gartic": {
+      "drawingNow": "Desenhando agora",
+      "yourWord": "Sua palavra",
+      "guessWord": "Adivinhe",
+      "takeTurn": "Minha vez de desenhar",
+      "nextWord": "Nova palavra",
+      "solvedBanner": "🎉 {{name}} acertou! A palavra era {{word}}",
+      "clear": "Limpar",
+      "guesses": "Palpites",
+      "waitingGuesses": "Aguardando os palpites da galera...",
+      "typeGuessHint": "Digite seu palpite abaixo!",
+      "gotIt": "acertou a palavra!",
+      "guessPlaceholder": "Seu palpite...",
+      "send": "Ir"
+    },
+    "garticphone": {
+      "phases": {
+        "write": "Frase",
+        "draw": "Desenho",
+        "describe": "Palpite",
+        "album": "Álbum"
+      },
+      "waitingFriend": "Aguardando seu amigo terminar...",
+      "waitingFriendDesc": "Assim que ele enviar, a próxima etapa abre automaticamente.",
+      "writeTitle": "Invente uma frase bem maluca:",
+      "writePlaceholder": "Ex: Uma capivara de terno andando de skate...",
+      "sendPhrase": "Enviar frase",
+      "drawThis": "Desenhe esta frase:",
+      "sendDrawing": "Enviar desenho",
+      "describeTitle": "O que diabos é esse desenho?",
+      "describePlaceholder": "Descreva o que você vê...",
+      "revealAlbum": "Revelar Álbum!",
+      "albumTitle": "📖 Álbum do Telefone Sem Fio",
+      "stepWrote": "Escreveu",
+      "stepDrew": "Desenhou",
+      "playAgain": "Nova rodada"
+    }
   }
 }

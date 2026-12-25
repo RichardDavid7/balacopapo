@@ -800,6 +800,22 @@
       "tank1990": {
         "name": "Panzer 1990",
         "description": "Klassische Panzerschlacht zum Schutz deiner Basis."
+      },
+      "domino": {
+        "name": "Domino",
+        "description": "Klassisches 28-Steine-Domino — 1v1 oder Bot."
+      },
+      "uno": {
+        "name": "UNO-Kartenspiel",
+        "description": "Farbkarten, +2, +4, Aussetzen, Richtungswechsel & UNO!"
+      },
+      "gartic": {
+        "name": "Zeichnen & Raten (Gartic)",
+        "description": "Zeichne live, während Freunde das Wort erraten."
+      },
+      "garticphone": {
+        "name": "Stille Post (Gartic Phone)",
+        "description": "Satz schreiben, zeichnen und das Album ansehen."
       }
     },
     "botLabel": "KI-Gegner",
@@ -808,6 +824,65 @@
     "playArena": "Online-Arena",
     "playBattle": "Duell 1v1",
     "playSolo": "Einzel",
-    "onlineCount": "{{players}} aktiv"
+    "onlineCount": "{{players}} aktiv",
+    "domino": {
+      "tilesCount": "{{n}} Steine",
+      "boneyard": "Stapel: {{n}}",
+      "emptyTable": "Leerer Tisch — lege einen beliebigen Stein!",
+      "chooseSide": "Seite wählen:",
+      "leftEnd": "Links ({{value}})",
+      "rightEnd": "Rechts ({{value}})",
+      "yourHand": "Deine Hand ({{n}}) · Gegner: {{opp}}",
+      "draw": "Stein ziehen",
+      "pass": "Passen"
+    },
+    "uno": {
+      "cardsCount": "{{n}} Karten",
+      "drawCard": "Ziehen",
+      "pickColor": "Farbe wählen:",
+      "colors": {
+        "red": "Rot",
+        "yellow": "Gelb",
+        "green": "Grün",
+        "blue": "Blau"
+      }
+    },
+    "gartic": {
+      "drawingNow": "Zeichnet gerade",
+      "yourWord": "Dein Wort",
+      "guessWord": "Errate",
+      "takeTurn": "Ich zeichne",
+      "nextWord": "Neues Wort",
+      "solvedBanner": "🎉 {{name}} hat es erraten! Wort: {{word}}",
+      "clear": "Leeren",
+      "guesses": "Tipps",
+      "waitingGuesses": "Warte auf Tipps...",
+      "typeGuessHint": "Gib unten deinen Tipp ein!",
+      "gotIt": "hat es erraten!",
+      "guessPlaceholder": "Tipp eingeben...",
+      "send": "Los"
+    },
+    "garticphone": {
+      "phases": {
+        "write": "Satz",
+        "draw": "Zeichnen",
+        "describe": "Raten",
+        "album": "Bilderbuch"
+      },
+      "waitingFriend": "Warte auf deinen Freund...",
+      "waitingFriendDesc": "Die nächste Phase startet automatisch.",
+      "writeTitle": "Schreibe einen lustigen Satz:",
+      "writePlaceholder": "z.B. Ein Capybara im Anzug auf einem Skateboard...",
+      "sendPhrase": "Satz senden",
+      "drawThis": "Zeichne das:",
+      "sendDrawing": "Zeichnung senden",
+      "describeTitle": "Was ist das für eine Zeichnung?",
+      "describePlaceholder": "Beschreibe, was du siehst...",
+      "revealAlbum": "Album zeigen!",
+      "albumTitle": "📖 Stille-Post-Album",
+      "stepWrote": "Schrieb",
+      "stepDrew": "Zeichnete",
+      "playAgain": "Neue Runde"
+    }
   }
 }

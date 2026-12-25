@@ -1622,53 +1622,55 @@ function UserAreaPanel({
           user={user}
         />
 
-        {/* Controls: Mute | Bigger central Audio/Presets chevron | Deafen | Settings */}
-        <div className="flex items-center gap-0.5">
-          {/* Mic */}
-          <button
-            onClick={onMicToggle}
-            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
-              (isSpaceMuted || isSpaceDeafened || isPermissionMuted) ? 'text-accent-amber cursor-not-allowed'
-                : isMuted || isDeafened ? 'text-txt-danger' : 'text-txt-tertiary hover:text-txt-primary'
-            }`}
-            title={(isPermissionMuted) ? t('spaces:sidebar.userArea.permissionMuted') : (isSpaceMuted || isSpaceDeafened) ? t('spaces:sidebar.userArea.spaceMuted') : isMuted ? t('spaces:sidebar.userArea.unmute') : t('spaces:sidebar.userArea.mute')}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
-              <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
-              {(isMuted || isDeafened || isSpaceMuted || isSpaceDeafened || isPermissionMuted) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
-            </svg>
-          </button>
+        {/* Controls: Unified audio pill [Mute | Expand | Deafen] + Settings */}
+        <div className="flex items-center gap-1">
+          <div className="inline-flex items-center rounded-[6px] bg-surface-base/75 border border-white/[0.06] overflow-hidden divide-x divide-white/[0.06]">
+            {/* Mic */}
+            <button
+              onClick={onMicToggle}
+              className={`w-7 h-7 flex items-center justify-center hover:bg-interactive-hover transition-colors ${
+                (isSpaceMuted || isSpaceDeafened || isPermissionMuted) ? 'text-accent-amber cursor-not-allowed'
+                  : isMuted || isDeafened ? 'text-txt-danger bg-txt-danger/10' : 'text-txt-tertiary hover:text-txt-primary'
+              }`}
+              title={(isPermissionMuted) ? t('spaces:sidebar.userArea.permissionMuted') : (isSpaceMuted || isSpaceDeafened) ? t('spaces:sidebar.userArea.spaceMuted') : isMuted ? t('spaces:sidebar.userArea.unmute') : t('spaces:sidebar.userArea.mute')}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
+                <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
+                {(isMuted || isDeafened || isSpaceMuted || isSpaceDeafened || isPermissionMuted) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
+              </svg>
+            </button>
 
-          {/* Unified Input / Output / Presets central chevron */}
-          <button
-            onClick={toggleAudioPanel}
-            className={`w-6 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
-              audioPanelOpen ? 'text-txt-primary bg-interactive-hover' : 'text-txt-tertiary hover:text-txt-primary'
-            }`}
-            title={t('spaces:sidebar.userArea.audioOptions')}
-            aria-label={t('spaces:sidebar.userArea.audioOptions')}
-            aria-expanded={audioPanelOpen}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform ${audioPanelOpen ? 'rotate-180' : ''}`}>
-              <path d="M7 10l5 5 5-5z" />
-            </svg>
-          </button>
+            {/* Unified Input / Output / Presets central chevron */}
+            <button
+              onClick={toggleAudioPanel}
+              className={`w-5 h-7 flex items-center justify-center hover:bg-interactive-hover transition-colors ${
+                audioPanelOpen ? 'text-txt-primary bg-interactive-hover' : 'text-txt-tertiary hover:text-txt-primary'
+              }`}
+              title={t('spaces:sidebar.userArea.audioOptions')}
+              aria-label={t('spaces:sidebar.userArea.audioOptions')}
+              aria-expanded={audioPanelOpen}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform ${audioPanelOpen ? 'rotate-180' : ''}`}>
+                <path d="M7 10l5 5 5-5z" />
+              </svg>
+            </button>
 
-          {/* Headphones */}
-          <button
-            onClick={onDeafenToggle}
-            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
-              isSpaceDeafened ? 'text-accent-amber cursor-not-allowed'
-                : isDeafened ? 'text-txt-danger' : 'text-txt-tertiary hover:text-txt-primary'
-            }`}
-            title={isSpaceDeafened ? t('spaces:sidebar.userArea.spaceDeafened') : isDeafened ? t('spaces:sidebar.userArea.undeafen') : t('spaces:sidebar.userArea.deafen')}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 3c-4.97 0-9 4.03-9 9v7c0 1.1.9 2 2 2h2v-7H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-2v7h2c1.1 0 2-.9 2-2v-7c0-4.97-4.03-9-9-9z" />
-              {(isDeafened || isSpaceDeafened) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
-            </svg>
-          </button>
+            {/* Headphones */}
+            <button
+              onClick={onDeafenToggle}
+              className={`w-7 h-7 flex items-center justify-center hover:bg-interactive-hover transition-colors ${
+                isSpaceDeafened ? 'text-accent-amber cursor-not-allowed'
+                  : isDeafened ? 'text-txt-danger bg-txt-danger/10' : 'text-txt-tertiary hover:text-txt-primary'
+              }`}
+              title={isSpaceDeafened ? t('spaces:sidebar.userArea.spaceDeafened') : isDeafened ? t('spaces:sidebar.userArea.undeafen') : t('spaces:sidebar.userArea.deafen')}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 3c-4.97 0-9 4.03-9 9v7c0 1.1.9 2 2 2h2v-7H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-2v7h2c1.1 0 2-.9 2-2v-7c0-4.97-4.03-9-9-9z" />
+                {(isDeafened || isSpaceDeafened) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
+              </svg>
+            </button>
+          </div>
 
           {/* Settings */}
           <button

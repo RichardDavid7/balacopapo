@@ -800,6 +800,22 @@
       "tank1990": {
         "name": "Tank 1990",
         "description": "Classic brick-arena tank battle defending your base."
+      },
+      "domino": {
+        "name": "Dominoes",
+        "description": "Classic 28-tile dominoes with boneyard draws — 1v1 or Bot."
+      },
+      "uno": {
+        "name": "UNO",
+        "description": "Color cards, +2, +4, Skip, Reverse, Wild & UNO callout!"
+      },
+      "gartic": {
+        "name": "Draw & Guess (Gartic)",
+        "description": "Draw live on the canvas while friends guess the secret word."
+      },
+      "garticphone": {
+        "name": "Gartic Phone",
+        "description": "Write a prompt, draw your friend's phrase, and reveal the album."
       }
     },
     "botLabel": "Bot",
@@ -808,6 +824,65 @@
     "playArena": "Online Arena",
     "playBattle": "Battle 1v1",
     "playSolo": "Solo",
-    "onlineCount": "{{players}} online"
+    "onlineCount": "{{players}} online",
+    "domino": {
+      "tilesCount": "{{n}} tiles",
+      "boneyard": "Boneyard: {{n}}",
+      "emptyTable": "Empty table — play any tile to start!",
+      "chooseSide": "Choose which end to place on:",
+      "leftEnd": "Left ({{value}})",
+      "rightEnd": "Right ({{value}})",
+      "yourHand": "Your hand ({{n}}) · Rival: {{opp}}",
+      "draw": "Draw tile",
+      "pass": "Pass turn"
+    },
+    "uno": {
+      "cardsCount": "{{n}} cards",
+      "drawCard": "Draw",
+      "pickColor": "Pick a color:",
+      "colors": {
+        "red": "Red",
+        "yellow": "Yellow",
+        "green": "Green",
+        "blue": "Blue"
+      }
+    },
+    "gartic": {
+      "drawingNow": "Drawing now",
+      "yourWord": "Your word",
+      "guessWord": "Guess word",
+      "takeTurn": "Take turn drawing",
+      "nextWord": "Next word",
+      "solvedBanner": "🎉 {{name}} guessed it! The word was {{word}}",
+      "clear": "Clear",
+      "guesses": "Guesses",
+      "waitingGuesses": "Waiting for guesses...",
+      "typeGuessHint": "Type your guess below!",
+      "gotIt": "guessed the word!",
+      "guessPlaceholder": "Type a guess...",
+      "send": "Send"
+    },
+    "garticphone": {
+      "phases": {
+        "write": "Write",
+        "draw": "Draw",
+        "describe": "Guess",
+        "album": "Album"
+      },
+      "waitingFriend": "Waiting for your friend...",
+      "waitingFriendDesc": "The next stage will open automatically once they submit.",
+      "writeTitle": "Write a funny prompt:",
+      "writePlaceholder": "e.g. A capybara in a suit skateboarding...",
+      "sendPhrase": "Send prompt",
+      "drawThis": "Draw this prompt:",
+      "sendDrawing": "Send drawing",
+      "describeTitle": "What is this drawing?",
+      "describePlaceholder": "Describe what you see...",
+      "revealAlbum": "Reveal Album!",
+      "albumTitle": "📖 Telephone Album",
+      "stepWrote": "Wrote",
+      "stepDrew": "Drew",
+      "playAgain": "Play again"
+    }
   }
 }

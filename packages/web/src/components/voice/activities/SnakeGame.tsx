@@ -6,6 +6,7 @@ import {
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 const GRID = 26;
 const CELL = 16;
@@ -371,26 +372,32 @@ export function SnakeGame() {
   }, [isOnline, myColorIdx, myPalette, reportScore, runId, sendMove, session?.role, userId, userName]);
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1">
-      <div className="flex items-center justify-between w-full max-w-[416px] text-xs gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            className="w-3 h-3 rounded-full shrink-0"
-            style={{ backgroundColor: myPalette.body }}
-          />
-          <span className="font-semibold text-txt-primary tabular-nums">
-            {t('activities.arcade.score', { value: score })}
-          </span>
-          {isOnline && (
-            <span className="px-1.5 py-0.5 rounded bg-status-online/15 text-status-online text-[10px] font-semibold">
-              {t('activities.onlineCount', { players: peerCount + 1 })}
-            </span>
-          )}
-        </div>
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[416px]">
+      <div className="flex items-center gap-2 w-full">
+        <PlayerAvatarCard
+          userId={userId}
+          name={userName}
+          active={!gameOver}
+          className="flex-1"
+          roleBadge={
+            <span
+              className="w-3.5 h-3.5 rounded-full ring-2 ring-surface-channel"
+              style={{ backgroundColor: myPalette.body }}
+            />
+          }
+          subtitle={t('activities.arcade.score', { value: score })}
+          trailing={
+            isOnline ? (
+              <span className="px-1.5 py-0.5 rounded bg-status-online/15 text-status-online text-[10px] font-semibold">
+                {t('activities.onlineCount', { players: peerCount + 1 })}
+              </span>
+            ) : undefined
+          }
+        />
         <button
           type="button"
           onClick={restart}
-          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
+          className="px-3 py-2 rounded-xl bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs text-txt-primary font-medium shrink-0"
         >
           {t('activities.restart')}
         </button>

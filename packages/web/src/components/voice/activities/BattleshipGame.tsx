@@ -6,6 +6,7 @@ import {
   subscribeActivityReset,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 const SIZE = 8;
 
@@ -256,8 +257,50 @@ export function BattleshipGame() {
           ? t('activities.status.yourTurn')
           : t('activities.status.opponentTurn');
 
+  const myDisplayName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'You');
+  const opponentId = isSolo ? null : (session?.role === 'host' ? session.guestId : session?.hostId);
+  const opponentName = isSolo
+    ? t('activities.botLabel')
+    : (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')));
+
   return (
     <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[600px]">
+      {/* Player cards with avatar + name + remaining ships */}
+      <div className="grid grid-cols-2 gap-2.5 w-full">
+        <PlayerAvatarCard
+          userId={userId}
+          name={myDisplayName}
+          active={!winner && myTurn}
+          accentClass="bg-accent-primary/15 border-accent-primary/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-sky-500 text-[9px] flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
+              🚢
+            </span>
+          }
+          trailing={
+            <span className="text-xs font-bold text-txt-secondary tabular-nums">
+              {FLEET_DEFS.length - sunkMyShipIds.size}/{FLEET_DEFS.length}
+            </span>
+          }
+        />
+        <PlayerAvatarCard
+          userId={opponentId}
+          isBot={isSolo}
+          name={opponentName}
+          active={!winner && !myTurn}
+          accentClass="bg-accent-amber/15 border-accent-amber/60"
+          roleBadge={
+            <span className="w-4 h-4 rounded-full bg-rose-500 text-[9px] flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
+              🎯
+            </span>
+          }
+          trailing={
+            <span className="text-xs font-bold text-txt-secondary tabular-nums">
+              {FLEET_DEFS.length - sunkEnemyShipIds.size}/{FLEET_DEFS.length}
+            </span>
+          }
+        />
+      </div>
       <div className="flex items-center justify-between w-full gap-2">
         <span
           className={`text-sm font-semibold ${

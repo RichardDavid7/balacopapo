@@ -6,6 +6,7 @@ import {
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { TouchDPad } from './TouchDPad';
+import { PlayerAvatarCard } from './PlayerAvatarBadge';
 
 const COLS = 10;
 const ROWS = 20;
@@ -303,8 +304,34 @@ export function TetrisGame() {
     };
   }, [isBattle, reportScore, runId, sendMove, userId, userName]);
 
+  const opponentId = isBattle ? (session?.role === 'host' ? session.guestId : session?.hostId) : null;
+  const opponentLabel = isBattle
+    ? (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')))
+    : null;
+
   return (
-    <div className="flex flex-col items-center gap-3 py-1">
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[400px]">
+      {isBattle && (
+        <div className="grid grid-cols-2 gap-2 w-full">
+          <PlayerAvatarCard
+            userId={userId}
+            name={userName}
+            active={!gameOver}
+            subtitle={t('activities.arcade.score', { value: score })}
+          />
+          <PlayerAvatarCard
+            userId={opponentId}
+            name={opponentStatus?.name ?? opponentLabel ?? t('activities.waitingShort')}
+            active={Boolean(opponentStatus)}
+            accentClass="bg-accent-amber/15 border-accent-amber/60"
+            subtitle={
+              opponentStatus
+                ? `${t('activities.arcade.score', { value: opponentStatus.score })} · ${t('activities.tetris.lines', { value: opponentStatus.lines })}`
+                : t('activities.waitingShort')
+            }
+          />
+        </div>
+      )}
       <div className="flex items-start gap-4">
         <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">
           <canvas ref={canvasRef} width={COLS * CELL} height={ROWS * CELL} className="block" />
