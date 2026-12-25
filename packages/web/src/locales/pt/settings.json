@@ -226,7 +226,9 @@
           "name": "Ambiente Barulhento",
           "description": "Porta de voz mais forte com RNNoise e volume de saída elevado para locais ruidosos."
         }
-      }
+      },
+      "hideBuiltIn": "Ocultar padrões",
+      "showBuiltIn": "Mostrar padrões"
     }
   },
   "nav": {

@@ -226,7 +226,9 @@
           "name": "Noisy Room",
           "description": "Aggressive voice gate with RNNoise and louder output for busy environments."
         }
-      }
+      },
+      "hideBuiltIn": "Hide defaults",
+      "showBuiltIn": "Show defaults"
     }
   },
   "nav": {

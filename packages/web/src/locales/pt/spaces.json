@@ -742,7 +742,8 @@
       "undeafen": "Desfazer ensurdecimento",
       "spaceMuted": "Silenciado no grupo",
       "spaceDeafened": "Ensurdecido no grupo",
-      "permissionMuted": "Silenciado (sem permissão para falar)"
+      "permissionMuted": "Silenciado (sem permissão para falar)",
+      "audioOptions": "Áudio e Presets"
     },
     "dmUnreadMessages_one": "{{count}} mensagem direta não lida",
     "dmUnreadMessages_many": "{{count}} mensagens diretas não lidas",

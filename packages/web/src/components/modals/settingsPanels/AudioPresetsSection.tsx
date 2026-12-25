@@ -11,6 +11,8 @@ export function AudioPresetsSection() {
   const { t } = useTranslation(['settings', 'common']);
   const customPresets = useAudioPresetStore((s) => s.customPresets);
   const activePresetId = useAudioPresetStore((s) => s.activePresetId);
+  const hideBuiltInPresets = useAudioPresetStore((s) => s.hideBuiltInPresets);
+  const setHideBuiltInPresets = useAudioPresetStore((s) => s.setHideBuiltInPresets);
   const applyPreset = useAudioPresetStore((s) => s.applyPreset);
   const saveCurrentAsPreset = useAudioPresetStore((s) => s.saveCurrentAsPreset);
   const deleteCustomPreset = useAudioPresetStore((s) => s.deleteCustomPreset);
@@ -43,15 +45,26 @@ export function AudioPresetsSection() {
           <p className="text-xs text-txt-tertiary leading-relaxed">
             {t('settings:voice.presets.description')}
           </p>
-          {!creating && (
+          <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
-              onClick={() => setCreating(true)}
-              className="flex-shrink-0 px-2.5 py-1.5 rounded-md bg-accent-primary/15 hover:bg-accent-primary/25 text-accent-primary text-xs font-medium transition-colors"
+              onClick={() => setHideBuiltInPresets(!hideBuiltInPresets)}
+              className="px-2.5 py-1.5 rounded-md bg-surface-base hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium transition-colors"
             >
-              {t('settings:voice.presets.saveCurrent')}
+              {hideBuiltInPresets
+                ? t('settings:voice.presets.showBuiltIn')
+                : t('settings:voice.presets.hideBuiltIn')}
             </button>
-          )}
+            {!creating && (
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="px-2.5 py-1.5 rounded-md bg-accent-primary/15 hover:bg-accent-primary/25 text-accent-primary text-xs font-medium transition-colors"
+              >
+                {t('settings:voice.presets.saveCurrent')}
+              </button>
+            )}
+          </div>
         </div>
 
         {creating && (
@@ -93,42 +106,44 @@ export function AudioPresetsSection() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2">
-          {BUILTIN_AUDIO_PRESETS.map((preset) => {
-            const active = activePresetId === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                aria-pressed={active}
-                className={`text-left p-2.5 rounded-lg border transition-colors ${
-                  active
-                    ? 'bg-accent-primary/15 border-accent-primary/60 text-txt-primary'
-                    : 'bg-surface-base/70 border-white/[0.05] hover:bg-interactive-hover text-txt-primary'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium truncate">
-                    {preset.builtInKey
-                      ? t(`settings:voice.presets.builtin.${preset.builtInKey}.name`)
-                      : preset.name}
-                  </span>
-                  {active && (
-                    <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-accent-primary text-white">
-                      {t('settings:voice.presets.active')}
+        {!hideBuiltInPresets && (
+          <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2">
+            {BUILTIN_AUDIO_PRESETS.map((preset) => {
+              const active = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  aria-pressed={active}
+                  className={`text-left p-2.5 rounded-lg border transition-colors ${
+                    active
+                      ? 'bg-accent-primary/15 border-accent-primary/60 text-txt-primary'
+                      : 'bg-surface-base/70 border-white/[0.05] hover:bg-interactive-hover text-txt-primary'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium truncate">
+                      {preset.builtInKey
+                        ? t(`settings:voice.presets.builtin.${preset.builtInKey}.name`)
+                        : preset.name}
                     </span>
-                  )}
-                </div>
-                {preset.builtInKey && (
-                  <div className="text-[11px] text-txt-tertiary mt-0.5 line-clamp-2">
-                    {t(`settings:voice.presets.builtin.${preset.builtInKey}.description`)}
+                    {active && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-accent-primary text-white">
+                        {t('settings:voice.presets.active')}
+                      </span>
+                    )}
                   </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+                  {preset.builtInKey && (
+                    <div className="text-[11px] text-txt-tertiary mt-0.5 line-clamp-2">
+                      {t(`settings:voice.presets.builtin.${preset.builtInKey}.description`)}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {customPresets.length > 0 && (
           <div className="pt-2 border-t border-white/[0.05] space-y-1.5">

@@ -734,7 +734,8 @@
       "undeafen": "Undeafen",
       "spaceMuted": "Space Muted",
       "spaceDeafened": "Space Deafened",
-      "permissionMuted": "Muted (No Speak Permission)"
+      "permissionMuted": "Muted (No Speak Permission)",
+      "audioOptions": "Audio & Presets"
     },
     "dmUnreadMessages_one": "{{count}} unread direct message",
     "dmUnreadMessages_other": "{{count}} unread direct messages",

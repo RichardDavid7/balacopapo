@@ -53,10 +53,6 @@ const DEVICE_KIND_KEYS = {
 export function VoicePanel() {
   const { t } = useTranslation(['settings', 'common']);
   const f = useFormatters();
-  const echoCancellation = useVoiceStore((s) => s.echoCancellation);
-  const autoGainControl = useVoiceStore((s) => s.autoGainControl);
-  const setEchoCancellation = useVoiceStore((s) => s.setEchoCancellation);
-  const setAutoGainControl = useVoiceStore((s) => s.setAutoGainControl);
   const soundEffectVolume = useVoiceStore((s) => s.soundEffectVolume);
   const setSoundEffectVolume = useVoiceStore((s) => s.setSoundEffectVolume);
   const sfxVolumeSnap = useUnityVolumeSnap();
@@ -407,7 +403,13 @@ export function VoicePanel() {
               </div>
               <Toggle
                 enabled={audioBitrateAuto}
-                onChange={setAudioBitrateAuto}
+                onChange={(next) => {
+                  if (!next) {
+                    const seeded = Math.min(effectiveMaxBitrate, Math.max(MIN_AUDIO_BITRATE_KBPS, effectiveAutoBitrate));
+                    setAudioBitrate(seeded);
+                  }
+                  setAudioBitrateAuto(next);
+                }}
                 ariaLabel={t('settings:voice.opus.bitrate.autoLabel')}
               />
             </div>
@@ -562,34 +564,6 @@ export function VoicePanel() {
                 background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${(streamBufferMs / MAX_JITTER_BUFFER_MS) * 100}%, rgb(var(--interactive-muted)) ${(streamBufferMs / MAX_JITTER_BUFFER_MS) * 100}%, rgb(var(--interactive-muted)) 100%)`,
               }}
             />
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div className="text-[11px] font-semibold text-txt-tertiary uppercase tracking-wider mb-1.5">
-          {t('settings:voice.processing.sectionTitle')}
-        </div>
-        <div className="rounded-lg bg-white/[0.03] border border-white/[0.04] p-3.5">
-          {musicAllowed && audioMode === 'music' ? (
-            <p className="text-xs text-accent-amber mb-2">{t('settings:voice.opus.bypassNoticeMusic')}</p>
-          ) : stereoAllowed && audioStereo ? (
-            <p className="text-xs text-txt-tertiary mb-2">{t('settings:voice.opus.bypassNoticeStereo')}</p>
-          ) : null}
-          <div className="flex items-center justify-between py-2">
-            <div className="flex-1 mr-4">
-              <div className="text-sm text-txt-primary">{t('settings:voice.processing.echoCancellation.label')}</div>
-              <div className="text-xs text-txt-tertiary">{t('settings:voice.processing.echoCancellation.description')}</div>
-            </div>
-            <Toggle enabled={echoCancellation} onChange={setEchoCancellation} />
-          </div>
-
-          <div className="flex items-center justify-between py-2">
-            <div className="flex-1 mr-4">
-              <div className="text-sm text-txt-primary">{t('settings:voice.processing.autoGain.label')}</div>
-              <div className="text-xs text-txt-tertiary">{t('settings:voice.processing.autoGain.description')}</div>
-            </div>
-            <Toggle enabled={autoGainControl} onChange={setAutoGainControl} />
           </div>
         </div>
       </div>

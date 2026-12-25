@@ -591,6 +591,11 @@ export function AppLayout() {
       <SoundController />
       <GlobalAudioRenderer />
       <CameraPreviewModal />
+      {activitiesModalOpen && (
+        <Suspense fallback={null}>
+          <ActivitiesModal />
+        </Suspense>
+      )}
       <GlobalReportModal />
       <P2PTransferTray />
       <RemoteControlBanner />

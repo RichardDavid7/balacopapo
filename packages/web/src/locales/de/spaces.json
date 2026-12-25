@@ -734,7 +734,8 @@
       "undeafen": "Ton einschalten",
       "spaceMuted": "Im Space stummgeschaltet",
       "spaceDeafened": "Ton im Space ausgeschaltet",
-      "permissionMuted": "Stummgeschaltet (keine Sprechberechtigung)"
+      "permissionMuted": "Stummgeschaltet (keine Sprechberechtigung)",
+      "audioOptions": "Audio & Profile"
     },
     "dmUnreadMessages_one": "{{count}} ungelesene Direktnachricht",
     "dmUnreadMessages_other": "{{count}} ungelesene Direktnachrichten",

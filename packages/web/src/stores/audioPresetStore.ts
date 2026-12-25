@@ -106,6 +106,7 @@ export const BUILTIN_AUDIO_PRESETS: readonly AudioPreset[] = [
 
 const STORAGE_KEY = 'backspace_audio_presets_v1';
 const ACTIVE_KEY = 'backspace_audio_preset_active_v1';
+const HIDE_BUILTIN_KEY = 'backspace_audio_preset_hide_builtin_v1';
 
 function loadCustomPresets(): AudioPreset[] {
   try {
@@ -152,9 +153,27 @@ function saveActivePresetId(id: string | null) {
   }
 }
 
+function loadHideBuiltIn(): boolean {
+  try {
+    return localStorage.getItem(HIDE_BUILTIN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveHideBuiltIn(hide: boolean) {
+  try {
+    localStorage.setItem(HIDE_BUILTIN_KEY, hide ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
 interface AudioPresetState {
   customPresets: AudioPreset[];
   activePresetId: string | null;
+  hideBuiltInPresets: boolean;
+  setHideBuiltInPresets: (hide: boolean) => void;
   applyPreset: (preset: AudioPreset) => void;
   saveCurrentAsPreset: (name: string) => AudioPreset | null;
   deleteCustomPreset: (id: string) => void;
@@ -163,6 +182,12 @@ interface AudioPresetState {
 export const useAudioPresetStore = create<AudioPresetState>((set, get) => ({
   customPresets: loadCustomPresets(),
   activePresetId: loadActivePresetId(),
+  hideBuiltInPresets: loadHideBuiltIn(),
+
+  setHideBuiltInPresets: (hide) => {
+    saveHideBuiltIn(hide);
+    set({ hideBuiltInPresets: hide });
+  },
 
   applyPreset: (preset) => {
     const vs = useVoiceStore.getState();

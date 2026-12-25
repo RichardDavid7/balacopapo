@@ -226,7 +226,9 @@
           "name": "Laute Umgebung",
           "description": "Stärkeres Voice-Gate mit RNNoise und höherer Ausgabelautstärke."
         }
-      }
+      },
+      "hideBuiltIn": "Standard ausblenden",
+      "showBuiltIn": "Standard anzeigen"
     }
   },
   "nav": {

@@ -14,6 +14,7 @@ import { VoiceControls } from '../voice/VoiceControls';
 import { MusicMiniPlayer } from '../voice/MusicMiniPlayer';
 import { useAutoIdle } from '../../hooks/useAutoIdle';
 import { useVoiceStore, isInVoiceRoom } from '../../stores/voiceStore';
+import { BUILTIN_AUDIO_PRESETS, useAudioPresetStore } from '../../stores/audioPresetStore';
 import { Avatar } from '../ui/Avatar';
 import { StatusPickerPopover } from '../ui/StatusPickerPopover';
 import { Mascot } from '../ui/Mascot';
@@ -1205,9 +1206,14 @@ function UserAreaPanel({
   onDeafenToggle: () => void;
   onSettingsClick: (tab?: UserSettingsTab) => void;
 }) {
-  const { t } = useTranslation(['spaces', 'common', 'admin']);
-  const [openPanel, setOpenPanel] = useState<'input' | 'output' | null>(null);
+  const { t } = useTranslation(['spaces', 'common', 'admin', 'settings']);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
   const [statusPickerOpen, setStatusPickerOpen] = useState(false);
+  const customPresets = useAudioPresetStore((s) => s.customPresets);
+  const activePresetId = useAudioPresetStore((s) => s.activePresetId);
+  const hideBuiltInPresets = useAudioPresetStore((s) => s.hideBuiltInPresets);
+  const setHideBuiltInPresets = useAudioPresetStore((s) => s.setHideBuiltInPresets);
+  const applyPreset = useAudioPresetStore((s) => s.applyPreset);
   const profileBoxRef = useRef<HTMLButtonElement>(null);
   const inputDeviceId = useVoiceStore((s) => s.inputDeviceId);
   const outputDeviceId = useVoiceStore((s) => s.outputDeviceId);
@@ -1240,9 +1246,9 @@ function UserAreaPanel({
   const inputSnapBypassRef = useRef(false);
   const outputSnapBypassRef = useRef(false);
 
-  // Start mic level monitoring when input panel opens
+  // Start mic level monitoring when audio panel opens
   useEffect(() => {
-    if (openPanel !== 'input') {
+    if (!audioPanelOpen) {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       analyserRef.current = null;
       setMicLevel(0);
@@ -1276,12 +1282,12 @@ function UserAreaPanel({
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       analyserRef.current = null;
     };
-  }, [openPanel]);
+  }, [audioPanelOpen]);
 
   useEffect(() => {
     const handleClick = (e: MouseEvent | TouchEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        setOpenPanel(null);
+        setAudioPanelOpen(false);
         setShowInputDeviceList(false);
         setShowOutputDeviceList(false);
       }
@@ -1294,20 +1300,16 @@ function UserAreaPanel({
     };
   }, []);
 
-  const togglePanel = (panel: 'input' | 'output') => {
-    if (openPanel === panel) {
-      setOpenPanel(null);
-    } else {
-      setOpenPanel(panel);
+  const toggleAudioPanel = () => {
+    setAudioPanelOpen((prev) => {
+      const next = !prev;
       setShowInputDeviceList(false);
       setShowOutputDeviceList(false);
-      // Resume the AudioContext only when opening the input panel with an
-      // active mic stream so the mic-level meter starts measuring without
-      // waking the audio interface while idle.
-      if (panel === 'input' && AudioManager.getInstance().hasActiveStream()) {
+      if (next && AudioManager.getInstance().hasActiveStream()) {
         AudioManager.getInstance().resumeContext();
       }
-    }
+      return next;
+    });
   };
 
   const selectInput = (deviceId: string) => {
@@ -1332,27 +1334,80 @@ function UserAreaPanel({
   const micBars = 20;
   const activeBars = Math.round(micLevel * micBars * (inputVolume / 100));
 
+  const visiblePresets = hideBuiltInPresets
+    ? customPresets
+    : [...BUILTIN_AUDIO_PRESETS, ...customPresets];
+
   return (
     <div className="relative" ref={panelRef}>
-      {/* Input settings panel */}
-      {openPanel === 'input' && (
-        <div className="absolute bottom-full left-0 right-0 mb-0 bg-surface-channel rounded-t-lg shadow-lg z-[150] border-t border-x border-border-hard">
+      {/* Unified Input, Output & Presets panel */}
+      {audioPanelOpen && (
+        <div className="absolute bottom-full left-0 right-0 mb-0 bg-surface-channel rounded-t-lg shadow-lg z-[150] border-t border-x border-border-hard max-h-[min(75*var(--app-vh),540px)] overflow-y-auto">
+          {/* Quick Audio Presets */}
+          <div className="px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
+                {t('settings:voice.presets.sectionTitle')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setHideBuiltInPresets(!hideBuiltInPresets)}
+                className="text-[11px] text-txt-tertiary hover:text-txt-primary transition-colors"
+              >
+                {hideBuiltInPresets
+                  ? t('settings:voice.presets.showBuiltIn')
+                  : t('settings:voice.presets.hideBuiltIn')}
+              </button>
+            </div>
+            {visiblePresets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {visiblePresets.map((preset) => {
+                  const active = activePresetId === preset.id;
+                  const label = preset.builtInKey
+                    ? t(`settings:voice.presets.builtin.${preset.builtInKey}.name`)
+                    : preset.name;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset)}
+                      aria-pressed={active}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors truncate max-w-[140px] ${
+                        active
+                          ? 'bg-accent-primary text-white'
+                          : 'bg-surface-base text-txt-secondary hover:text-txt-primary hover:bg-interactive-hover'
+                      }`}
+                      title={label}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="mx-3.5 border-t border-border-soft" />
+
           {/* Input Device */}
           <div className="relative">
             <button
-              onClick={() => setShowInputDeviceList(!showInputDeviceList)}
-              className="w-full px-4 py-3 flex items-center justify-between hover:bg-interactive-hover transition-colors"
+              onClick={() => {
+                setShowInputDeviceList((v) => !v);
+                setShowOutputDeviceList(false);
+              }}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-interactive-hover transition-colors"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-[15px] font-semibold text-txt-primary text-left">{t('spaces:sidebar.userArea.inputDevice')}</div>
-                <div className="text-[13px] text-txt-tertiary truncate text-left">{selectedInputLabel}</div>
+                <div className="text-[13px] font-semibold text-txt-primary text-left">{t('spaces:sidebar.userArea.inputDevice')}</div>
+                <div className="text-[12px] text-txt-tertiary truncate text-left">{selectedInputLabel}</div>
               </div>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary flex-shrink-0 ml-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className={`text-txt-tertiary flex-shrink-0 ml-2 transition-transform ${showInputDeviceList ? 'rotate-90' : ''}`}>
                 <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
               </svg>
             </button>
             {showInputDeviceList && (
-              <div className="bg-surface-base rounded-lg shadow-lg mx-2 mb-2 py-1 border border-border-hard max-h-64 overflow-y-auto">
+              <div className="bg-surface-base rounded-lg shadow-lg mx-2 mb-2 py-1 border border-border-hard max-h-48 overflow-y-auto">
                 {permState !== 'granted' && (
                   <div className="px-3 py-2 text-[12px] text-txt-tertiary">
                     {t('spaces:sidebar.userArea.microphonePermission')}{' '}
@@ -1385,163 +1440,155 @@ function UserAreaPanel({
             )}
           </div>
 
-          <div className="mx-4 border-t border-border-soft" />
+          {/* Input Volume + Mic meter */}
+          <div className="px-3.5 pb-2.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[12px] text-txt-secondary">{t('spaces:sidebar.userArea.inputVolume')}</span>
+              <span className="text-[11px] text-txt-tertiary tabular-nums">{t('common:units.percent', { value: inputVolume })}</span>
+            </div>
+            <div className="relative flex items-center">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
+              />
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={inputVolume}
+                onPointerDown={() => { inputSnapBypassRef.current = false; }}
+                onKeyDown={(e) => {
+                  if (ARROW_STEP_KEYS.has(e.key)) {
+                    inputSnapBypassRef.current = true;
+                  }
+                }}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  const bypass = inputSnapBypassRef.current;
+                  inputSnapBypassRef.current = false;
+                  storeSetInputVolume(snapVolumeTo100(raw, bypass));
+                }}
+                onDoubleClick={() => storeSetInputVolume(100)}
+                className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer accent-accent-primary bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                style={{
+                  background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+                }}
+              />
+            </div>
+            <div className="flex items-center gap-[3px] mt-2">
+              {Array.from({ length: micBars }).map((_, i) => (
+                <div
+                  key={i}
+                  className={`flex-1 h-[5px] rounded-[1px] transition-colors duration-75 ${
+                    i < activeBars ? 'bg-txt-tertiary' : 'bg-interactive-muted'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
 
-                      {/* Input Volume */}
-                      <div className="px-4 py-3">
-                        <div className="text-[15px] font-semibold text-txt-primary mb-2">{t('spaces:sidebar.userArea.inputVolume')}</div>
-                        <div className="relative flex items-center">
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
-                          />
-                          <input
-                            type="range"
-                            min={0}
-                            max={200}
-                            value={inputVolume}
-                            onPointerDown={() => { inputSnapBypassRef.current = false; }}
-                            onKeyDown={(e) => {
-                              if (ARROW_STEP_KEYS.has(e.key)) {
-                                inputSnapBypassRef.current = true;
-                              }
-                            }}
-                            onChange={(e) => {
-                              const raw = Number(e.target.value);
-                              const bypass = inputSnapBypassRef.current;
-                              inputSnapBypassRef.current = false;
-                              storeSetInputVolume(snapVolumeTo100(raw, bypass));
-                            }}
-                            onDoubleClick={() => storeSetInputVolume(100)}
-                            className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer accent-accent-primary bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-                            style={{
-                              background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) ${inputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-                            }}
-                          />
-                        </div>
-                        {/* Mic level meter */}
-                        <div className="flex items-center gap-[3px] mt-2.5">
-                          {Array.from({ length: micBars }).map((_, i) => (
-                            <div
-                              key={i}
-                              className={`flex-1 h-[6px] rounded-[1px] transition-colors duration-75 ${
-                                i < activeBars ? 'bg-txt-tertiary' : 'bg-interactive-muted'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                      </div>
-          
-                      <div className="mx-4 border-t border-border-soft" />
-          
-                      {/* Voice Settings link */}
-                      <button
-                        onClick={() => onSettingsClick('voice')}
-                        className="w-full px-4 py-3 flex items-center justify-between hover:bg-interactive-hover transition-colors"
-                      >
-                        <span className="text-[15px] font-semibold text-txt-primary">{t('spaces:sidebar.userArea.voiceSettings')}</span>
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary">
-                          <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
-                        </svg>
-                      </button>
-                    </div>
-                  )}
-          
-                  {/* Output settings panel */}
-                  {openPanel === 'output' && (
-                    <div className="absolute bottom-full left-0 right-0 mb-0 bg-surface-channel rounded-t-lg shadow-lg z-[150] border-t border-x border-border-hard">
-                      {/* Output Device */}
-                      <div className="relative">
-                        <button
-                          onClick={() => setShowOutputDeviceList(!showOutputDeviceList)}
-                          className="w-full px-4 py-3 flex items-center justify-between hover:bg-interactive-hover transition-colors"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[15px] font-semibold text-txt-primary text-left">{t('spaces:sidebar.userArea.outputDevice')}</div>
-                            <div className="text-[13px] text-txt-tertiary truncate text-left">{selectedOutputLabel}</div>
-                          </div>
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary flex-shrink-0 ml-2">
-                            <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
-                          </svg>
-                        </button>
-                        {showOutputDeviceList && (
-                          <div className="bg-surface-base rounded-lg shadow-lg mx-2 mb-2 py-1 border border-border-hard max-h-64 overflow-y-auto">
-                            {permState !== 'granted' && (
-                              <div className="px-3 py-2 text-[12px] text-txt-tertiary">
-                                {t('spaces:sidebar.userArea.audioPermission')}{' '}
-                                <button
-                                  onClick={() => { requestPermission().catch(() => {}); }}
-                                  className="underline text-accent-primary"
-                                >
-                                  {t('spaces:sidebar.userArea.enable')}
-                                </button>
-                              </div>
-                            )}
-                            {permState === 'granted' && (
-                              <>
-                                <DropdownItem
-                                  label={systemDefaultLabel}
-                                  active={outputDeviceId === 'default'}
-                                  onClick={() => selectOutput('default')}
-                                />
-                                {selectableOutputDevices.map(d => (
-                                  <DropdownItem
-                                    key={d.deviceId}
-                                    label={outputLabels.get(d.deviceId) ?? d.deviceId}
-                                    active={outputDeviceId === d.deviceId}
-                                    onClick={() => selectOutput(d.deviceId)}
-                                  />
-                                ))}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-          
-                      <div className="mx-4 border-t border-border-soft" />
-          
-                      {/* Output Volume */}
-                      <div className="px-4 py-3">
-                        <div className="text-[15px] font-semibold text-txt-primary mb-2">{t('spaces:sidebar.userArea.outputVolume')}</div>
-                        <div className="relative flex items-center">
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
-                          />
-                          <input
-                            type="range"
-                            min={0}
-                            max={200}
-                            value={outputVolume}
-                            onPointerDown={() => { outputSnapBypassRef.current = false; }}
-                            onKeyDown={(e) => {
-                              if (ARROW_STEP_KEYS.has(e.key)) {
-                                outputSnapBypassRef.current = true;
-                              }
-                            }}
-                            onChange={(e) => {
-                              const raw = Number(e.target.value);
-                              const bypass = outputSnapBypassRef.current;
-                              outputSnapBypassRef.current = false;
-                              storeSetOutputVolume(snapVolumeTo100(raw, bypass));
-                            }}
-                            onDoubleClick={() => storeSetOutputVolume(100)}
-                            className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
-                            style={{
-                              background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
-                            }}
-                          />
-                        </div>
-                      </div>
-          <div className="mx-4 border-t border-border-soft" />
+          <div className="mx-3.5 border-t border-border-soft" />
+
+          {/* Output Device */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowOutputDeviceList((v) => !v);
+                setShowInputDeviceList(false);
+              }}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-interactive-hover transition-colors"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-txt-primary text-left">{t('spaces:sidebar.userArea.outputDevice')}</div>
+                <div className="text-[12px] text-txt-tertiary truncate text-left">{selectedOutputLabel}</div>
+              </div>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className={`text-txt-tertiary flex-shrink-0 ml-2 transition-transform ${showOutputDeviceList ? 'rotate-90' : ''}`}>
+                <path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" />
+              </svg>
+            </button>
+            {showOutputDeviceList && (
+              <div className="bg-surface-base rounded-lg shadow-lg mx-2 mb-2 py-1 border border-border-hard max-h-48 overflow-y-auto">
+                {permState !== 'granted' && (
+                  <div className="px-3 py-2 text-[12px] text-txt-tertiary">
+                    {t('spaces:sidebar.userArea.audioPermission')}{' '}
+                    <button
+                      onClick={() => { requestPermission().catch(() => {}); }}
+                      className="underline text-accent-primary"
+                    >
+                      {t('spaces:sidebar.userArea.enable')}
+                    </button>
+                  </div>
+                )}
+                {permState === 'granted' && (
+                  <>
+                    <DropdownItem
+                      label={systemDefaultLabel}
+                      active={outputDeviceId === 'default'}
+                      onClick={() => selectOutput('default')}
+                    />
+                    {selectableOutputDevices.map(d => (
+                      <DropdownItem
+                        key={d.deviceId}
+                        label={outputLabels.get(d.deviceId) ?? d.deviceId}
+                        active={outputDeviceId === d.deviceId}
+                        onClick={() => selectOutput(d.deviceId)}
+                      />
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Output Volume */}
+          <div className="px-3.5 pb-2.5">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[12px] text-txt-secondary">{t('spaces:sidebar.userArea.outputVolume')}</span>
+              <span className="text-[11px] text-txt-tertiary tabular-nums">{t('common:units.percent', { value: outputVolume })}</span>
+            </div>
+            <div className="relative flex items-center">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 rounded-full bg-txt-tertiary/40"
+              />
+              <input
+                type="range"
+                min={0}
+                max={200}
+                value={outputVolume}
+                onPointerDown={() => { outputSnapBypassRef.current = false; }}
+                onKeyDown={(e) => {
+                  if (ARROW_STEP_KEYS.has(e.key)) {
+                    outputSnapBypassRef.current = true;
+                  }
+                }}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  const bypass = outputSnapBypassRef.current;
+                  outputSnapBypassRef.current = false;
+                  storeSetOutputVolume(snapVolumeTo100(raw, bypass));
+                }}
+                onDoubleClick={() => storeSetOutputVolume(100)}
+                className="relative z-10 w-full h-1.5 rounded-full appearance-none cursor-pointer bg-surface-base [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-md"
+                style={{
+                  background: `linear-gradient(to right, rgb(var(--accent-primary)) 0%, rgb(var(--accent-primary)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) ${outputVolume / 2}%, rgb(var(--interactive-muted)) 100%)`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="mx-3.5 border-t border-border-soft" />
 
           {/* Voice Settings link */}
           <button
-            onClick={() => onSettingsClick('voice')}
-            className="w-full px-4 py-3 flex items-center justify-between hover:bg-interactive-hover transition-colors"
+            onClick={() => {
+              setAudioPanelOpen(false);
+              onSettingsClick('voice');
+            }}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between hover:bg-interactive-hover transition-colors"
           >
-            <span className="text-[15px] font-semibold text-txt-primary">{t('spaces:sidebar.userArea.voiceSettings')}</span>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary">
+            <span className="text-[13px] font-semibold text-txt-primary">{t('spaces:sidebar.userArea.voiceSettings')}</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className="text-txt-tertiary">
               <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
             </svg>
           </button>
@@ -1555,7 +1602,7 @@ function UserAreaPanel({
           ref={profileBoxRef}
           type="button"
           onClick={() => {
-            setOpenPanel(null);
+            setAudioPanelOpen(false);
             setStatusPickerOpen((v) => !v);
           }}
           aria-haspopup="dialog"
@@ -1575,12 +1622,12 @@ function UserAreaPanel({
           user={user}
         />
 
-        {/* Controls */}
-        <div className="flex items-center">
+        {/* Controls: Mute | Bigger central Audio/Presets chevron | Deafen | Settings */}
+        <div className="flex items-center gap-0.5">
           {/* Mic */}
           <button
             onClick={onMicToggle}
-            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-l-[4px] transition-colors ${
+            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
               (isSpaceMuted || isSpaceDeafened || isPermissionMuted) ? 'text-accent-amber cursor-not-allowed'
                 : isMuted || isDeafened ? 'text-txt-danger' : 'text-txt-tertiary hover:text-txt-primary'
             }`}
@@ -1592,15 +1639,18 @@ function UserAreaPanel({
               {(isMuted || isDeafened || isSpaceMuted || isSpaceDeafened || isPermissionMuted) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
             </svg>
           </button>
-          {/* Input chevron */}
+
+          {/* Unified Input / Output / Presets central chevron */}
           <button
-            onClick={() => togglePanel('input')}
-            className={`w-[18px] h-8 flex items-center justify-center hover:bg-interactive-hover rounded-r-[4px] transition-colors ${
-              openPanel === 'input' ? 'text-txt-primary bg-interactive-hover' : 'text-txt-tertiary hover:text-txt-primary'
+            onClick={toggleAudioPanel}
+            className={`w-6 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
+              audioPanelOpen ? 'text-txt-primary bg-interactive-hover' : 'text-txt-tertiary hover:text-txt-primary'
             }`}
-            title={t('spaces:sidebar.userArea.inputDevices')}
+            title={t('spaces:sidebar.userArea.audioOptions')}
+            aria-label={t('spaces:sidebar.userArea.audioOptions')}
+            aria-expanded={audioPanelOpen}
           >
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform ${openPanel === 'input' ? 'rotate-180' : ''}`}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform ${audioPanelOpen ? 'rotate-180' : ''}`}>
               <path d="M7 10l5 5 5-5z" />
             </svg>
           </button>
@@ -1608,7 +1658,7 @@ function UserAreaPanel({
           {/* Headphones */}
           <button
             onClick={onDeafenToggle}
-            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-l-[4px] transition-colors ${
+            className={`w-8 h-8 flex items-center justify-center hover:bg-interactive-hover rounded-[4px] transition-colors ${
               isSpaceDeafened ? 'text-accent-amber cursor-not-allowed'
                 : isDeafened ? 'text-txt-danger' : 'text-txt-tertiary hover:text-txt-primary'
             }`}
@@ -1617,18 +1667,6 @@ function UserAreaPanel({
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
               <path d="M12 3c-4.97 0-9 4.03-9 9v7c0 1.1.9 2 2 2h2v-7H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-2v7h2c1.1 0 2-.9 2-2v-7c0-4.97-4.03-9-9-9z" />
               {(isDeafened || isSpaceDeafened) && <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />}
-            </svg>
-          </button>
-          {/* Output chevron */}
-          <button
-            onClick={() => togglePanel('output')}
-            className={`w-[18px] h-8 flex items-center justify-center hover:bg-interactive-hover rounded-r-[4px] transition-colors ${
-              openPanel === 'output' ? 'text-txt-primary bg-interactive-hover' : 'text-txt-tertiary hover:text-txt-primary'
-            }`}
-            title={t('spaces:sidebar.userArea.outputDevices')}
-          >
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" className={`transition-transform ${openPanel === 'output' ? 'rotate-180' : ''}`}>
-              <path d="M7 10l5 5 5-5z" />
             </svg>
           </button>
 

@@ -42,6 +42,12 @@ export function AudioInputSection() {
   const setVoiceActivationThreshold = useVoiceStore((s) => s.setVoiceActivationThreshold);
   const rnnoiseEnabled = useVoiceStore((s) => s.rnnoiseEnabled);
   const setRnnoiseEnabled = useVoiceStore((s) => s.setRnnoiseEnabled);
+  const echoCancellation = useVoiceStore((s) => s.echoCancellation);
+  const setEchoCancellation = useVoiceStore((s) => s.setEchoCancellation);
+  const autoGainControl = useVoiceStore((s) => s.autoGainControl);
+  const setAutoGainControl = useVoiceStore((s) => s.setAutoGainControl);
+  const audioMode = useVoiceStore((s) => s.audioMode);
+  const audioStereo = useVoiceStore((s) => s.audioStereo);
   const { permState, inputs, inputLabels, requestPermission } = useAudioDevices();
 
   const [listOpen, setListOpen] = useState(false);
@@ -308,6 +314,11 @@ export function AudioInputSection() {
             )}
           </div>
           <div className="mt-3 pt-2.5 border-t border-white/[0.04] space-y-2.5">
+            {audioMode === 'music' ? (
+              <p className="text-xs text-accent-amber">{t('voice.opus.bypassNoticeMusic')}</p>
+            ) : audioStereo ? (
+              <p className="text-xs text-accent-amber">{t('voice.opus.bypassNoticeStereo')}</p>
+            ) : null}
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium text-txt-primary">{t('voice.processing.noiseSuppression.label')}</div>
@@ -317,6 +328,28 @@ export function AudioInputSection() {
                 enabled={rnnoiseEnabled}
                 onChange={setRnnoiseEnabled}
                 ariaLabel={t('voice.processing.noiseSuppression.label')}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.04]">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-txt-primary">{t('voice.processing.echoCancellation.label')}</div>
+                <div className="text-xs text-txt-tertiary">{t('voice.processing.echoCancellation.description')}</div>
+              </div>
+              <Toggle
+                enabled={echoCancellation}
+                onChange={setEchoCancellation}
+                ariaLabel={t('voice.processing.echoCancellation.label')}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.04]">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-txt-primary">{t('voice.processing.autoGain.label')}</div>
+                <div className="text-xs text-txt-tertiary">{t('voice.processing.autoGain.description')}</div>
+              </div>
+              <Toggle
+                enabled={autoGainControl}
+                onChange={setAutoGainControl}
+                ariaLabel={t('voice.processing.autoGain.label')}
               />
             </div>
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.04]">

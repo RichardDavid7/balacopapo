@@ -226,7 +226,9 @@
           "name": "嘈杂环境",
           "description": "更强的语音门限与 RNNoise，并提高输出音量。"
         }
-      }
+      },
+      "hideBuiltIn": "隐藏默认预设",
+      "showBuiltIn": "显示默认预设"
     }
   },
   "nav": {
