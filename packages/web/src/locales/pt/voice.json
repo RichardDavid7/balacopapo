@@ -873,7 +873,15 @@
       "typeGuessHint": "Digite seu palpite abaixo!",
       "gotIt": "acertou a palavra!",
       "guessPlaceholder": "Seu palpite...",
-      "send": "Ir"
+      "send": "Ir",
+      "toolBrush": "Pincel",
+      "toolFill": "Preencher",
+      "toolEraser": "Borracha",
+      "undo": "Desfazer",
+      "skipOnce": "Pular (1x)",
+      "skipUsed": "Pulo usado",
+      "giveHint": "Dar Dica ({{left}})",
+      "tabletActive": "Mesa digitalizadora ativa"
     },
     "garticphone": {
       "phases": {

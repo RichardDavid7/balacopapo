@@ -869,7 +869,15 @@
       "typeGuessHint": "在下方输入你的猜测！",
       "gotIt": "猜对了词语！",
       "guessPlaceholder": "输入猜测...",
-      "send": "发送"
+      "send": "发送",
+      "toolBrush": "画笔",
+      "toolFill": "填充",
+      "toolEraser": "橡皮擦",
+      "undo": "撤销",
+      "skipOnce": "跳过 (1次)",
+      "skipUsed": "已跳过",
+      "giveHint": "给提示 ({{left}})",
+      "tabletActive": "数位板已启用"
     },
     "garticphone": {
       "phases": {

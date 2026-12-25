@@ -875,7 +875,15 @@
       "typeGuessHint": "Введите догадку ниже!",
       "gotIt": "угадал слово!",
       "guessPlaceholder": "Ваш вариант...",
-      "send": "ОК"
+      "send": "ОК",
+      "toolBrush": "Кисть",
+      "toolFill": "Заливка",
+      "toolEraser": "Ластик",
+      "undo": "Отменить",
+      "skipOnce": "Пропустить (1x)",
+      "skipUsed": "Пропуск использован",
+      "giveHint": "Подсказка ({{left}})",
+      "tabletActive": "Планшет активен"
     },
     "garticphone": {
       "phases": {

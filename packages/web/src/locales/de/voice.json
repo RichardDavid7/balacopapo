@@ -871,7 +871,15 @@
       "typeGuessHint": "Gib unten deinen Tipp ein!",
       "gotIt": "hat es erraten!",
       "guessPlaceholder": "Tipp eingeben...",
-      "send": "Los"
+      "send": "Los",
+      "toolBrush": "Pinsel",
+      "toolFill": "Füllen",
+      "toolEraser": "Radierer",
+      "undo": "Rückgängig",
+      "skipOnce": "Überspringen (1x)",
+      "skipUsed": "Bereits übersprungen",
+      "giveHint": "Tipp geben ({{left}})",
+      "tabletActive": "Grafiktablett aktiv"
     },
     "garticphone": {
       "phases": {

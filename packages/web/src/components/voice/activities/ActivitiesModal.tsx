@@ -102,10 +102,12 @@ export function ActivitiesModal() {
       <div
         className={`w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
           expanded
-            ? 'max-w-[96%] h-[94%]'
-            : activeGameId
-              ? 'max-w-5xl max-h-[94%]'
-              : 'max-w-4xl max-h-[92%]'
+            ? 'max-w-[97%] h-[95%]'
+            : activeGameId === 'gartic' || activeGameId === 'garticphone'
+              ? 'max-w-[94%] max-h-[95%]'
+              : activeGameId
+                ? 'max-w-5xl max-h-[94%]'
+                : 'max-w-4xl max-h-[92%]'
         }`}
       >
         {/* Header */}
