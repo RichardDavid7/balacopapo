@@ -716,5 +716,88 @@
     "orderCustom": "Benutzerdefiniert",
     "dragHint": "Kacheln im Raster ziehen zum Sortieren",
     "resetOrder": "Zurücksetzen"
+  },
+  "activities": {
+    "title": "Anruf-Aktivitäten",
+    "backToLobby": "Spiele",
+    "activeInvites": "Offene Partien in diesem Anruf",
+    "inviteBy": "Erstellt von {{name}}",
+    "joinMatch": "Beitreten",
+    "createMatch": "1v1 spielen",
+    "vsBot": "Gegen Bot",
+    "play": "Spielen",
+    "restart": "Neu starten",
+    "waitingForOpponent": "Warte auf Mitspieler im Anruf...",
+    "matchVs": "{{host}} gegen {{guest}}",
+    "categories": {
+      "multiplayer": "Mehrspieler 1v1",
+      "multiplayerDesc": "Fordere jemanden im Sprachanruf heraus oder spiele gegen einen Bot.",
+      "arcade": "Retro-Arcade",
+      "arcadeDesc": "Klassische Arcade-Spiele mit Live-Bestenliste im Anruf."
+    },
+    "status": {
+      "yourTurn": "Du bist dran",
+      "yourTurnCheck": "Du bist dran (Schach!)",
+      "opponentTurn": "Gegner ist dran...",
+      "youWin": "Du gewinnst!",
+      "youLose": "Verloren!",
+      "draw": "Unentschieden!"
+    },
+    "battleship": {
+      "enemyFleet": "Feindradar",
+      "yourFleet": "Deine Flotte"
+    },
+    "arcade": {
+      "score": "Punkte: {{value}}",
+      "gameOver": "Spiel vorbei",
+      "callLeaderboard": "Anruf-Bestenliste"
+    },
+    "tetris": {
+      "lines": "Reihen: {{value}}",
+      "controls": "Pfeile / WASD bewegen & drehen · Leertaste fallen lassen"
+    },
+    "snake": {
+      "controls": "Pfeile / WASD steuern die Schlange"
+    },
+    "plane1943": {
+      "controls": "Pfeile / WASD fliegen · Autofeuer aktiv · Power-ups sammeln"
+    },
+    "tank1990": {
+      "controls": "Pfeile / WASD fahren · Leertaste schießen · Basis schützen!"
+    },
+    "games": {
+      "tictactoe": {
+        "name": "Drei gewinnt",
+        "description": "Klassisches 3x3-Duell."
+      },
+      "battleship": {
+        "name": "Schiffe versenken",
+        "description": "Versenke die feindliche Flotte auf dem 8x8-Radar."
+      },
+      "checkers": {
+        "name": "Dame",
+        "description": "Klassische Züge, Schlagen und Damen."
+      },
+      "chess": {
+        "name": "Schach",
+        "description": "Volles 8x8-Brett mit Schach-Erkennung."
+      },
+      "tetris": {
+        "name": "Blöcke (Tetris)",
+        "description": "Blöcke stapeln und Reihen abräumen."
+      },
+      "snake": {
+        "name": "Schlange (Snake)",
+        "description": "Äpfel fressen und wachsen."
+      },
+      "plane1943": {
+        "name": "1943 Luftkampf",
+        "description": "Retro-Flugzeug-Shooter über dem Ozean."
+      },
+      "tank1990": {
+        "name": "Panzer 1990",
+        "description": "Klassische Panzerschlacht zum Schutz deiner Basis."
+      }
+    }
   }
 }

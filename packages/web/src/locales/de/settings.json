@@ -197,6 +197,36 @@
     "confirmJoin": {
       "label": "Vor dem Beitritt zum Sprachkanal bestätigen",
       "description": "Erfordert einen zweiten Klick auf einen Sprachkanal, um versehentliches Beitreten zu vermeiden."
+    },
+    "presets": {
+      "sectionTitle": "Sprach- & Audio-Presets",
+      "description": "Wechsle schnell zwischen Ein- und Ausgabeprofilen oder speichere Mikrofon, Ausgabe, Lautstärke und Filter als eigenes Preset.",
+      "saveCurrent": "Aktuelles speichern",
+      "namePlaceholder": "Preset-Name (z. B. Headset, Studio)...",
+      "active": "Aktiv",
+      "customTitle": "Gespeicherte Presets",
+      "delete": "Preset löschen",
+      "inShort": "Ein",
+      "outShort": "Aus",
+      "rnnoiseTag": "Rauschfilter",
+      "builtin": {
+        "balanced": {
+          "name": "Ausgewogen",
+          "description": "Klare Alltagssprache mit RNNoise, Echounterdrückung und automatischer Bitrate."
+        },
+        "gaming": {
+          "name": "Gaming",
+          "description": "Verstärktes Mikrofon und Voice-Gate gegen Tastaturgeräusche."
+        },
+        "studio": {
+          "name": "Studio & Musik",
+          "description": "Ungefiltertes Stereo-Audio mit 256 kbps für Musik und Podcasts."
+        },
+        "noisy": {
+          "name": "Laute Umgebung",
+          "description": "Stärkeres Voice-Gate mit RNNoise und höherer Ausgabelautstärke."
+        }
+      }
     }
   },
   "nav": {

@@ -714,5 +714,88 @@
     "orderCustom": "自定义",
     "dragHint": "在网格中拖动画面以重新排序",
     "resetOrder": "重置"
+  },
+  "activities": {
+    "title": "通话活动",
+    "backToLobby": "游戏",
+    "activeInvites": "当前通话中的对局",
+    "inviteBy": "由 {{name}} 发起",
+    "joinMatch": "加入对局",
+    "createMatch": "1v1 对战",
+    "vsBot": "人机对战",
+    "play": "开始",
+    "restart": "重新开始",
+    "waitingForOpponent": "等待通话中的成员加入...",
+    "matchVs": "{{host}} 对阵 {{guest}}",
+    "categories": {
+      "multiplayer": "双人对战 1v1",
+      "multiplayerDesc": "在语音通话中实时对战，或与机器人练习。",
+      "arcade": "复古街机",
+      "arcadeDesc": "经典街机小游戏，支持通话实时高分排行榜。"
+    },
+    "status": {
+      "yourTurn": "轮到你了",
+      "yourTurnCheck": "轮到你了（将军！）",
+      "opponentTurn": "对手回合...",
+      "youWin": "你赢了！",
+      "youLose": "你输了！",
+      "draw": "平局！"
+    },
+    "battleship": {
+      "enemyFleet": "敌方雷达",
+      "yourFleet": "我方舰队"
+    },
+    "arcade": {
+      "score": "得分：{{value}}",
+      "gameOver": "游戏结束",
+      "callLeaderboard": "通话排行榜"
+    },
+    "tetris": {
+      "lines": "消除行数：{{value}}",
+      "controls": "方向键 / WASD 移动与旋转 · 空格键快速下落"
+    },
+    "snake": {
+      "controls": "方向键 / WASD 控制贪吃蛇方向"
+    },
+    "plane1943": {
+      "controls": "方向键 / WASD 飞行 · 自动射击 · 拾取道具"
+    },
+    "tank1990": {
+      "controls": "方向键 / WASD 移动 · 空格键开火 · 保护基地！"
+    },
+    "games": {
+      "tictactoe": {
+        "name": "井字棋",
+        "description": "经典 3x3 快速对决。"
+      },
+      "battleship": {
+        "name": "海战棋",
+        "description": "在 8x8 雷达上击沉敌方舰队。"
+      },
+      "checkers": {
+        "name": "跳棋",
+        "description": "经典吃子与升王规则。"
+      },
+      "chess": {
+        "name": "国际象棋",
+        "description": "完整 8x8 棋盘与将军检测。"
+      },
+      "tetris": {
+        "name": "俄罗斯方块",
+        "description": "堆叠方块并消除整行。"
+      },
+      "snake": {
+        "name": "贪吃蛇",
+        "description": "吃掉苹果不断变长，避免撞墙。"
+      },
+      "plane1943": {
+        "name": "1943 雷电战机",
+        "description": "经典纵版海洋空战射击。"
+      },
+      "tank1990": {
+        "name": "坦克 1990",
+        "description": "经典砖墙坦克大战，守护基地。"
+      }
+    }
   }
 }

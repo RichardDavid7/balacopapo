@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useActivityGameStore } from '../../stores/activityGameStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { selectStreamingLimits, useSettingsStore } from '../../stores/settingsStore';
 import { voiceSessionOrigin } from '../../utils/dmCall';
@@ -23,8 +24,10 @@ export function VoiceControls() {
   const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
   const isCameraOn = useVoiceStore((s) => s.isCameraOn);
   const isScreenSharing = useVoiceStore((s) => s.isScreenSharing);
-  const rnnoiseEnabled = useVoiceStore((s) => s.rnnoiseEnabled);
-  const setRnnoiseEnabled = useVoiceStore((s) => s.setRnnoiseEnabled);
+  const activitiesOpen = useActivityGameStore((s) => s.modalOpen);
+  const toggleActivities = useActivityGameStore((s) => s.toggleModal);
+  const hasActivityInvites = useActivityGameStore((s) => Object.keys(s.invites).length > 0);
+  const hasActiveGame = useActivityGameStore((s) => s.activeGameId !== null);
   const connectionError = useVoiceStore((s) => s.connectionError);
   const isLiveKitConnected = useVoiceStore((s) => s.isLiveKitConnected);
   const voiceConnectionStatus = useVoiceStore((s) => s.voiceConnectionStatus);
@@ -59,7 +62,10 @@ export function VoiceControls() {
   }, [isScreenSharing]);
 
   useEffect(() => {
-    if (!currentVoiceChannelId && !activeDmCall) setShowSoundboard(false);
+    if (!currentVoiceChannelId && !activeDmCall) {
+      setShowSoundboard(false);
+      useActivityGameStore.getState().resetOnDisconnect();
+    }
   }, [currentVoiceChannelId, activeDmCall]);
 
   const portalContainer = usePortalContainer();
@@ -225,7 +231,7 @@ export function VoiceControls() {
         />
       </div>
 
-      {/* Row 2: Camera, Screen Share, Noise Suppression, Soundboard */}
+      {/* Row 2: Camera, Screen Share, Activities, Soundboard */}
       <div className="relative flex items-center gap-1 px-3 pb-2 pt-1">
         {canSpeak && (
           <button
@@ -272,32 +278,29 @@ export function VoiceControls() {
           </button>
         )}
 
-        {/* AI Noise Suppression (RNNoise) */}
+        {/* Call Activities (Mini-Games) */}
         <button
-          onClick={() => setRnnoiseEnabled(!rnnoiseEnabled)}
-          className={`${btnBase} ${
-            rnnoiseEnabled
-              ? 'bg-surface-base text-status-online hover:bg-surface-channel'
+          onClick={() => {
+            setShowConnectionInfo(false);
+            setShowShareMenu(false);
+            setShowSoundboard(false);
+            toggleActivities();
+          }}
+          className={`relative ${btnBase} ${
+            activitiesOpen || hasActiveGame
+              ? 'bg-surface-base text-accent-primary hover:bg-surface-channel'
               : btnDefaultStyle
           }`}
-          title={rnnoiseEnabled ? t('voice:controls.noiseSuppressionOff') : t('voice:controls.noiseSuppressionOn')}
+          title={t('voice:activities.title')}
+          aria-haspopup="dialog"
+          aria-expanded={activitiesOpen}
         >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" opacity={rnnoiseEnabled ? 0.15 : 0.08} />
-            <path d="M12 1a2 2 0 012 2v1a2 2 0 01-4 0V3a2 2 0 012-2z" />
-            <path d="M12 7c-1.66 0-3 1.34-3 3v2c0 1.66 1.34 3 3 3s3-1.34 3-3v-2c0-1.66-1.34-3-3-3z" />
-            <path d="M17 11v1c0 2.76-2.24 5-5 5s-5-2.24-5-5v-1H5v1c0 3.53 2.61 6.43 6 6.92V21h2v-2.08c3.39-.49 6-3.39 6-6.92v-1h-2z" />
-            {rnnoiseEnabled ? (
-              <>
-                <circle cx="18" cy="5" r="1.2" fill="currentColor" />
-                <circle cx="20" cy="8" r="0.9" fill="currentColor" opacity="0.7" />
-                <circle cx="6" cy="5" r="1.2" fill="currentColor" />
-                <circle cx="4" cy="8" r="0.9" fill="currentColor" opacity="0.7" />
-              </>
-            ) : (
-              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" opacity="0.4" />
-            )}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
           </svg>
+          {hasActivityInvites && (
+            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-status-online ring-2 ring-surface-sidebar" />
+          )}
         </button>
 
         {/* Soundboard */}

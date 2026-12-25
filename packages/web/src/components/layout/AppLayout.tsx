@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { isMobileViewport } from '../../platform/interfaceScale';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -55,6 +55,11 @@ import { useSpaceStore } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useActivityGameStore } from '../../stores/activityGameStore';
+
+const ActivitiesModal = lazy(() =>
+  import('../voice/activities/ActivitiesModal').then((m) => ({ default: m.ActivitiesModal })),
+);
 import { AudioManager, attachFirstGestureAudioUnlock } from '../../audio/AudioManager';
 import { isAppSystemAudioSource, userDevicesSignature } from '../../utils/systemAudioSource';
 
@@ -359,6 +364,7 @@ export function AppLayout() {
 
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const isMobile = useUIStore((s) => s.isMobile);
+  const activitiesModalOpen = useActivityGameStore((s) => s.modalOpen);
   
   const firstSpaceChannelId = useSpaceStore((s) => {
     if (!spaceId || spaceId === '@me') return null;
@@ -528,6 +534,11 @@ export function AppLayout() {
         <SoundController />
         <GlobalAudioRenderer />
         <CameraPreviewModal />
+        {activitiesModalOpen && (
+          <Suspense fallback={null}>
+            <ActivitiesModal />
+          </Suspense>
+        )}
         <GlobalReportModal />
         <P2PTransferTray />
         <RemoteControlBanner />

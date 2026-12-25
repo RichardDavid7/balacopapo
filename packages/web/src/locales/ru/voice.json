@@ -720,5 +720,88 @@
     "orderCustom": "Свой порядок",
     "dragHint": "Перетаскивайте плитки в сетке",
     "resetOrder": "Сбросить"
+  },
+  "activities": {
+    "title": "Активности в звонке",
+    "backToLobby": "Игры",
+    "activeInvites": "Открытые матчи в звонке",
+    "inviteBy": "Создал {{name}}",
+    "joinMatch": "Войти",
+    "createMatch": "Играть 1v1",
+    "vsBot": "vs Бот",
+    "play": "Играть",
+    "restart": "Заново",
+    "waitingForOpponent": "Ожидание соперника из звонка...",
+    "matchVs": "{{host}} против {{guest}}",
+    "categories": {
+      "multiplayer": "Мультиплеер 1v1",
+      "multiplayerDesc": "Сразитесь с участником звонка в реальном времени или с ботом.",
+      "arcade": "Ретро-аркада",
+      "arcadeDesc": "Классические аркады с общей таблицей рекордов в звонке."
+    },
+    "status": {
+      "yourTurn": "Ваш ход",
+      "yourTurnCheck": "Ваш ход (Шах!)",
+      "opponentTurn": "Ход соперника...",
+      "youWin": "Победа!",
+      "youLose": "Поражение!",
+      "draw": "Ничья!"
+    },
+    "battleship": {
+      "enemyFleet": "Радар врага",
+      "yourFleet": "Ваш флот"
+    },
+    "arcade": {
+      "score": "Счёт: {{value}}",
+      "gameOver": "Игра окончена",
+      "callLeaderboard": "Рейтинг звонка"
+    },
+    "tetris": {
+      "lines": "Линии: {{value}}",
+      "controls": "Стрелки / WASD — движение и поворот · Пробел — сброс"
+    },
+    "snake": {
+      "controls": "Стрелки / WASD — управление змейкой"
+    },
+    "plane1943": {
+      "controls": "Стрелки / WASD — полёт · Автоогонь · Собирайте бонусы"
+    },
+    "tank1990": {
+      "controls": "Стрелки / WASD — езда · Пробел — выстрел · Защитите базу!"
+    },
+    "games": {
+      "tictactoe": {
+        "name": "Крестики-нолики",
+        "description": "Классическая дуэль 3x3."
+      },
+      "battleship": {
+        "name": "Морской бой",
+        "description": "Потопите флот врага на радаре 8x8."
+      },
+      "checkers": {
+        "name": "Шашки",
+        "description": "Классические взятия и дамки."
+      },
+      "chess": {
+        "name": "Шахматы",
+        "description": "Полная доска 8x8 с проверкой шаха."
+      },
+      "tetris": {
+        "name": "Тетрис",
+        "description": "Складывайте фигуры и очищайте линии."
+      },
+      "snake": {
+        "name": "Змейка",
+        "description": "Собирайте яблоки и не врезайтесь."
+      },
+      "plane1943": {
+        "name": "1943 Самолёт",
+        "description": "Ретро-шутер на самолёте над океаном."
+      },
+      "tank1990": {
+        "name": "Танки 1990",
+        "description": "Классическая битва танков и защита базы."
+      }
+    }
   }
 }

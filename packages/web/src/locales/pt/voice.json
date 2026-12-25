@@ -718,5 +718,88 @@
     "orderCustom": "Personalizada",
     "dragHint": "Arraste os quadros na grade para reordenar",
     "resetOrder": "Resetar"
+  },
+  "activities": {
+    "title": "Atividades da Call",
+    "backToLobby": "Jogos",
+    "activeInvites": "Partidas abertas nesta call",
+    "inviteBy": "Criada por {{name}}",
+    "joinMatch": "Entrar",
+    "createMatch": "Jogar 1v1",
+    "vsBot": "Contra Bot",
+    "play": "Jogar",
+    "restart": "Reiniciar",
+    "waitingForOpponent": "Aguardando alguém da call entrar...",
+    "matchVs": "{{host}} x {{guest}}",
+    "categories": {
+      "multiplayer": "Multijogador 1v1",
+      "multiplayerDesc": "Desafie alguém da call em tempo real ou jogue contra o bot.",
+      "arcade": "Arcade Retrô",
+      "arcadeDesc": "Clássicos de antigamente com ranking ao vivo de pontuação na call."
+    },
+    "status": {
+      "yourTurn": "Sua vez",
+      "yourTurnCheck": "Sua vez (Xeque!)",
+      "opponentTurn": "Vez do oponente...",
+      "youWin": "Você venceu!",
+      "youLose": "Você perdeu!",
+      "draw": "Empate!"
+    },
+    "battleship": {
+      "enemyFleet": "Radar Inimigo",
+      "yourFleet": "Sua Frota"
+    },
+    "arcade": {
+      "score": "Pontos: {{value}}",
+      "gameOver": "Fim de Jogo",
+      "callLeaderboard": "Ranking da Call"
+    },
+    "tetris": {
+      "lines": "Linhas: {{value}}",
+      "controls": "Setas / WASD movem e giram · Espaço derruba"
+    },
+    "snake": {
+      "controls": "Setas / WASD controlam a cobrinha"
+    },
+    "plane1943": {
+      "controls": "Setas / WASD pilotam · Tiro automático · Pegue os upgrades"
+    },
+    "tank1990": {
+      "controls": "Setas / WASD dirigem · Espaço atira · Proteja a base!"
+    },
+    "games": {
+      "tictactoe": {
+        "name": "Jogo da Velha",
+        "description": "Duelo rápido clássico 3x3."
+      },
+      "battleship": {
+        "name": "Batalha Naval",
+        "description": "Afunde a frota inimiga no radar 8x8."
+      },
+      "checkers": {
+        "name": "Damas",
+        "description": "Capturas clássicas e coroação de damas."
+      },
+      "chess": {
+        "name": "Xadrez",
+        "description": "Tabuleiro 8x8 completo com detecção de xeque."
+      },
+      "tetris": {
+        "name": "Blocos (Tetris)",
+        "description": "Encaixe as peças e limpe linhas."
+      },
+      "snake": {
+        "name": "Cobrinha (Snake)",
+        "description": "Coma as maçãs e cresça sem bater."
+      },
+      "plane1943": {
+        "name": "1943 Avião",
+        "description": "Tiro vertical clássico de avião sobre o oceano."
+      },
+      "tank1990": {
+        "name": "Tanque 1990",
+        "description": "Batalha clássica de tanques defendendo a base."
+      }
+    }
   }
 }

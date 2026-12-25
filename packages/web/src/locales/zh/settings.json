@@ -197,6 +197,36 @@
     "confirmJoin": {
       "label": "加入语音频道前确认",
       "description": "需要再次点击语音频道才会连接，防止误触加入。"
+    },
+    "presets": {
+      "sectionTitle": "语音与音频预设",
+      "description": "快速切换输入和输出音频配置，或将当前的麦克风、扬声器、音量与降噪设置保存为自定义预设。",
+      "saveCurrent": "保存当前设置",
+      "namePlaceholder": "预设名称（例如 耳机、录音棚）...",
+      "active": "已启用",
+      "customTitle": "已保存的预设",
+      "delete": "删除预设",
+      "inShort": "输入",
+      "outShort": "输出",
+      "rnnoiseTag": "降噪",
+      "builtin": {
+        "balanced": {
+          "name": "均衡",
+          "description": "适合日常通话，开启 RNNoise、回声消除与自动码率。"
+        },
+        "gaming": {
+          "name": "游戏",
+          "description": "增强麦克风并开启语音门限，过滤键盘杂音。"
+        },
+        "studio": {
+          "name": "录音棚与音乐",
+          "description": "256 kbps 立体声原声，关闭滤波，适合音乐与播客。"
+        },
+        "noisy": {
+          "name": "嘈杂环境",
+          "description": "更强的语音门限与 RNNoise，并提高输出音量。"
+        }
+      }
     }
   },
   "nav": {

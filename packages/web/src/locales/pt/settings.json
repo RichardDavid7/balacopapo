@@ -197,6 +197,36 @@
     "confirmJoin": {
       "label": "Confirmar antes de entrar na voz",
       "description": "Exige um segundo clique no canal de voz antes de conectar para evitar entradas acidentais."
+    },
+    "presets": {
+      "sectionTitle": "Presets de Voz e Áudio",
+      "description": "Alterne rapidamente perfis de entrada e saída de áudio, ou salve seu microfone, saída, volumes e filtros atuais como um preset.",
+      "saveCurrent": "Salvar atual",
+      "namePlaceholder": "Nome do preset (ex: Headset, Estúdio)...",
+      "active": "Ativo",
+      "customTitle": "Presets Salvos",
+      "delete": "Excluir preset",
+      "inShort": "Ent",
+      "outShort": "Saí",
+      "rnnoiseTag": "Filtro de ruído",
+      "builtin": {
+        "balanced": {
+          "name": "Balanceado",
+          "description": "Voz limpa para o dia a dia com RNNoise, cancelamento de eco e bitrate automático."
+        },
+        "gaming": {
+          "name": "Jogos",
+          "description": "Microfone reforçado e porta de voz para cortar teclado mantendo a call nítida."
+        },
+        "studio": {
+          "name": "Estúdio & Música",
+          "description": "Áudio estéreo 256 kbps puro sem filtros para música, instrumentos ou microfone dedicado."
+        },
+        "noisy": {
+          "name": "Ambiente Barulhento",
+          "description": "Porta de voz mais forte com RNNoise e volume de saída elevado para locais ruidosos."
+        }
+      }
     }
   },
   "nav": {

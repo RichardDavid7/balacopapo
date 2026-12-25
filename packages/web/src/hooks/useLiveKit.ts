@@ -58,6 +58,8 @@ import {
 } from '../utils/screenShare';
 import { encodeStreamWatch, parseShareSignal, parseStreamWatch, streamWatchFor, streamWatchKey } from '../utils/streamWatchProtocol';
 import { decodeSoundboardPlay, isSafeSoundboardFileUrl } from '../utils/soundboardProtocol';
+import { decodeActivityMessage } from '../utils/activityProtocol';
+import { useActivityGameStore } from '../stores/activityGameStore';
 import { StreamRepublishTracker } from '../utils/streamRepublish';
 import { StreamResumeMemory, type RememberedStream } from '../utils/streamResume';
 import { getMediaStreamTrack } from '../utils/livekitInternals';
@@ -1187,6 +1189,13 @@ export function useLiveKit() {
             }
           }
         }
+        return;
+      }
+      const activityMsg = decodeActivityMessage(payload);
+      if (activityMsg) {
+        const senderUserId = resolveParticipantUserId(participant.identity);
+        const senderLabel = resolveParticipantDisplayName(participant);
+        useActivityGameStore.getState().handleIncomingMessage(activityMsg, senderUserId, senderLabel);
         return;
       }
       const sb = decodeSoundboardPlay(payload);

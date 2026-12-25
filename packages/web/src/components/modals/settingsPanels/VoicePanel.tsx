@@ -24,6 +24,7 @@ import { resolveAudioPolicyHierarchy } from '../../../utils/audioPolicy';
 import { useUnityVolumeSnap } from '../../../utils/volumeSnap';
 import { Toggle } from '../../ui/Toggle';
 import { VideoSection } from './VideoSection';
+import { AudioPresetsSection } from './AudioPresetsSection';
 import { AudioInputSection } from './AudioInputSection';
 import { AudioOutputSection } from './AudioOutputSection';
 import { Track, type RemoteAudioTrack } from 'livekit-client';
@@ -54,10 +55,8 @@ export function VoicePanel() {
   const f = useFormatters();
   const echoCancellation = useVoiceStore((s) => s.echoCancellation);
   const autoGainControl = useVoiceStore((s) => s.autoGainControl);
-  const rnnoiseEnabled = useVoiceStore((s) => s.rnnoiseEnabled);
   const setEchoCancellation = useVoiceStore((s) => s.setEchoCancellation);
   const setAutoGainControl = useVoiceStore((s) => s.setAutoGainControl);
-  const setRnnoiseEnabled = useVoiceStore((s) => s.setRnnoiseEnabled);
   const soundEffectVolume = useVoiceStore((s) => s.soundEffectVolume);
   const setSoundEffectVolume = useVoiceStore((s) => s.setSoundEffectVolume);
   const sfxVolumeSnap = useUnityVolumeSnap();
@@ -207,6 +206,7 @@ export function VoicePanel() {
     <div className="space-y-5">
       <h2 className="text-lg font-semibold text-txt-primary mb-6">{t('settings:voice.title')}</h2>
 
+      <AudioPresetsSection />
       <AudioInputSection />
       <AudioOutputSection />
 
@@ -576,14 +576,6 @@ export function VoicePanel() {
           ) : stereoAllowed && audioStereo ? (
             <p className="text-xs text-txt-tertiary mb-2">{t('settings:voice.opus.bypassNoticeStereo')}</p>
           ) : null}
-          <div className="flex items-center justify-between py-2">
-            <div className="flex-1 mr-4">
-              <div className="text-sm text-txt-primary">{t('settings:voice.processing.noiseSuppression.label')}</div>
-              <div className="text-xs text-txt-tertiary">{t('settings:voice.processing.noiseSuppression.description')}</div>
-            </div>
-            <Toggle enabled={rnnoiseEnabled} onChange={setRnnoiseEnabled} />
-          </div>
-
           <div className="flex items-center justify-between py-2">
             <div className="flex-1 mr-4">
               <div className="text-sm text-txt-primary">{t('settings:voice.processing.echoCancellation.label')}</div>

@@ -197,6 +197,36 @@
     "confirmJoin": {
       "label": "Confirm before joining voice",
       "description": "Require a second click on a voice channel before connecting to avoid accidental joins."
+    },
+    "presets": {
+      "sectionTitle": "Voice & Audio Presets",
+      "description": "Quickly switch input and output audio profiles, or save your current microphone, speakers, volumes, and processing as a custom preset.",
+      "saveCurrent": "Save current",
+      "namePlaceholder": "Preset name (e.g. Headset, Studio)...",
+      "active": "Active",
+      "customTitle": "Saved Presets",
+      "delete": "Delete preset",
+      "inShort": "In",
+      "outShort": "Out",
+      "rnnoiseTag": "Noise filter",
+      "builtin": {
+        "balanced": {
+          "name": "Balanced",
+          "description": "Clean everyday voice with RNNoise, echo cancellation, and auto bitrate."
+        },
+        "gaming": {
+          "name": "Gaming",
+          "description": "Boosted mic and voice gate to block keyboard noise while keeping comms crisp."
+        },
+        "studio": {
+          "name": "Studio & Music",
+          "description": "Raw stereo 256 kbps audio without processing filters for instruments or podcasts."
+        },
+        "noisy": {
+          "name": "Noisy Room",
+          "description": "Aggressive voice gate with RNNoise and louder output for busy environments."
+        }
+      }
     }
   },
   "nav": {

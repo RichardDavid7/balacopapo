@@ -716,5 +716,88 @@
     "orderCustom": "Custom",
     "dragHint": "Drag tiles in the grid to reorder",
     "resetOrder": "Reset"
+  },
+  "activities": {
+    "title": "Call Activities",
+    "backToLobby": "Games",
+    "activeInvites": "Active matches in this call",
+    "inviteBy": "Hosted by {{name}}",
+    "joinMatch": "Join Match",
+    "createMatch": "Play 1v1",
+    "vsBot": "vs Bot",
+    "play": "Play",
+    "restart": "Restart",
+    "waitingForOpponent": "Waiting for someone in the call to join...",
+    "matchVs": "{{host}} vs {{guest}}",
+    "categories": {
+      "multiplayer": "Multiplayer 1v1",
+      "multiplayerDesc": "Challenge someone in your voice call in real time or practice against a bot.",
+      "arcade": "Retro Arcade",
+      "arcadeDesc": "Classic arcade mini-games with a live high-score leaderboard for everyone in the call."
+    },
+    "status": {
+      "yourTurn": "Your turn",
+      "yourTurnCheck": "Your turn (Check!)",
+      "opponentTurn": "Opponent's turn...",
+      "youWin": "You win!",
+      "youLose": "You lost!",
+      "draw": "Draw!"
+    },
+    "battleship": {
+      "enemyFleet": "Enemy Radar",
+      "yourFleet": "Your Fleet"
+    },
+    "arcade": {
+      "score": "Score: {{value}}",
+      "gameOver": "Game Over",
+      "callLeaderboard": "Call Leaderboard"
+    },
+    "tetris": {
+      "lines": "Lines: {{value}}",
+      "controls": "Arrows / WASD to move & rotate · Space to hard drop"
+    },
+    "snake": {
+      "controls": "Arrows / WASD to steer the snake"
+    },
+    "plane1943": {
+      "controls": "Arrows / WASD to fly · Auto-fire active · Collect power-ups"
+    },
+    "tank1990": {
+      "controls": "Arrows / WASD to drive · Space to fire · Protect the base!"
+    },
+    "games": {
+      "tictactoe": {
+        "name": "Tic-Tac-Toe",
+        "description": "Classic 3x3 quick duel."
+      },
+      "battleship": {
+        "name": "Battleship",
+        "description": "Sink the enemy fleet on an 8x8 radar."
+      },
+      "checkers": {
+        "name": "Checkers",
+        "description": "Classic captures and king promotions."
+      },
+      "chess": {
+        "name": "Chess",
+        "description": "Full 8x8 board with legal moves & check detection."
+      },
+      "tetris": {
+        "name": "Tetris",
+        "description": "Stack blocks and clear lines."
+      },
+      "snake": {
+        "name": "Snake",
+        "description": "Eat apples and grow without crashing."
+      },
+      "plane1943": {
+        "name": "1943 Sky Strike",
+        "description": "Retro vertical plane shooter over the ocean."
+      },
+      "tank1990": {
+        "name": "Tank 1990",
+        "description": "Classic brick-arena tank battle defending your base."
+      }
+    }
   }
 }

@@ -1,0 +1,292 @@
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useActivityGameStore } from '../../../stores/activityGameStore';
+import { useAuthStore } from '../../../stores/authStore';
+import type { ActivityGameId } from '../../../utils/activityProtocol';
+import { TicTacToeGame } from './TicTacToeGame';
+import { BattleshipGame } from './BattleshipGame';
+import { CheckersGame } from './CheckersGame';
+import { ChessGame } from './ChessGame';
+import { TetrisGame } from './TetrisGame';
+import { SnakeGame } from './SnakeGame';
+import { Plane1943Game } from './Plane1943Game';
+import { Tank1990Game } from './Tank1990Game';
+
+interface GameMeta {
+  id: ActivityGameId;
+  category: 'multiplayer' | 'arcade';
+  icon: string;
+}
+
+const GAMES: readonly GameMeta[] = [
+  { id: 'tictactoe', category: 'multiplayer', icon: '⭕' },
+  { id: 'battleship', category: 'multiplayer', icon: '🚢' },
+  { id: 'checkers', category: 'multiplayer', icon: '🔴' },
+  { id: 'chess', category: 'multiplayer', icon: '♟️' },
+  { id: 'tetris', category: 'arcade', icon: '🧱' },
+  { id: 'snake', category: 'arcade', icon: '🐍' },
+  { id: 'plane1943', category: 'arcade', icon: '✈️' },
+  { id: 'tank1990', category: 'arcade', icon: '🛡️' },
+] as const;
+
+export function ActivitiesModal() {
+  const { t } = useTranslation(['voice', 'common']);
+  const modalOpen = useActivityGameStore((s) => s.modalOpen);
+  const activeGameId = useActivityGameStore((s) => s.activeGameId);
+  const session = useActivityGameStore((s) => s.session);
+  const invites = useActivityGameStore((s) => s.invites);
+  const leaderboard = useActivityGameStore((s) => s.leaderboard);
+  const setModalOpen = useActivityGameStore((s) => s.setModalOpen);
+  const openSoloGame = useActivityGameStore((s) => s.openSoloGame);
+  const hostMultiplayerGame = useActivityGameStore((s) => s.hostMultiplayerGame);
+  const joinInvite = useActivityGameStore((s) => s.joinInvite);
+  const leaveGame = useActivityGameStore((s) => s.leaveGame);
+
+  const userId = useAuthStore((s) => s.user?.id ?? 'local');
+  const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, setModalOpen]);
+
+  if (!modalOpen) return null;
+
+  const inviteList = Object.values(invites).sort((a, b) => b.createdAt - a.createdAt);
+  const activeMeta = activeGameId ? GAMES.find((g) => g.id === activeGameId) : null;
+  const activeScores = activeGameId ? (leaderboard[activeGameId] ?? []) : [];
+
+  const renderActiveGame = () => {
+    switch (activeGameId) {
+      case 'tictactoe': return <TicTacToeGame />;
+      case 'battleship': return <BattleshipGame />;
+      case 'checkers': return <CheckersGame />;
+      case 'chess': return <ChessGame />;
+      case 'tetris': return <TetrisGame />;
+      case 'snake': return <SnakeGame />;
+      case 'plane1943': return <Plane1943Game />;
+      case 'tank1990': return <Tank1990Game />;
+      default: return null;
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setModalOpen(false);
+      }}
+    >
+      <div className="w-full max-w-2xl max-h-[90%] flex flex-col rounded-2xl bg-surface-sidebar border border-border-hard shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activeGameId && (
+              <button
+                type="button"
+                onClick={() => leaveGame(userId)}
+                className="px-2 py-1 rounded-md bg-surface-base hover:bg-interactive-hover text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+              >
+                {t('voice:activities.backToLobby')}
+              </button>
+            )}
+            <span className="text-lg" aria-hidden="true">
+              {activeMeta ? activeMeta.icon : '🎮'}
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-txt-primary truncate">
+                {activeGameId
+                  ? t(`voice:activities.games.${activeGameId}.name`)
+                  : t('voice:activities.title')}
+              </h2>
+              {session && session.role !== 'solo' && (
+                <div className="text-[11px] text-txt-tertiary truncate">
+                  {session.guestName
+                    ? t('voice:activities.matchVs', {
+                        host: session.hostName,
+                        guest: session.guestName,
+                      })
+                    : t('voice:activities.waitingForOpponent')}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setModalOpen(false)}
+            aria-label={t('common:actions.close')}
+            className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {!activeGameId ? (
+            <>
+              {/* Active call invites */}
+              {inviteList.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-status-online">
+                    {t('voice:activities.activeInvites')}
+                  </div>
+                  <div className="space-y-2">
+                    {inviteList.map((inv) => (
+                      <div
+                        key={inv.sessionId}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-status-online/10 border border-status-online/30"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-txt-primary truncate">
+                            {t(`voice:activities.games.${inv.gameId}.name`)}
+                          </div>
+                          <div className="text-xs text-txt-secondary truncate">
+                            {t('voice:activities.inviteBy', { name: inv.hostName })}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => joinInvite(inv.sessionId, userId, userName)}
+                          className="px-3 py-1.5 rounded-lg bg-status-online hover:opacity-90 text-zinc-950 text-xs font-semibold flex-shrink-0 transition-opacity"
+                        >
+                          {t('voice:activities.joinMatch')}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Multiplayer 1v1 Games */}
+              <div className="space-y-2.5">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-txt-secondary">
+                    {t('voice:activities.categories.multiplayer')}
+                  </div>
+                  <p className="text-xs text-txt-tertiary">
+                    {t('voice:activities.categories.multiplayerDesc')}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3">
+                  {GAMES.filter((g) => g.category === 'multiplayer').map((game) => (
+                    <div
+                      key={game.id}
+                      className="p-3.5 rounded-xl bg-surface-base/75 border border-white/[0.06] flex flex-col justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <span className="text-2xl leading-none" aria-hidden="true">{game.icon}</span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-txt-primary">
+                            {t(`voice:activities.games.${game.id}.name`)}
+                          </div>
+                          <div className="text-xs text-txt-tertiary mt-0.5">
+                            {t(`voice:activities.games.${game.id}.description`)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => hostMultiplayerGame(game.id, userId, userName)}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium transition-colors"
+                        >
+                          {t('voice:activities.createMatch')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSoloGame(game.id, userId, userName)}
+                          className="px-2.5 py-1.5 rounded-lg bg-surface-sidebar hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
+                        >
+                          {t('voice:activities.vsBot')}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Retro Arcade Games */}
+              <div className="space-y-2.5">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-txt-secondary">
+                    {t('voice:activities.categories.arcade')}
+                  </div>
+                  <p className="text-xs text-txt-tertiary">
+                    {t('voice:activities.categories.arcadeDesc')}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3">
+                  {GAMES.filter((g) => g.category === 'arcade').map((game) => {
+                    const top = leaderboard[game.id]?.[0];
+                    return (
+                      <div
+                        key={game.id}
+                        className="p-3.5 rounded-xl bg-surface-base/75 border border-white/[0.06] flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className="text-2xl leading-none" aria-hidden="true">{game.icon}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-txt-primary">
+                                {t(`voice:activities.games.${game.id}.name`)}
+                              </span>
+                              {top && (
+                                <span className="text-[11px] font-medium text-accent-amber tabular-nums truncate">
+                                  {/* i18n-check: allow-literal trophy icon + score */}
+                                  🏆 {top.score}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-txt-tertiary mt-0.5">
+                              {t(`voice:activities.games.${game.id}.description`)}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openSoloGame(game.id, userId, userName)}
+                          className="w-full px-3 py-1.5 rounded-lg bg-accent-primary/20 hover:bg-accent-primary/30 text-accent-primary text-xs font-semibold transition-colors"
+                        >
+                          {t('voice:activities.play')}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-4">
+              {renderActiveGame()}
+
+              {activeMeta?.category === 'arcade' && activeScores.length > 0 && (
+                <div className="w-full max-w-sm rounded-xl bg-surface-base/70 border border-white/[0.06] p-3 space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
+                    {t('voice:activities.arcade.callLeaderboard')}
+                  </div>
+                  {activeScores.map((entry, idx) => (
+                    <div key={entry.userId} className="flex items-center justify-between text-xs">
+                      <span className="text-txt-primary truncate">
+                        {/* i18n-check: allow-literal rank index */}
+                        {idx + 1}. {entry.userName}
+                      </span>
+                      <span className="font-semibold text-accent-amber tabular-nums">{entry.score}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
