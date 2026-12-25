@@ -1433,7 +1433,7 @@ fun ChatChannelScreen(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = if (lfm.isPlaying) "🎧 Last.fm · Ouvindo agora" else "🎧 Last.fm · Última faixa",
+                                    text = if (lfm.isPlaying) "🎧 Ouvindo agora" else "🎧 Última faixa",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (lfm.isPlaying) colors.accentMint else colors.accentSky,
                                 )

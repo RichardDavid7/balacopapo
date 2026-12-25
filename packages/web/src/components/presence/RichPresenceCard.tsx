@@ -318,10 +318,7 @@ export function RichPresenceCard({ user, origin = '' }: { user: User; origin?: s
     <div className="space-y-2.5">
       {activities.map((act, idx) => {
         const theme = cardTheme(act.type);
-        const isLastFmListening = act.type === 'listening' && Boolean(user.lastfmUsername);
-        const headerText = isLastFmListening
-          ? `${t('social:presence.activityTypes.listening')} · Last.fm`
-          : t(`social:presence.activityTypes.${act.type}`);
+        const headerText = t(`social:presence.activityTypes.${act.type}`);
         const partyText = act.party?.size
           ? t('social:presence.partySize', { current: act.party.size[0], max: act.party.size[1] })
           : null;
