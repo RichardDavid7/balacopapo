@@ -746,7 +746,18 @@
     "battleship": {
       "enemyFleet": "Enemy Radar",
       "yourFleet": "Your Fleet",
-      "shuffleFleet": "Shuffle Fleet"
+      "shuffleFleet": "Shuffle Fleet",
+      "setupHint": "Place your ships (R or right-click to rotate) then click Start Battle!",
+      "waitingOpponentReady": "Fleet ready! Waiting for opponent...",
+      "rotate": "Rotate (R)",
+      "startBattle": "Start Battle!",
+      "ships": {
+        "carrier": "Carrier",
+        "battleship": "Battleship",
+        "cruiser": "L-Cruiser",
+        "corvette": "Corvette",
+        "submarine": "Submarine"
+      }
     },
     "arcade": {
       "score": "Score: {{value}}",
@@ -888,6 +899,15 @@
     "modeFreeForAll": "Free-for-All",
     "modeCoop": "Co-op",
     "modeVersus": "Versus",
-    "teamScore": "Team {{team}}: {{score}} pts"
+    "teamScore": "Team {{team}}: {{score}} pts",
+    "activeRooms": "Active Rooms & Tables",
+    "roomFull": "In progress",
+    "upToPlayers": "Up to {{n}}P",
+    "badge1v1": "1v1 Table",
+    "createRoom": "Create Room (up to {{n}}P)",
+    "createTable1v1": "Create 1v1 Table",
+    "queueButton": "Queue",
+    "inQueue": "Queued ({{n}})",
+    "queueWaiting": "Queue ({{n}})"
   }
 }

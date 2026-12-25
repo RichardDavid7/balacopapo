@@ -750,7 +750,18 @@
     "battleship": {
       "enemyFleet": "Радар врага",
       "yourFleet": "Ваш флот",
-      "shuffleFleet": "Переставить флот"
+      "shuffleFleet": "Переставить флот",
+      "setupHint": "Расставьте корабли (R или ПКМ — поворот) и начните бой!",
+      "waitingOpponentReady": "Флот готов! Ждём соперника...",
+      "rotate": "Повернуть (R)",
+      "startBattle": "Начать бой!",
+      "ships": {
+        "carrier": "Авианосец",
+        "battleship": "Линкор",
+        "cruiser": "L-Крейсер",
+        "corvette": "Корвет",
+        "submarine": "Подлодка"
+      }
     },
     "arcade": {
       "score": "Счёт: {{value}}",
@@ -892,6 +903,15 @@
     "modeFreeForAll": "Каждый за себя",
     "modeCoop": "Кооп",
     "modeVersus": "Против",
-    "teamScore": "Команда {{team}}: {{score}} очк."
+    "teamScore": "Команда {{team}}: {{score}} очк.",
+    "activeRooms": "Активные комнаты и столы",
+    "roomFull": "Идёт игра",
+    "upToPlayers": "До {{n}} игр.",
+    "badge1v1": "Стол 1v1",
+    "createRoom": "Создать комнату (до {{n}})",
+    "createTable1v1": "Создать стол 1v1",
+    "queueButton": "Очередь",
+    "inQueue": "В очереди ({{n}})",
+    "queueWaiting": "Очередь ({{n}})"
   }
 }

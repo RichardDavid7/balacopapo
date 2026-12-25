@@ -138,6 +138,7 @@ interface ActivityGameState {
   activeGameId: ActivityGameId | null;
   session: ActivitySession | null;
   invites: Record<string, ActivityInvite>;
+  queues: Partial<Record<ActivityGameId, SessionPlayer[]>>;
   activePlayers: Record<string, ActiveGamePlayer>;
   leaderboard: Partial<Record<ActivityGameId, LeaderboardEntry[]>>;
 
@@ -146,6 +147,8 @@ interface ActivityGameState {
   openSoloGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   hostMultiplayerGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   joinInvite: (sessionId: string, userId: string, userName: string) => void;
+  joinQueue: (gameId: ActivityGameId, userId: string, userName: string) => void;
+  leaveQueue: (gameId: ActivityGameId, userId: string) => void;
   sendMove: (payload: Record<string, unknown>, senderId: string) => void;
   sendReset: (senderId: string) => void;
   reportScore: (gameId: ActivityGameId, userId: string, userName: string, score: number) => void;
@@ -180,6 +183,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   activeGameId: null,
   session: null,
   invites: {},
+  queues: {},
   activePlayers: {},
   leaderboard: {},
 
@@ -259,6 +263,8 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   joinInvite: (sessionId, userId, userName) => {
     const invite = get().invites[sessionId];
     if (!invite) return;
+    const maxPlayers = GAME_MAX_PLAYERS[invite.gameId] ?? 2;
+    if (invite.players.length >= maxPlayers && !invite.players.some((p) => p.userId === userId)) return;
     const prev = get().session;
     if (prev && prev.role !== 'solo' && prev.sessionId !== sessionId) {
       publishActivityMessage({
@@ -268,16 +274,23 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         senderId: userId,
       });
     }
-    const nextInvites = { ...get().invites };
-    delete nextInvites[sessionId];
     const joinedPlayers = upsertPlayer(
       invite.players.length > 0 ? invite.players : [{ userId: invite.hostId, userName: invite.hostName }],
       { userId, userName },
     );
+    const nextInvites = {
+      ...get().invites,
+      [sessionId]: { ...invite, players: joinedPlayers },
+    };
+    const nextQueues = { ...get().queues };
+    if (nextQueues[invite.gameId]) {
+      nextQueues[invite.gameId] = nextQueues[invite.gameId]!.filter((p) => p.userId !== userId);
+    }
     set((state) => ({
       modalOpen: true,
       activeGameId: invite.gameId,
       invites: nextInvites,
+      queues: nextQueues,
       activePlayers: {
         ...state.activePlayers,
         [userId]: { gameId: invite.gameId, userName, startedAt: Date.now() },
@@ -302,6 +315,30 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       guestId: userId,
       guestName: userName,
     });
+  },
+
+  joinQueue: (gameId, userId, userName) => {
+    const state = get();
+    const curQueue = state.queues[gameId] ?? [];
+    const othersWaiting = curQueue.filter((p) => p.userId !== userId);
+    if (othersWaiting.length > 0) {
+      // Match found! Remove matched players from queue and host a fresh table immediately.
+      const nextQueues = { ...state.queues, [gameId]: [] };
+      set({ queues: nextQueues });
+      publishActivityMessage({ type: 'activity_queue_leave', gameId, userId });
+      get().hostMultiplayerGame(gameId, userId, userName);
+      return;
+    }
+    const updated = upsertPlayer(curQueue, { userId, userName });
+    set({ queues: { ...state.queues, [gameId]: updated } });
+    publishActivityMessage({ type: 'activity_queue_join', gameId, userId, userName });
+  },
+
+  leaveQueue: (gameId, userId) => {
+    const state = get();
+    const curQueue = state.queues[gameId] ?? [];
+    set({ queues: { ...state.queues, [gameId]: curQueue.filter((p) => p.userId !== userId) } });
+    publishActivityMessage({ type: 'activity_queue_leave', gameId, userId });
   },
 
   sendMove: (payload, senderId) => {
@@ -386,28 +423,38 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
             createdAt: existing?.createdAt ?? Date.now(),
           },
         };
+        const curQueue = state.queues[msg.gameId] ?? [];
+        const localQueued = curQueue.find((p) => p.userId !== hostUid);
+        const nextQueues = {
+          ...state.queues,
+          [msg.gameId]: curQueue.filter((p) => p.userId !== hostUid),
+        };
         set({
           invites: nextInvites,
+          queues: nextQueues,
           activePlayers: {
             ...state.activePlayers,
             [hostUid]: { gameId: msg.gameId, userName: hostLabel, startedAt: Date.now() },
           },
         });
+        // If we were waiting in queue for this game and aren't already in a match, auto-join!
+        if (localQueued && !state.activeGameId) {
+          get().joinInvite(msg.sessionId, localQueued.userId, localQueued.userName);
+        }
         break;
       }
       case 'activity_join': {
         const guestUid = senderUserId || msg.guestId;
         const guestLabel = senderName || msg.guestName;
-        const maxPlayers = GAME_MAX_PLAYERS[msg.gameId] ?? 2;
         const nextInvites = { ...state.invites };
         const existingInvite = nextInvites[msg.sessionId];
         if (existingInvite) {
           const updatedPlayers = upsertPlayer(existingInvite.players, { userId: guestUid, userName: guestLabel });
-          if (updatedPlayers.length >= maxPlayers) {
-            delete nextInvites[msg.sessionId];
-          } else {
-            nextInvites[msg.sessionId] = { ...existingInvite, players: updatedPlayers };
-          }
+          nextInvites[msg.sessionId] = { ...existingInvite, players: updatedPlayers };
+        }
+        const nextQueues = { ...state.queues };
+        if (nextQueues[msg.gameId]) {
+          nextQueues[msg.gameId] = nextQueues[msg.gameId]!.filter((p) => p.userId !== guestUid);
         }
         const nextPlayers = {
           ...state.activePlayers,
@@ -417,6 +464,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
           const updatedRoster = upsertPlayer(state.session.players, { userId: guestUid, userName: guestLabel });
           set({
             invites: nextInvites,
+            queues: nextQueues,
             activePlayers: nextPlayers,
             session: {
               ...state.session,
@@ -436,7 +484,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
             });
           }
         } else {
-          set({ invites: nextInvites, activePlayers: nextPlayers });
+          set({ invites: nextInvites, queues: nextQueues, activePlayers: nextPlayers });
         }
         break;
       }
@@ -540,6 +588,19 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         });
         break;
       }
+      case 'activity_queue_join': {
+        const uid = senderUserId || msg.userId;
+        const uname = senderName || msg.userName;
+        const cur = state.queues[msg.gameId] ?? [];
+        set({ queues: { ...state.queues, [msg.gameId]: upsertPlayer(cur, { userId: uid, userName: uname }) } });
+        break;
+      }
+      case 'activity_queue_leave': {
+        const uid = senderUserId || msg.userId;
+        const cur = state.queues[msg.gameId] ?? [];
+        set({ queues: { ...state.queues, [msg.gameId]: cur.filter((p) => p.userId !== uid) } });
+        break;
+      }
     }
   },
 
@@ -550,6 +611,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       activeGameId: null,
       session: null,
       invites: {},
+      queues: {},
       activePlayers: {},
       leaderboard: {},
     });

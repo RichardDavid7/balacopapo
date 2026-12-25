@@ -148,6 +148,8 @@ ENV UPLOAD_DIR=/app/data/uploads
 # docker-compose.yml). Empty when git is unavailable → server treats as null.
 ARG BACKSPACE_COMMIT=""
 ENV BACKSPACE_COMMIT=$BACKSPACE_COMMIT
+ARG BACKSPACE_VERSION=""
+ENV BACKSPACE_VERSION=$BACKSPACE_VERSION
 
 EXPOSE 3000
 

@@ -45,11 +45,14 @@ export function ActivitiesModal() {
   const activeGameId = useActivityGameStore((s) => s.activeGameId);
   const session = useActivityGameStore((s) => s.session);
   const invites = useActivityGameStore((s) => s.invites);
+  const queues = useActivityGameStore((s) => s.queues);
   const leaderboard = useActivityGameStore((s) => s.leaderboard);
   const setModalOpen = useActivityGameStore((s) => s.setModalOpen);
   const openSoloGame = useActivityGameStore((s) => s.openSoloGame);
   const hostMultiplayerGame = useActivityGameStore((s) => s.hostMultiplayerGame);
   const joinInvite = useActivityGameStore((s) => s.joinInvite);
+  const joinQueue = useActivityGameStore((s) => s.joinQueue);
+  const leaveQueue = useActivityGameStore((s) => s.leaveQueue);
   const leaveGame = useActivityGameStore((s) => s.leaveGame);
 
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
@@ -169,43 +172,65 @@ export function ActivitiesModal() {
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {!activeGameId ? (
             <>
-              {/* Active call invites */}
+              {/* Active call rooms & tables */}
               {inviteList.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-status-online">
-                    {t('voice:activities.activeInvites')}
+                    {t('voice:activities.activeRooms')}
                   </div>
-                  <div className="space-y-2">
-                    {inviteList.map((inv) => (
-                      <div
-                        key={inv.sessionId}
-                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-status-online/10 border border-status-online/30"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-txt-primary truncate flex items-center gap-2">
-                            <span>{t(`voice:activities.games.${inv.gameId}.name`)}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-surface-base/80 text-[10px] font-semibold text-status-online tabular-nums">
-                              {inv.players.length}/{GAME_MAX_PLAYERS[inv.gameId]}
-                            </span>
-                          </div>
-                          <div className="text-xs text-txt-secondary truncate">
-                            {t('voice:activities.inviteBy', { name: inv.players.map((p) => p.userName).join(', ') })}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => joinInvite(inv.sessionId, userId, userName)}
-                          className="px-3 py-1.5 rounded-lg bg-status-online hover:opacity-90 text-zinc-950 text-xs font-semibold flex-shrink-0 transition-opacity"
+                  <div className="grid grid-cols-1 desktop:grid-cols-2 gap-2">
+                    {inviteList.map((inv, idx) => {
+                      const maxP = GAME_MAX_PLAYERS[inv.gameId];
+                      const isFull = inv.players.length >= maxP;
+                      return (
+                        <div
+                          key={inv.sessionId}
+                          className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${
+                            isFull
+                              ? 'bg-surface-base/70 border-white/[0.08]'
+                              : 'bg-status-online/10 border-status-online/30'
+                          }`}
                         >
-                          {t('voice:activities.joinMatch')}
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-txt-primary truncate flex items-center gap-2">
+                              <span>
+                                {t(`voice:activities.games.${inv.gameId}.name`)} #{idx + 1}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums ${
+                                  isFull
+                                    ? 'bg-surface-channel text-txt-tertiary'
+                                    : 'bg-surface-base/80 text-status-online'
+                                }`}
+                              >
+                                {inv.players.length}/{maxP}
+                              </span>
+                            </div>
+                            <div className="text-xs text-txt-secondary truncate">
+                              {inv.players.map((p) => p.userName).join(' · ')}
+                            </div>
+                          </div>
+                          {isFull ? (
+                            <span className="px-2.5 py-1 rounded-lg bg-surface-channel text-txt-tertiary text-[11px] font-semibold flex-shrink-0">
+                              {t('voice:activities.roomFull')}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => joinInvite(inv.sessionId, userId, userName)}
+                              className="px-3 py-1.5 rounded-lg bg-status-online hover:opacity-90 text-zinc-950 text-xs font-semibold flex-shrink-0 transition-opacity"
+                            >
+                              {t('voice:activities.joinMatch')}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Multiplayer 1v1 Games */}
+              {/* Multiplayer Rooms & 1v1 Tables */}
               <div className="space-y-2.5">
                 <div>
                   <div className="text-xs font-semibold uppercase tracking-wider text-txt-secondary">
@@ -216,40 +241,71 @@ export function ActivitiesModal() {
                   </p>
                 </div>
                 <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3">
-                  {GAMES.filter((g) => g.category === 'multiplayer').map((game) => (
-                    <div
-                      key={game.id}
-                      className="p-3.5 rounded-xl bg-surface-base/75 border border-white/[0.06] flex flex-col justify-between gap-3"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <span className="text-2xl leading-none" aria-hidden="true">{game.icon}</span>
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-txt-primary">
-                            {t(`voice:activities.games.${game.id}.name`)}
-                          </div>
-                          <div className="text-xs text-txt-tertiary mt-0.5">
-                            {t(`voice:activities.games.${game.id}.description`)}
+                  {GAMES.filter((g) => g.category === 'multiplayer').map((game) => {
+                    const maxP = GAME_MAX_PLAYERS[game.id];
+                    const q = queues[game.id] ?? [];
+                    const inQueue = q.some((p) => p.userId === userId);
+                    return (
+                      <div
+                        key={game.id}
+                        className="p-3.5 rounded-xl bg-surface-base/75 border border-white/[0.06] flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span className="text-2xl leading-none" aria-hidden="true">{game.icon}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-txt-primary truncate">
+                                {t(`voice:activities.games.${game.id}.name`)}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-surface-channel text-[10px] font-semibold text-txt-tertiary shrink-0">
+                                {maxP > 2
+                                  ? t('voice:activities.upToPlayers', { n: maxP })
+                                  : t('voice:activities.badge1v1')}
+                              </span>
+                            </div>
+                            <div className="text-xs text-txt-tertiary mt-0.5">
+                              {t(`voice:activities.games.${game.id}.description`)}
+                            </div>
                           </div>
                         </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => hostMultiplayerGame(game.id, userId, userName)}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium transition-colors"
+                          >
+                            {maxP > 2
+                              ? t('voice:activities.createRoom', { n: maxP })
+                              : t('voice:activities.createTable1v1')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => (inQueue ? leaveQueue(game.id, userId) : joinQueue(game.id, userId, userName))}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                              inQueue
+                                ? 'bg-accent-amber/20 border-accent-amber text-accent-amber'
+                                : q.length > 0
+                                  ? 'bg-status-online/15 border-status-online/40 text-status-online'
+                                  : 'bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary border-white/[0.06]'
+                            }`}
+                          >
+                            {inQueue
+                              ? t('voice:activities.inQueue', { n: q.length })
+                              : q.length > 0
+                                ? t('voice:activities.queueWaiting', { n: q.length })
+                                : t('voice:activities.queueButton')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openSoloGame(game.id, userId, userName)}
+                            className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
+                          >
+                            {t('voice:activities.vsBot')}
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => hostMultiplayerGame(game.id, userId, userName)}
-                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium transition-colors"
-                        >
-                          {t('voice:activities.createMatch')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openSoloGame(game.id, userId, userName)}
-                          className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
-                        >
-                          {t('voice:activities.vsBot')}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 

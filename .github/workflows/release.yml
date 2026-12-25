@@ -113,6 +113,7 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             BACKSPACE_COMMIT=${{ steps.meta_commit.outputs.commit }}
+            BACKSPACE_VERSION=${{ needs.prepare-release.outputs.version }}
           sbom: true
           provenance: true
           cache-from: type=gha

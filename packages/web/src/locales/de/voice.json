@@ -746,7 +746,18 @@
     "battleship": {
       "enemyFleet": "Feindradar",
       "yourFleet": "Deine Flotte",
-      "shuffleFleet": "Flotte mischen"
+      "shuffleFleet": "Flotte mischen",
+      "setupHint": "Schiffe platzieren (R oder Rechtsklick zum Drehen) und Kampf starten!",
+      "waitingOpponentReady": "Flotte bereit! Warte auf Gegner...",
+      "rotate": "Drehen (R)",
+      "startBattle": "Kampf starten!",
+      "ships": {
+        "carrier": "Flugzeugträger",
+        "battleship": "Schlachtschiff",
+        "cruiser": "L-Kreuzer",
+        "corvette": "Korvette",
+        "submarine": "U-Boot"
+      }
     },
     "arcade": {
       "score": "Punkte: {{value}}",
@@ -888,6 +899,15 @@
     "modeFreeForAll": "Jeder gegen jeden",
     "modeCoop": "Koop",
     "modeVersus": "Gegeneinander",
-    "teamScore": "Team {{team}}: {{score}} Pkt."
+    "teamScore": "Team {{team}}: {{score}} Pkt.",
+    "activeRooms": "Aktive Räume & Tische",
+    "roomFull": "Läuft bereits",
+    "upToPlayers": "Bis {{n}} Sp.",
+    "badge1v1": "1v1-Tisch",
+    "createRoom": "Raum erstellen (bis {{n}})",
+    "createTable1v1": "1v1-Tisch erstellen",
+    "queueButton": "Warteliste",
+    "inQueue": "Wartend ({{n}})",
+    "queueWaiting": "Warteliste ({{n}})"
   }
 }

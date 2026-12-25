@@ -78,13 +78,28 @@ export interface ActivityScoreMessage {
   score: number;
 }
 
+export interface ActivityQueueJoinMessage {
+  type: 'activity_queue_join';
+  gameId: ActivityGameId;
+  userId: string;
+  userName: string;
+}
+
+export interface ActivityQueueLeaveMessage {
+  type: 'activity_queue_leave';
+  gameId: ActivityGameId;
+  userId: string;
+}
+
 export type ActivityMessage =
   | ActivityAnnounceMessage
   | ActivityJoinMessage
   | ActivityMoveMessage
   | ActivityResetMessage
   | ActivityLeaveMessage
-  | ActivityScoreMessage;
+  | ActivityScoreMessage
+  | ActivityQueueJoinMessage
+  | ActivityQueueLeaveMessage;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -179,6 +194,21 @@ export function decodeActivityMessage(payload: Uint8Array): ActivityMessage | nu
           userId: obj.userId,
           userName: obj.userName,
           score: Math.floor(obj.score),
+        };
+      case 'activity_queue_join':
+        if (!isNonEmptyStr(obj.userId) || !isNonEmptyStr(obj.userName)) return null;
+        return {
+          type: 'activity_queue_join',
+          gameId,
+          userId: obj.userId,
+          userName: obj.userName,
+        };
+      case 'activity_queue_leave':
+        if (!isNonEmptyStr(obj.userId)) return null;
+        return {
+          type: 'activity_queue_leave',
+          gameId,
+          userId: obj.userId,
         };
       default:
         return null;

@@ -171,7 +171,7 @@ function readPackageVersion(): string {
   return (parsed as { version: string }).version;
 }
 
-const version = readPackageVersion();
+const version = envOptional('BACKSPACE_VERSION')?.trim() || readPackageVersion();
 
 /**
  * bcrypt cost for new password hashes. 12 in every deployment. Under the test

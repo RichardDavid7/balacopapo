@@ -744,7 +744,18 @@
     "battleship": {
       "enemyFleet": "敌方雷达",
       "yourFleet": "我方舰队",
-      "shuffleFleet": "重新布阵"
+      "shuffleFleet": "重新布阵",
+      "setupHint": "摆放你的舰队（按 R 或右键旋转），然后点击开始战斗！",
+      "waitingOpponentReady": "舰队已就绪！等待对手...",
+      "rotate": "旋转 (R)",
+      "startBattle": "开始战斗！",
+      "ships": {
+        "carrier": "航空母舰",
+        "battleship": "战列舰",
+        "cruiser": "L型巡洋舰",
+        "corvette": "护卫舰",
+        "submarine": "潜艇"
+      }
     },
     "arcade": {
       "score": "得分：{{value}}",
@@ -886,6 +897,15 @@
     "modeFreeForAll": "自由混战",
     "modeCoop": "合作模式",
     "modeVersus": "对战模式",
-    "teamScore": "{{team}} 队：{{score}} 分"
+    "teamScore": "{{team}} 队：{{score}} 分",
+    "activeRooms": "活跃房间与牌桌",
+    "roomFull": "进行中",
+    "upToPlayers": "最多 {{n}} 人",
+    "badge1v1": "1v1 对战桌",
+    "createRoom": "创建房间（最多 {{n}} 人）",
+    "createTable1v1": "创建 1v1 对战桌",
+    "queueButton": "排队",
+    "inQueue": "排队中 ({{n}})",
+    "queueWaiting": "队列 ({{n}})"
   }
 }
