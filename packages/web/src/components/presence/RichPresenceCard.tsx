@@ -157,7 +157,7 @@ export function useRichPresenceSync(): void {
         details: manual.details?.trim() || undefined,
       });
     }
-    if (lastfmActivity) {
+    if (lastfmActivity && !list.some((act) => act.type === 'listening')) {
       list.push(lastfmActivity);
     }
 

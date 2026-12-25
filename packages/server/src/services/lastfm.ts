@@ -6,10 +6,10 @@ import { config } from '../config.js';
 import { decryptSecret } from '../utils/secretCrypto.js';
 
 const LASTFM_ENDPOINT = 'https://ws.audioscrobbler.com/2.0/';
-const CACHE_TTL_MS = 45_000;
-const ERROR_CACHE_TTL_MS = 15_000;
+const CACHE_TTL_MS = 20_000;
+const ERROR_CACHE_TTL_MS = 10_000;
 const RATE_OR_KEY_ERROR_TTL_MS = 60_000;
-const REQUEST_TIMEOUT_MS = 5_000;
+const REQUEST_TIMEOUT_MS = 10_000;
 const LASTFM_USERNAME_RE = /^[a-zA-Z0-9_-]{2,32}$/;
 export const LASTFM_API_KEY_RE = /^[a-fA-F0-9]{32}$/;
 export const LASTFM_API_SECRET_RE = /^[^\s\x00-\x1f]{16,128}$/;
@@ -242,7 +242,8 @@ export function parseLastFmRecentTracksPayload(
 
   const rawTracks = data.recenttracks?.track;
   const firstTrack = Array.isArray(rawTracks) ? rawTracks[0] : rawTracks;
-  if (!firstTrack || firstTrack['@attr']?.nowplaying !== 'true') {
+  const isNowPlaying = firstTrack && String(firstTrack['@attr']?.nowplaying ?? '').toLowerCase() === 'true';
+  if (!firstTrack || !isNowPlaying) {
     return {
       expiresAt: nowMs + CACHE_TTL_MS,
       isPlaying: false,
@@ -415,7 +416,25 @@ export async function getLastFmNowPlaying(
     inFlightRequests.set(cacheKey, pending);
   }
 
-  const entry = await pending;
+  let entry = await pending;
+  // If the user's personal API key is rejected (invalid/suspended) and the
+  // instance has a working key, fall back transparently to the instance key.
+  if (
+    usingUserKey
+    && (entry.errorCode === 10 || entry.errorCode === 26 || entry.errorCode === 33)
+  ) {
+    const fallback = resolveLastFmApiKey();
+    if (fallback.key && fallback.key !== apiKey) {
+      const fbKey = buildCacheKey(opts.userId, username, fallback.key);
+      const fbCached = recentTracksCache.get(fbKey);
+      if (fbCached && fbCached.expiresAt > Date.now()) {
+        entry = fbCached;
+      } else {
+        entry = await fetchRecentTrackUncached(username, fallback.key, fetchImpl);
+        recentTracksCache.set(fbKey, entry);
+      }
+    }
+  }
   return {
     configured,
     usingUserKey,
