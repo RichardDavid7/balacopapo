@@ -605,11 +605,13 @@ export function ThemeAndPerformanceSection() {
                   className="absolute inset-0"
                   style={{ backgroundColor: `rgba(0, 0, 0, ${wallpaper.dimPercent / 100})` }}
                 />
-                <div className="relative z-10 h-full flex">
+                <div className="relative h-full flex">
                   <div
                     className="w-1/3 h-full border-r border-white/10 p-2 flex flex-col justify-end"
                     style={{
                       backgroundColor: `rgb(var(--bg-channel) / ${wallpaper.panelsOpacityPercent / 100})`,
+                      WebkitBackdropFilter:
+                        wallpaper.panelsBlurPx > 0 ? `blur(${wallpaper.panelsBlurPx}px)` : undefined,
                       backdropFilter:
                         wallpaper.panelsBlurPx > 0 ? `blur(${wallpaper.panelsBlurPx}px)` : undefined,
                     }}
@@ -622,6 +624,8 @@ export function ThemeAndPerformanceSection() {
                     className="flex-1 h-full p-2 flex flex-col justify-end"
                     style={{
                       backgroundColor: `rgb(var(--bg-chat) / ${wallpaper.chatOpacityPercent / 100})`,
+                      WebkitBackdropFilter:
+                        wallpaper.chatBlurPx > 0 ? `blur(${wallpaper.chatBlurPx}px)` : undefined,
                       backdropFilter:
                         wallpaper.chatBlurPx > 0 ? `blur(${wallpaper.chatBlurPx}px)` : undefined,
                     }}

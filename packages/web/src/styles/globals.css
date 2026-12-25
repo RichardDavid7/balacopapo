@@ -356,11 +356,15 @@
   }
 
   /* ── Custom Photo Wallpaper (independent photo + area blur/dimming controls) ── */
+  :root[data-has-wallpaper="true"]:not([data-low-power="true"]) body {
+    background-color: transparent !important;
+  }
+
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) body::before {
     content: '';
     position: fixed;
     inset: 0;
-    z-index: 0;
+    z-index: -2;
     pointer-events: none;
     background-image: var(--wallpaper-image);
     background-size: var(--wallpaper-size, cover);
@@ -369,7 +373,7 @@
     filter: blur(var(--wallpaper-blur, 0px));
     transform: translateZ(0) scale(var(--wallpaper-bleed-scale, 1));
     transform-origin: center center;
-    will-change: transform;
+    will-change: transform, filter;
     backface-visibility: hidden;
   }
 
@@ -377,14 +381,14 @@
     content: '';
     position: fixed;
     inset: 0;
-    z-index: 0;
+    z-index: -1;
     pointer-events: none;
     background: rgba(0, 0, 0, var(--wallpaper-dim, 0.25));
   }
 
+  /* Do NOT set z-index on #root — creating a stacking context here makes #root a
+     Backdrop Root and blocks child backdrop-filter blurs from sampling body::before. */
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root {
-    position: relative;
-    z-index: 1;
     background-color: transparent !important;
   }
 
@@ -412,9 +416,9 @@
     background-color: rgb(var(--bg-members) / var(--wallpaper-panels-opacity, 0.58)) !important;
   }
 
-  :root[data-has-wallpaper="true"][data-wallpaper-panels-blur="true"]:not([data-low-power="true"]) #root :is(.bg-surface-channel, .bg-surface-members):not(.glass-modal):not(.glass-modal *) {
-    -webkit-backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
-    backdrop-filter: blur(var(--wallpaper-panels-blur, 12px));
+  :root[data-has-wallpaper="true"][data-wallpaper-panels-blur="true"]:not([data-low-power="true"]) #root :is(.bg-surface-channel, .bg-surface-members, nav.bg-surface-base):not(.glass-modal):not(.glass-modal *) {
+    -webkit-backdrop-filter: blur(var(--wallpaper-panels-blur, 12px)) !important;
+    backdrop-filter: blur(var(--wallpaper-panels-blur, 12px)) !important;
   }
 
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal):not(.glass-modal *) {
@@ -422,8 +426,8 @@
   }
 
   :root[data-has-wallpaper="true"][data-wallpaper-chat-blur="true"]:not([data-low-power="true"]) #root .bg-surface-chat:not(.glass-modal):not(.glass-modal *) {
-    -webkit-backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
-    backdrop-filter: blur(var(--wallpaper-chat-blur, 0px));
+    -webkit-backdrop-filter: blur(var(--wallpaper-chat-blur, 0px)) !important;
+    backdrop-filter: blur(var(--wallpaper-chat-blur, 0px)) !important;
   }
 
   /* Keep AppLayout's right-column wrapper transparent when hosting MainContent + RightPanel
@@ -437,6 +441,11 @@
   /* Non-fullscreen voice view inside MainContent uses a single translucent --bg-base scrim. */
   :root[data-has-wallpaper="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat > .bg-surface-base {
     background-color: rgb(var(--bg-base) / var(--wallpaper-chat-opacity, 0.36)) !important;
+  }
+
+  :root[data-has-wallpaper="true"][data-wallpaper-chat-blur="true"]:not([data-low-power="true"]) #root .bg-surface-base:has(> .bg-surface-chat) > .bg-surface-chat > .bg-surface-base {
+    -webkit-backdrop-filter: blur(var(--wallpaper-chat-blur, 0px)) !important;
+    backdrop-filter: blur(var(--wallpaper-chat-blur, 0px)) !important;
   }
 
   /* Nested headers inside MainContent / Explore / Friends / ProjectHub inherit their column's single scrim. */
