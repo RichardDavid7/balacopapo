@@ -75,6 +75,8 @@ interface PeerSession {
   audioRoute: P2PAudioRoute;
   audioSender: RTCRtpSender | null;
   remoteAudioTrack: MediaStreamTrack | null;
+  inboundAudioPackets: number;
+  lastInboundAudioAdvanceMs: number;
   route: P2PRouteKind;
   fileChannelWaiters: Array<() => void>;
   pendingIceCandidates: RTCIceCandidateInit[];
@@ -664,6 +666,8 @@ export class P2PMeshManager {
       audioRoute: 'livekit',
       audioSender: null,
       remoteAudioTrack: null,
+      inboundAudioPackets: 0,
+      lastInboundAudioAdvanceMs: 0,
       route: 'unknown',
       fileChannelWaiters: [],
       pendingIceCandidates: [],
@@ -675,7 +679,10 @@ export class P2PMeshManager {
     pc.ontrack = (e) => {
       if (e.track.kind !== 'audio') return;
       session.remoteAudioTrack = e.track;
+      session.inboundAudioPackets = 0;
+      session.lastInboundAudioAdvanceMs = 0;
       useP2PStore.getState().setRemoteAudioTrack(peerUserId, e.track);
+      void this.refreshRouteStats(session);
       e.track.onmute = () => {
         if (session.remoteAudioTrack === e.track) {
           this.publishPeerState(session, this.computeHealthState(session));
@@ -1021,6 +1028,9 @@ export class P2PMeshManager {
       } catch {
         // Ignore transient send error
       }
+      if (session.remoteAudioTrack) {
+        void this.refreshRouteStats(session);
+      }
     };
     sendOne();
     session.pingTimer = setInterval(sendOne, PING_INTERVAL_MS);
@@ -1034,7 +1044,13 @@ export class P2PMeshManager {
       const pairs = new Map<string, { localCandidateId?: string; remoteCandidateId?: string; state?: string; nominated?: boolean }>();
 
       stats.forEach((report) => {
-        if (report.type === 'transport' && report.selectedCandidatePairId) {
+        if (report.type === 'inbound-rtp' && (report as { kind?: string; mediaType?: string }).kind === 'audio') {
+          const pkts = Number((report as { packetsReceived?: unknown }).packetsReceived ?? 0);
+          if (Number.isFinite(pkts) && pkts > session.inboundAudioPackets) {
+            session.inboundAudioPackets = pkts;
+            session.lastInboundAudioAdvanceMs = Date.now();
+          }
+        } else if (report.type === 'transport' && report.selectedCandidatePairId) {
           selectedPairId = report.selectedCandidatePairId as string;
         } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
           if (report.candidateType) {
@@ -1084,7 +1100,14 @@ export class P2PMeshManager {
   private publishPeerState(session: PeerSession, state: P2PPeerState): void {
     const store = useP2PStore.getState();
     const nowMs = Date.now();
-    const hasLiveRemoteAudio = isRemoteAudioTrackLive(session.remoteAudioTrack);
+    // Require real inbound RTP audio packets advancing within the last 10s
+    // before routing away from LiveKit — prevents switching to a silent P2P
+    // track when the remote peer has no active sender, renegotiated, or has
+    // asymmetric UDP/firewall loss.
+    const inboundAudioFlowing =
+      session.inboundAudioPackets > 0
+      && nowMs - session.lastInboundAudioAdvanceMs < 10_000;
+    const hasLiveRemoteAudio = isRemoteAudioTrackLive(session.remoteAudioTrack) && inboundAudioFlowing;
     const decision = evaluateP2PAudioRoute({
       p2pRttMs: session.rttMs,
       myInstanceRttMs: store.instanceRttMs,

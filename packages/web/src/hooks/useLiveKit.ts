@@ -982,24 +982,35 @@ export function useLiveKit() {
         // Detect camera publication even if unsubscribed (for unwatched cameras)
         if (pub.source === Track.Source.Camera) hasCameraPublication = true;
 
-        // Safety net for `autoSubscribe: false`: if a remote microphone track
+        // Safety net for `autoSubscribe: false`: if a remote microphone/audio track
         // was published/republished during a reconnect or race and is still
         // unsubscribed, subscribe immediately so unilateral silence never persists.
-        if (!isLocal && pub.source === Track.Source.Microphone && !pub.isSubscribed) {
+        const isVoiceAudioPub =
+          pub.kind === Track.Kind.Audio && pub.source !== Track.Source.ScreenShareAudio;
+        if (!isLocal && isVoiceAudioPub && !pub.isSubscribed) {
           (pub as RemoteTrackPublication).setSubscribed(true);
         }
 
         const track = pub.track;
         if (!track) return;
-        // Strict check: Track must be subscribed AND not muted to be considered "active"
-        if (pub.isMuted) return;
         if (!isLocal && !pub.isSubscribed) return;
 
         const mt = track.mediaStreamTrack;
         if (!mt || mt.readyState !== 'live') return;
 
-        if (pub.source === Track.Source.Microphone) audioTrack = mt;
-        else if (pub.source === Track.Source.Camera && p.isCameraEnabled) { videoTrack = mt; lkVideoTrack = track; }
+        // Keep remote voice audio track attached even while briefly muted so
+        // GlobalAudioRenderer does not unmount/remount the <audio> keep-alive
+        // and Web Audio graph on every mute/unmute (which can trigger autoplay
+        // silence on unfocused windows or mobile browsers).
+        if (isVoiceAudioPub) {
+          audioTrack = mt;
+          return;
+        }
+
+        // Non-voice tracks (camera, screen share, screen audio): must not be muted
+        if (pub.isMuted) return;
+
+        if (pub.source === Track.Source.Camera && p.isCameraEnabled) { videoTrack = mt; lkVideoTrack = track; }
         else if (pub.source === Track.Source.ScreenShare) { screenTrack = mt; lkScreenTrack = track; }
         else if (pub.source === Track.Source.ScreenShareAudio) screenAudioTrack = mt;
       });

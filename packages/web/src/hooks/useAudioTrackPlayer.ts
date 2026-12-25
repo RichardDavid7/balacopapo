@@ -144,13 +144,21 @@ export function useAudioTrackPlayer(
       attemptPlay();
     };
 
+    const sharedStream = new MediaStream([track]);
     if (audioEl) {
       audioEl.defaultMuted = true;
       audioEl.muted = true;
       audioEl.volume = 0;
-      audioEl.srcObject = new MediaStream([track]);
+      audioEl.srcObject = sharedStream;
       applyMediaSink(audioEl, audioManager.getResolvedOutputSinkId?.() ?? '');
     }
+
+    const onTrackUnmute = () => {
+      if (disposed) return;
+      void audioManager.resumeContext();
+      attemptPlay();
+    };
+    track.addEventListener?.('unmute', onTrackUnmute);
 
     const unsubSink = audioManager.onOutputSinkChanged?.((sinkId) => {
       applyMediaSink(audioEl, sinkId);
@@ -171,6 +179,7 @@ export function useAudioTrackPlayer(
 
     const cleanupPlayRetry = () => {
       disposed = true;
+      track.removeEventListener?.('unmute', onTrackUnmute);
       unsubSink?.();
       unsubResume();
       removeGestureListeners();
@@ -185,8 +194,7 @@ export function useAudioTrackPlayer(
     });
     attemptPlay();
 
-    const stream = new MediaStream([track]);
-    const source = ctx.createMediaStreamSource(stream);
+    const source = ctx.createMediaStreamSource(sharedStream);
     const gain = ctx.createGain();
 
     // Start gain at 0 to prevent pop, then ramp to target
