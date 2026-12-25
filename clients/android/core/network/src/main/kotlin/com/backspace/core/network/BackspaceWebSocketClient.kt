@@ -8,6 +8,7 @@ import com.backspace.core.model.DmMessage
 import com.backspace.core.model.IncomingCallEvent
 import com.backspace.core.model.InstanceStreamingLimits
 import com.backspace.core.model.MemberWithUser
+import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.Message
 import com.backspace.core.model.MessageEmbed
 import com.backspace.core.model.MessageReaction
@@ -1878,6 +1879,8 @@ class BackspaceWebSocketClient(
                         body = buildMessageNotificationPreview(
                             content = msg.content,
                             hasAttachments = msg.attachments.isNotEmpty(),
+                            snapshot = snapshotNow,
+                            spaceId = parentSpace?.id,
                         ),
                         senderName = authorName,
                     ),
@@ -2124,6 +2127,8 @@ class BackspaceWebSocketClient(
                         body = buildMessageNotificationPreview(
                             content = dmMsg.content,
                             hasAttachments = dmMsg.attachments.isNotEmpty(),
+                            snapshot = snapshotNow,
+                            spaceId = null,
                         ),
                         senderName = authorName,
                     ),
@@ -2132,13 +2137,52 @@ class BackspaceWebSocketClient(
         }
     }
 
-    private fun buildMessageNotificationPreview(content: String?, hasAttachments: Boolean): String {
+    private fun buildMessageNotificationPreview(
+        content: String?,
+        hasAttachments: Boolean,
+        snapshot: RealtimeSnapshot,
+        spaceId: String?,
+    ): String {
         val trimmed = content?.trim().orEmpty()
         if (StickerTokenParser.extractImageUrl(trimmed) != null) {
             return "🖼️ Figurinha"
         }
         if (trimmed.isNotBlank()) {
-            return if (trimmed.length > 140) trimmed.take(137) + "..." else trimmed
+            val userNames = buildMap<String, String> {
+                snapshot.currentUser?.let { u ->
+                    put(u.id, u.displayName?.takeIf { it.isNotBlank() } ?: u.username)
+                }
+                snapshot.dmChannels.forEach { dm ->
+                    dm.members.forEach { u ->
+                        put(u.id, u.displayName?.takeIf { it.isNotBlank() } ?: u.username)
+                    }
+                }
+                snapshot.spaces.forEach { sp ->
+                    sp.members.forEach { m ->
+                        put(m.userId, m.label)
+                    }
+                }
+                snapshot.messagesByChannel.values.forEach { list ->
+                    list.forEach { m ->
+                        val lbl = m.authorLabel
+                        if (lbl.isNotBlank() && !containsKey(m.userId)) put(m.userId, lbl)
+                    }
+                }
+            }
+            val roleNames = buildMap<String, String> {
+                val targetSpaces = if (spaceId != null) {
+                    snapshot.spaces.filter { it.id == spaceId } + snapshot.spaces.filter { it.id != spaceId }
+                } else {
+                    snapshot.spaces
+                }
+                targetSpaces.forEach { sp ->
+                    sp.roles.forEach { r ->
+                        if (!containsKey(r.id)) put(r.id, r.name)
+                    }
+                }
+            }
+            val resolved = MentionFormatter.resolvePlainText(trimmed, userNames, roleNames)
+            return if (resolved.length > 140) resolved.take(137) + "..." else resolved
         }
         if (hasAttachments) {
             return "📎 Anexo"

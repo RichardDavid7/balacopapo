@@ -31,4 +31,5 @@ dependencies {
     implementation(project(":core:voice"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.serialization.json)
 }

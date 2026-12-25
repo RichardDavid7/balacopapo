@@ -152,7 +152,9 @@ import com.backspace.core.model.FriendItem
 import com.backspace.core.model.GifItem
 import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.LinkEmbedHelper
+import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.Message
+import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.MessageAttachment
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.PermissionBits
@@ -466,6 +468,28 @@ fun ChatChannelScreen(
                 runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
             }
             r.id to (r.name to parsed)
+        }
+    }
+    val rolePlainNamesById = remember(roleNamesById) {
+        roleNamesById.mapValues { it.value.first }
+    }
+    val userNamesById = remember(currentSpace, snapshot.dmChannels, snapshot.currentUser, messages) {
+        buildMap<String, String> {
+            snapshot.currentUser?.let { u ->
+                put(u.id, u.displayName?.takeIf { it.isNotBlank() } ?: u.username)
+            }
+            snapshot.dmChannels.forEach { dm ->
+                dm.members.forEach { u ->
+                    put(u.id, u.displayName?.takeIf { it.isNotBlank() } ?: u.username)
+                }
+            }
+            currentSpace?.members?.forEach { m ->
+                put(m.userId, m.label)
+            }
+            messages.forEach { msg ->
+                val lbl = msg.authorLabel
+                if (lbl.isNotBlank()) put(msg.userId, lbl)
+            }
         }
     }
     val currentSpaceChannel = remember(currentSpace, channelId, isDm) {
@@ -2927,7 +2951,11 @@ fun ChatChannelScreen(
                                                         val quotedPreview = when {
                                                             StickerTokenParser.extractImageUrl(reply.safeContent) != null -> "🖼️ Figurinha"
                                                             PollTokenParser.extractPollId(reply.safeContent) != null -> "📊 Enquete"
-                                                            reply.safeContent.isNotBlank() -> reply.safeContent
+                                                            reply.safeContent.isNotBlank() -> MentionFormatter.resolvePlainText(
+                                                                reply.safeContent,
+                                                                userNamesById,
+                                                                rolePlainNamesById,
+                                                            )
                                                             reply.attachments.isNotEmpty() -> "📎 Anexo (${reply.attachments.size})"
                                                             else -> "Mensagem"
                                                         }
@@ -2995,6 +3023,7 @@ fun ChatChannelScreen(
                                                         text = msg.safeContent,
                                                         edited = msg.editedAt != null,
                                                         roleNamesById = roleNamesById,
+                                                        userNamesById = userNamesById,
                                                         onLongClick = {
                                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             selectedMessageForActions = msg

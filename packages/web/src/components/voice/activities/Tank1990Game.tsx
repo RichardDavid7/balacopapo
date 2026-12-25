@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { TouchDPad } from './TouchDPad';
 
 const GRID = 13;
 const TILE = 28;
@@ -354,6 +355,8 @@ export function Tank1990Game() {
           </div>
         )}
       </div>
+
+      <TouchDPad showAction actionLabel="🔥" />
 
       <div className="text-[11px] text-txt-tertiary text-center">
         {t('activities.tank1990.controls')}

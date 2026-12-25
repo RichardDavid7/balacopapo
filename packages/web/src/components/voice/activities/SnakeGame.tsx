@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { TouchDPad } from './TouchDPad';
 
 const GRID = 20;
 const CELL = 16;
@@ -162,6 +163,8 @@ export function SnakeGame() {
           </div>
         )}
       </div>
+
+      <TouchDPad />
 
       <div className="text-[11px] text-txt-tertiary text-center">
         {t('activities.snake.controls')}

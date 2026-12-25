@@ -16,6 +16,7 @@ import { getChannelOrigin, getMyUserIdForOrigin, useSpaceStore } from '../stores
 import { voiceSessionOrigin } from '../utils/dmCall';
 import { useUIStore } from '../stores/uiStore';
 import { replaceEmojiShortcodesInMarkdownSource } from '../utils/emojiShortcodes';
+import { resolveMentionsToPlainText } from '../utils/mentionTokens';
 import { isStickerMessage } from '../utils/stickerMessages';
 import { getNotificationDelayForOrigin } from '../stores/notificationPriorityStore';
 import {
@@ -139,7 +140,9 @@ export function NotificationController() {
             const body = isStickerMessage(message.content)
               ? i18n.t('chat:stickers.sticker')
               : message.content
-                ? replaceEmojiShortcodesInMarkdownSource(message.content).replace(/[*_~`>#\-\[\]]/g, '').slice(0, 100)
+                ? replaceEmojiShortcodesInMarkdownSource(
+                    resolveMentionsToPlainText(message.content, alert.channelId),
+                  ).replace(/[*_~`>#\-\[\]]/g, '').slice(0, 100)
                 : i18n.t('chat:notification.attachmentOnly');
             // The event's channel id is the one the message was filed under; a
             // DM message has no `channelId` of its own (it has `dmChannelId`).

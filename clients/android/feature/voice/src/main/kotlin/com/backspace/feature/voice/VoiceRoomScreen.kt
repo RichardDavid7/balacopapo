@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.AspectRatio
@@ -199,6 +200,7 @@ fun VoiceRoomScreen(
     var statusDraft by remember { mutableStateOf("") }
     var lastProbeSentCount by remember { mutableStateOf<Int?>(null) }
     var showChatOverlay by remember { mutableStateOf(false) }
+    var showActivitiesOverlay by remember { mutableStateOf(false) }
     var sawActiveCall by remember { mutableStateOf(state.status != VoiceConnectionStatus.IDLE) }
     var didPopBack by remember { mutableStateOf(false) }
 
@@ -219,6 +221,17 @@ fun VoiceRoomScreen(
         } else if (state.status == VoiceConnectionStatus.IDLE && sawActiveCall) {
             safeBack()
         }
+    }
+
+    if (showActivitiesOverlay) {
+        val localParticipant = state.participants.firstOrNull { it.isLocal }
+        CallActivitiesOverlay(
+            voiceEngine = voiceEngine,
+            myUserId = localParticipant?.userId?.takeIf { it.isNotBlank() } ?: "local",
+            myDisplayName = localParticipant?.username?.takeIf { it.isNotBlank() } ?: "Jogador",
+            onClose = { showActivitiesOverlay = false },
+        )
+        return
     }
 
     if (showChatOverlay && chatSheetContent != null) {
@@ -1934,6 +1947,13 @@ fun VoiceRoomScreen(
                                 onClick = { voiceEngine.switchCamera() },
                             )
                         }
+                        SecondaryDockChip(
+                            icon = Icons.Default.SportsEsports,
+                            label = "Atividades",
+                            active = showActivitiesOverlay,
+                            activeColor = colors.accentPrimary,
+                            onClick = { showActivitiesOverlay = true },
+                        )
                         if (onOpenSoundboard != null) {
                             SecondaryDockChip(
                                 icon = Icons.Default.MusicNote,

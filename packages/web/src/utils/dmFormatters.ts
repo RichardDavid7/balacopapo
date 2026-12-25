@@ -4,6 +4,7 @@ import { parseFederatedUsername, isMine, type SelfIdentity } from './identity';
 import i18n from '../i18n';
 import { formatters } from '../i18n/formatters';
 import { messageTextForPreview } from './stickerMessages';
+import { resolveMentionsToPlainText } from './mentionTokens';
 
 /**
  * Who is looking at a DM: the signed-in user (`useSelfIdentity`) and the
@@ -91,7 +92,7 @@ export function formatDmPreview(lastMessage: PreviewMessage | null | undefined):
   if (!hasText && !hasAttachments) return null;
 
   if (hasText && !hasAttachments) {
-    return messageTextForPreview(content!);
+    return resolveMentionsToPlainText(messageTextForPreview(content!));
   }
 
   if (!hasText && hasAttachments) {
@@ -104,7 +105,7 @@ export function formatDmPreview(lastMessage: PreviewMessage | null | undefined):
 
   // Both text and attachments present
   const icon = getUnifiedAttachmentIcon(attachments!);
-  return `${messageTextForPreview(content!)} ${icon}`;
+  return `${resolveMentionsToPlainText(messageTextForPreview(content!))} ${icon}`;
 }
 
 // ─── System Messages ─────────────────────────────────────────────────────────

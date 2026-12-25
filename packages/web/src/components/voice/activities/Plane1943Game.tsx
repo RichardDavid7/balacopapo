@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { TouchDPad } from './TouchDPad';
 
 const W = 340;
 const H = 440;
@@ -320,6 +321,8 @@ export function Plane1943Game() {
           </div>
         )}
       </div>
+
+      <TouchDPad />
 
       <div className="text-[11px] text-txt-tertiary text-center">
         {t('activities.plane1943.controls')}

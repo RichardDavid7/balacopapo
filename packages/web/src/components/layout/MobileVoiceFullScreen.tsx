@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../../stores/uiStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useActivityGameStore } from '../../stores/activityGameStore';
 import { useSpaceStore } from '../../stores/spaceStore';
 import { selectStreamingLimits, useSettingsStore } from '../../stores/settingsStore';
 import { voiceSessionOrigin } from '../../utils/dmCall';
@@ -82,6 +83,10 @@ export function MobileVoiceFullScreen() {
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraPickerOpen, setCameraPickerOpen] = useState(false);
   const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const activitiesOpen = useActivityGameStore((s) => s.modalOpen);
+  const toggleActivities = useActivityGameStore((s) => s.toggleModal);
+  const hasActivityInvites = useActivityGameStore((s) => Object.keys(s.invites).length > 0);
+  const hasActiveGame = useActivityGameStore((s) => s.activeGameId !== null);
   const cameraPickerAnchorRef = useRef<HTMLDivElement>(null);
   const cameraPickerPopupRef = useRef<HTMLDivElement>(null);
   const [cameraPickerRect, setCameraPickerRect] = useState<{ left: number; bottom: number } | null>(null);
@@ -588,6 +593,28 @@ export function MobileVoiceFullScreen() {
               d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a9 9 0 01-9 9m0 0a9 9 0 01-9-9"
             />
           </svg>
+        </button>
+
+        {/* Call Activities (Mini-Games) */}
+        <button
+          type="button"
+          onClick={() => {
+            setSoundboardOpen(false);
+            toggleActivities();
+          }}
+          className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-colors ${
+            activitiesOpen || hasActiveGame
+              ? 'bg-accent-primary/20 text-accent-primary'
+              : 'bg-surface-elevated text-txt-primary hover:bg-interactive-hover'
+          }`}
+          aria-label={t('voice:activities.title')}
+        >
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
+          </svg>
+          {hasActivityInvites && (
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-status-online ring-2 ring-surface-base" />
+          )}
         </button>
 
         {/* Soundboard */}

@@ -53,7 +53,7 @@ import com.backspace.core.designsystem.AetherTheme
 
 private val CODE_BLOCK_REGEX = Regex("""```([a-zA-Z0-9_+-]*)\r?\n([\s\S]*?)```""")
 private val INLINE_TOKEN_REGEX = Regex(
-    """(https?://[^\s<>]+)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(`[^`\n]+`)|(~~[^~\n]+~~)|(\|\|[^|\n]+\|\|)|(<@&([^>\s]+)>)|(@[a-zA-Z0-9_.-]+)|(:[a-zA-Z0-9_+-]{2,32}:)""",
+    """(https?://[^\s<>]+)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(`[^`\n]+`)|(~~[^~\n]+~~)|(\|\|[^|\n]+\|\|)|(<@&([^>\s]+)>)|(<@!?([^>&\s]+)>)|(@[a-zA-Z0-9_.-]+)|(:[a-zA-Z0-9_+-]{2,32}:)""",
 )
 private val ORDERED_LIST_REGEX = Regex("""^(\d+)\.\s+(.*)$""")
 
@@ -122,6 +122,7 @@ fun MarkdownMessageText(
     edited: Boolean,
     modifier: Modifier = Modifier,
     roleNamesById: Map<String, Pair<String, Color?>> = emptyMap(),
+    userNamesById: Map<String, String> = emptyMap(),
     onLongClick: (() -> Unit)? = null,
 ) {
     val colors = AetherTheme.colors
@@ -254,6 +255,7 @@ fun MarkdownMessageText(
                                                 fontStyle = FontStyle.Italic,
                                             ),
                                             roleNamesById = roleNamesById,
+                                            userNamesById = userNamesById,
                                             onLongClick = onLongClick,
                                             modifier = Modifier.weight(1f),
                                         )
@@ -269,6 +271,7 @@ fun MarkdownMessageText(
                                             fontWeight = FontWeight.Bold,
                                         ),
                                         roleNamesById = roleNamesById,
+                                        userNamesById = userNamesById,
                                         onLongClick = onLongClick,
                                     )
                                 }
@@ -282,6 +285,7 @@ fun MarkdownMessageText(
                                             fontWeight = FontWeight.Bold,
                                         ),
                                         roleNamesById = roleNamesById,
+                                        userNamesById = userNamesById,
                                         onLongClick = onLongClick,
                                     )
                                 }
@@ -295,6 +299,7 @@ fun MarkdownMessageText(
                                             fontWeight = FontWeight.Bold,
                                         ),
                                         roleNamesById = roleNamesById,
+                                        userNamesById = userNamesById,
                                         onLongClick = onLongClick,
                                     )
                                 }
@@ -311,6 +316,7 @@ fun MarkdownMessageText(
                                             edited = isLastLine && edited,
                                             baseStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
                                             roleNamesById = roleNamesById,
+                                            userNamesById = userNamesById,
                                             onLongClick = onLongClick,
                                         )
                                     }
@@ -330,6 +336,7 @@ fun MarkdownMessageText(
                                             edited = isLastLine && edited,
                                             baseStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
                                             roleNamesById = roleNamesById,
+                                            userNamesById = userNamesById,
                                             onLongClick = onLongClick,
                                         )
                                     }
@@ -341,6 +348,7 @@ fun MarkdownMessageText(
                                         edited = isLastLine && edited,
                                         baseStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
                                         roleNamesById = roleNamesById,
+                                        userNamesById = userNamesById,
                                         onLongClick = onLongClick,
                                     )
                                 }
@@ -359,6 +367,7 @@ private fun InlineMarkdownText(
     edited: Boolean,
     baseStyle: TextStyle,
     roleNamesById: Map<String, Pair<String, Color?>>,
+    userNamesById: Map<String, String>,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -366,7 +375,7 @@ private fun InlineMarkdownText(
     val context = LocalContext.current
     var spoilersRevealed by remember(text) { mutableStateOf(false) }
 
-    val annotated = remember(text, edited, spoilersRevealed, roleNamesById) {
+    val annotated = remember(text, edited, spoilersRevealed, roleNamesById, userNamesById) {
         buildAnnotatedString {
             var cursor = 0
             for (match in INLINE_TOKEN_REGEX.findAll(text)) {
@@ -452,7 +461,22 @@ private fun InlineMarkdownText(
                             length,
                         )
                     }
-                    match.groups[9] != null -> { // @mention
+                    match.groups[9] != null -> { // <@userId>
+                        val uid = match.groupValues[10]
+                        val userLabel = userNamesById[uid]?.takeIf { it.isNotBlank() }?.removePrefix("@") ?: "usuário"
+                        val s = length
+                        append("@$userLabel")
+                        addStyle(
+                            SpanStyle(
+                                color = colors.accentPrimary,
+                                background = colors.accentPrimary.copy(alpha = 0.18f),
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            s,
+                            length,
+                        )
+                    }
+                    match.groups[11] != null -> { // @mention
                         val s = length
                         append(raw)
                         addStyle(
@@ -465,7 +489,7 @@ private fun InlineMarkdownText(
                             length,
                         )
                     }
-                    match.groups[10] != null -> { // :shortcode:
+                    match.groups[12] != null -> { // :shortcode:
                         val emoji = EMOJI_SHORTCODES[raw.lowercase()]
                         append(emoji ?: raw)
                     }

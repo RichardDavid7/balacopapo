@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { TouchDPad } from './TouchDPad';
 
 const COLS = 10;
 const ROWS = 20;
@@ -258,6 +259,8 @@ export function TetrisGame() {
           </div>
         )}
       </div>
+
+      <TouchDPad showAction actionLabel="⤓" />
 
       <div className="text-[11px] text-txt-tertiary text-center">
         {t('activities.tetris.controls')}

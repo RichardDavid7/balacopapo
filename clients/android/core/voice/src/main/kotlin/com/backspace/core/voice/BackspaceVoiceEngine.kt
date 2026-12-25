@@ -67,8 +67,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -587,6 +590,20 @@ class BackspaceVoiceEngine(
     val state: StateFlow<VoiceSessionState> = _state.asStateFlow()
 
     private var room: Room? = null
+    private val _activityMessages = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val activityMessages: SharedFlow<String> = _activityMessages.asSharedFlow()
+
+    fun publishActivityData(jsonPayload: String) {
+        val lkRoom = room ?: return
+        scope.launch {
+            runCatching {
+                lkRoom.localParticipant.publishData(
+                    data = jsonPayload.toByteArray(Charsets.UTF_8),
+                    reliability = DataPublishReliability.RELIABLE,
+                )
+            }
+        }
+    }
     private var roomEventsJob: Job? = null
     private var policyObserverJob: Job? = null
     private var voiceStatusObserverJob: Job? = null
@@ -2953,6 +2970,10 @@ class BackspaceVoiceEngine(
         }
         if (raw.contains("\"stream_pointer\"")) {
             handleStreamPointerData(raw, event)
+            return
+        }
+        if (raw.contains("\"activity_")) {
+            _activityMessages.tryEmit(raw)
             return
         }
         if (!raw.contains("\"soundboard_play\"")) return

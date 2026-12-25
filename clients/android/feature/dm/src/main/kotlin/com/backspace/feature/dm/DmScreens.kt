@@ -75,6 +75,7 @@ import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.model.DiscoverUserItem
 import com.backspace.core.model.DmChannel
+import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.FriendItem
 import com.backspace.core.model.FriendRequestItem
 import com.backspace.core.model.LastFmNowPlayingResponse
@@ -1125,12 +1126,22 @@ fun DmListScreen(
                                             )
                                         }
                                         val lastMsg = dm.lastMessage
+                                        val dmUserNames = remember(dm.members, friends) {
+                                            buildMap<String, String> {
+                                                dm.members.forEach { u ->
+                                                    put(u.id, u.label.ifBlank { u.username })
+                                                }
+                                                friends.forEach { f ->
+                                                    put(f.id, f.label.ifBlank { f.username })
+                                                }
+                                            }
+                                        }
                                         val lastMsgPreview = when {
                                             lastMsg == null -> null
                                             lastMsg.type == "system" -> SystemMessageFormatter.formatSystemText(lastMsg.content, lastMsg.authorLabel)
                                             StickerTokenParser.extractImageUrl(lastMsg.safeContent) != null -> "🖼️ Figurinha"
                                             PollTokenParser.extractPollId(lastMsg.safeContent) != null -> "📊 Enquete"
-                                            lastMsg.safeContent.isNotBlank() -> lastMsg.safeContent
+                                            lastMsg.safeContent.isNotBlank() -> MentionFormatter.resolvePlainText(lastMsg.safeContent, dmUserNames)
                                             lastMsg.attachments.isNotEmpty() -> "📎 Anexo"
                                             else -> null
                                         }
