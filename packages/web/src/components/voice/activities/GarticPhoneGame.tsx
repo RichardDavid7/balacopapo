@@ -32,6 +32,9 @@ export function GarticPhoneGame() {
   const myName = user?.displayName || user?.username || 'Player';
 
   const isSolo = !session || session.role === 'solo';
+  const roster = session?.players?.length ? session.players : [{ userId, userName: myName }];
+  const myRosterIdx = Math.max(0, roster.findIndex((p) => p.userId === userId));
+  const nextRecipient = roster.length > 1 ? roster[(myRosterIdx + 1) % roster.length] : null;
 
   const [phase, setPhase] = useState<Phase>('write');
   const [promptInput, setPromptInput] = useState('');
@@ -62,6 +65,8 @@ export function GarticPhoneGame() {
       if (msg.gameId !== 'garticphone') return;
       const p = msg.payload;
       if (p.kind === 'prompt' && typeof p.text === 'string' && typeof p.authorName === 'string') {
+        // In multi-player rooms, only accept prompts routed to us (or broadcast when 2P)
+        if (typeof p.targetId === 'string' && p.targetId !== userId) return;
         const step: BookStep = {
           type: 'text',
           authorId: msg.senderId,
@@ -73,6 +78,7 @@ export function GarticPhoneGame() {
         setWaitingPeer(false);
         setPhase('draw');
       } else if (p.kind === 'drawing' && typeof p.image === 'string' && typeof p.authorName === 'string') {
+        if (typeof p.targetId === 'string' && p.targetId !== userId) return;
         const step: BookStep = {
           type: 'drawing',
           authorId: msg.senderId,
@@ -108,7 +114,7 @@ export function GarticPhoneGame() {
       unsubMove();
       unsubReset();
     };
-  }, []);
+  }, [userId]);
 
   const handleSubmitPrompt = (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +128,7 @@ export function GarticPhoneGame() {
       setReceivedPrompt(text);
       setPhase('draw');
     } else {
-      sendMove({ kind: 'prompt', text, authorName: myName }, userId);
+      sendMove({ kind: 'prompt', text, authorName: myName, targetId: nextRecipient?.userId }, userId);
       setWaitingPeer(true);
     }
   };
@@ -139,7 +145,7 @@ export function GarticPhoneGame() {
       setReceivedDrawing(image);
       setPhase('describe');
     } else {
-      sendMove({ kind: 'drawing', image, authorName: myName }, userId);
+      sendMove({ kind: 'drawing', image, authorName: myName, targetId: nextRecipient?.userId }, userId);
       setWaitingPeer(true);
     }
   };
@@ -204,26 +210,20 @@ export function GarticPhoneGame() {
     lastPtRef.current = null;
   };
 
-  const partnerId = isSolo ? null : (session?.role === 'host' ? session.guestId : session?.hostId);
-  const partnerName = isSolo
-    ? null
-    : (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')));
-
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[540px]">
-      {/* Players */}
-      <div className="flex items-center justify-between w-full gap-2">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <PlayerAvatarCard userId={userId} name={myName} active={!waitingPeer} className="flex-1" />
-          {!isSolo && (
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[580px]">
+      {/* All players in room (2-8) */}
+      <div className="flex items-start justify-between w-full gap-2">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          {roster.map((p) => (
             <PlayerAvatarCard
-              userId={partnerId}
-              name={partnerName ?? t('activities.waitingShort')}
-              active={waitingPeer}
-              accentClass="bg-accent-amber/15 border-accent-amber/60"
-              className="flex-1"
+              key={p.userId}
+              userId={p.userId}
+              name={p.userName}
+              active={p.userId === userId ? !waitingPeer : waitingPeer}
+              className="py-1.5 px-2.5"
             />
-          )}
+          ))}
         </div>
         <button
           type="button"

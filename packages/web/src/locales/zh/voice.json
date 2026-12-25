@@ -881,6 +881,11 @@
       "stepWrote": "写了",
       "stepDrew": "画了",
       "playAgain": "再来一局"
-    }
+    },
+    "modeTeams": "A 队 vs B 队",
+    "modeFreeForAll": "自由混战",
+    "modeCoop": "合作模式",
+    "modeVersus": "对战模式",
+    "teamScore": "{{team}} 队：{{score}} 分"
   }
 }

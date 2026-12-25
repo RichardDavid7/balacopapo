@@ -59,10 +59,12 @@ export function GarticGame() {
   const myName = user?.displayName || user?.username || 'Player';
 
   const isSolo = !session || session.role === 'solo';
+  const roster = session?.players?.length ? session.players : [{ userId, userName: myName }];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
 
+  const [teamsMode, setTeamsMode] = useState(false);
   const [drawerId, setDrawerId] = useState<string>(() => (isSolo ? userId : (session?.hostId ?? userId)));
   const [drawerName, setDrawerName] = useState<string>(() => (isSolo ? myName : (session?.hostName ?? myName)));
   const [secretWord, setSecretWord] = useState<string>(() => pickRandomWord());
@@ -428,20 +430,84 @@ export function GarticGame() {
         </div>
       </div>
 
-      {/* Scoreboard chips with avatars */}
-      {scoreList.length > 0 && (
+      {/* Scoreboard & Room Roster with avatars + optional Teams A vs B */}
+      <div className="space-y-2">
+        {!isSolo && roster.length >= 4 && (
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-3">
+              {teamsMode && (
+                <>
+                  <span className="font-bold text-accent-primary">
+                    {t('activities.teamScore', {
+                      team: 'A',
+                      score: roster
+                        .filter((_, i) => i % 2 === 0)
+                        .reduce((s, p) => s + (scores[p.userId]?.points ?? 0), 0),
+                    })}
+                  </span>
+                  <span className="font-bold text-accent-amber">
+                    {t('activities.teamScore', {
+                      team: 'B',
+                      score: roster
+                        .filter((_, i) => i % 2 === 1)
+                        .reduce((s, p) => s + (scores[p.userId]?.points ?? 0), 0),
+                    })}
+                  </span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setTeamsMode((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold ${
+                teamsMode
+                  ? 'bg-accent-primary/20 border-accent-primary text-accent-primary'
+                  : 'bg-surface-base border-white/[0.08] text-txt-secondary'
+              }`}
+            >
+              {teamsMode ? t('activities.modeTeams') : t('activities.modeFreeForAll')}
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
-          {scoreList.map((row) => (
-            <PlayerAvatarCard
-              key={row.userId}
-              userId={row.userId}
-              name={row.name}
-              className="py-1.5 px-2.5"
-              trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{row.points}</span>}
-            />
-          ))}
+          {roster.map((p, idx) => {
+            const pts = scores[p.userId]?.points ?? 0;
+            const team = idx % 2 === 0 ? 'A' : 'B';
+            return (
+              <PlayerAvatarCard
+                key={p.userId}
+                userId={p.userId}
+                name={p.userName}
+                active={p.userId === drawerId}
+                className="py-1.5 px-2.5"
+                roleBadge={
+                  teamsMode ? (
+                    <span
+                      className={`w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center ring-2 ring-surface-channel ${
+                        team === 'A' ? 'bg-accent-primary text-white' : 'bg-accent-amber text-zinc-950'
+                      }`}
+                    >
+                      {team}
+                    </span>
+                  ) : undefined
+                }
+                trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{pts}</span>}
+              />
+            );
+          })}
+          {scoreList
+            .filter((row) => !roster.some((p) => p.userId === row.userId))
+            .map((row) => (
+              <PlayerAvatarCard
+                key={row.userId}
+                userId={row.userId}
+                name={row.name}
+                className="py-1.5 px-2.5"
+                trailing={<span className="text-xs font-bold text-accent-amber tabular-nums">{row.points}</span>}
+              />
+            ))}
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -885,6 +885,11 @@
       "stepWrote": "Escreveu",
       "stepDrew": "Desenhou",
       "playAgain": "Nova rodada"
-    }
+    },
+    "modeTeams": "Times A vs B",
+    "modeFreeForAll": "Todos contra Todos",
+    "modeCoop": "Cooperativo",
+    "modeVersus": "Versus (PvP)",
+    "teamScore": "Time {{team}}: {{score}} pts"
   }
 }

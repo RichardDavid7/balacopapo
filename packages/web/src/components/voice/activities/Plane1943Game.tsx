@@ -46,11 +46,15 @@ interface Particle {
 }
 
 interface Wingman {
+  userId: string;
   x: number;
   y: number;
   name: string;
+  color: string;
   updatedAt: number;
 }
+
+const WINGMAN_COLORS = ['#69f0ae', '#f472b6', '#fbbf24', '#a78bfa', '#fb7185'];
 
 export function Plane1943Game() {
   const { t } = useTranslation('voice');
@@ -58,6 +62,7 @@ export function Plane1943Game() {
   const [score, setScore] = useState(0);
   const [hp, setHp] = useState(5);
   const [gameOver, setGameOver] = useState(false);
+  const [versusMode, setVersusMode] = useState(false);
   const [runId, setRunId] = useState(0);
 
   const session = useActivityGameStore((s) => s.session);
@@ -65,9 +70,12 @@ export function Plane1943Game() {
   const reportScore = useActivityGameStore((s) => s.reportScore);
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
-  const isCoop = Boolean(session && session.role !== 'solo');
-  const wingmanRef = useRef<Wingman | null>(null);
-  const allyFireQueueRef = useRef<Array<{ x: number; y: number }>>([]);
+  const isOnline = Boolean(session && session.role !== 'solo');
+  const roster = session?.players?.length ? session.players : [{ userId, userName }];
+  const wingmenRef = useRef<Map<string, Wingman>>(new Map());
+  const allyFireQueueRef = useRef<Array<{ x: number; y: number; enemy: boolean }>>([]);
+  const versusRef = useRef(versusMode);
+  versusRef.current = versusMode;
 
   const restart = useCallback(() => {
     setScore(0);
@@ -79,17 +87,25 @@ export function Plane1943Game() {
   useEffect(() => {
     const unsub = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'plane1943' || msg.senderId === userId) return;
+      if (msg.payload.kind === 'mode' && typeof msg.payload.versus === 'boolean') {
+        setVersusMode(msg.payload.versus);
+        return;
+      }
       const x = msg.payload.x;
       const y = msg.payload.y;
       if (typeof x === 'number' && typeof y === 'number') {
-        wingmanRef.current = {
+        const existing = wingmenRef.current.get(msg.senderId);
+        const color = existing?.color ?? WINGMAN_COLORS[wingmenRef.current.size % WINGMAN_COLORS.length] ?? '#69f0ae';
+        wingmenRef.current.set(msg.senderId, {
+          userId: msg.senderId,
           x,
           y,
           name: typeof msg.payload.name === 'string' ? msg.payload.name : 'Ally',
+          color,
           updatedAt: Date.now(),
-        };
+        });
         if (msg.payload.fired) {
-          allyFireQueueRef.current.push({ x, y });
+          allyFireQueueRef.current.push({ x, y, enemy: versusRef.current });
         }
       }
     });
@@ -189,17 +205,21 @@ export function Plane1943Game() {
           }
         }
 
-        if (isCoop && (now - lastSync > 85 || firedThisTick)) {
+        if (isOnline && (now - lastSync > 85 || firedThisTick)) {
           lastSync = now;
           sendMove({ x: Math.round(player.x), y: Math.round(player.y), name: userName, fired: firedThisTick }, userId);
         }
 
-        // Drain ally co-op bullets
+        // Drain ally co-op / versus bullets
         while (allyFireQueueRef.current.length > 0) {
           const pos = allyFireQueueRef.current.shift();
           if (pos) {
-            bullets.push({ x: pos.x - 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
-            bullets.push({ x: pos.x + 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
+            if (pos.enemy) {
+              bullets.push({ x: pos.x, y: pos.y + 12, vx: 0, vy: 5.5, enemy: true });
+            } else {
+              bullets.push({ x: pos.x - 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
+              bullets.push({ x: pos.x + 5, y: pos.y - 12, vx: 0, vy: -8, ally: true });
+            }
           }
         }
 
@@ -264,6 +284,18 @@ export function Plane1943Game() {
                   enemies.splice(j, 1);
                 }
                 break;
+              }
+            }
+            if (!b.ally && versusRef.current) {
+              for (const wm of wingmenRef.current.values()) {
+                if (Date.now() - wm.updatedAt < 4000 && Math.hypot(b.x - wm.x, b.y - wm.y) < 18) {
+                  spawnExplosion(wm.x, wm.y, '#fbbf24', 10);
+                  curScore += 150;
+                  setScore(curScore);
+                  reportScore('plane1943', userId, userName, curScore);
+                  bullets.splice(i, 1);
+                  break;
+                }
               }
             }
           }
@@ -347,14 +379,15 @@ export function Plane1943Game() {
         drawPlane(en.x, en.y, en.big ? '#ef5350' : '#ff9800', true, en.big ? 1.35 : 0.9);
       }
 
-      // Wingman co-op plane!
-      const wm = wingmanRef.current;
-      if (wm && Date.now() - wm.updatedAt < 4000) {
-        drawPlane(wm.x, wm.y, '#69f0ae', false, 1, wm.name);
+      // Multi-player wingmen / versus rivals!
+      for (const wm of wingmenRef.current.values()) {
+        if (Date.now() - wm.updatedAt < 4000) {
+          drawPlane(wm.x, wm.y, versusRef.current ? '#ef5350' : wm.color, versusRef.current, 1, wm.name);
+        }
       }
 
       if (now > player.invulnUntil || Math.floor(now / 80) % 2 === 0) {
-        drawPlane(player.x, player.y, '#4fc3f7', false, 1, isCoop ? userName : undefined);
+        drawPlane(player.x, player.y, '#4fc3f7', false, 1, isOnline ? userName : undefined);
       }
 
       for (const b of bullets) {
@@ -384,33 +417,36 @@ export function Plane1943Game() {
       window.removeEventListener('keyup', onKeyUp);
       cancelAnimationFrame(rafId);
     };
-  }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
+  }, [isOnline, reportScore, runId, sendMove, session?.role, userId, userName]);
 
-  const partnerId = isCoop ? (session?.role === 'host' ? session.guestId : session?.hostId) : null;
-  const partnerName = isCoop
-    ? (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')))
-    : null;
+  const toggleVersus = () => {
+    const next = !versusMode;
+    setVersusMode(next);
+    if (isOnline) sendMove({ kind: 'mode', versus: next }, userId);
+  };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[360px]">
-      {isCoop && (
-        <div className="grid grid-cols-2 gap-2 w-full">
-          <PlayerAvatarCard
-            userId={userId}
-            name={userName}
-            active={!gameOver}
-            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-sky-400 ring-2 ring-surface-channel" />}
-          />
-          <PlayerAvatarCard
-            userId={partnerId}
-            name={partnerName ?? t('activities.waitingShort')}
-            active={Boolean(partnerId)}
-            accentClass="bg-emerald-500/15 border-emerald-400/60"
-            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-emerald-400 ring-2 ring-surface-channel" />}
-          />
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[440px]">
+      {isOnline && (
+        <div className="flex flex-wrap items-center gap-2 w-full">
+          {roster.map((p, idx) => (
+            <PlayerAvatarCard
+              key={p.userId}
+              userId={p.userId}
+              name={p.userName}
+              active={p.userId === userId ? !gameOver : true}
+              className="flex-1 min-w-[130px] py-1.5 px-2.5"
+              roleBadge={
+                <span
+                  className="w-3.5 h-3.5 rounded-full ring-2 ring-surface-channel"
+                  style={{ backgroundColor: p.userId === userId ? '#38bdf8' : (WINGMAN_COLORS[idx % WINGMAN_COLORS.length] ?? '#69f0ae') }}
+                />
+              }
+            />
+          ))}
         </div>
       )}
-      <div className="flex items-center justify-between w-full text-xs">
+      <div className="flex items-center justify-between w-full text-xs gap-2">
         <span className="font-semibold text-txt-primary tabular-nums">
           {t('activities.arcade.score', { value: score })}
         </span>
@@ -418,13 +454,28 @@ export function Plane1943Game() {
           {/* i18n-check: allow-literal universal heart HP icons */}
           {'♥'.repeat(Math.max(0, hp))}
         </span>
-        <button
-          type="button"
-          onClick={restart}
-          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
-        >
-          {t('activities.restart')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {isOnline && (
+            <button
+              type="button"
+              onClick={toggleVersus}
+              className={`px-2 py-1 rounded-lg border text-xs font-semibold ${
+                versusMode
+                  ? 'bg-accent-rose/20 border-accent-rose text-accent-rose'
+                  : 'bg-status-online/15 border-status-online/40 text-status-online'
+              }`}
+            >
+              {versusMode ? t('activities.modeVersus') : t('activities.modeCoop')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={restart}
+            className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
+          >
+            {t('activities.restart')}
+          </button>
+        </div>
       </div>
 
       <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">

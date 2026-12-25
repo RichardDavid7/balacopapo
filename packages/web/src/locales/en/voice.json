@@ -883,6 +883,11 @@
       "stepWrote": "Wrote",
       "stepDrew": "Drew",
       "playAgain": "Play again"
-    }
+    },
+    "modeTeams": "Teams A vs B",
+    "modeFreeForAll": "Free-for-All",
+    "modeCoop": "Co-op",
+    "modeVersus": "Versus",
+    "teamScore": "Team {{team}}: {{score}} pts"
   }
 }

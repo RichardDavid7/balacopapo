@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useActivityGameStore } from '../../../stores/activityGameStore';
+import { GAME_MAX_PLAYERS, useActivityGameStore } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import type { ActivityGameId } from '../../../utils/activityProtocol';
 import { TicTacToeGame } from './TicTacToeGame';
@@ -119,11 +119,8 @@ export function ActivitiesModal() {
               </h2>
               {session && session.role !== 'solo' && (
                 <div className="text-[11px] text-txt-tertiary truncate">
-                  {session.guestName
-                    ? t('voice:activities.matchVs', {
-                        host: session.hostName,
-                        guest: session.guestName,
-                      })
+                  {session.players.length > 1
+                    ? `${session.players.map((p) => p.userName).join(' · ')} (${session.players.length}/${GAME_MAX_PLAYERS[session.gameId]})`
                     : t('voice:activities.waitingForOpponent')}
                 </div>
               )}
@@ -159,11 +156,14 @@ export function ActivitiesModal() {
                         className="flex items-center justify-between gap-3 p-3 rounded-xl bg-status-online/10 border border-status-online/30"
                       >
                         <div className="min-w-0">
-                          <div className="text-sm font-medium text-txt-primary truncate">
-                            {t(`voice:activities.games.${inv.gameId}.name`)}
+                          <div className="text-sm font-medium text-txt-primary truncate flex items-center gap-2">
+                            <span>{t(`voice:activities.games.${inv.gameId}.name`)}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-surface-base/80 text-[10px] font-semibold text-status-online tabular-nums">
+                              {inv.players.length}/{GAME_MAX_PLAYERS[inv.gameId]}
+                            </span>
                           </div>
                           <div className="text-xs text-txt-secondary truncate">
-                            {t('voice:activities.inviteBy', { name: inv.hostName })}
+                            {t('voice:activities.inviteBy', { name: inv.players.map((p) => p.userName).join(', ') })}
                           </div>
                         </div>
                         <button

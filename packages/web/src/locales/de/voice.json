@@ -883,6 +883,11 @@
       "stepWrote": "Schrieb",
       "stepDrew": "Zeichnete",
       "playAgain": "Neue Runde"
-    }
+    },
+    "modeTeams": "Teams A gegen B",
+    "modeFreeForAll": "Jeder gegen jeden",
+    "modeCoop": "Koop",
+    "modeVersus": "Gegeneinander",
+    "teamScore": "Team {{team}}: {{score}} Pkt."
   }
 }

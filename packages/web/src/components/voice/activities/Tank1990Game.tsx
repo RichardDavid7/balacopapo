@@ -57,12 +57,16 @@ interface Shell {
 }
 
 interface AllyTank {
+  userId: string;
   x: number;
   y: number;
   dir: Dir;
   name: string;
+  color: string;
   updatedAt: number;
 }
+
+const ALLY_TANK_COLORS = ['#29b6f6', '#4ade80', '#f472b6', '#c084fc'];
 
 interface Spark {
   x: number;
@@ -79,6 +83,7 @@ export function Tank1990Game() {
   const [score, setScore] = useState(0);
   const [lives, setLives] = useState(3);
   const [gameOver, setGameOver] = useState(false);
+  const [versusMode, setVersusMode] = useState(false);
   const [runId, setRunId] = useState(0);
 
   const session = useActivityGameStore((s) => s.session);
@@ -86,9 +91,12 @@ export function Tank1990Game() {
   const reportScore = useActivityGameStore((s) => s.reportScore);
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
-  const isCoop = Boolean(session && session.role !== 'solo');
-  const allyRef = useRef<AllyTank | null>(null);
-  const allyShotQueueRef = useRef<Array<{ x: number; y: number; dir: Dir }>>([]);
+  const isOnline = Boolean(session && session.role !== 'solo');
+  const roster = session?.players?.length ? session.players : [{ userId, userName }];
+  const alliesRef = useRef<Map<string, AllyTank>>(new Map());
+  const allyShotQueueRef = useRef<Array<{ x: number; y: number; dir: Dir; enemy: boolean }>>([]);
+  const versusRef = useRef(versusMode);
+  versusRef.current = versusMode;
 
   const restart = useCallback(() => {
     setScore(0);
@@ -100,19 +108,27 @@ export function Tank1990Game() {
   useEffect(() => {
     const unsub = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'tank1990' || msg.senderId === userId) return;
+      if (msg.payload.kind === 'mode' && typeof msg.payload.versus === 'boolean') {
+        setVersusMode(msg.payload.versus);
+        return;
+      }
       const x = msg.payload.x;
       const y = msg.payload.y;
       const dir = msg.payload.dir;
       if (typeof x === 'number' && typeof y === 'number' && (dir === 0 || dir === 1 || dir === 2 || dir === 3)) {
-        allyRef.current = {
+        const existing = alliesRef.current.get(msg.senderId);
+        const color = existing?.color ?? ALLY_TANK_COLORS[alliesRef.current.size % ALLY_TANK_COLORS.length] ?? '#29b6f6';
+        alliesRef.current.set(msg.senderId, {
+          userId: msg.senderId,
           x,
           y,
           dir,
           name: typeof msg.payload.name === 'string' ? msg.payload.name : 'Ally',
+          color,
           updatedAt: Date.now(),
-        };
+        });
         if (msg.payload.fired) {
-          allyShotQueueRef.current.push({ x, y, dir });
+          allyShotQueueRef.current.push({ x, y, dir, enemy: versusRef.current });
         }
       }
     });
@@ -226,7 +242,7 @@ export function Tank1990Game() {
           });
         }
 
-        if (isCoop && (now - lastSync > 85 || fired)) {
+        if (isOnline && (now - lastSync > 85 || fired)) {
           lastSync = now;
           sendMove({ x: Math.round(player.x), y: Math.round(player.y), dir: player.dir, name: userName, fired }, userId);
         }
@@ -238,7 +254,7 @@ export function Tank1990Game() {
               x: s.x + TANK_SIZE / 2 + DX[s.dir] * 12,
               y: s.y + TANK_SIZE / 2 + DY[s.dir] * 12,
               dir: s.dir,
-              enemy: false,
+              enemy: s.enemy,
             });
           }
         }
@@ -344,6 +360,22 @@ export function Tank1990Game() {
                 break;
               }
             }
+            if (versusRef.current) {
+              for (const ally of alliesRef.current.values()) {
+                if (
+                  Date.now() - ally.updatedAt < 4000 &&
+                  sh.x > ally.x && sh.x < ally.x + TANK_SIZE &&
+                  sh.y > ally.y && sh.y < ally.y + TANK_SIZE
+                ) {
+                  boom(ally.x + TANK_SIZE / 2, ally.y + TANK_SIZE / 2, '#ff9800');
+                  shells.splice(i, 1);
+                  curScore += 150;
+                  setScore(curScore);
+                  reportScore('tank1990', userId, userName, curScore);
+                  break;
+                }
+              }
+            }
           }
         }
       }
@@ -378,12 +410,14 @@ export function Tank1990Game() {
         }
       }
 
-      const ally = allyRef.current;
-      if (ally && Date.now() - ally.updatedAt < 4000) {
-        drawTank(ally.x, ally.y, ally.dir, '#29b6f6', '#0277bd', '#b3e5fc', ally.name);
+      for (const ally of alliesRef.current.values()) {
+        if (Date.now() - ally.updatedAt < 4000) {
+          const bodyColor = versusRef.current ? '#ef5350' : ally.color;
+          drawTank(ally.x, ally.y, ally.dir, bodyColor, '#1e293b', '#e2e8f0', ally.name);
+        }
       }
 
-      drawTank(player.x, player.y, player.dir, '#fbc02d', '#f57f17', '#fff59d', isCoop ? userName : undefined);
+      drawTank(player.x, player.y, player.dir, '#fbc02d', '#f57f17', '#fff59d', isOnline ? userName : undefined);
       for (const en of enemies) drawTank(en.x, en.y, en.dir, '#e53935', '#b71c1c', '#ffcdd2');
 
       ctx.fillStyle = '#ffffff';
@@ -411,34 +445,37 @@ export function Tank1990Game() {
       window.removeEventListener('keyup', onKeyUp);
       cancelAnimationFrame(rafId);
     };
-  }, [isCoop, reportScore, runId, sendMove, session?.role, userId, userName]);
+  }, [isOnline, reportScore, runId, sendMove, session?.role, userId, userName]);
 
-  const partnerId = isCoop ? (session?.role === 'host' ? session.guestId : session?.hostId) : null;
-  const partnerName = isCoop
-    ? (session?.role === 'host' ? (session.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? t('activities.waitingShort')))
-    : null;
+  const toggleVersus = () => {
+    const next = !versusMode;
+    setVersusMode(next);
+    if (isOnline) sendMove({ kind: 'mode', versus: next }, userId);
+  };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[364px]">
-      {isCoop && (
-        <div className="grid grid-cols-2 gap-2 w-full">
-          <PlayerAvatarCard
-            userId={userId}
-            name={userName}
-            active={!gameOver}
-            accentClass="bg-accent-amber/15 border-accent-amber/60"
-            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-amber-400 ring-2 ring-surface-channel" />}
-          />
-          <PlayerAvatarCard
-            userId={partnerId}
-            name={partnerName ?? t('activities.waitingShort')}
-            active={Boolean(partnerId)}
-            accentClass="bg-sky-500/15 border-sky-400/60"
-            roleBadge={<span className="w-3.5 h-3.5 rounded-full bg-sky-400 ring-2 ring-surface-channel" />}
-          />
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[440px]">
+      {isOnline && (
+        <div className="flex flex-wrap items-center gap-2 w-full">
+          {roster.map((p, idx) => (
+            <PlayerAvatarCard
+              key={p.userId}
+              userId={p.userId}
+              name={p.userName}
+              active={p.userId === userId ? !gameOver : true}
+              accentClass="bg-accent-amber/15 border-accent-amber/60"
+              className="flex-1 min-w-[130px] py-1.5 px-2.5"
+              roleBadge={
+                <span
+                  className="w-3.5 h-3.5 rounded-full ring-2 ring-surface-channel"
+                  style={{ backgroundColor: p.userId === userId ? '#fbbf24' : (ALLY_TANK_COLORS[idx % ALLY_TANK_COLORS.length] ?? '#29b6f6') }}
+                />
+              }
+            />
+          ))}
         </div>
       )}
-      <div className="flex items-center justify-between w-full text-xs">
+      <div className="flex items-center justify-between w-full text-xs gap-2">
         <span className="font-semibold text-txt-primary tabular-nums">
           {t('activities.arcade.score', { value: score })}
         </span>
@@ -446,13 +483,28 @@ export function Tank1990Game() {
           {/* i18n-check: allow-literal universal star life icons */}
           {'★'.repeat(Math.max(0, lives))}
         </span>
-        <button
-          type="button"
-          onClick={restart}
-          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
-        >
-          {t('activities.restart')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {isOnline && (
+            <button
+              type="button"
+              onClick={toggleVersus}
+              className={`px-2 py-1 rounded-lg border text-xs font-semibold ${
+                versusMode
+                  ? 'bg-accent-rose/20 border-accent-rose text-accent-rose'
+                  : 'bg-status-online/15 border-status-online/40 text-status-online'
+              }`}
+            >
+              {versusMode ? t('activities.modeVersus') : t('activities.modeCoop')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={restart}
+            className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-txt-primary font-medium"
+          >
+            {t('activities.restart')}
+          </button>
+        </div>
       </div>
 
       <div className="relative rounded-xl overflow-hidden border-2 border-white/15 shadow-2xl">

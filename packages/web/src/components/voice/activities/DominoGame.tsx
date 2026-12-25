@@ -4,6 +4,7 @@ import {
   subscribeActivityMove,
   subscribeActivityReset,
   useActivityGameStore,
+  type SessionPlayer,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { PlayerAvatarCard } from './PlayerAvatarBadge';
@@ -20,14 +21,22 @@ interface PlacedTile {
   right: number;
 }
 
+interface DominoPlayer {
+  id: string;
+  name: string;
+  isBot?: boolean;
+  team: 'A' | 'B';
+  hand: Tile[];
+}
+
 interface DominoState {
   chain: PlacedTile[];
-  hostHand: Tile[];
-  guestHand: Tile[];
+  players: DominoPlayer[];
   boneyard: Tile[];
-  turn: 'host' | 'guest';
+  turnIndex: number;
   passes: number;
-  winner: 'host' | 'guest' | 'draw' | null;
+  teamsMode: boolean;
+  winnerId: string | null; // playerId, 'team:A', 'team:B', or 'draw'
 }
 
 function createShuffledDeck(): Tile[] {
@@ -49,16 +58,29 @@ function createShuffledDeck(): Tile[] {
   return deck;
 }
 
-function createInitialState(): DominoState {
+function createInitialState(roster: SessionPlayer[], isSolo: boolean, botLabel: string, teamsMode: boolean): DominoState {
   const deck = createShuffledDeck();
+  const baseList: Array<{ id: string; name: string; isBot?: boolean }> = isSolo
+    ? [
+        { id: roster[0]?.userId ?? 'local', name: roster[0]?.userName ?? 'Player' },
+        { id: 'bot-1', name: botLabel, isBot: true },
+      ]
+    : roster.slice(0, 4).map((p) => ({ id: p.userId, name: p.userName }));
+
+  const players: DominoPlayer[] = baseList.map((p, idx) => ({
+    ...p,
+    team: idx % 2 === 0 ? 'A' : 'B',
+    hand: deck.slice(idx * 7, (idx + 1) * 7),
+  }));
+
   return {
     chain: [],
-    hostHand: deck.slice(0, 7),
-    guestHand: deck.slice(7, 14),
-    boneyard: deck.slice(14),
-    turn: 'host',
+    players,
+    boneyard: deck.slice(players.length * 7),
+    turnIndex: 0,
     passes: 0,
-    winner: null,
+    teamsMode: teamsMode && players.length === 4,
+    winnerId: null,
   };
 }
 
@@ -76,19 +98,46 @@ function canPlayOn(tile: Tile, chain: PlacedTile[]): { left: boolean; right: boo
   };
 }
 
+function resolveLockedWinner(players: DominoPlayer[], teamsMode: boolean): string {
+  if (teamsMode && players.length === 4) {
+    const teamA = players.filter((p) => p.team === 'A').reduce((s, p) => s + handPoints(p.hand), 0);
+    const teamB = players.filter((p) => p.team === 'B').reduce((s, p) => s + handPoints(p.hand), 0);
+    if (teamA < teamB) return 'team:A';
+    if (teamB < teamA) return 'team:B';
+    return 'draw';
+  }
+  let best = players[0];
+  let bestPts = best ? handPoints(best.hand) : Infinity;
+  let tied = false;
+  for (let i = 1; i < players.length; i++) {
+    const p = players[i];
+    if (!p) continue;
+    const pts = handPoints(p.hand);
+    if (pts < bestPts) {
+      bestPts = pts;
+      best = p;
+      tied = false;
+    } else if (pts === bestPts) {
+      tied = true;
+    }
+  }
+  return tied || !best ? 'draw' : best.id;
+}
+
 function playTileOnState(
   state: DominoState,
-  who: 'host' | 'guest',
+  playerIdx: number,
   tileId: string,
   side: 'left' | 'right',
 ): DominoState {
-  const hand = who === 'host' ? state.hostHand : state.guestHand;
-  const idx = hand.findIndex((t) => t.id === tileId);
+  const player = state.players[playerIdx];
+  if (!player) return state;
+  const idx = player.hand.findIndex((t) => t.id === tileId);
   if (idx < 0) return state;
-  const tile = hand[idx];
+  const tile = player.hand[idx];
   if (!tile) return state;
 
-  const nextHand = [...hand.slice(0, idx), ...hand.slice(idx + 1)];
+  const nextHand = [...player.hand.slice(0, idx), ...player.hand.slice(idx + 1)];
   let nextChain: PlacedTile[];
 
   if (state.chain.length === 0) {
@@ -109,15 +158,19 @@ function playTileOnState(
     nextChain = [...state.chain, placed];
   }
 
-  const winner = nextHand.length === 0 ? who : null;
+  const nextPlayers = state.players.map((p, i) => (i === playerIdx ? { ...p, hand: nextHand } : p));
+  const winnerId =
+    nextHand.length === 0
+      ? (state.teamsMode ? `team:${player.team}` : player.id)
+      : null;
+
   return {
     ...state,
     chain: nextChain,
-    hostHand: who === 'host' ? nextHand : state.hostHand,
-    guestHand: who === 'guest' ? nextHand : state.guestHand,
-    turn: who === 'host' ? 'guest' : 'host',
+    players: nextPlayers,
+    turnIndex: (playerIdx + 1) % nextPlayers.length,
     passes: 0,
-    winner,
+    winnerId,
   };
 }
 
@@ -152,24 +205,29 @@ export function DominoGame() {
   const myName = user?.displayName || user?.username || 'Player';
 
   const isSolo = !session || session.role === 'solo';
-  const myRole: 'host' | 'guest' = session?.role === 'guest' ? 'guest' : 'host';
-  const waitingForOpponent = session?.role === 'host' && !session.guestId;
+  const roster = useMemo<SessionPlayer[]>(
+    () => (session?.players?.length ? session.players : [{ userId, userName: myName }]),
+    [myName, session?.players, userId],
+  );
+  const waitingForOpponent = !isSolo && roster.length < 2;
 
-  const [state, setState] = useState<DominoState>(() => createInitialState());
+  const [teamsMode, setTeamsMode] = useState(false);
+  const [state, setState] = useState<DominoState>(() =>
+    createInitialState(roster, isSolo, t('activities.botLabel'), false),
+  );
   const [pickingSideFor, setPickingSideFor] = useState<Tile | null>(null);
 
-  const myHand = myRole === 'host' ? state.hostHand : state.guestHand;
-  const oppHandCount = myRole === 'host' ? state.guestHand.length : state.hostHand.length;
-  const isMyTurn = !state.winner && !waitingForOpponent && state.turn === myRole;
-
-  const hostName = isSolo ? myName : (session?.hostName ?? myName);
-  const guestName = isSolo ? t('activities.botLabel') : (session?.guestName ?? t('activities.waitingShort'));
+  const myIndex = state.players.findIndex((p) => p.id === userId);
+  const myPlayer = myIndex >= 0 ? state.players[myIndex] : null;
+  const myHand = useMemo(() => myPlayer?.hand ?? [], [myPlayer?.hand]);
+  const isMyTurn = !state.winnerId && !waitingForOpponent && myIndex >= 0 && state.turnIndex === myIndex;
 
   const hasPlayable = useMemo(
-    () => myHand.some((tile) => {
-      const fit = canPlayOn(tile, state.chain);
-      return fit.left || fit.right;
-    }),
+    () =>
+      myHand.some((tile) => {
+        const fit = canPlayOn(tile, state.chain);
+        return fit.left || fit.right;
+      }),
     [myHand, state.chain],
   );
 
@@ -180,25 +238,34 @@ export function DominoGame() {
     [isSolo, sendMove, userId],
   );
 
-  // Host syncs initial deck when guest joins
+  // Host deals fresh hands automatically when roster changes before first move
   useEffect(() => {
-    if (!isSolo && session?.role === 'host' && session.guestId) {
-      sendMove({ kind: 'state', state }, userId);
+    if (!isSolo && session?.role === 'host' && roster.length >= 2) {
+      if (state.chain.length === 0 && state.players.length !== Math.min(4, roster.length)) {
+        const fresh = createInitialState(roster, false, t('activities.botLabel'), teamsMode);
+        setState(fresh);
+        sendMove({ kind: 'state', state: fresh }, userId);
+      } else {
+        sendMove({ kind: 'state', state }, userId);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.guestId]);
+  }, [roster.length]);
 
   useEffect(() => {
     const unsubMove = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'domino') return;
       if (msg.payload.kind === 'state' && msg.payload.state && typeof msg.payload.state === 'object') {
-        setState(msg.payload.state as DominoState);
-        setPickingSideFor(null);
+        const incoming = msg.payload.state as DominoState;
+        if (Array.isArray(incoming.players)) {
+          setState(incoming);
+          setTeamsMode(Boolean(incoming.teamsMode));
+          setPickingSideFor(null);
+        }
       }
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'domino') return;
-      setState(createInitialState());
       setPickingSideFor(null);
     });
     return () => {
@@ -209,15 +276,16 @@ export function DominoGame() {
 
   // Solo Bot AI
   useEffect(() => {
-    if (!isSolo || state.winner || state.turn !== 'guest') return;
+    const active = state.players[state.turnIndex];
+    if (!isSolo || state.winnerId || !active?.isBot) return;
     const timer = window.setTimeout(() => {
       setState((prev) => {
-        if (prev.winner || prev.turn !== 'guest') return prev;
-        // Pick highest-value playable tile
+        const bot = prev.players[prev.turnIndex];
+        if (prev.winnerId || !bot?.isBot) return prev;
         let bestTile: Tile | null = null;
         let bestSide: 'left' | 'right' = 'left';
         let bestScore = -1;
-        for (const tile of prev.guestHand) {
+        for (const tile of bot.hand) {
           const fit = canPlayOn(tile, prev.chain);
           if (fit.left || fit.right) {
             const val = tile.a + tile.b;
@@ -229,90 +297,83 @@ export function DominoGame() {
           }
         }
         if (bestTile) {
-          return playTileOnState(prev, 'guest', bestTile.id, bestSide);
+          return playTileOnState(prev, prev.turnIndex, bestTile.id, bestSide);
         }
         if (prev.boneyard.length > 0) {
           const drawn = prev.boneyard[0];
           if (!drawn) return prev;
-          return {
-            ...prev,
-            guestHand: [...prev.guestHand, drawn],
-            boneyard: prev.boneyard.slice(1),
-          };
+          const nextPlayers = prev.players.map((p, i) =>
+            i === prev.turnIndex ? { ...p, hand: [...p.hand, drawn] } : p,
+          );
+          return { ...prev, players: nextPlayers, boneyard: prev.boneyard.slice(1) };
         }
         const nextPasses = prev.passes + 1;
-        if (nextPasses >= 2) {
-          const hp = handPoints(prev.hostHand);
-          const gp = handPoints(prev.guestHand);
-          return {
-            ...prev,
-            passes: nextPasses,
-            winner: hp < gp ? 'host' : gp < hp ? 'guest' : 'draw',
-          };
+        if (nextPasses >= prev.players.length) {
+          return { ...prev, passes: nextPasses, winnerId: resolveLockedWinner(prev.players, prev.teamsMode) };
         }
-        return { ...prev, turn: 'host', passes: nextPasses };
+        return { ...prev, turnIndex: (prev.turnIndex + 1) % prev.players.length, passes: nextPasses };
       });
     }, 520);
     return () => window.clearTimeout(timer);
-  }, [isSolo, state.turn, state.winner, state.guestHand.length]);
+  }, [isSolo, state.players, state.turnIndex, state.winnerId]);
 
   const handleTileClick = (tile: Tile) => {
-    if (!isMyTurn) return;
+    if (!isMyTurn || myIndex < 0) return;
     const fit = canPlayOn(tile, state.chain);
     if (!fit.left && !fit.right) return;
-    if (state.chain.length > 0 && fit.left && fit.right && state.chain[0]?.left !== state.chain[state.chain.length - 1]?.right) {
+    if (
+      state.chain.length > 0 &&
+      fit.left &&
+      fit.right &&
+      state.chain[0]?.left !== state.chain[state.chain.length - 1]?.right
+    ) {
       setPickingSideFor(tile);
       return;
     }
     const side: 'left' | 'right' = fit.left ? 'left' : 'right';
-    const next = playTileOnState(state, myRole, tile.id, side);
+    const next = playTileOnState(state, myIndex, tile.id, side);
     setState(next);
     setPickingSideFor(null);
     broadcastState(next);
   };
 
   const handleChooseSide = (side: 'left' | 'right') => {
-    if (!pickingSideFor) return;
-    const next = playTileOnState(state, myRole, pickingSideFor.id, side);
+    if (!pickingSideFor || myIndex < 0) return;
+    const next = playTileOnState(state, myIndex, pickingSideFor.id, side);
     setState(next);
     setPickingSideFor(null);
     broadcastState(next);
   };
 
   const handleDrawOrPass = () => {
-    if (!isMyTurn) return;
+    if (!isMyTurn || myIndex < 0) return;
     if (state.boneyard.length > 0) {
       const drawn = state.boneyard[0];
       if (!drawn) return;
-      const next: DominoState = {
-        ...state,
-        hostHand: myRole === 'host' ? [...state.hostHand, drawn] : state.hostHand,
-        guestHand: myRole === 'guest' ? [...state.guestHand, drawn] : state.guestHand,
-        boneyard: state.boneyard.slice(1),
-      };
+      const nextPlayers = state.players.map((p, i) =>
+        i === myIndex ? { ...p, hand: [...p.hand, drawn] } : p,
+      );
+      const next: DominoState = { ...state, players: nextPlayers, boneyard: state.boneyard.slice(1) };
       setState(next);
       broadcastState(next);
     } else {
       const nextPasses = state.passes + 1;
-      let winner: DominoState['winner'] = null;
-      if (nextPasses >= 2) {
-        const hp = handPoints(state.hostHand);
-        const gp = handPoints(state.guestHand);
-        winner = hp < gp ? 'host' : gp < hp ? 'guest' : 'draw';
-      }
+      const winnerId =
+        nextPasses >= state.players.length ? resolveLockedWinner(state.players, state.teamsMode) : null;
       const next: DominoState = {
         ...state,
-        turn: myRole === 'host' ? 'guest' : 'host',
+        turnIndex: (myIndex + 1) % state.players.length,
         passes: nextPasses,
-        winner,
+        winnerId,
       };
       setState(next);
       broadcastState(next);
     }
   };
 
-  const handleReset = () => {
-    const fresh = createInitialState();
+  const handleReset = (nextTeams = teamsMode) => {
+    setTeamsMode(nextTeams);
+    const fresh = createInitialState(roster, isSolo, t('activities.botLabel'), nextTeams);
     setState(fresh);
     setPickingSideFor(null);
     if (!isSolo) {
@@ -321,48 +382,77 @@ export function DominoGame() {
     }
   };
 
+  const iWon =
+    state.winnerId === userId ||
+    (state.teamsMode && myPlayer && state.winnerId === `team:${myPlayer.team}`);
+
   const statusText = waitingForOpponent
     ? t('activities.waitingForOpponent')
-    : state.winner === 'draw'
+    : state.winnerId === 'draw'
       ? t('activities.status.draw')
-      : state.winner
-        ? (state.winner === myRole ? t('activities.status.youWin') : t('activities.status.youLose'))
+      : state.winnerId
+        ? (iWon ? t('activities.status.youWin') : t('activities.status.youLose'))
         : isMyTurn
           ? t('activities.status.yourTurn')
           : t('activities.status.opponentTurn');
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[600px]">
-      {/* Players with avatars */}
-      <div className="grid grid-cols-2 gap-2.5 w-full">
-        <PlayerAvatarCard
-          userId={isSolo ? userId : session?.hostId}
-          name={hostName}
-          active={!state.winner && state.turn === 'host'}
-          subtitle={t('activities.domino.tilesCount', { n: state.hostHand.length })}
-        />
-        <PlayerAvatarCard
-          userId={isSolo ? null : session?.guestId}
-          isBot={isSolo}
-          name={guestName}
-          active={!state.winner && state.turn === 'guest'}
-          accentClass="bg-accent-amber/15 border-accent-amber/60"
-          subtitle={t('activities.domino.tilesCount', { n: state.guestHand.length })}
-        />
+    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[640px]">
+      {/* All players in room (2-4) with avatars + team badge when 4P teams */}
+      <div className={`grid gap-2 w-full ${state.players.length > 2 ? 'grid-cols-2 desktop:grid-cols-4' : 'grid-cols-2'}`}>
+        {state.players.map((p, idx) => (
+          <PlayerAvatarCard
+            key={p.id}
+            userId={p.isBot ? null : p.id}
+            isBot={p.isBot}
+            name={p.name}
+            active={!state.winnerId && state.turnIndex === idx}
+            accentClass={
+              state.teamsMode
+                ? (p.team === 'A' ? 'bg-accent-primary/15 border-accent-primary/60' : 'bg-accent-amber/15 border-accent-amber/60')
+                : 'bg-accent-primary/15 border-accent-primary/60'
+            }
+            roleBadge={
+              state.teamsMode ? (
+                <span
+                  className={`w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center ring-2 ring-surface-channel ${
+                    p.team === 'A' ? 'bg-accent-primary text-white' : 'bg-accent-amber text-zinc-950'
+                  }`}
+                >
+                  {p.team}
+                </span>
+              ) : undefined
+            }
+            subtitle={t('activities.domino.tilesCount', { n: p.hand.length })}
+          />
+        ))}
       </div>
 
-      {/* Status + actions */}
-      <div className="flex items-center justify-between w-full gap-2">
-        <span className={`text-sm font-semibold ${state.winner === myRole ? 'text-status-online' : state.winner && state.winner !== 'draw' ? 'text-accent-rose' : 'text-txt-primary'}`}>
+      {/* Status + Teams toggle (when 4P) + Restart */}
+      <div className="flex flex-wrap items-center justify-between w-full gap-2">
+        <span className={`text-sm font-semibold ${iWon ? 'text-status-online' : state.winnerId && state.winnerId !== 'draw' ? 'text-accent-rose' : 'text-txt-primary'}`}>
           {statusText}
         </span>
         <div className="flex items-center gap-2">
+          {!isSolo && roster.length === 4 && (
+            <button
+              type="button"
+              onClick={() => handleReset(!teamsMode)}
+              className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                teamsMode
+                  ? 'bg-accent-primary/20 border-accent-primary text-accent-primary'
+                  : 'bg-surface-base border-white/[0.08] text-txt-secondary hover:text-txt-primary'
+              }`}
+            >
+              {teamsMode ? t('activities.modeTeams') : t('activities.modeFreeForAll')}
+            </button>
+          )}
           <span className="text-xs text-txt-tertiary">
             {t('activities.domino.boneyard', { n: state.boneyard.length })}
           </span>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={() => handleReset(teamsMode)}
             className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-primary"
           >
             {t('activities.restart')}
@@ -388,7 +478,6 @@ export function DominoGame() {
         )}
       </div>
 
-      {/* Side chooser when tile fits both ends */}
       {pickingSideFor && (
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-accent-primary/15 border border-accent-primary/40 text-xs">
           <span className="text-txt-primary font-medium">{t('activities.domino.chooseSide')}</span>
@@ -412,7 +501,7 @@ export function DominoGame() {
       {/* My hand */}
       <div className="w-full space-y-2">
         <div className="flex items-center justify-between text-xs text-txt-secondary">
-          <span>{t('activities.domino.yourHand', { n: myHand.length, opp: oppHandCount })}</span>
+          <span>{t('activities.domino.tilesCount', { n: myHand.length })}</span>
           {isMyTurn && !hasPlayable && (
             <button
               type="button"
