@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import i18n from '../i18n';
 import { getActiveRoom } from '../hooks/useLiveKit';
+import { useActivityStore } from './activityStore';
 import {
   encodeActivityMessage,
   type ActivityGameId,
@@ -7,6 +9,42 @@ import {
   type ActivityMoveMessage,
   type ActivityResetMessage,
 } from '../utils/activityProtocol';
+
+export interface ActiveGamePlayer {
+  gameId: ActivityGameId;
+  userName: string;
+  startedAt: number;
+}
+
+let publishedCallActivityName: string | null = null;
+
+function syncCallGameRichPresence(gameId: ActivityGameId | null): void {
+  const activityStore = useActivityStore.getState();
+  if (gameId) {
+    const gameName = i18n.t(`voice:activities.games.${gameId}.name`, { defaultValue: gameId });
+    const details = i18n.t('voice:activities.title', { defaultValue: 'Call Activities' });
+    publishedCallActivityName = gameName;
+    activityStore.pushActivities([
+      {
+        type: 'playing',
+        name: gameName,
+        details,
+        timestamps: { start: Date.now() },
+      },
+    ]);
+  } else if (publishedCallActivityName) {
+    const current = activityStore.myActivities;
+    const isStillOurGame =
+      Array.isArray(current) &&
+      current.length === 1 &&
+      current[0]?.type === 'playing' &&
+      current[0]?.name === publishedCallActivityName;
+    publishedCallActivityName = null;
+    if (isStillOurGame) {
+      activityStore.pushActivities([]);
+    }
+  }
+}
 
 export interface ActivitySession {
   sessionId: string;
@@ -71,6 +109,7 @@ interface ActivityGameState {
   activeGameId: ActivityGameId | null;
   session: ActivitySession | null;
   invites: Record<string, ActivityInvite>;
+  activePlayers: Record<string, ActiveGamePlayer>;
   leaderboard: Partial<Record<ActivityGameId, LeaderboardEntry[]>>;
 
   setModalOpen: (open: boolean) => void;
@@ -112,6 +151,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   activeGameId: null,
   session: null,
   invites: {},
+  activePlayers: {},
   leaderboard: {},
 
   setModalOpen: (open) => set({ modalOpen: open }),
@@ -127,9 +167,13 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         senderId: userId,
       });
     }
-    set({
+    set((state) => ({
       modalOpen: true,
       activeGameId: gameId,
+      activePlayers: {
+        ...state.activePlayers,
+        [userId]: { gameId, userName, startedAt: Date.now() },
+      },
       session: {
         sessionId: `solo:${gameId}:${Date.now()}`,
         gameId,
@@ -139,7 +183,8 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         guestName: null,
         role: 'solo',
       },
-    });
+    }));
+    syncCallGameRichPresence(gameId);
   },
 
   hostMultiplayerGame: (gameId, userId, userName) => {
@@ -153,9 +198,13 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       });
     }
     const sessionId = `${gameId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
-    set({
+    set((state) => ({
       modalOpen: true,
       activeGameId: gameId,
+      activePlayers: {
+        ...state.activePlayers,
+        [userId]: { gameId, userName, startedAt: Date.now() },
+      },
       session: {
         sessionId,
         gameId,
@@ -165,7 +214,8 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         guestName: null,
         role: 'host',
       },
-    });
+    }));
+    syncCallGameRichPresence(gameId);
     publishActivityMessage({
       type: 'activity_announce',
       gameId,
@@ -189,10 +239,15 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     }
     const nextInvites = { ...get().invites };
     delete nextInvites[sessionId];
-    set({
+    set((state) => ({
       modalOpen: true,
       activeGameId: invite.gameId,
       invites: nextInvites,
+      activePlayers: {
+        ...state.activePlayers,
+        [userId]: { gameId: invite.gameId, userName, startedAt: Date.now() },
+        [invite.hostId]: { gameId: invite.gameId, userName: invite.hostName, startedAt: invite.createdAt },
+      },
       session: {
         sessionId: invite.sessionId,
         gameId: invite.gameId,
@@ -202,7 +257,8 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         guestName: userName,
         role: 'guest',
       },
-    });
+    }));
+    syncCallGameRichPresence(invite.gameId);
     publishActivityMessage({
       type: 'activity_join',
       gameId: invite.gameId,
@@ -265,44 +321,80 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         senderId,
       });
     }
-    set({ activeGameId: null, session: null });
+    set((state) => {
+      const nextPlayers = { ...state.activePlayers };
+      if (senderId) delete nextPlayers[senderId];
+      else if (s?.role === 'host') delete nextPlayers[s.hostId];
+      else if (s?.role === 'guest' && s.guestId) delete nextPlayers[s.guestId];
+      else if (s?.role === 'solo') delete nextPlayers[s.hostId];
+      return { activeGameId: null, session: null, activePlayers: nextPlayers };
+    });
+    syncCallGameRichPresence(null);
   },
 
   handleIncomingMessage: (msg, senderUserId, senderName) => {
     const state = get();
     switch (msg.type) {
       case 'activity_announce': {
+        const hostUid = senderUserId || msg.hostId;
+        const hostLabel = senderName || msg.hostName;
         const nextInvites = {
           ...state.invites,
           [msg.sessionId]: {
             sessionId: msg.sessionId,
             gameId: msg.gameId,
-            hostId: senderUserId || msg.hostId,
-            hostName: senderName || msg.hostName,
+            hostId: hostUid,
+            hostName: hostLabel,
             createdAt: Date.now(),
           },
         };
-        set({ invites: nextInvites });
+        set({
+          invites: nextInvites,
+          activePlayers: {
+            ...state.activePlayers,
+            [hostUid]: { gameId: msg.gameId, userName: hostLabel, startedAt: Date.now() },
+          },
+        });
         break;
       }
       case 'activity_join': {
+        const guestUid = senderUserId || msg.guestId;
+        const guestLabel = senderName || msg.guestName;
         const nextInvites = { ...state.invites };
         delete nextInvites[msg.sessionId];
+        const nextPlayers = {
+          ...state.activePlayers,
+          [guestUid]: { gameId: msg.gameId, userName: guestLabel, startedAt: Date.now() },
+        };
         if (state.session && state.session.sessionId === msg.sessionId && state.session.role === 'host') {
           set({
             invites: nextInvites,
+            activePlayers: nextPlayers,
             session: {
               ...state.session,
-              guestId: senderUserId || msg.guestId,
-              guestName: senderName || msg.guestName,
+              guestId: guestUid,
+              guestName: guestLabel,
             },
           });
         } else {
-          set({ invites: nextInvites });
+          set({ invites: nextInvites, activePlayers: nextPlayers });
         }
         break;
       }
       case 'activity_move': {
+        const moverId = senderUserId || msg.senderId;
+        if (moverId && state.activePlayers[moverId]?.gameId !== msg.gameId) {
+          set({
+            activePlayers: {
+              ...state.activePlayers,
+              [moverId]: {
+                gameId: msg.gameId,
+                userName: senderName || moverId,
+                startedAt: Date.now(),
+              },
+            },
+          });
+        }
         if (state.session && state.session.sessionId === msg.sessionId) {
           for (const listener of moveListeners) listener(msg);
         }
@@ -315,20 +407,28 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         break;
       }
       case 'activity_leave': {
+        const leaverId = senderUserId || msg.senderId;
         const nextInvites = { ...state.invites };
         delete nextInvites[msg.sessionId];
+        const nextPlayers = { ...state.activePlayers };
+        if (leaverId) delete nextPlayers[leaverId];
         if (state.session && state.session.sessionId === msg.sessionId) {
           // If opponent left, fall back to waiting (if host) or keep board visible
           if (state.session.role === 'host') {
             set({
               invites: nextInvites,
+              activePlayers: nextPlayers,
               session: { ...state.session, guestId: null, guestName: null },
             });
           } else {
-            set({ invites: nextInvites, session: { ...state.session, role: 'solo' } });
+            set({
+              invites: nextInvites,
+              activePlayers: nextPlayers,
+              session: { ...state.session, role: 'solo' },
+            });
           }
         } else {
-          set({ invites: nextInvites });
+          set({ invites: nextInvites, activePlayers: nextPlayers });
         }
         break;
       }
@@ -347,11 +447,13 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   },
 
   resetOnDisconnect: () => {
+    syncCallGameRichPresence(null);
     set({
       modalOpen: false,
       activeGameId: null,
       session: null,
       invites: {},
+      activePlayers: {},
       leaderboard: {},
     });
   },

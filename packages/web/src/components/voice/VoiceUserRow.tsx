@@ -18,6 +18,7 @@ export interface VoiceUserRowProps {
   isLocallyMuted?: boolean;
   isSpeaking?: boolean;
   activeSoundboard?: { emoji: string; name: string } | null;
+  activeGame?: { name: string } | null;
   connectionWarning?: string | null;
   size?: 'compact' | 'default';
   className?: string;
@@ -41,6 +42,7 @@ export function VoiceUserRow({
   isLocallyMuted,
   isSpeaking,
   activeSoundboard,
+  activeGame,
   connectionWarning,
   size = 'default',
   className = '',
@@ -103,6 +105,17 @@ export function VoiceUserRow({
           >
             {/* i18n-check: allow-literal "zZz" is the universal AFK/sleep glyph */}
             zZz
+          </span>
+        )}
+        {activeGame && (
+          <span
+            className="inline-flex items-center justify-center w-4 h-4 rounded bg-accent-primary/20 text-accent-primary"
+            title={activeGame.name}
+            aria-label={activeGame.name}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z" />
+            </svg>
           </span>
         )}
         {activeSoundboard && (

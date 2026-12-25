@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVoiceStore, type VoiceChannelElapsed } from '../../stores/voiceStore';
+import { useActivityGameStore } from '../../stores/activityGameStore';
+import { activitiesFor, useActivityStore } from '../../stores/activityStore';
 import { useMusicStore } from '../../stores/musicStore';
 import { useSpaceStore, getChannelOrigin } from '../../stores/spaceStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -83,6 +85,8 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
   const { t: tSocial } = useTranslation(['spaces', 'social', 'common']);
   const serverVoiceUsers = useVoiceStore((s) => s.voiceUsers.get(channelId)) ?? EMPTY_VOICE_USERS;
   const isActive = useVoiceStore((s) => s.currentVoiceChannelId === channelId);
+  const activeGamePlayers = useActivityGameStore((s) => s.activePlayers);
+  const userActivities = useActivityStore((s) => s.userActivities);
   const confirmVoiceJoin = useVoiceStore((s) => s.confirmVoiceJoin);
   const [confirmPending, setConfirmPending] = useState(false);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -444,6 +448,17 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
             const rowTargetKey = `voice-channel-user:${channelId}:${userId}`;
             const isContextHighlighted = contextTargetKey === rowTargetKey;
 
+            const callGame = isActive ? activeGamePlayers[userId] : undefined;
+            const presenceActs = profileUser
+              ? activitiesFor(userActivities, profileUser, channelOrigin)
+              : [];
+            const playingPresence = presenceActs.find((a) => a.type === 'playing');
+            const activeGame = callGame
+              ? { name: t(`voice:activities.games.${callGame.gameId}.name`) }
+              : playingPresence
+                ? { name: playingPresence.name }
+                : null;
+
             return (
               <div
                 key={userId}
@@ -476,6 +491,7 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   isLocallyMuted={userId !== myIdHere && (participantMutes.get(userId) ?? false)}
                   isSpeaking={speakingUserIds.has(userId)}
                   activeSoundboard={activeSoundboardUsers.get(userId) ?? null}
+                  activeGame={activeGame}
                   connectionWarning={connectionWarning}
                   onNameClick={profileUser ? (e) => {
                     useContextMenuStore.getState().close();

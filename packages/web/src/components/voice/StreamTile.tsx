@@ -1372,7 +1372,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
   const hasVideo = liveScreenTrack !== null;
   const isPointingActive = hasVideo && isWatching && (pointMode || isPointingGesture);
   const isDraggingPoint = isDraggingPointer || Boolean(touchAim);
-  const toolbarPinned = chromeVisible || viewersOpen || rcPopoverOpen || pointMode;
+  const toolbarPinned = chromeVisible || viewersOpen || rcPopoverOpen || pointMode || isControllingThisStream || (isLocal && rcActiveCount > 0);
 
   const overlayFade = chromeVisible ? 'opacity-100' : 'opacity-0 pointer-events-none';
   const passiveOverlayFade = isPointingActive ? 'opacity-0 pointer-events-none' : overlayFade;
@@ -1572,7 +1572,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
           onAuxClick={stopHudEvent}
           onWheel={stopHudEvent}
           onContextMenu={stopHudContextMenu}
-          className={`absolute ${hudPos ? '' : 'top-2 left-1/2 -translate-x-1/2'} z-40 max-w-[calc(100%-1rem)] opacity-55 hover:opacity-100 focus-within:opacity-100 transition-opacity bg-surface-elevated/95 border border-border-soft shadow-2xl rounded-full px-2.5 py-1 flex items-center gap-1.5 select-none`}
+          className={`absolute ${hudPos ? '' : 'top-2 left-1/2 -translate-x-1/2'} z-40 max-w-[calc(100%-1rem)] opacity-55 hover:opacity-100 focus-within:opacity-100 transition-opacity bg-surface-elevated/95 border border-border-soft shadow-2xl rounded-2xl px-2.5 py-1 flex flex-wrap items-center justify-center gap-1.5 select-none`}
         >
           <div
             data-testid="remote-immersive-hud-drag"
@@ -1694,6 +1694,9 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
       <div
         data-testid="stream-toolbar"
         {...(fullscreen ? { [VOICE_CHROME_ATTR]: '' } : {})}
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         className={`absolute ${toolbarPositionClass} ${toolbarMaxWidthClass} rounded-xl bg-black/75 backdrop-blur-md border border-white/15 ${large ? 'px-2 py-1 gap-1.5' : 'px-1.5 py-0.5 gap-1'} shadow-lg flex items-center flex-wrap transition-opacity duration-300 ease-out ${toolbarVisibilityClass}`}
       >
         {!isPointingActive && (
@@ -1802,7 +1805,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
         {(large || isControllingThisStream) && !isPointingActive && !isLocal && hasVideo && isWatching && (
           rcControllingHost?.hostUserId === userId ? (
             <>
-              {hasRemoteMouse && (
+              {large && hasRemoteMouse && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1814,7 +1817,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                     }
                   }}
                   title={t('voice:remoteControl.relativeMouseHint')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap flex-shrink-0 border transition-colors cursor-pointer ${
                     isPointerLocked
                       ? 'bg-accent-primary text-white border-white/25'
                       : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
@@ -1823,7 +1826,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   <span>{isPointerLocked ? t('voice:remoteControl.relativeMouseLocked') : t('voice:remoteControl.relativeMouseToggle')}</span>
                 </button>
               )}
-              {hasRemoteGamepad && !hasRemoteKeyboard && (
+              {large && hasRemoteGamepad && !hasRemoteKeyboard && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1832,7 +1835,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   }}
                   aria-pressed={kbGamepadEmulation}
                   title={t('voice:remoteControl.keyboardGamepadHint')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap flex-shrink-0 border transition-colors cursor-pointer ${
                     kbGamepadEmulation
                       ? 'bg-accent-primary text-white border-white/25'
                       : 'bg-black/75 hover:bg-black/90 text-white/90 border-white/15'
@@ -1850,7 +1853,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   setRcImmersiveMode(true);
                 }}
                 title={t('voice:remoteControl.immersiveEnterHint')}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-primary/90 hover:bg-accent-primary text-white border border-white/20 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap flex-shrink-0 bg-accent-primary/90 hover:bg-accent-primary text-white border border-white/20 transition-colors cursor-pointer"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3" />
@@ -1864,7 +1867,7 @@ export function StreamTile({ tile, large, edgeToEdge = false, chromeVisible = tr
                   remoteControlManager.releaseMyControl();
                 }}
                 title={t('voice:remoteControl.releaseControl')}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap flex-shrink-0 bg-accent-mint/90 hover:bg-accent-mint text-black border border-white/20 transition-colors cursor-pointer"
               >
                 {remoteGamepadSlot && (
                   <span className="px-1 rounded bg-black/20 text-[10px] font-bold tabular-nums">
