@@ -81,7 +81,7 @@ export function ActivitiesModal() {
         if (e.target === e.currentTarget) setModalOpen(false);
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90%] flex flex-col rounded-2xl bg-surface-sidebar border border-border-hard shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[90%] flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -203,7 +203,7 @@ export function ActivitiesModal() {
                         <button
                           type="button"
                           onClick={() => openSoloGame(game.id, userId, userName)}
-                          className="px-2.5 py-1.5 rounded-lg bg-surface-sidebar hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
+                          className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
                         >
                           {t('voice:activities.vsBot')}
                         </button>

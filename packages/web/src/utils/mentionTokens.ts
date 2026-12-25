@@ -36,12 +36,13 @@ export function resolveMentionsToPlainText(content: string, channelId?: string):
 
   const findUserName = (userId: string): string | null => {
     if (me && me.id === userId) return me.displayName || me.username;
-    for (const m of spaceState.members) {
+    for (const m of spaceState.members ?? []) {
       if (m.userId === userId || m.user?.id === userId) {
         return m.user?.displayName || m.user?.username || null;
       }
     }
-    for (const dm of spaceState.dmChannels) {
+    for (const dm of spaceState.dmChannels ?? []) {
+      if (!Array.isArray(dm?.members)) continue;
       for (const u of dm.members) {
         if (u.id === userId) return u.displayName || u.username;
       }
@@ -50,9 +51,10 @@ export function resolveMentionsToPlainText(content: string, channelId?: string):
   };
 
   const findRoleName = (roleId: string): string | null => {
-    const exact = spaceState.roles.find((r) => r.id === roleId && (!spaceId || r.spaceId === spaceId));
+    const roles = spaceState.roles ?? [];
+    const exact = roles.find((r) => r.id === roleId && (!spaceId || r.spaceId === spaceId));
     if (exact) return exact.name;
-    const anyRole = spaceState.roles.find((r) => r.id === roleId);
+    const anyRole = roles.find((r) => r.id === roleId);
     return anyRole?.name ?? null;
   };
 
