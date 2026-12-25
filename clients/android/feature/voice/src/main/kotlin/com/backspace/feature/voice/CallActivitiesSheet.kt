@@ -208,7 +208,7 @@ fun CallActivitiesOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.bgSidebar)
+                    .background(colors.bgChannel)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -711,7 +711,7 @@ private fun AndroidBattleshipGame(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     when (cell) {
-                                        3 -> colors.accentRose
+                                        3 -> colors.accentPeach
                                         2 -> Color.White.copy(alpha = 0.12f)
                                         else -> Color(0xFF0C3559)
                                     },
@@ -750,7 +750,7 @@ private fun AndroidBattleshipGame(
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(
                                     when (cell) {
-                                        3 -> colors.accentRose
+                                        3 -> colors.accentPeach
                                         1 -> colors.accentPrimary.copy(alpha = 0.7f)
                                         2 -> Color.White.copy(alpha = 0.12f)
                                         else -> Color(0xFF092540)
