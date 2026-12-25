@@ -553,13 +553,14 @@ function handlePresenceUpdate(event: Record<string, unknown>, userId: string): v
 }
 
 function handleActivityUpdate(event: Record<string, unknown>, userId: string, ws?: WebSocket): void {
-  if (!connectionManager.getUserShowActivity(userId)) return;
-
   const activities = validateActivities(event.activities);
   if (!activities) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Invalid activity payload' });
     return;
   }
+
+  // Always allow clearing activities (activities.length === 0) even if showActivity was just toggled off.
+  if (activities.length > 0 && !connectionManager.getUserShowActivity(userId)) return;
 
   const isClearingActive = activities.length === 0 && connectionManager.getUserActivities(userId).length > 0;
   if (isClearingActive) {

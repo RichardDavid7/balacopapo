@@ -99,7 +99,8 @@ let isPolling = false;
 /** The programs the player says their games are (see `setManualBindings`). */
 let manualBindings: ManualBinding[] = [];
 
-let hasErrored = false;
+let consecutivePollErrors = 0;
+const MAX_CONSECUTIVE_POLL_ERRORS = 10;
 let onChangeCallback: ((activity: Activity | null) => void) | null = null;
 let onListChangeCallback: ((activities: Activity[]) => void) | null = null;
 
@@ -1903,7 +1904,7 @@ function pollWin32Async(): void {
     execFile(
       'tasklist',
       ['/fo', 'csv', '/nh'],
-      { maxBuffer: 2 * 1024 * 1024, encoding: 'buffer', windowsHide: true, timeout: 3000 },
+      { maxBuffer: 2 * 1024 * 1024, encoding: 'buffer', windowsHide: true, timeout: 8000 },
       (error, stdout) => {
         resolve({ error: error ?? null, stdout });
       },
@@ -1914,13 +1915,21 @@ function pollWin32Async(): void {
     .then(async ([tasklistResult]) => {
       try {
         if (tasklistResult.error) {
-          if (!hasErrored) {
-            console.warn('[ActivityDetector] tasklist execFile failed:', tasklistResult.error.message, '— stopping detection');
-            hasErrored = true;
+          consecutivePollErrors++;
+          const isTimeout = Boolean((tasklistResult.error as NodeJS.ErrnoException & { killed?: boolean }).killed);
+          if (consecutivePollErrors === 1 || consecutivePollErrors % 5 === 0) {
+            console.warn(
+              `[ActivityDetector] tasklist execFile failed (${consecutivePollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}):`,
+              tasklistResult.error.message,
+            );
+          }
+          if (!isTimeout && consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            console.warn('[ActivityDetector] Too many consecutive tasklist failures — stopping detection');
             stopActivityDetection();
           }
           return;
         }
+        consecutivePollErrors = 0;
 
         const rawString = typeof tasklistResult.stdout === 'string'
           ? tasklistResult.stdout
@@ -1969,13 +1978,21 @@ function pollViaCommand(): void {
     isPolling = false;
 
     if (error) {
-      if (!hasErrored) {
-        console.warn('[ActivityDetector] execFile failed:', error.message, '— stopping detection');
-        hasErrored = true;
+      consecutivePollErrors++;
+      const isTimeout = Boolean((error as NodeJS.ErrnoException & { killed?: boolean }).killed);
+      if (consecutivePollErrors === 1 || consecutivePollErrors % 5 === 0) {
+        console.warn(
+          `[ActivityDetector] execFile failed (${consecutivePollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS}):`,
+          error.message,
+        );
+      }
+      if (!isTimeout && consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+        console.warn('[ActivityDetector] Too many consecutive poll failures — stopping detection');
         stopActivityDetection();
       }
       return;
     }
+    consecutivePollErrors = 0;
 
     const rawString = typeof stdout === 'string' ? stdout : decodeWin32Output(stdout);
     const infos = infosFromNames(parseProcessList(rawString));
@@ -2006,7 +2023,7 @@ export function startActivityDetection(
 
   onChangeCallback = onActivityChange;
   onListChangeCallback = onActivitiesChange ?? null;
-  hasErrored = false;
+  consecutivePollErrors = 0;
 
   // Run first poll immediately
   poll();

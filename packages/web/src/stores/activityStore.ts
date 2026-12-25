@@ -5,6 +5,9 @@ import { wsSendAll } from '../hooks/useWebSocket';
 import { userKey, type PresenceSubject } from '../utils/identity';
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPushSentAt = 0;
+const ACTIVITY_DEBOUNCE_MS = 1500;
+const ACTIVITY_MIN_INTERVAL_MS = 3200;
 
 /** An activity list delivered for one user by one origin. */
 export interface ActivityEntry {
@@ -62,6 +65,7 @@ interface ActivityState {
   setShowActivity: (show: boolean) => void;
   setShowActivityDetails: (show: boolean) => void;
   pushActivities: (activities: Activity[]) => void;
+  markActivitySentNow: () => void;
   flushClearOnUnload: () => void;
   reset: () => void;
 }
@@ -161,6 +165,10 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     });
   },
 
+  markActivitySentNow: () => {
+    lastPushSentAt = Date.now();
+  },
+
   pushActivities: (activities) => {
     const initial = get();
     if (!initial.showActivity) return;
@@ -173,17 +181,23 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     }
     if (activities.length === 0) {
       if (hadActive) {
+        lastPushSentAt = Date.now();
         wsSendAll({ type: 'activity_update', activities: [] });
       }
       return;
     }
+    const elapsedSinceSend = Date.now() - lastPushSentAt;
+    const delayMs = Math.max(ACTIVITY_DEBOUNCE_MS, ACTIVITY_MIN_INTERVAL_MS - elapsedSinceSend);
     pushTimer = setTimeout(() => {
       pushTimer = null;
       const state = get();
       if (!state.showActivity) return;
-      const effective = state.showActivityDetails ? activities : stripActivitiesDetails(activities);
+      const latest = state.myActivities;
+      if (!latest || latest.length === 0) return;
+      const effective = state.showActivityDetails ? latest : stripActivitiesDetails(latest);
+      lastPushSentAt = Date.now();
       wsSendAll({ type: 'activity_update', activities: effective });
-    }, 5000);
+    }, delayMs);
   },
 
   flushClearOnUnload: () => {

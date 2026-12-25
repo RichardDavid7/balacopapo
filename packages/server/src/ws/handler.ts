@@ -378,12 +378,23 @@ class ConnectionManager implements ReplicaSessionHost {
         this.connections.delete(userId);
         this.userNotificationPriorityDelaySeconds.delete(userId);
         // Drop the closed socket's Rich Presence from `userActivities` right
-        // away: if the user reconnects within the 5s offline grace period
-        // (e.g. PC rebooted after a power outage), `cancelDisconnect` prevents
-        // `finalizeDisconnect` from ever running — leaving ghost games stuck
-        // forever if `userActivities` were not cleared here.
+        // away AND broadcast the clear immediately so observers never see a
+        // stuck game during the 5s grace window or across rapid reconnects.
         if (hadWsActivities) {
-          this.recomputeSocketActivities(userId);
+          const prevJson = JSON.stringify(this.getUserActivities(userId));
+          const nextActivities = this.recomputeSocketActivities(userId);
+          if (JSON.stringify(nextActivities) !== prevJson) {
+            const status = this.getUserStatus(userId);
+            const payload = presenceUpdateFor(userId, status, nextActivities);
+            for (const uid of collectProfileBroadcastTargetIds(userId)) this.sendToUser(uid, payload);
+            void import('../utils/federationPresence.js').then(({ queuePresenceRelay }) => {
+              try {
+                queuePresenceRelay(userId, status as 'online' | 'idle' | 'dnd' | 'offline', nextActivities);
+              } catch (e) {
+                console.warn('[ws] queuePresenceRelay(last-socket-activity-clear) failed', e);
+              }
+            });
+          }
         }
         // Presence and voice have independent grace periods.
         this.scheduleDisconnect(userId);
@@ -2760,8 +2771,8 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
   // ─── Heartbeat Sweep ──────────────────────────────────────────────────────
   // Detect dead connections (e.g. PC shut off without TCP FIN).
   // Sends protocol-level ping frames; browsers auto-respond with pong (RFC 6455).
-  // Worst-case detection: 30s + 30s + 5s grace = ~65s.
-  const HEARTBEAT_INTERVAL_MS = 30_000;
+  // Worst-case detection: 15s + 15s + 5s grace = ~35s.
+  const HEARTBEAT_INTERVAL_MS = 15_000;
 
   heartbeatInterval = setInterval(() => {
     for (const [, userConnections] of connectionManager.getAllConnections()) {

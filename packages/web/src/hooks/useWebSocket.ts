@@ -565,6 +565,7 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
         if (showActivity && myActivities && myActivities.length > 0) {
           const outbound = showActivityDetails ? myActivities : stripActivitiesDetails(myActivities);
           wsSend({ type: 'activity_update', activities: outbound }, origin);
+          useActivityStore.getState().markActivitySentNow();
         }
       }
 
@@ -825,7 +826,9 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       const subject = presenceSubjectOf(event, origin);
       updateMemberPresence(subject, origin, event.status);
       useSocialStore.getState().updateFriendPresence(subject, origin, event.status);
-      if (event.activities) {
+      if (event.status === 'offline') {
+        useActivityStore.getState().clearUserActivities(subject, origin);
+      } else if (event.activities) {
         useActivityStore.getState().setUserActivities(subject, origin, event.activities);
       }
       break;
