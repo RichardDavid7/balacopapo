@@ -154,7 +154,6 @@ import com.backspace.core.model.LastFmNowPlayingResponse
 import com.backspace.core.model.LinkEmbedHelper
 import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.Message
-import com.backspace.core.model.MentionFormatter
 import com.backspace.core.model.MessageAttachment
 import com.backspace.core.model.PendingAttachmentPayload
 import com.backspace.core.model.PermissionBits
@@ -473,7 +472,8 @@ fun ChatChannelScreen(
     val rolePlainNamesById = remember(roleNamesById) {
         roleNamesById.mapValues { it.value.first }
     }
-    val userNamesById = remember(currentSpace, snapshot.dmChannels, snapshot.currentUser, messages) {
+    val channelMessages = snapshot.messagesByChannel[channelId].orEmpty()
+    val userNamesById = remember(currentSpace, snapshot.dmChannels, snapshot.currentUser, channelMessages) {
         buildMap<String, String> {
             snapshot.currentUser?.let { u ->
                 put(u.id, u.displayName?.takeIf { it.isNotBlank() } ?: u.username)
@@ -486,7 +486,7 @@ fun ChatChannelScreen(
             currentSpace?.members?.forEach { m ->
                 put(m.userId, m.label)
             }
-            messages.forEach { msg ->
+            channelMessages.forEach { msg ->
                 val lbl = msg.authorLabel
                 if (lbl.isNotBlank()) put(msg.userId, lbl)
             }
