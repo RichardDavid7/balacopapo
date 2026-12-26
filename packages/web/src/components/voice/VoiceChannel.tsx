@@ -409,28 +409,30 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
           {voiceUsers.map((userId) => {
             const member = members.find(m => m.userId === userId && (!spaceId || m.spaceId === spaceId))
               ?? members.find(m => m.userId === userId);
-            const participant = participants.find(p => p.userId === userId);
+            const userParticipants = participants.filter(p => p.userId === userId);
+            const participant = userParticipants[0];
+            const sharerParticipant = userParticipants.find(p => p.isScreenSharing) ?? participant;
             const displayName = member?.nickname || member?.user.displayName || member?.user.username || participant?.username || userId;
             const avatar = member?.user.avatar ?? null;
             const avatarColor = member?.user.avatarColor;
             const wsStatus = voiceUserStates.get(userId);
-            const hasMultiDevices = Boolean(wsStatus?.devices && wsStatus.devices.length > 1);
+            const hasMultiDevices = Boolean(wsStatus?.devices && wsStatus.devices.length > 1) || userParticipants.length > 1;
             const isParticipantDeafened = hasMultiDevices
-              ? Boolean(wsStatus?.isDeafened)
+              ? (wsStatus?.devices && wsStatus.devices.length > 1
+                  ? Boolean(wsStatus.isDeafened)
+                  : userParticipants.every((p) => p.isDeafened))
               : userId === currentUserId
                 ? localIsDeafened
                 : (participant?.isDeafened ?? wsStatus?.isDeafened ?? false);
             const isMuted = hasMultiDevices
-              ? Boolean(wsStatus?.isMuted)
+              ? (wsStatus?.devices && wsStatus.devices.length > 1
+                  ? Boolean(wsStatus.isMuted)
+                  : userParticipants.every((p) => p.isMuted))
               : userId === currentUserId
                 ? localIsMuted
                 : (participant?.isMuted ?? wsStatus?.isMuted ?? false);
-            const hasCamera = hasMultiDevices
-              ? Boolean(wsStatus?.isCameraOn)
-              : (participant?.isCameraOn ?? wsStatus?.isCameraOn ?? false);
-            const isScreenSharing = hasMultiDevices
-              ? Boolean(wsStatus?.isScreenSharing)
-              : (participant?.isScreenSharing ?? wsStatus?.isScreenSharing ?? false);
+            const hasCamera = userParticipants.some((p) => p.isCameraOn) || Boolean(wsStatus?.isCameraOn);
+            const isScreenSharing = userParticipants.some((p) => p.isScreenSharing) || Boolean(wsStatus?.isScreenSharing);
             const isSpaceMuted = spaceMutedUserIds.has(`${spaceId}:${userId}`);
             const isSpaceDeafened = spaceDeafenedUserIds.has(`${spaceId}:${userId}`);
             const isPermissionMuted = permissionMutedUserIds.has(`${spaceId}:${userId}`);
@@ -506,13 +508,13 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   micDeviceTag={wsStatus?.micDeviceTag}
                   connectionWarning={connectionWarning}
                   onWatchStream={
-                    isScreenSharing && userId !== myIdHere
+                    isScreenSharing && (userId !== myIdHere || Boolean(sharerParticipant && !sharerParticipant.isLocal))
                       ? () => {
                           onClick();
                           useVoiceStore.getState().watchStream(userId);
-                          if (participant) {
-                            setStreamSubscription(getActiveRoom(), participant.identity, true);
-                            useVoiceStore.getState().setFocusedParticipant(`${participant.identity}:stream`);
+                          if (sharerParticipant) {
+                            setStreamSubscription(getActiveRoom(), sharerParticipant.identity, true);
+                            useVoiceStore.getState().setFocusedParticipant(`${sharerParticipant.identity}:stream`);
                           }
                         }
                       : undefined

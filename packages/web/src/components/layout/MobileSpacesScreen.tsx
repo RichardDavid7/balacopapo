@@ -659,6 +659,8 @@ export function MobileSpacesScreen() {
                     isDeafened={isDeafened}
                     isCameraOn={hasCamera}
                     isScreenSharing={isScreenSharing}
+                    devices={wsStatus?.devices}
+                    micDeviceTag={wsStatus?.micDeviceTag}
                     isServerMuted={isSpaceMuted}
                     isServerDeafened={isSpaceDeafened}
                     isPermissionMuted={isPermissionMuted}
