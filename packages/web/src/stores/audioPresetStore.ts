@@ -176,6 +176,7 @@ interface AudioPresetState {
   setHideBuiltInPresets: (hide: boolean) => void;
   applyPreset: (preset: AudioPreset) => void;
   saveCurrentAsPreset: (name: string) => AudioPreset | null;
+  overwriteCustomPreset: (id: string) => AudioPreset | null;
   deleteCustomPreset: (id: string) => void;
 }
 
@@ -251,6 +252,36 @@ export const useAudioPresetStore = create<AudioPresetState>((set, get) => ({
     saveActivePresetId(preset.id);
     set({ customPresets: next, activePresetId: preset.id });
     return preset;
+  },
+
+  overwriteCustomPreset: (id) => {
+    const existing = get().customPresets.find((p) => p.id === id);
+    if (!existing) return null;
+    const vs = useVoiceStore.getState();
+    const updated: AudioPreset = {
+      ...existing,
+      inputDeviceId: vs.inputDeviceId,
+      inputDeviceLabel: vs.inputDeviceLabel,
+      inputVolume: vs.inputVolume,
+      rnnoiseEnabled: vs.rnnoiseEnabled,
+      echoCancellation: vs.echoCancellation,
+      autoGainControl: vs.autoGainControl,
+      voiceActivationEnabled: vs.voiceActivationEnabled,
+      voiceActivationThreshold: vs.voiceActivationThreshold,
+      audioMode: vs.audioMode,
+      audioStereo: vs.audioStereo,
+      audioBitrateAuto: vs.audioBitrateAuto,
+      audioBitrate: vs.audioBitrate,
+      outputDeviceId: vs.outputDeviceId,
+      outputDeviceLabel: vs.outputDeviceLabel,
+      outputVolume: vs.outputVolume,
+      soundEffectVolume: vs.soundEffectVolume,
+    };
+    const next = get().customPresets.map((p) => (p.id === id ? updated : p));
+    saveCustomPresets(next);
+    saveActivePresetId(updated.id);
+    set({ customPresets: next, activePresetId: updated.id });
+    return updated;
   },
 
   deleteCustomPreset: (id) => {

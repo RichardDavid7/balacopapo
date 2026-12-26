@@ -10,8 +10,9 @@ export function computeEffectiveBrushSize(
   pressure: number,
 ): number {
   if (pointerType === 'pen' && Number.isFinite(pressure) && pressure > 0) {
-    // Map pen pressure [0..1] smoothly around baseSize (0.35x light touch -> 1.85x firm press)
-    return Math.max(1, Math.round(baseSize * (0.35 + pressure * 1.5) * 10) / 10);
+    // Non-linear pressure curve for natural drawing tablet feel (Wacom / XP-Pen / Huion / iPad)
+    const curved = Math.pow(Math.min(1, Math.max(0.05, pressure)), 1.25);
+    return Math.max(1, Math.round(baseSize * (0.2 + curved * 2.2) * 10) / 10);
   }
   return baseSize;
 }

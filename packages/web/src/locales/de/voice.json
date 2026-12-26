@@ -834,6 +834,10 @@
       "garticphone": {
         "name": "Stille Post (Gartic Phone)",
         "description": "Satz schreiben, zeichnen und das Album ansehen."
+      },
+      "blackjack": {
+        "name": "21 (Kasino-Blackjack)",
+        "description": "Spiele allein oder mit bis zu 6 Freunden gegen die Bank (Bot)."
       }
     },
     "botLabel": "KI-Gegner",
@@ -886,7 +890,19 @@
       "skipOnce": "Überspringen (1x)",
       "skipUsed": "Bereits übersprungen",
       "giveHint": "Tipp geben ({{left}})",
-      "tabletActive": "Grafiktablett aktiv"
+      "tabletActive": "Grafiktablett aktiv",
+      "pickOneWord": "Wähle 1 von 2 Wörtern zum Zeichnen:",
+      "choosingWord": "Wählt ein Wort...",
+      "nextRound": "Nächste Runde",
+      "categories": {
+        "all": "Alle",
+        "animals": "Tiere",
+        "food": "Essen",
+        "objects": "Objekte",
+        "places": "Orte",
+        "sports": "Sport",
+        "characters": "Figuren"
+      }
     },
     "garticphone": {
       "phases": {
@@ -923,7 +939,32 @@
     "createTable1v1": "1v1-Tisch erstellen",
     "queueButton": "Warteliste",
     "inQueue": "Wartend ({{n}})",
-    "queueWaiting": "Warteliste ({{n}})"
+    "queueWaiting": "Warteliste ({{n}})",
+    "leaveGame": "Spiel verlassen",
+    "resumeGame": "Zurück zum Spiel",
+    "ongoingMatchBanner": "Laufende Partie: {{game}}",
+    "watchMatch": "Zuschauen",
+    "spectatingBadge": "Zuschauer",
+    "openCasinoTable": "Tisch betreten (bis {{n}})",
+    "blackjack": {
+      "dealer": "Kasino-Bank",
+      "dealerWaiting": "Wähle Chips und gib die Karten!",
+      "placeBetHint": "Wähle unten deinen Einsatz",
+      "chips": "{{n}} Chips",
+      "betValue": "Einsatz: {{n}}",
+      "deal": "Geben",
+      "refillAndDeal": "1000 auffüllen & Geben",
+      "hit": "Karte ziehen",
+      "stand": "Halten",
+      "double": "Verdoppeln (2x)",
+      "outcomes": {
+        "blackjack": "🎉 BLACKJACK! 2,5× gewonnen!",
+        "win": "🎉 Du schlägst die Bank!",
+        "lose": "Die Bank gewinnt.",
+        "bust": "Über 21! Die Bank gewinnt.",
+        "push": "Unentschieden! Einsatz zurück."
+      }
+    }
   },
   "multiDevice": {
     "tooltip": "{{n}} Geräte im Anruf: {{summary}}",

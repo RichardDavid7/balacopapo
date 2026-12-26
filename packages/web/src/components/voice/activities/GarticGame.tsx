@@ -9,15 +9,60 @@ import { useAuthStore } from '../../../stores/authStore';
 import { PlayerAvatarCard } from './PlayerAvatarBadge';
 import { computeEffectiveBrushSize, floodFillCanvas } from './canvasDrawing';
 
-const WORDS_PT = [
-  'capivara', 'coxinha', 'churrasco', 'brigadeiro', 'pao de queijo',
-  'futebol', 'praia', 'violao', 'foguete', 'dinossauro',
-  'bicicleta', 'hamburguer', 'sorvete', 'cachorro', 'gato',
-  'aviao', 'castelo', 'fantasma', 'robo', 'abacaxi',
-  'pirata', 'vulcao', 'submarino', 'tucano', 'cafe',
-  'pizza', 'astronauta', 'unicornio', 'jacare', 'pipa',
-  'helicóptero', 'pinguim', 'baleia', 'montanha', 'escorregador',
-  'guitarra', 'fogueira', 'caranguejo', 'camaleao', 'girassol',
+type WordCategoryId =
+  | 'all'
+  | 'animals'
+  | 'food'
+  | 'objects'
+  | 'places'
+  | 'sports'
+  | 'characters';
+
+const WORD_CATEGORIES: Record<Exclude<WordCategoryId, 'all'>, readonly string[]> = {
+  animals: [
+    'capivara', 'tucano', 'jacare', 'cachorro', 'gato', 'pinguim', 'baleia',
+    'caranguejo', 'camaleao', 'dinossauro', 'elefante', 'girafa', 'tubarao',
+    'polvo', 'borboleta', 'coruja', 'leao', 'macaco', 'tartaruga', 'panda',
+    'canguru', 'golfinho', 'aguia', 'lobo', 'flamingo', 'ornitorrinco',
+    'preguica', 'tamandua', 'onca pintada', 'arara',
+  ],
+  food: [
+    'coxinha', 'churrasco', 'brigadeiro', 'pao de queijo', 'feijoada', 'pastel',
+    'acai', 'hamburguer', 'sorvete', 'pizza', 'abacaxi', 'cafe', 'pipoca',
+    'lasanha', 'sushi', 'taco', 'melancia', 'morango', 'bolo de cenoura',
+    'pudim', 'batata frita', 'cachorro quente', 'panqueca', 'macarrao',
+    'churros', 'tapioca', 'espetinho', 'milho verde', 'queijo', 'chocolate',
+  ],
+  objects: [
+    'violao', 'foguete', 'bicicleta', 'aviao', 'submarino', 'pipa', 'helicoptero',
+    'guitarra', 'relogio', 'oculos', 'guarda chuva', 'chave', 'lampada', 'tesoura',
+    'martelo', 'mochila', 'camera', 'telefone', 'teclado', 'controle remoto',
+    'telescopio', 'bussola', 'espada', 'escudo', 'coroa', 'trofeu', 'ancora',
+    'ventilador', 'abajur', 'skate',
+  ],
+  places: [
+    'praia', 'castelo', 'vulcao', 'montanha', 'escorregador', 'fogueira', 'girassol',
+    'cachoeira', 'deserto', 'floresta', 'ilha deserta', 'piramide', 'farol',
+    'iglu', 'parque de diversoes', 'circo', 'estadio', 'aeroporto', 'ponte',
+    'caverna', 'arco iris', 'eclipse', 'lua cheia', 'planeta saturno', 'cidade',
+  ],
+  sports: [
+    'futebol', 'basquete', 'volei', 'tenis', 'natacao', 'surfe', 'boxe',
+    'corrida', 'xadrez', 'boliche', 'sinuca', 'arco e flecha', 'esgrima',
+    'ciclismo', 'patinacao', 'golfe', 'karate', 'capoeira', 'ping pong',
+    'videogame', 'fliperama', 'domino', 'baralho', 'dado', 'bola de futebol',
+  ],
+  characters: [
+    'fantasma', 'robo', 'pirata', 'astronauta', 'unicornio', 'vampiro', 'bruxa',
+    'ninja', 'samurai', 'bombeiro', 'medico', 'palhaco', 'mago', 'dragao',
+    'sereia', 'extraterrestre', 'zumbi', 'super heroi', 'detetive', 'chef',
+    'vaqueiro', 'cavaleiro', 'farao', 'viking', 'policial',
+  ],
+};
+
+const ALL_WORDS: readonly string[] = Object.values(WORD_CATEGORIES).flat();
+const CATEGORY_LIST: readonly WordCategoryId[] = [
+  'all', 'animals', 'food', 'objects', 'places', 'sports', 'characters',
 ];
 
 const PALETTE = [
@@ -50,9 +95,12 @@ function normalizeWord(s: string): string {
     .toLowerCase();
 }
 
-function pickRandomWord(exclude?: string): string {
-  const pool = WORDS_PT.filter((w) => w !== exclude);
-  return pool[Math.floor(Math.random() * pool.length)] ?? 'capivara';
+function pickTwoWords(category: WordCategoryId, exclude?: string): [string, string] {
+  const pool = (category === 'all' ? ALL_WORDS : WORD_CATEGORIES[category]).filter((w) => w !== exclude);
+  const a = pool[Math.floor(Math.random() * pool.length)] ?? 'capivara';
+  const rest = pool.filter((w) => w !== a);
+  const b = rest[Math.floor(Math.random() * rest.length)] ?? 'coxinha';
+  return [a, b];
 }
 
 function maskWord(word: string, revealedIndices: ReadonlySet<number>): string {
@@ -74,23 +122,27 @@ export function GarticGame() {
   const myName = user?.displayName || user?.username || 'Player';
 
   const isSolo = !session || session.role === 'solo';
+  const isSpectator = session?.role === 'spectator';
   const roster = session?.players?.length ? session.players : [{ userId, userName: myName }];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const undoStackRef = useRef<ImageData[]>([]);
 
+  const [category, setCategory] = useState<WordCategoryId>('all');
   const [teamsMode, setTeamsMode] = useState(false);
   const [drawerId, setDrawerId] = useState<string>(() => (isSolo ? userId : (session?.hostId ?? userId)));
   const [drawerName, setDrawerName] = useState<string>(() => (isSolo ? myName : (session?.hostName ?? myName)));
-  const [secretWord, setSecretWord] = useState<string>(() => pickRandomWord());
+  const [wordChoices, setWordChoices] = useState<[string, string] | null>(() =>
+    !isSpectator && (isSolo || session?.role === 'host') ? pickTwoWords('all') : null,
+  );
+  const [secretWord, setSecretWord] = useState<string>('');
   const [revealedIndices, setRevealedIndices] = useState<number[]>([]);
-  const [wordHint, setWordHint] = useState<string>(() => maskWord(secretWord, new Set()));
-  const [skipUsed, setSkipUsed] = useState(false);
+  const [wordHint, setWordHint] = useState<string>('');
 
   const [tool, setTool] = useState<DrawTool>('brush');
   const [brushColor, setBrushColor] = useState<string>('#111827');
-  const [brushSize, setBrushSize] = useState<number>(5);
+  const [brushSize, setBrushSize] = useState<number>(6);
   const [penActive, setPenActive] = useState(false);
 
   const [guessInput, setGuessInput] = useState<string>('');
@@ -100,7 +152,8 @@ export function GarticGame() {
     [userId]: { userId, name: myName, points: 0 },
   }));
 
-  const isDrawer = isSolo || drawerId === userId;
+  const isDrawer = !isSpectator && (isSolo || drawerId === userId);
+  const choosingWord = isDrawer && wordChoices !== null;
 
   const pushUndoSnapshot = useCallback(() => {
     const canvas = canvasRef.current;
@@ -138,18 +191,6 @@ export function GarticGame() {
     clearCanvasLocal();
   }, [clearCanvasLocal]);
 
-  // Announce initial round when a peer joins
-  useEffect(() => {
-    if (!isSolo && session?.role === 'host' && roster.length > 1) {
-      const masked = maskWord(secretWord, new Set(revealedIndices));
-      sendMove(
-        { kind: 'round', drawerId: userId, drawerName: myName, hint: masked, wordLen: secretWord.length },
-        userId,
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roster.length]);
-
   useEffect(() => {
     const unsubMove = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'gartic') return;
@@ -177,9 +218,9 @@ export function GarticGame() {
         if (typeof p.drawerId === 'string' && typeof p.drawerName === 'string') {
           setDrawerId(p.drawerId);
           setDrawerName(p.drawerName);
+          setWordChoices(null);
           setWordHint(typeof p.hint === 'string' ? p.hint : '');
           setRevealedIndices([]);
-          setSkipUsed(false);
           setSolvedBy(null);
           setGuesses([]);
           clearCanvasLocal();
@@ -191,7 +232,7 @@ export function GarticGame() {
         if (!text) return;
 
         setSecretWord((curWord) => {
-          const correct = isDrawer && !solvedBy && normalizeWord(text) === normalizeWord(curWord);
+          const correct = Boolean(curWord) && isDrawer && !solvedBy && normalizeWord(text) === normalizeWord(curWord);
           setGuesses((prev) => [
             ...prev.slice(-30),
             { id: `${Date.now()}-${Math.random()}`, userId: gUserId, userName: gUserName, text, correct },
@@ -227,13 +268,39 @@ export function GarticGame() {
       setGuesses([]);
       setSolvedBy(null);
       setRevealedIndices([]);
-      setSkipUsed(false);
     });
     return () => {
       unsubMove();
       unsubReset();
     };
   }, [clearCanvasLocal, drawSegment, isDrawer, myName, sendMove, solvedBy, userId]);
+
+  const handleChooseWord = (chosen: string) => {
+    setSecretWord(chosen);
+    setWordChoices(null);
+    setRevealedIndices([]);
+    const masked = maskWord(chosen, new Set());
+    setWordHint(masked);
+    setSolvedBy(null);
+    setGuesses([]);
+    clearCanvasLocal();
+    setDrawerId(userId);
+    setDrawerName(myName);
+    if (!isSolo) {
+      sendReset(userId);
+      sendMove({ kind: 'round', drawerId: userId, drawerName: myName, hint: masked, wordLen: chosen.length }, userId);
+    }
+  };
+
+  const handleStartNewRoundChoice = (nextCat: WordCategoryId = category) => {
+    setCategory(nextCat);
+    setDrawerId(userId);
+    setDrawerName(myName);
+    setSolvedBy(null);
+    setGuesses([]);
+    clearCanvasLocal();
+    setWordChoices(pickTwoWords(nextCat, secretWord));
+  };
 
   const getCanvasPoint = (e: { clientX: number; clientY: number }) => {
     const canvas = canvasRef.current;
@@ -246,7 +313,7 @@ export function GarticGame() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawer) return;
+    if (!isDrawer || choosingWord) return;
     if (e.pointerType === 'pen') setPenActive(true);
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getCanvasPoint(e);
@@ -281,7 +348,7 @@ export function GarticGame() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawer || !drawingRef.current || !lastPtRef.current) return;
+    if (!isDrawer || choosingWord || !drawingRef.current || !lastPtRef.current) return;
     const nativeEvt = e.nativeEvent as PointerEvent;
     const samples = typeof nativeEvt.getCoalescedEvents === 'function'
       ? nativeEvt.getCoalescedEvents()
@@ -318,48 +385,24 @@ export function GarticGame() {
   };
 
   const handleUndo = () => {
-    if (!isDrawer) return;
+    if (!isDrawer || choosingWord) return;
     const ctx = canvasRef.current?.getContext('2d');
     const prev = undoStackRef.current.pop();
-    if (ctx && prev) {
-      ctx.putImageData(prev, 0, 0);
-    }
+    if (ctx && prev) ctx.putImageData(prev, 0, 0);
   };
 
   const handleClear = () => {
-    if (!isDrawer) return;
+    if (!isDrawer || choosingWord) return;
     pushUndoSnapshot();
     clearCanvasLocal();
     if (!isSolo) sendMove({ kind: 'clear' }, userId);
-  };
-
-  const startRoundWithWord = (nextWord: string, usedSkip: boolean) => {
-    setSecretWord(nextWord);
-    setRevealedIndices([]);
-    const masked = maskWord(nextWord, new Set());
-    setWordHint(masked);
-    setSkipUsed(usedSkip);
-    setSolvedBy(null);
-    setGuesses([]);
-    clearCanvasLocal();
-    setDrawerId(userId);
-    setDrawerName(myName);
-    if (!isSolo) {
-      sendReset(userId);
-      sendMove({ kind: 'round', drawerId: userId, drawerName: myName, hint: masked, wordLen: nextWord.length }, userId);
-    }
-  };
-
-  const handleSkipOnce = () => {
-    if (!isDrawer || skipUsed) return;
-    startRoundWithWord(pickRandomWord(secretWord), true);
   };
 
   const letterIndices = Array.from(secretWord)
     .map((ch, i) => (ch !== ' ' ? i : -1))
     .filter((i) => i >= 0);
   const maxHints = Math.max(1, Math.floor(letterIndices.length / 2));
-  const canGiveHint = isDrawer && !solvedBy && revealedIndices.length < maxHints;
+  const canGiveHint = isDrawer && !choosingWord && Boolean(secretWord) && !solvedBy && revealedIndices.length < maxHints;
 
   const handleGiveHint = () => {
     if (!canGiveHint) return;
@@ -379,7 +422,7 @@ export function GarticGame() {
   const handleSendGuess = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = guessInput.trim();
-    if (!trimmed || isDrawer) return;
+    if (!trimmed || isDrawer || isSpectator) return;
     setGuessInput('');
     setGuesses((prev) => [
       ...prev.slice(-30),
@@ -393,8 +436,8 @@ export function GarticGame() {
   const scoreList = Object.values(scores).sort((a, b) => b.points - a.points);
 
   return (
-    <div className="flex flex-col gap-3 py-1 w-full max-w-[1160px]">
-      {/* Drawer card + word / hint + Skip (1x) + Give Hint */}
+    <div className="flex flex-col gap-3 py-1 w-full max-w-[1280px]">
+      {/* Drawer card + word / hint + Give Hint + Next Round (single clean button!) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PlayerAvatarCard
           userId={drawerId}
@@ -417,50 +460,48 @@ export function GarticGame() {
                 {isDrawer ? t('activities.gartic.yourWord') : t('activities.gartic.guessWord')}
               </div>
               <div className="text-base font-black tracking-widest text-accent-amber uppercase">
-                {isDrawer ? secretWord : (wordHint || '_ _ _ _ _')}
+                {choosingWord
+                  ? t('activities.gartic.choosingWord')
+                  : isDrawer
+                    ? secretWord
+                    : (wordHint || '_ _ _ _ _')}
               </div>
             </div>
           }
         />
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!isDrawer && (
-            <button
-              type="button"
-              onClick={() => startRoundWithWord(pickRandomWord(secretWord), false)}
-              className="px-3 py-2 rounded-xl bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
-            >
-              {t('activities.gartic.takeTurn')}
-            </button>
-          )}
-          {isDrawer && (
-            <>
+        {!isSpectator && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {!isDrawer && (
               <button
                 type="button"
-                disabled={!canGiveHint}
-                onClick={handleGiveHint}
-                className="px-3 py-2 rounded-xl bg-accent-amber/20 hover:bg-accent-amber/30 disabled:opacity-40 border border-accent-amber/50 text-accent-amber text-xs font-semibold transition-colors"
-              >
-                {t('activities.gartic.giveHint', { left: Math.max(0, maxHints - revealedIndices.length) })}
-              </button>
-              <button
-                type="button"
-                disabled={skipUsed}
-                onClick={handleSkipOnce}
-                className="px-3 py-2 rounded-xl bg-surface-base hover:bg-interactive-hover disabled:opacity-40 border border-white/[0.08] text-xs font-semibold text-txt-primary"
-              >
-                {skipUsed ? t('activities.gartic.skipUsed') : t('activities.gartic.skipOnce')}
-              </button>
-              <button
-                type="button"
-                onClick={() => startRoundWithWord(pickRandomWord(secretWord), false)}
+                onClick={() => handleStartNewRoundChoice(category)}
                 className="px-3 py-2 rounded-xl bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
               >
-                {t('activities.gartic.nextWord')}
+                {t('activities.gartic.takeTurn')}
               </button>
-            </>
-          )}
-        </div>
+            )}
+            {isDrawer && !choosingWord && (
+              <>
+                <button
+                  type="button"
+                  disabled={!canGiveHint}
+                  onClick={handleGiveHint}
+                  className="px-3 py-2 rounded-xl bg-accent-amber/20 hover:bg-accent-amber/30 disabled:opacity-40 border border-accent-amber/50 text-accent-amber text-xs font-semibold transition-colors"
+                >
+                  {t('activities.gartic.giveHint', { left: Math.max(0, maxHints - revealedIndices.length) })}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartNewRoundChoice(category)}
+                  className="px-3 py-2 rounded-xl bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
+                >
+                  {t('activities.gartic.nextRound')}
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {solvedBy && (
@@ -469,28 +510,67 @@ export function GarticGame() {
         </div>
       )}
 
-      {/* Main layout: Large Canvas + Guess chat */}
+      {/* Main layout: Huge Canvas (920x620) + Guess chat */}
       <div className="grid grid-cols-1 desktop:grid-cols-[1fr_290px] gap-4">
         <div className="space-y-2.5">
-          <div className="rounded-xl overflow-hidden border-2 border-white/15 bg-white shadow-2xl">
+          <div className="relative rounded-xl overflow-hidden border-2 border-white/15 bg-white shadow-2xl">
             <canvas
               ref={canvasRef}
-              width={760}
-              height={520}
+              width={920}
+              height={620}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerLeave={handlePointerUp}
               style={{ touchAction: 'none' }}
               className={`w-full h-auto block select-none ${
-                isDrawer ? (tool === 'fill' ? 'cursor-cell' : 'cursor-crosshair') : 'cursor-default'
+                isDrawer && !choosingWord ? (tool === 'fill' ? 'cursor-cell' : 'cursor-crosshair') : 'cursor-default'
               }`}
             />
+
+            {/* Choose 1 of 2 words overlay + category selector */}
+            {choosingWord && wordChoices && (
+              <div className="absolute inset-0 bg-surface-base/95 backdrop-blur-sm flex flex-col items-center justify-center gap-4 p-6 text-center">
+                <div className="space-y-1">
+                  <div className="text-base font-bold text-txt-primary">
+                    {t('activities.gartic.pickOneWord')}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                    {CATEGORY_LIST.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => handleStartNewRoundChoice(cat)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                          category === cat
+                            ? 'bg-accent-primary text-white border-accent-primary'
+                            : 'bg-surface-channel text-txt-secondary border-white/[0.08] hover:text-txt-primary'
+                        }`}
+                      >
+                        {t(`activities.gartic.categories.${cat}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3 w-full max-w-md">
+                  {wordChoices.map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => handleChooseWord(w)}
+                      className="px-5 py-4 rounded-xl bg-accent-primary/15 hover:bg-accent-primary border-2 border-accent-primary/60 hover:border-accent-primary text-txt-primary hover:text-white text-lg font-extrabold uppercase tracking-wide transition-all shadow-lg"
+                    >
+                      {w}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {isDrawer && (
+          {isDrawer && !choosingWord && (
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-base/85 border border-white/[0.08]">
-              {/* Tools: Brush, Fill Bucket, Eraser */}
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -527,7 +607,6 @@ export function GarticGame() {
                 </button>
               </div>
 
-              {/* Color palette */}
               <div className="flex items-center gap-1.5 flex-wrap">
                 {PALETTE.map((c) => (
                   <button
@@ -548,9 +627,8 @@ export function GarticGame() {
                 ))}
               </div>
 
-              {/* Brush sizes + Undo + Clear */}
               <div className="flex items-center gap-1.5">
-                {[3, 6, 12, 20].map((sz) => (
+                {[3, 6, 12, 22].map((sz) => (
                   <button
                     key={sz}
                     type="button"
@@ -585,7 +663,7 @@ export function GarticGame() {
         </div>
 
         {/* Guesses + Scoreboard */}
-        <div className="flex flex-col rounded-xl bg-surface-base/75 border border-white/[0.08] overflow-hidden h-[520px]">
+        <div className="flex flex-col rounded-xl bg-surface-base/75 border border-white/[0.08] overflow-hidden h-[580px]">
           <div className="px-3 py-2 border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-wider text-txt-tertiary">
             {t('activities.gartic.guesses')}
           </div>
@@ -608,7 +686,7 @@ export function GarticGame() {
               ))
             )}
           </div>
-          {!isDrawer && (
+          {!isDrawer && !isSpectator && (
             <form onSubmit={handleSendGuess} className="p-2 border-t border-white/[0.06] flex gap-1.5">
               <input
                 type="text"

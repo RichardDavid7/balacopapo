@@ -228,7 +228,9 @@
         }
       },
       "hideBuiltIn": "Standard ausblenden",
-      "showBuiltIn": "Standard anzeigen"
+      "showBuiltIn": "Standard anzeigen",
+      "overwrite": "Überschreiben",
+      "overwritten": "Gespeichert!"
     }
   },
   "nav": {

@@ -24,6 +24,7 @@ const GAME_SCORE_LIMITS: Record<string, ScoreLimit> = {
   chess: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
   domino: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
   uno: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
+  blackjack: { maxPerSecond: 200, grace: 3_000, maxScore: 1_000_000, minDurationSec: 1 },
   gartic: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
   garticphone: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
 };

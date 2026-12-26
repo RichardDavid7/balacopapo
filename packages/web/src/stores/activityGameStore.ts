@@ -55,6 +55,7 @@ export interface SessionPlayer {
 export const GAME_MAX_PLAYERS: Record<ActivityGameId, number> = {
   domino: 4,
   uno: 6,
+  blackjack: 6,
   gartic: 8,
   garticphone: 8,
   snake: 8,
@@ -82,7 +83,7 @@ export interface ActivitySession {
   guestId: string | null;
   guestName: string | null;
   players: SessionPlayer[];
-  role: 'host' | 'guest' | 'solo';
+  role: 'host' | 'guest' | 'solo' | 'spectator';
 }
 
 export interface ActivityInvite {
@@ -185,6 +186,7 @@ export function publishActivityMessage(msg: ActivityMessage): void {
 
 interface ActivityGameState {
   modalOpen: boolean;
+  lobbyView: boolean;
   activeGameId: ActivityGameId | null;
   session: ActivitySession | null;
   invites: Record<string, ActivityInvite>;
@@ -196,11 +198,14 @@ interface ActivityGameState {
   leaderboardMonthKey: string | null;
 
   setModalOpen: (open: boolean) => void;
+  setLobbyView: (lobby: boolean) => void;
   toggleModal: () => void;
   fetchPersistentLeaderboards: (gameId?: ActivityGameId) => Promise<void>;
   openSoloGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   hostMultiplayerGame: (gameId: ActivityGameId, userId: string, userName: string) => void;
   joinInvite: (sessionId: string, userId: string, userName: string) => void;
+  watchRoom: (sessionId: string) => void;
+  removePlayer: (userId: string) => void;
   joinQueue: (gameId: ActivityGameId, userId: string, userName: string) => void;
   leaveQueue: (gameId: ActivityGameId, userId: string) => void;
   sendMove: (payload: Record<string, unknown>, senderId: string) => void;
@@ -234,6 +239,7 @@ function upsertScore(
 
 export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   modalOpen: false,
+  lobbyView: true,
   activeGameId: null,
   session: null,
   invites: {},
@@ -245,6 +251,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   leaderboardMonthKey: null,
 
   setModalOpen: (open) => set({ modalOpen: open }),
+  setLobbyView: (lobby) => set({ lobbyView: lobby }),
   toggleModal: () => set((s) => ({ modalOpen: !s.modalOpen })),
 
   fetchPersistentLeaderboards: async (gameId) => {
@@ -293,6 +300,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     }
     set((state) => ({
       modalOpen: true,
+      lobbyView: false,
       activeGameId: gameId,
       activePlayers: {
         ...state.activePlayers,
@@ -326,6 +334,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     const sessionId = `${gameId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
     set((state) => ({
       modalOpen: true,
+      lobbyView: false,
       activeGameId: gameId,
       activePlayers: {
         ...state.activePlayers,
@@ -381,6 +390,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     }
     set((state) => ({
       modalOpen: true,
+      lobbyView: false,
       activeGameId: invite.gameId,
       invites: nextInvites,
       queues: nextQueues,
@@ -411,6 +421,44 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     });
   },
 
+  watchRoom: (sessionId) => {
+    const invite = get().invites[sessionId];
+    if (!invite) return;
+    set({
+      modalOpen: true,
+      lobbyView: false,
+      activeGameId: invite.gameId,
+      session: {
+        sessionId: invite.sessionId,
+        gameId: invite.gameId,
+        hostId: invite.hostId,
+        hostName: invite.hostName,
+        guestId: invite.players[1]?.userId ?? null,
+        guestName: invite.players[1]?.userName ?? null,
+        players: invite.players,
+        role: 'spectator',
+      },
+    });
+  },
+
+  removePlayer: (userId) => {
+    set((state) => {
+      const nextPlayers = { ...state.activePlayers };
+      delete nextPlayers[userId];
+      const nextQueues: Partial<Record<ActivityGameId, SessionPlayer[]>> = {};
+      for (const [gid, list] of Object.entries(state.queues)) {
+        if (list) nextQueues[gid as ActivityGameId] = list.filter((p) => p.userId !== userId);
+      }
+      const nextInvites: Record<string, ActivityInvite> = {};
+      for (const [sid, inv] of Object.entries(state.invites)) {
+        if (inv.hostId === userId) continue;
+        const rem = inv.players.filter((p) => p.userId !== userId);
+        if (rem.length > 0) nextInvites[sid] = { ...inv, players: rem };
+      }
+      return { activePlayers: nextPlayers, queues: nextQueues, invites: nextInvites };
+    });
+  },
+
   joinQueue: (gameId, userId, userName) => {
     const state = get();
     const curQueue = state.queues[gameId] ?? [];
@@ -437,7 +485,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
 
   sendMove: (payload, senderId) => {
     const s = get().session;
-    if (!s || s.role === 'solo') return;
+    if (!s || s.role === 'solo' || s.role === 'spectator') return;
     publishActivityMessage({
       type: 'activity_move',
       gameId: s.gameId,
@@ -501,7 +549,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
 
   leaveGame: (senderId) => {
     const s = get().session;
-    if (s && s.role !== 'solo' && senderId) {
+    if (s && s.role !== 'solo' && s.role !== 'spectator' && senderId) {
       publishActivityMessage({
         type: 'activity_leave',
         gameId: s.gameId,
@@ -515,7 +563,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       else if (s?.role === 'host') delete nextPlayers[s.hostId];
       else if (s?.role === 'guest' && s.guestId) delete nextPlayers[s.guestId];
       else if (s?.role === 'solo') delete nextPlayers[s.hostId];
-      return { activeGameId: null, session: null, activePlayers: nextPlayers };
+      return { activeGameId: null, session: null, lobbyView: true, activePlayers: nextPlayers };
     });
     syncCallGameRichPresence(null);
   },

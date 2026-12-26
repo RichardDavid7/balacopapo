@@ -832,6 +832,10 @@
       "garticphone": {
         "name": "传话画画 (Gartic Phone)",
         "description": "写句子、接力画画并揭晓搞笑相册。"
+      },
+      "blackjack": {
+        "name": "21点（赌场黑杰克）",
+        "description": "单人或最多6位好友同桌对抗自动机器人庄家。"
       }
     },
     "botLabel": "机器人",
@@ -884,7 +888,19 @@
       "skipOnce": "跳过 (1次)",
       "skipUsed": "已跳过",
       "giveHint": "给提示 ({{left}})",
-      "tabletActive": "数位板已启用"
+      "tabletActive": "数位板已启用",
+      "pickOneWord": "从2个词中选择1个来画：",
+      "choosingWord": "正在选词...",
+      "nextRound": "下一回合",
+      "categories": {
+        "all": "全部",
+        "animals": "动物",
+        "food": "美食",
+        "objects": "物品",
+        "places": "地点",
+        "sports": "运动",
+        "characters": "角色"
+      }
     },
     "garticphone": {
       "phases": {
@@ -921,7 +937,32 @@
     "createTable1v1": "创建 1v1 对战桌",
     "queueButton": "排队",
     "inQueue": "排队中 ({{n}})",
-    "queueWaiting": "队列 ({{n}})"
+    "queueWaiting": "队列 ({{n}})",
+    "leaveGame": "退出游戏",
+    "resumeGame": "返回游戏",
+    "ongoingMatchBanner": "进行中的对局：{{game}}",
+    "watchMatch": "观战",
+    "spectatingBadge": "观战中",
+    "openCasinoTable": "加入牌桌（最多 {{n}} 人）",
+    "blackjack": {
+      "dealer": "赌场庄家",
+      "dealerWaiting": "选择筹码开始发牌！",
+      "placeBetHint": "在下方选择下注筹码",
+      "chips": "{{n}} 筹码",
+      "betValue": "下注：{{n}}",
+      "deal": "发牌",
+      "refillAndDeal": "补充 1000 并发牌",
+      "hit": "要牌",
+      "stand": "停牌",
+      "double": "加倍 (2x)",
+      "outcomes": {
+        "blackjack": "🎉 黑杰克！赢得 2.5 倍！",
+        "win": "🎉 你赢了庄家！",
+        "lose": "本局庄家获胜。",
+        "bust": "爆牌超过 21 点！庄家获胜。",
+        "push": "平局！退回筹码。"
+      }
+    }
   },
   "multiDevice": {
     "tooltip": "通话中的 {{n}} 台设备：{{summary}}",

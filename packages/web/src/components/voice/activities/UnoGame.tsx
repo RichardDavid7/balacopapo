@@ -211,7 +211,8 @@ function applyUnoPlay(
     players: nextPlayers,
     turnIndex: nextTurnIndex,
     direction: nextDirection,
-    unoCalledBy: nextHand.length === 1 ? state.unoCalledBy : null,
+    // Automatically flag UNO! when a player drops to 1 card so it's never frustrating
+    unoCalledBy: nextHand.length === 1 ? player.id : (state.unoCalledBy === player.id ? null : state.unoCalledBy),
     winnerId,
   };
 }

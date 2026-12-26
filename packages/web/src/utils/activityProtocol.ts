@@ -10,6 +10,7 @@ export type ActivityGameId =
   | 'chess'
   | 'domino'
   | 'uno'
+  | 'blackjack'
   | 'gartic'
   | 'garticphone'
   | 'tetris'
@@ -24,6 +25,7 @@ const VALID_GAME_IDS = new Set<string>([
   'chess',
   'domino',
   'uno',
+  'blackjack',
   'gartic',
   'garticphone',
   'tetris',

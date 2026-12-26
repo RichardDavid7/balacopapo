@@ -834,6 +834,10 @@
       "garticphone": {
         "name": "Gartic Phone",
         "description": "Write a prompt, draw your friend's phrase, and reveal the album."
+      },
+      "blackjack": {
+        "name": "21 (Casino Blackjack)",
+        "description": "Play against the Bot Dealer solo or with up to 6 friends at the table."
       }
     },
     "botLabel": "Bot",
@@ -886,7 +890,19 @@
       "skipOnce": "Skip (1x)",
       "skipUsed": "Skip used",
       "giveHint": "Give Hint ({{left}})",
-      "tabletActive": "Drawing tablet active"
+      "tabletActive": "Drawing tablet active",
+      "pickOneWord": "Choose 1 of 2 words to draw:",
+      "choosingWord": "Choosing word...",
+      "nextRound": "Next Round",
+      "categories": {
+        "all": "All",
+        "animals": "Animals",
+        "food": "Food",
+        "objects": "Objects",
+        "places": "Places",
+        "sports": "Sports",
+        "characters": "Characters"
+      }
     },
     "garticphone": {
       "phases": {
@@ -923,7 +939,32 @@
     "createTable1v1": "Create 1v1 Table",
     "queueButton": "Queue",
     "inQueue": "Queued ({{n}})",
-    "queueWaiting": "Queue ({{n}})"
+    "queueWaiting": "Queue ({{n}})",
+    "leaveGame": "Leave Game",
+    "resumeGame": "Resume Game",
+    "ongoingMatchBanner": "Match in progress: {{game}}",
+    "watchMatch": "Watch",
+    "spectatingBadge": "Spectating",
+    "openCasinoTable": "Join Table (up to {{n}}P)",
+    "blackjack": {
+      "dealer": "Casino Dealer",
+      "dealerWaiting": "Pick your chips and deal the cards!",
+      "placeBetHint": "Choose a bet below to start",
+      "chips": "{{n}} chips",
+      "betValue": "Bet: {{n}}",
+      "deal": "Deal",
+      "refillAndDeal": "Refill 1000 & Deal",
+      "hit": "Hit",
+      "stand": "Stand",
+      "double": "Double (2x)",
+      "outcomes": {
+        "blackjack": "🎉 BLACKJACK! You won 2.5×!",
+        "win": "🎉 You beat the Dealer!",
+        "lose": "Dealer wins this hand.",
+        "bust": "Busted over 21! Dealer wins.",
+        "push": "Push! Bet returned."
+      }
+    }
   },
   "multiDevice": {
     "tooltip": "{{n}} devices in call: {{summary}}",

@@ -1929,6 +1929,7 @@ export function useLiveKit() {
         ) || parseIdentity(newRoom.localParticipant.identity).userId === userId;
         if (!siblingStillHere) {
           useVoiceStore.getState().clearVoiceUserStatus(userId);
+          useActivityGameStore.getState().removePlayer(userId);
         }
       });
       newRoom.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {

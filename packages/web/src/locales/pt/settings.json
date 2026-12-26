@@ -228,7 +228,9 @@
         }
       },
       "hideBuiltIn": "Ocultar padrões",
-      "showBuiltIn": "Mostrar padrões"
+      "showBuiltIn": "Mostrar padrões",
+      "overwrite": "Sobrescrever",
+      "overwritten": "Salvo!"
     }
   },
   "nav": {

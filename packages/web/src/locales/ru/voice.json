@@ -838,6 +838,10 @@
       "garticphone": {
         "name": "Сломанный телефон (Gartic Phone)",
         "description": "Напишите фразу, нарисуйте и посмотрите альбом."
+      },
+      "blackjack": {
+        "name": "21 (Блэкджек казино)",
+        "description": "Играйте против дилера-бота в одиночку или компанией до 6 человек."
       }
     },
     "botLabel": "Бот",
@@ -890,7 +894,19 @@
       "skipOnce": "Пропустить (1x)",
       "skipUsed": "Пропуск использован",
       "giveHint": "Подсказка ({{left}})",
-      "tabletActive": "Планшет активен"
+      "tabletActive": "Планшет активен",
+      "pickOneWord": "Выберите 1 из 2 слов для рисования:",
+      "choosingWord": "Выбирает слово...",
+      "nextRound": "Следующий раунд",
+      "categories": {
+        "all": "Все",
+        "animals": "Животные",
+        "food": "Еда",
+        "objects": "Предметы",
+        "places": "Места",
+        "sports": "Спорт",
+        "characters": "Персонажи"
+      }
     },
     "garticphone": {
       "phases": {
@@ -927,7 +943,32 @@
     "createTable1v1": "Создать стол 1v1",
     "queueButton": "Очередь",
     "inQueue": "В очереди ({{n}})",
-    "queueWaiting": "Очередь ({{n}})"
+    "queueWaiting": "Очередь ({{n}})",
+    "leaveGame": "Выйти из игры",
+    "resumeGame": "Вернуться в игру",
+    "ongoingMatchBanner": "Идёт партия: {{game}}",
+    "watchMatch": "Смотреть",
+    "spectatingBadge": "Зритель",
+    "openCasinoTable": "Сесть за стол (до {{n}})",
+    "blackjack": {
+      "dealer": "Дилер казино",
+      "dealerWaiting": "Выберите фишки и раздайте карты!",
+      "placeBetHint": "Выберите ставку ниже для начала",
+      "chips": "{{n}} фишек",
+      "betValue": "Ставка: {{n}}",
+      "deal": "Раздать",
+      "refillAndDeal": "Пополнить 1000 и играть",
+      "hit": "Ещё карту",
+      "stand": "Хватит",
+      "double": "Удвоить (2x)",
+      "outcomes": {
+        "blackjack": "🎉 БЛЭКДЖЕК! Выигрыш 2.5×!",
+        "win": "🎉 Вы обыграли дилера!",
+        "lose": "Дилер выиграл эту раздачу.",
+        "bust": "Перебор 21! Дилер победил.",
+        "push": "Ничья! Ставка возвращена."
+      }
+    }
   },
   "multiDevice": {
     "tooltip": "Устройств в звонке ({{n}}): {{summary}}",

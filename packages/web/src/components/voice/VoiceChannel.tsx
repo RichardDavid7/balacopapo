@@ -460,14 +460,16 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
             const rowTargetKey = `voice-channel-user:${channelId}:${userId}`;
             const isContextHighlighted = contextTargetKey === rowTargetKey;
 
-            const callGame = isActive ? activeGamePlayers[userId] : undefined;
+            const callGame = isActive && userParticipants.length > 0 ? activeGamePlayers[userId] : undefined;
             const presenceActs = profileUser
               ? activitiesFor(userActivities, profileUser, channelOrigin)
               : [];
             const playingPresence = presenceActs.find((a) => a.type === 'playing');
+            // Only show the mini-game controller icon for an actual active call game
+            // (not stale presence or unrelated desktop apps when not in a mini-game)
             const activeGame = callGame
               ? { name: t(`voice:activities.games.${callGame.gameId}.name`) }
-              : playingPresence
+              : playingPresence && playingPresence.details === t('voice:activities.title')
                 ? { name: playingPresence.name }
                 : null;
 

@@ -228,7 +228,9 @@
         }
       },
       "hideBuiltIn": "Hide defaults",
-      "showBuiltIn": "Show defaults"
+      "showBuiltIn": "Show defaults",
+      "overwrite": "Overwrite",
+      "overwritten": "Saved!"
     }
   },
   "nav": {

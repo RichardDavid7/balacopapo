@@ -9,6 +9,7 @@ import { CheckersGame } from './CheckersGame';
 import { ChessGame } from './ChessGame';
 import { DominoGame } from './DominoGame';
 import { UnoGame } from './UnoGame';
+import { BlackjackGame } from './BlackjackGame';
 import { GarticGame } from './GarticGame';
 import { GarticPhoneGame } from './GarticPhoneGame';
 import { TetrisGame } from './TetrisGame';
@@ -21,12 +22,15 @@ interface GameMeta {
   id: ActivityGameId;
   category: 'multiplayer' | 'arcade';
   onlineMode: '1v1' | 'coop' | 'arena';
+  /** Games like Casino 21 work identically solo or with friends at the same table */
+  unifiedTable?: boolean;
   icon: string;
 }
 
 const GAMES: readonly GameMeta[] = [
+  { id: 'blackjack', category: 'multiplayer', onlineMode: '1v1', unifiedTable: true, icon: '🃏' },
   { id: 'domino', category: 'multiplayer', onlineMode: '1v1', icon: '🁣' },
-  { id: 'uno', category: 'multiplayer', onlineMode: '1v1', icon: '🃏' },
+  { id: 'uno', category: 'multiplayer', onlineMode: '1v1', icon: '🎴' },
   { id: 'gartic', category: 'multiplayer', onlineMode: '1v1', icon: '🎨' },
   { id: 'garticphone', category: 'multiplayer', onlineMode: '1v1', icon: '📞' },
   { id: 'tictactoe', category: 'multiplayer', onlineMode: '1v1', icon: '⭕' },
@@ -42,6 +46,7 @@ const GAMES: readonly GameMeta[] = [
 export function ActivitiesModal() {
   const { t } = useTranslation(['voice', 'common']);
   const modalOpen = useActivityGameStore((s) => s.modalOpen);
+  const lobbyView = useActivityGameStore((s) => s.lobbyView);
   const activeGameId = useActivityGameStore((s) => s.activeGameId);
   const session = useActivityGameStore((s) => s.session);
   const invites = useActivityGameStore((s) => s.invites);
@@ -52,9 +57,11 @@ export function ActivitiesModal() {
   const leaderboardMonthKey = useActivityGameStore((s) => s.leaderboardMonthKey);
   const fetchPersistentLeaderboards = useActivityGameStore((s) => s.fetchPersistentLeaderboards);
   const setModalOpen = useActivityGameStore((s) => s.setModalOpen);
+  const setLobbyView = useActivityGameStore((s) => s.setLobbyView);
   const openSoloGame = useActivityGameStore((s) => s.openSoloGame);
   const hostMultiplayerGame = useActivityGameStore((s) => s.hostMultiplayerGame);
   const joinInvite = useActivityGameStore((s) => s.joinInvite);
+  const watchRoom = useActivityGameStore((s) => s.watchRoom);
   const joinQueue = useActivityGameStore((s) => s.joinQueue);
   const leaveQueue = useActivityGameStore((s) => s.leaveQueue);
   const leaveGame = useActivityGameStore((s) => s.leaveGame);
@@ -90,6 +97,7 @@ export function ActivitiesModal() {
 
   const renderActiveGame = () => {
     switch (activeGameId) {
+      case 'blackjack': return <BlackjackGame />;
       case 'domino': return <DominoGame />;
       case 'uno': return <UnoGame />;
       case 'gartic': return <GarticGame />;
@@ -106,6 +114,8 @@ export function ActivitiesModal() {
     }
   };
 
+  const showingGame = Boolean(activeGameId && !lobbyView);
+
   return (
     <div
       className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 desktop:p-5"
@@ -117,35 +127,42 @@ export function ActivitiesModal() {
         className={`w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
           expanded
             ? 'max-w-[97%] h-[95%]'
-            : activeGameId === 'gartic' || activeGameId === 'garticphone'
-              ? 'max-w-[94%] max-h-[95%]'
-              : activeGameId
+            : showingGame && (activeGameId === 'gartic' || activeGameId === 'garticphone')
+              ? 'max-w-[95%] max-h-[95%]'
+              : showingGame
                 ? 'max-w-5xl max-h-[94%]'
                 : 'max-w-4xl max-h-[92%]'
         }`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            {activeGameId && (
+            {showingGame && (
               <button
                 type="button"
-                onClick={() => leaveGame(userId)}
-                className="px-2 py-1 rounded-md bg-surface-base hover:bg-interactive-hover text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+                onClick={() => setLobbyView(true)}
+                className="px-2.5 py-1 rounded-md bg-surface-base hover:bg-interactive-hover text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors border border-white/[0.06]"
               >
                 {t('voice:activities.backToLobby')}
               </button>
             )}
             <span className="text-lg" aria-hidden="true">
-              {activeMeta ? activeMeta.icon : '🎮'}
+              {showingGame && activeMeta ? activeMeta.icon : '🎮'}
             </span>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-txt-primary truncate">
-                {activeGameId
-                  ? t(`voice:activities.games.${activeGameId}.name`)
-                  : t('voice:activities.title')}
+              <h2 className="text-sm font-semibold text-txt-primary truncate flex items-center gap-2">
+                <span>
+                  {showingGame && activeGameId
+                    ? t(`voice:activities.games.${activeGameId}.name`)
+                    : t('voice:activities.title')}
+                </span>
+                {showingGame && session?.role === 'spectator' && (
+                  <span className="px-1.5 py-0.5 rounded bg-accent-sky/20 text-accent-sky text-[10px] font-bold">
+                    {t('voice:activities.spectatingBadge')}
+                  </span>
+                )}
               </h2>
-              {session && session.role !== 'solo' && (
+              {showingGame && session && session.role !== 'solo' && (
                 <div className="text-[11px] text-txt-tertiary truncate">
                   {session.players.length > 1
                     ? `${session.players.map((p) => p.userName).join(' · ')} (${session.players.length}/${GAME_MAX_PLAYERS[session.gameId]})`
@@ -155,7 +172,16 @@ export function ActivitiesModal() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeGameId && (
+              <button
+                type="button"
+                onClick={() => leaveGame(userId)}
+                className="px-2.5 py-1 rounded-lg bg-accent-rose/15 hover:bg-accent-rose/25 border border-accent-rose/40 text-accent-rose text-xs font-semibold transition-colors"
+              >
+                {t('voice:activities.leaveGame')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
@@ -186,9 +212,38 @@ export function ActivitiesModal() {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {!activeGameId ? (
+          {!showingGame ? (
             <>
-              {/* Active call rooms & tables */}
+              {/* Resume banner if user returned to lobby while a game is still running */}
+              {activeGameId && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-accent-primary/15 border border-accent-primary/40">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-txt-primary truncate">
+                      {t('voice:activities.ongoingMatchBanner', {
+                        game: t(`voice:activities.games.${activeGameId}.name`),
+                      })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyView(false)}
+                      className="px-3 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-semibold"
+                    >
+                      {t('voice:activities.resumeGame')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => leaveGame(userId)}
+                      className="px-3 py-1.5 rounded-lg bg-accent-rose/20 hover:bg-accent-rose/30 text-accent-rose text-xs font-semibold"
+                    >
+                      {t('voice:activities.leaveGame')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Active call rooms & tables (with Watch + Queue on in-progress matches!) */}
               {inviteList.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-status-online">
@@ -198,6 +253,8 @@ export function ActivitiesModal() {
                     {inviteList.map((inv, idx) => {
                       const maxP = GAME_MAX_PLAYERS[inv.gameId];
                       const isFull = inv.players.length >= maxP;
+                      const q = queues[inv.gameId] ?? [];
+                      const inQueue = q.some((p) => p.userId === userId);
                       return (
                         <div
                           key={inv.sessionId}
@@ -226,19 +283,51 @@ export function ActivitiesModal() {
                               {inv.players.map((p) => p.userName).join(' · ')}
                             </div>
                           </div>
-                          {isFull ? (
-                            <span className="px-2.5 py-1 rounded-lg bg-surface-channel text-txt-tertiary text-[11px] font-semibold flex-shrink-0">
-                              {t('voice:activities.roomFull')}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => joinInvite(inv.sessionId, userId, userName)}
-                              className="px-3 py-1.5 rounded-lg bg-status-online hover:opacity-90 text-zinc-950 text-xs font-semibold flex-shrink-0 transition-opacity"
-                            >
-                              {t('voice:activities.joinMatch')}
-                            </button>
-                          )}
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {isFull ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => watchRoom(inv.sessionId)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-accent-sky/20 hover:bg-accent-sky/30 text-accent-sky text-xs font-semibold transition-colors"
+                                >
+                                  {t('voice:activities.watchMatch')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => (inQueue ? leaveQueue(inv.gameId, userId) : joinQueue(inv.gameId, userId, userName))}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                    inQueue
+                                      ? 'bg-accent-amber/20 border-accent-amber text-accent-amber'
+                                      : 'bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary border-white/[0.08]'
+                                  }`}
+                                >
+                                  {inQueue
+                                    ? t('voice:activities.inQueue', { n: q.length })
+                                    : q.length > 0
+                                      ? t('voice:activities.queueWaiting', { n: q.length })
+                                      : t('voice:activities.queueButton')}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => watchRoom(inv.sessionId)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06]"
+                                >
+                                  {t('voice:activities.watchMatch')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => joinInvite(inv.sessionId, userId, userName)}
+                                  className="px-3 py-1.5 rounded-lg bg-status-online hover:opacity-90 text-zinc-950 text-xs font-semibold transition-opacity"
+                                >
+                                  {t('voice:activities.joinMatch')}
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -259,6 +348,7 @@ export function ActivitiesModal() {
                 <div className="grid grid-cols-1 desktop:grid-cols-2 gap-3">
                   {GAMES.filter((g) => g.category === 'multiplayer').map((game) => {
                     const maxP = GAME_MAX_PLAYERS[game.id];
+                    const hasActiveMatch = inviteList.some((inv) => inv.gameId === game.id);
                     const q = queues[game.id] ?? [];
                     const inQueue = q.some((p) => p.userId === userId);
                     return (
@@ -290,34 +380,40 @@ export function ActivitiesModal() {
                             onClick={() => hostMultiplayerGame(game.id, userId, userName)}
                             className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium transition-colors"
                           >
-                            {maxP > 2
-                              ? t('voice:activities.createRoom', { n: maxP })
-                              : t('voice:activities.createTable1v1')}
+                            {game.unifiedTable
+                              ? t('voice:activities.openCasinoTable', { n: maxP })
+                              : maxP > 2
+                                ? t('voice:activities.createRoom', { n: maxP })
+                                : t('voice:activities.createTable1v1')}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => (inQueue ? leaveQueue(game.id, userId) : joinQueue(game.id, userId, userName))}
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                              inQueue
-                                ? 'bg-accent-amber/20 border-accent-amber text-accent-amber'
+                          {(hasActiveMatch || q.length > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => (inQueue ? leaveQueue(game.id, userId) : joinQueue(game.id, userId, userName))}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                                inQueue
+                                  ? 'bg-accent-amber/20 border-accent-amber text-accent-amber'
+                                  : q.length > 0
+                                    ? 'bg-status-online/15 border-status-online/40 text-status-online'
+                                    : 'bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary border-white/[0.06]'
+                              }`}
+                            >
+                              {inQueue
+                                ? t('voice:activities.inQueue', { n: q.length })
                                 : q.length > 0
-                                  ? 'bg-status-online/15 border-status-online/40 text-status-online'
-                                  : 'bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary border-white/[0.06]'
-                            }`}
-                          >
-                            {inQueue
-                              ? t('voice:activities.inQueue', { n: q.length })
-                              : q.length > 0
-                                ? t('voice:activities.queueWaiting', { n: q.length })
-                                : t('voice:activities.queueButton')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openSoloGame(game.id, userId, userName)}
-                            className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
-                          >
-                            {t('voice:activities.vsBot')}
-                          </button>
+                                  ? t('voice:activities.queueWaiting', { n: q.length })
+                                  : t('voice:activities.queueButton')}
+                            </button>
+                          )}
+                          {!game.unifiedTable && (
+                            <button
+                              type="button"
+                              onClick={() => openSoloGame(game.id, userId, userName)}
+                              className="px-2.5 py-1.5 rounded-lg bg-surface-channel hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary text-xs font-medium border border-white/[0.06] transition-colors"
+                            >
+                              {t('voice:activities.vsBot')}
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

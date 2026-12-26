@@ -228,7 +228,9 @@
         }
       },
       "hideBuiltIn": "隐藏默认预设",
-      "showBuiltIn": "显示默认预设"
+      "showBuiltIn": "显示默认预设",
+      "overwrite": "覆盖保存",
+      "overwritten": "已保存！"
     }
   },
   "nav": {

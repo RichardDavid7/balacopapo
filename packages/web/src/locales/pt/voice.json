@@ -836,6 +836,10 @@
       "garticphone": {
         "name": "Telefone Sem Fio (Gartic Phone)",
         "description": "Invente uma frase, desenhe a do amigo e ria com o álbum final."
+      },
+      "blackjack": {
+        "name": "21 (Blackjack de Cassino)",
+        "description": "Jogue contra a Banca (Bot) sozinho ou com até 6 pessoas na mesma mesa."
       }
     },
     "botLabel": "Robô",
@@ -888,7 +892,19 @@
       "skipOnce": "Pular (1x)",
       "skipUsed": "Pulo usado",
       "giveHint": "Dar Dica ({{left}})",
-      "tabletActive": "Mesa digitalizadora ativa"
+      "tabletActive": "Mesa digitalizadora ativa",
+      "pickOneWord": "Escolha 1 das 2 palavras para desenhar:",
+      "choosingWord": "Escolhendo palavra...",
+      "nextRound": "Próxima Rodada",
+      "categories": {
+        "all": "Todas",
+        "animals": "Animais",
+        "food": "Comidas",
+        "objects": "Objetos",
+        "places": "Lugares",
+        "sports": "Esportes",
+        "characters": "Personagens"
+      }
     },
     "garticphone": {
       "phases": {
@@ -925,7 +941,32 @@
     "createTable1v1": "Criar Mesa 1v1",
     "queueButton": "Fila",
     "inQueue": "Na fila ({{n}})",
-    "queueWaiting": "Fila ({{n}})"
+    "queueWaiting": "Fila ({{n}})",
+    "leaveGame": "Sair do jogo",
+    "resumeGame": "Voltar ao jogo",
+    "ongoingMatchBanner": "Partida em andamento: {{game}}",
+    "watchMatch": "Assistir",
+    "spectatingBadge": "Assistindo",
+    "openCasinoTable": "Entrar na Mesa (até {{n}}P)",
+    "blackjack": {
+      "dealer": "Banca (Cassino)",
+      "dealerWaiting": "Escolha suas fichas e dê as cartas!",
+      "placeBetHint": "Aposte suas fichas abaixo para começar",
+      "chips": "{{n}} fichas",
+      "betValue": "Aposta: {{n}}",
+      "deal": "Dar Cartas",
+      "refillAndDeal": "Recarregar 1000 & Jogar",
+      "hit": "Pedir Carta",
+      "stand": "Parar",
+      "double": "Dobrar (2x)",
+      "outcomes": {
+        "blackjack": "🎉 BLACKJACK! Você venceu 2.5×!",
+        "win": "🎉 Você venceu a Banca!",
+        "lose": "A Banca venceu desta vez.",
+        "bust": "Estourou 21! A Banca venceu.",
+        "push": "Empate! Aposta devolvida."
+      }
+    }
   },
   "multiDevice": {
     "tooltip": "{{n}} dispositivos na call: {{summary}}",
