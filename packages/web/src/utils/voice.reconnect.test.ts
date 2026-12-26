@@ -39,6 +39,7 @@ describe('voice status resume', () => {
       isDeafened: false,
       isCameraOn: true,
       isScreenSharing: false,
+      deviceTag: expect.any(String),
     }, 'https://calls.example');
   });
 });

@@ -1851,6 +1851,12 @@ export function useLiveKit() {
       const isCurrent = () => roomRef.current === newRoom;
       const guardedUpdate = () => { if (isCurrent()) updateParticipants(); };
       newRoom.on(RoomEvent.ParticipantConnected, (participant) => {
+        // Proactively subscribe to any voice audio publications already present on join
+        participant.trackPublications.forEach((pub) => {
+          if (pub.kind === Track.Kind.Audio && pub.source !== Track.Source.ScreenShareAudio && !pub.isSubscribed) {
+            (pub as RemoteTrackPublication).setSubscribed(true);
+          }
+        });
         guardedUpdate();
         if (isCurrent() && newRoom.state === ConnectionState.Connected) {
           const displayName = resolveParticipantDisplayName(participant);
@@ -1916,9 +1922,14 @@ export function useLiveKit() {
           endRemoteStream(participant.identity);
         }
         updateParticipants();
-        // Clean up stale WS-based voice status for the departed participant
+        // Clean up stale WS-based voice status only if no sibling device of this user remains in the room
         const { userId } = parseIdentity(participant.identity);
-        useVoiceStore.getState().clearVoiceUserStatus(userId);
+        const siblingStillHere = Array.from(newRoom.remoteParticipants.values()).some(
+          (rp) => rp.identity !== participant.identity && parseIdentity(rp.identity).userId === userId,
+        ) || parseIdentity(newRoom.localParticipant.identity).userId === userId;
+        if (!siblingStillHere) {
+          useVoiceStore.getState().clearVoiceUserStatus(userId);
+        }
       });
       newRoom.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
         // LiveKit auto-attaches a hidden <audio> element for subscribed audio tracks.
@@ -2280,7 +2291,71 @@ export function useLiveKit() {
       if (wasDeafened) {
         newRoom.remoteParticipants.forEach((p) => p.setVolume(0));
       }
-      
+
+      // Periodic anti-silence audio watchdog: reconciles any missed `autoSubscribe: false`
+      // voice subscriptions, bounces stuck subscribed-without-track audio pubs, and wakes
+      // suspended AudioContext / LiveKit playback so nobody has to leave & rejoin to hear everyone.
+      const stuckAudioPubs = new Map<string, number>();
+      const audioWatchdog = window.setInterval(() => {
+        if (!isCurrent() || newRoom.state !== ConnectionState.Connected) return;
+        let needsParticipantSync = false;
+        const currentStoreParticipants = useVoiceStore.getState().participants;
+        const activeKeys = new Set<string>();
+
+        newRoom.remoteParticipants.forEach((rp) => {
+          rp.trackPublications.forEach((pub) => {
+            if (pub.kind !== Track.Kind.Audio || pub.source === Track.Source.ScreenShareAudio) return;
+            const rpub = pub as RemoteTrackPublication;
+            const key = `${rp.identity}:${rpub.trackSid}`;
+            activeKeys.add(key);
+
+            if (!rpub.isSubscribed) {
+              rpub.setSubscribed(true);
+              stuckAudioPubs.delete(key);
+              return;
+            }
+            const mst = rpub.track?.mediaStreamTrack;
+            if (!mst || mst.readyState !== 'live') {
+              const misses = (stuckAudioPubs.get(key) ?? 0) + 1;
+              stuckAudioPubs.set(key, misses);
+              // Stuck subscribed without a live track for 2 cycles (~7s): bounce subscription
+              if (misses === 2) {
+                rpub.setSubscribed(false);
+                window.setTimeout(() => {
+                  if (isCurrent() && newRoom.state === ConnectionState.Connected) {
+                    rpub.setSubscribed(true);
+                  }
+                }, 150);
+              }
+              return;
+            }
+            stuckAudioPubs.delete(key);
+            const storeEntry = currentStoreParticipants.find((p) => p.identity === rp.identity);
+            if (!storeEntry || !storeEntry.audioTrack || storeEntry.audioTrack.id !== mst.id || storeEntry.audioTrack.readyState !== 'live') {
+              needsParticipantSync = true;
+            }
+          });
+        });
+
+        for (const k of Array.from(stuckAudioPubs.keys())) {
+          if (!activeKeys.has(k)) stuckAudioPubs.delete(k);
+        }
+
+        if (needsParticipantSync) {
+          updateParticipants();
+        }
+        if (!AudioManager.getInstance().isContextRunning()) {
+          void AudioManager.getInstance().resumeContext();
+        }
+        if (!newRoom.canPlaybackAudio) {
+          void newRoom.startAudio().catch(() => {});
+        }
+      }, 3500);
+
+      newRoom.once(RoomEvent.Disconnected, () => {
+        window.clearInterval(audioWatchdog);
+      });
+
       updateParticipants();
     } catch (err) {
       releasePendingAudioLease(gen);

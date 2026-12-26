@@ -123,11 +123,11 @@ export function GlobalAudioRenderer() {
         // play the direct P2P track instead of the LiveKit track (zero double-playback/echo).
         // Guard against muted/ended P2P tracks so we instantaneously fail over to LiveKit
         // rather than outputting silence when LiveKit audio is healthy.
-        const p2pTrack = p2pRemoteAudioTracks[p.userId] ?? null;
+        const p2pTrack = !isOwnSiblingDevice ? (p2pRemoteAudioTracks[p.userId] ?? null) : null;
         const p2pTrackHealthy = Boolean(
           p2pTrack && p2pTrack.readyState === 'live' && !p2pTrack.muted,
         );
-        const useDirectP2P = p2pPeers[p.userId]?.audioRoute === 'p2p' && p2pTrackHealthy;
+        const useDirectP2P = !isOwnSiblingDevice && p2pPeers[p.userId]?.audioRoute === 'p2p' && p2pTrackHealthy;
         const activeMicTrack = useDirectP2P ? p2pTrack : p.audioTrack;
 
         const p2pScreenStream = p2pInboundStreams[p.userId];
