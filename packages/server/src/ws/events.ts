@@ -699,6 +699,8 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
         isDeafened: status.isDeafened,
         isCameraOn: status.isCameraOn,
         isScreenSharing: status.isScreenSharing,
+        devices: status.devices,
+        micDeviceTag: status.micDeviceTag ?? null,
       });
     }
 
@@ -802,6 +804,8 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
       isDeafened: status.isDeafened,
       isCameraOn: status.isCameraOn,
       isScreenSharing: status.isScreenSharing,
+      devices: status.devices,
+      micDeviceTag: status.micDeviceTag ?? null,
     });
   }
 
@@ -931,17 +935,31 @@ function handleVoiceStatus(event: Record<string, unknown>, userId: string, ws: W
   const effectiveMuted = (isSpaceMuted || isPermMuted) ? true : isMuted;
   const effectiveDeafened = isSpaceDeafened ? true : isDeafened;
 
-  connectionManager.setVoiceUserStatus(userId, effectiveMuted, effectiveDeafened, isCameraOn, isScreenSharing);
+  // Each session reports its own status. What the room sees is the aggregate:
+  // a user is muted/deafened only when EVERY session is, so muting the phone
+  // does not mute the person who is still talking on the PC.
+  const deviceTag =
+    typeof event.deviceTag === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(event.deviceTag)
+      ? event.deviceTag
+      : 'legacy';
+  const aggregate = connectionManager.setVoiceDeviceStatus(userId, deviceTag, ws, {
+    isMuted: effectiveMuted,
+    isDeafened: effectiveDeafened,
+    isCameraOn,
+    isScreenSharing,
+  });
 
   // sendToRoom routes to sendToSpace for space rooms, sendToDmMembers for DM rooms
   connectionManager.sendToRoom(userRoom.roomId, {
     type: 'voice_status_update',
     userId,
     channelId: userRoom.roomId,
-    isMuted: effectiveMuted,
-    isDeafened: effectiveDeafened,
-    isCameraOn,
-    isScreenSharing,
+    isMuted: aggregate.isMuted,
+    isDeafened: aggregate.isDeafened,
+    isCameraOn: aggregate.isCameraOn,
+    isScreenSharing: aggregate.isScreenSharing,
+    devices: aggregate.devices,
+    micDeviceTag: aggregate.micDeviceTag ?? null,
   });
 }
 
@@ -2619,6 +2637,8 @@ function handleVoiceMove(event: Record<string, unknown>, userId: string): void {
       isDeafened: status.isDeafened,
       isCameraOn: status.isCameraOn,
       isScreenSharing: status.isScreenSharing,
+      devices: status.devices,
+      micDeviceTag: status.micDeviceTag ?? null,
     });
   }
 }

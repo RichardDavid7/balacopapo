@@ -922,5 +922,22 @@
     "queueButton": "排队",
     "inQueue": "排队中 ({{n}})",
     "queueWaiting": "队列 ({{n}})"
+  },
+  "multiDevice": {
+    "tooltip": "通话中的 {{n}} 台设备：{{summary}}",
+    "micHandedOff": "麦克风已切换至你的另一台设备 ({{device}})。",
+    "kind": {
+      "pc": "电脑",
+      "android": "安卓",
+      "mobile": "手机",
+      "web": "浏览器",
+      "unknown": "设备"
+    },
+    "state": {
+      "micActive": "当前麦克风",
+      "open": "已开麦",
+      "muted": "已静音",
+      "deafened": "已拒听"
+    }
   }
 }

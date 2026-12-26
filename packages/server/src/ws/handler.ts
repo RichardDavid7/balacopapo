@@ -134,6 +134,32 @@ export function getVoiceRoomElapsedSeconds(room: VoiceRoom, now = Date.now()): n
 
 // ─── ConnectionManager ─────────────────────────────────────────────────────
 
+/** One physical session (PC / phone / browser tab) of a user inside a call. */
+export interface VoiceDeviceStatus {
+  deviceTag: string;
+  isMuted: boolean;
+  isDeafened: boolean;
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  /** When this device last took the microphone (muted -> unmuted). */
+  updatedAt: number;
+}
+
+/**
+ * What everyone else sees for a user. With several sessions in the same call
+ * the user is only "muted"/"deafened" when EVERY session is; camera and screen
+ * share are on when ANY session has them. `micDeviceTag` names the session that
+ * currently owns the microphone (the unmuted one that took it last).
+ */
+export interface VoiceUserStatus {
+  isMuted: boolean;
+  isDeafened: boolean;
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  devices?: VoiceDeviceStatus[];
+  micDeviceTag?: string | null;
+}
+
 class ConnectionManager implements ReplicaSessionHost {
   // userId → Set of WebSocket connections (multiple tabs)
   private connections: Map<string, Set<WebSocket>> = new Map();
@@ -146,7 +172,9 @@ class ConnectionManager implements ReplicaSessionHost {
   // O(1) reverse index: userId → roomId
   private userToRoom: Map<string, string> = new Map();
   // userId → { isMuted, isDeafened, isCameraOn, isScreenSharing } — voice user status
-  private voiceUserStates: Map<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }> = new Map();
+  private voiceUserStates: Map<string, VoiceUserStatus> = new Map();
+  // userId → deviceTag → per-session status (aggregated into voiceUserStates)
+  private voiceDeviceStates: Map<string, Map<string, { status: VoiceDeviceStatus; ws: WebSocket | null }>> = new Map();
   // userId → Timeout
   private pendingOfflineTimeouts: Map<string, NodeJS.Timeout> = new Map();
   // Voice has a longer grace than presence so a VPN/network handover can be
@@ -862,13 +890,13 @@ class ConnectionManager implements ReplicaSessionHost {
   buildSpaceVoiceState(spaceId: string, userId: string): {
     voiceStates: Record<string, string[]>;
     voiceChannelElapsedSeconds: Record<string, number>;
-    voiceUserStates: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>;
+    voiceUserStates: Record<string, VoiceUserStatus>;
     spaceVoiceStates: Record<string, { spaceMuted: boolean; spaceDeafened: boolean; permissionMuted: boolean }>;
   } {
     const db = getDb();
     const voiceStates: Record<string, string[]> = {};
     const voiceChannelElapsedSeconds: Record<string, number> = {};
-    const voiceUserStates: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }> = {};
+    const voiceUserStates: Record<string, VoiceUserStatus> = {};
     const spaceVoiceStates: Record<string, { spaceMuted: boolean; spaceDeafened: boolean; permissionMuted: boolean }> = {};
 
     // Who is currently in each of this space's voice channels the user can VIEW.
@@ -1523,12 +1551,82 @@ class ConnectionManager implements ReplicaSessionHost {
     this.voiceUserStates.set(userId, { isMuted, isDeafened, isCameraOn, isScreenSharing });
   }
 
-  getVoiceUserStatus(userId: string): { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean } | undefined {
+  getVoiceUserStatus(userId: string): VoiceUserStatus | undefined {
     return this.voiceUserStates.get(userId);
+  }
+
+  /**
+   * Record one session's status and fold every session of the user into the
+   * single status other people see: muted/deafened only when ALL sessions are,
+   * camera/screen share when ANY is. Returns the aggregate.
+   */
+  setVoiceDeviceStatus(
+    userId: string,
+    deviceTag: string,
+    ws: WebSocket | null,
+    s: { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean },
+  ): VoiceUserStatus {
+    let devs = this.voiceDeviceStates.get(userId);
+    if (!devs) {
+      devs = new Map();
+      this.voiceDeviceStates.set(userId, devs);
+    }
+    // A socket is exactly one device: a re-tagged socket replaces its old entry.
+    if (ws) {
+      for (const [tag, entry] of devs) {
+        if (entry.ws === ws && tag !== deviceTag) devs.delete(tag);
+      }
+    }
+    const prev = devs.get(deviceTag);
+    const tookMic = !s.isMuted && (!prev || prev.status.isMuted);
+    const updatedAt = !prev || tookMic ? Date.now() : prev.status.updatedAt;
+    devs.set(deviceTag, { ws, status: { deviceTag, ...s, updatedAt } });
+    return this.recomputeVoiceUserStatus(userId) ?? { ...s };
+  }
+
+  private recomputeVoiceUserStatus(userId: string): VoiceUserStatus | null {
+    const devs = this.voiceDeviceStates.get(userId);
+    if (devs) {
+      for (const [tag, entry] of devs) {
+        if (entry.ws && entry.ws.readyState !== 1) devs.delete(tag);
+      }
+    }
+    const list = devs ? Array.from(devs.values()).map((e) => e.status) : [];
+    if (list.length === 0) {
+      this.voiceDeviceStates.delete(userId);
+      return null;
+    }
+    list.sort((a, b) => a.updatedAt - b.updatedAt);
+    let mic: VoiceDeviceStatus | null = null;
+    for (const d of list) {
+      if (!d.isMuted && (!mic || d.updatedAt >= mic.updatedAt)) mic = d;
+    }
+    const aggregate: VoiceUserStatus = {
+      isMuted: list.every((d) => d.isMuted),
+      isDeafened: list.every((d) => d.isDeafened),
+      isCameraOn: list.some((d) => d.isCameraOn),
+      isScreenSharing: list.some((d) => d.isScreenSharing),
+      devices: list,
+      micDeviceTag: mic?.deviceTag ?? null,
+    };
+    this.voiceUserStates.set(userId, aggregate);
+    return aggregate;
+  }
+
+  /** Drop every device entry a socket held and re-aggregate what is left. */
+  private removeVoiceDevicesForWs(userId: string, ws: WebSocket): VoiceUserStatus | null {
+    const devs = this.voiceDeviceStates.get(userId);
+    if (devs) {
+      for (const [tag, entry] of devs) {
+        if (entry.ws === ws) devs.delete(tag);
+      }
+    }
+    return this.recomputeVoiceUserStatus(userId);
   }
 
   clearVoiceUserStatus(userId: string): void {
     this.voiceUserStates.delete(userId);
+    this.voiceDeviceStates.delete(userId);
   }
 
   // ─── Voice WebSocket Binding ───────────────────────────────────────────────
@@ -1601,7 +1699,26 @@ class ConnectionManager implements ReplicaSessionHost {
   removeVoiceWs(userId: string, ws: WebSocket): boolean {
     const emptyAfter = this.detachVoiceSocket(userId, ws);
     this.syncNotificationPriority(userId);
-    return !emptyAfter && this.voiceWs.has(userId);
+    const othersRemain = !emptyAfter && this.voiceWs.has(userId);
+    const aggregate = this.removeVoiceDevicesForWs(userId, ws);
+    if (othersRemain && aggregate) {
+      // The leaving device no longer counts: tell the room what is left.
+      const room = this.getUserRoom(userId);
+      if (room) {
+        this.sendToRoom(room.roomId, {
+          type: 'voice_status_update',
+          userId,
+          channelId: room.roomId,
+          isMuted: aggregate.isMuted,
+          isDeafened: aggregate.isDeafened,
+          isCameraOn: aggregate.isCameraOn,
+          isScreenSharing: aggregate.isScreenSharing,
+          devices: aggregate.devices,
+          micDeviceTag: aggregate.micDeviceTag ?? null,
+        });
+      }
+    }
+    return othersRemain;
   }
 
   /** Get all voice-owning sockets for this user. */
@@ -1783,7 +1900,7 @@ class ConnectionManager implements ReplicaSessionHost {
     return this.permissionMutedUsers.has(`${spaceId}:${userId}`);
   }
 
-  getAllVoiceUserStates(): Map<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }> {
+  getAllVoiceUserStates(): Map<string, VoiceUserStatus> {
     return this.voiceUserStates;
   }
 
@@ -2110,7 +2227,7 @@ export function buildReadyPayload(userId: string): {
   layoutUpdatedAt: number | null;
   voiceStates: Record<string, string[]>;
   voiceChannelElapsedSeconds: Record<string, number>;
-  voiceUserStates: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>;
+  voiceUserStates: Record<string, VoiceUserStatus>;
   spaceVoiceStates: Record<string, { spaceMuted: boolean; spaceDeafened: boolean; permissionMuted: boolean }>;
   supportsPoke: boolean;
   unreadCounts: Record<string, number>;
@@ -2501,7 +2618,7 @@ export function buildReadyPayload(userId: string): {
   }
 
   // Build voice user states — includes both space and DM participants now
-  const voiceUserStates: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }> = {};
+  const voiceUserStates: Record<string, VoiceUserStatus> = {};
   for (const chId of Object.keys(voiceStates)) {
     const usersInChannel = voiceStates[chId];
     if (usersInChannel) {

@@ -926,5 +926,22 @@
     "queueButton": "Fila",
     "inQueue": "Na fila ({{n}})",
     "queueWaiting": "Fila ({{n}})"
+  },
+  "multiDevice": {
+    "tooltip": "{{n}} dispositivos na call: {{summary}}",
+    "micHandedOff": "Microfone transferido para o seu outro dispositivo ({{device}}).",
+    "kind": {
+      "pc": "PC",
+      "android": "Celular Android",
+      "mobile": "Celular",
+      "web": "Navegador",
+      "unknown": "Dispositivo"
+    },
+    "state": {
+      "micActive": "Microfone ativo",
+      "open": "Aberto",
+      "muted": "Mutado",
+      "deafened": "Ensurdecido"
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { VoiceUserStatusPayload } from '@backspace/shared';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { ParticipantInfo } from '../hooks/useLiveKit';
 import { AudioManager } from '../audio/AudioManager';
@@ -375,8 +376,8 @@ export interface VoiceState {
   deafenedUserIds: Set<string>;
   setUserDeafened: (userId: string, deafened: boolean) => void;
   // WebSocket-based voice user status (visible without joining LiveKit)
-  voiceUserStates: Map<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>;
-  setVoiceUserStatus: (userId: string, isMuted: boolean, isDeafened: boolean, isCameraOn: boolean, isScreenSharing: boolean) => void;
+  voiceUserStates: Map<string, VoiceUserStatusPayload>;
+  setVoiceUserStatus: (userId: string, isMuted: boolean, isDeafened: boolean, isCameraOn: boolean, isScreenSharing: boolean, extra?: Pick<VoiceUserStatusPayload, 'devices' | 'micDeviceTag'>) => void;
   clearVoiceUserStatus: (userId: string) => void;
   // Space mute/deafen state (moderator action)
   spaceMutedUserIds: Set<string>; // Stores "spaceId:userId"
@@ -1110,10 +1111,17 @@ export const useVoiceStore = create<VoiceState>()(
       },
 
       voiceUserStates: new Map(),
-      setVoiceUserStatus: (userId, isMuted, isDeafened, isCameraOn, isScreenSharing) => {
+      setVoiceUserStatus: (userId, isMuted, isDeafened, isCameraOn, isScreenSharing, extra) => {
         set((state) => {
           const newMap = new Map(state.voiceUserStates);
-          newMap.set(userId, { isMuted, isDeafened, isCameraOn, isScreenSharing });
+          newMap.set(userId, {
+            isMuted,
+            isDeafened,
+            isCameraOn,
+            isScreenSharing,
+            ...(extra?.devices ? { devices: extra.devices } : {}),
+            ...(extra?.micDeviceTag !== undefined ? { micDeviceTag: extra.micDeviceTag } : {}),
+          });
           return { voiceUserStates: newMap };
         });
       },

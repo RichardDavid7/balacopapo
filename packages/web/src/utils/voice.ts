@@ -5,6 +5,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { useUIStore } from '../stores/uiStore';
 import i18n from '../i18n';
 import { dmCallOrigin, sendDmCallEnd, voiceSessionOrigin } from './dmCall';
+import { getVoiceDeviceTag } from './voiceDevice';
 
 // ---------------------------------------------------------------------------
 // Effective-state helpers — single source of truth for broadcasts
@@ -35,7 +36,7 @@ export function broadcastVoiceStatus(overrideOrigin?: string): void {
   const effectiveMuted = isMuted || spaceMutedUserIds.has(spaceKey);
   const effectiveDeafened = isDeafened || spaceDeafenedUserIds.has(spaceKey);
 
-  wsSend({ type: 'voice_status', isMuted: effectiveMuted, isDeafened: effectiveDeafened, isCameraOn, isScreenSharing }, origin);
+  wsSend({ type: 'voice_status', isMuted: effectiveMuted, isDeafened: effectiveDeafened, isCameraOn, isScreenSharing, deviceTag: getVoiceDeviceTag() }, origin);
 }
 
 /**

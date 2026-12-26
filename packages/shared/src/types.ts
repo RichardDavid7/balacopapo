@@ -817,6 +817,32 @@ export interface DmCallUndeliverableFailure {
 // Client → Server Events
 export type P2PSignalKind = 'offer' | 'answer' | 'ice' | 'hello' | 'bye';
 
+/** One session (PC / phone / browser tab) of a user inside a voice call. */
+export interface VoiceDevicePayload {
+  deviceTag: string;
+  isMuted: boolean;
+  isDeafened: boolean;
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  /** When this device last took the microphone (muted -> unmuted), epoch ms. */
+  updatedAt: number;
+}
+
+/**
+ * A user's voice status as everyone else sees it. With several sessions in one
+ * call, `isMuted`/`isDeafened` are true only when EVERY session is, camera and
+ * screen share when ANY session has them, and `micDeviceTag` names the session
+ * that owns the microphone.
+ */
+export interface VoiceUserStatusPayload {
+  isMuted: boolean;
+  isDeafened: boolean;
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  devices?: VoiceDevicePayload[];
+  micDeviceTag?: string | null;
+}
+
 export type ClientEvent =
   | { type: 'auth'; token: string; client?: ClientKind; deviceId?: string }
   | { type: 'p2p_signal'; targetUserId: string; roomKey: string; kind: P2PSignalKind; payload?: string }
@@ -840,7 +866,7 @@ export type ClientEvent =
   | { type: 'dm_call_accept'; dmChannelId: string | null; federatedCallId?: string | null }
   | { type: 'dm_call_reject'; dmChannelId: string | null; federatedCallId?: string | null }
   | { type: 'dm_call_end'; dmChannelId: string | null; federatedCallId?: string | null }
-  | { type: 'voice_status'; isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }
+  | { type: 'voice_status'; isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean; deviceTag?: string }
   | { type: 'voice_space_mute'; userId: string; muted: boolean }
   | { type: 'voice_space_deafen'; userId: string; deafened: boolean }
   | { type: 'voice_move'; userId: string; targetChannelId: string }
@@ -867,7 +893,7 @@ export type ServerEvent =
   | { type: 'report_created'; report: InstanceReport }
   | { type: 'music_state_updated'; state: MusicPlayerState }
   | { type: 'channel_poke'; message: MessageWithUser }
-  | { type: 'ready'; user: User; spaces: SpaceWithChannelsAndMembers[]; dmChannels: DmChannel[]; folders?: SpaceFolder[]; spaceLayout?: SpaceLayoutItem[] | null; layoutUpdatedAt?: number; voiceStates?: Record<string, string[]>; voiceChannelElapsedSeconds?: Record<string, number>; voiceUserStates?: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>; supportsPoke?: boolean; unreadCounts?: Record<string, number>; readStates?: ReadState[]; activeCalls?: ActiveCallInfo[]; spaceVoiceStates?: Record<string, { spaceMuted: boolean; spaceDeafened: boolean }>; userActivities?: Record<string, Activity[]>; userActivityIdentities?: Record<string, PresenceIdentity>; rejectedPeerOrigins?: string[]; awaitingApprovalPeerOrigins?: string[]; activePeerOrigins?: string[]; pendingApprovalCount?: number }
+  | { type: 'ready'; user: User; spaces: SpaceWithChannelsAndMembers[]; dmChannels: DmChannel[]; folders?: SpaceFolder[]; spaceLayout?: SpaceLayoutItem[] | null; layoutUpdatedAt?: number; voiceStates?: Record<string, string[]>; voiceChannelElapsedSeconds?: Record<string, number>; voiceUserStates?: Record<string, VoiceUserStatusPayload>; supportsPoke?: boolean; unreadCounts?: Record<string, number>; readStates?: ReadState[]; activeCalls?: ActiveCallInfo[]; spaceVoiceStates?: Record<string, { spaceMuted: boolean; spaceDeafened: boolean }>; userActivities?: Record<string, Activity[]>; userActivityIdentities?: Record<string, PresenceIdentity>; rejectedPeerOrigins?: string[]; awaitingApprovalPeerOrigins?: string[]; activePeerOrigins?: string[]; pendingApprovalCount?: number }
   | { type: 'channel_unread_count'; counts: Record<string, number> }
   | { type: 'message_created'; message: MessageWithUser }
   | { type: 'message_updated'; message: MessageWithUser }
@@ -898,8 +924,8 @@ export type ServerEvent =
   | { type: 'dm_call_rejected'; dmChannelId: string | null; federatedCallId?: string }
   | { type: 'dm_call_ended'; dmChannelId: string | null; federatedCallId?: string }
   | { type: 'dm_call_undeliverable'; dmChannelId: string | null; federatedCallId: string; terminal: boolean; phase: DmCallPhase; failures: DmCallUndeliverableFailure[] }
-  | { type: 'voice_status_update'; userId: string; channelId: string; isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }
-  | { type: 'space_voice_state'; spaceId: string; voiceStates: Record<string, string[]>; voiceChannelElapsedSeconds: Record<string, number>; voiceUserStates: Record<string, { isMuted: boolean; isDeafened: boolean; isCameraOn: boolean; isScreenSharing: boolean }>; spaceVoiceStates: Record<string, { spaceMuted: boolean; spaceDeafened: boolean; permissionMuted: boolean }> }
+  | ({ type: 'voice_status_update'; userId: string; channelId: string } & VoiceUserStatusPayload)
+  | { type: 'space_voice_state'; spaceId: string; voiceStates: Record<string, string[]>; voiceChannelElapsedSeconds: Record<string, number>; voiceUserStates: Record<string, VoiceUserStatusPayload>; spaceVoiceStates: Record<string, { spaceMuted: boolean; spaceDeafened: boolean; permissionMuted: boolean }> }
   | { type: 'dm_channel_created'; dmChannel: DmChannel }
   | { type: 'dm_channel_closed'; dmChannelId: string }
   | { type: 'dm_channel_updated'; dmChannelId: string; name: string | null; icon: string | null }

@@ -924,5 +924,22 @@
     "queueButton": "Warteliste",
     "inQueue": "Wartend ({{n}})",
     "queueWaiting": "Warteliste ({{n}})"
+  },
+  "multiDevice": {
+    "tooltip": "{{n}} Geräte im Anruf: {{summary}}",
+    "micHandedOff": "Mikrofon an dein anderes Gerät ({{device}}) übergeben.",
+    "kind": {
+      "pc": "Computer",
+      "android": "Android-Gerät",
+      "mobile": "Mobil",
+      "web": "Webbrowser",
+      "unknown": "Gerät"
+    },
+    "state": {
+      "micActive": "Aktives Mikro",
+      "open": "Aktiv",
+      "muted": "Stumm",
+      "deafened": "Taub"
+    }
   }
 }

@@ -924,5 +924,22 @@
     "queueButton": "Queue",
     "inQueue": "Queued ({{n}})",
     "queueWaiting": "Queue ({{n}})"
+  },
+  "multiDevice": {
+    "tooltip": "{{n}} devices in call: {{summary}}",
+    "micHandedOff": "Microphone handed off to your other device ({{device}}).",
+    "kind": {
+      "pc": "Desktop",
+      "android": "Android",
+      "mobile": "Mobile",
+      "web": "Browser",
+      "unknown": "Device"
+    },
+    "state": {
+      "micActive": "Active mic",
+      "open": "Unmuted",
+      "muted": "Muted",
+      "deafened": "Deafened"
+    }
   }
 }

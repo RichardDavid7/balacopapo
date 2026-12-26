@@ -414,14 +414,23 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
             const avatar = member?.user.avatar ?? null;
             const avatarColor = member?.user.avatarColor;
             const wsStatus = voiceUserStates.get(userId);
-            const isParticipantDeafened = userId === currentUserId
-              ? localIsDeafened
-              : (participant?.isDeafened ?? wsStatus?.isDeafened ?? false);
-            const isMuted = userId === currentUserId
-              ? localIsMuted
-              : (participant?.isMuted ?? wsStatus?.isMuted ?? false);
-            const hasCamera = participant?.isCameraOn ?? wsStatus?.isCameraOn ?? false;
-            const isScreenSharing = participant?.isScreenSharing ?? wsStatus?.isScreenSharing ?? false;
+            const hasMultiDevices = Boolean(wsStatus?.devices && wsStatus.devices.length > 1);
+            const isParticipantDeafened = hasMultiDevices
+              ? Boolean(wsStatus?.isDeafened)
+              : userId === currentUserId
+                ? localIsDeafened
+                : (participant?.isDeafened ?? wsStatus?.isDeafened ?? false);
+            const isMuted = hasMultiDevices
+              ? Boolean(wsStatus?.isMuted)
+              : userId === currentUserId
+                ? localIsMuted
+                : (participant?.isMuted ?? wsStatus?.isMuted ?? false);
+            const hasCamera = hasMultiDevices
+              ? Boolean(wsStatus?.isCameraOn)
+              : (participant?.isCameraOn ?? wsStatus?.isCameraOn ?? false);
+            const isScreenSharing = hasMultiDevices
+              ? Boolean(wsStatus?.isScreenSharing)
+              : (participant?.isScreenSharing ?? wsStatus?.isScreenSharing ?? false);
             const isSpaceMuted = spaceMutedUserIds.has(`${spaceId}:${userId}`);
             const isSpaceDeafened = spaceDeafenedUserIds.has(`${spaceId}:${userId}`);
             const isPermissionMuted = permissionMutedUserIds.has(`${spaceId}:${userId}`);
@@ -493,6 +502,8 @@ export const VoiceChannel = React.memo(function VoiceChannel({ channelId, channe
                   isSpeaking={speakingUserIds.has(userId)}
                   activeSoundboard={activeSoundboardUsers.get(userId) ?? null}
                   activeGame={activeGame}
+                  devices={wsStatus?.devices}
+                  micDeviceTag={wsStatus?.micDeviceTag}
                   connectionWarning={connectionWarning}
                   onWatchStream={
                     isScreenSharing && userId !== myIdHere

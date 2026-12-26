@@ -16,6 +16,7 @@ import type { ServerEvent, ClientEvent, ActiveCallInfo, Activity, FederatedIdent
 import { stripActivitiesDetails } from '@backspace/shared/src/activities.js';
 import { resolveAssetUrl, normalizeUserAssets, normalizeMessageAssets } from '../utils/assetUrls';
 import { broadcastVoiceStatus, broadcastDeafenViaLiveKit } from '../utils/voice';
+import { yieldMicToSiblingDevice } from '../utils/voiceDeviceHandoff';
 import { dmCallCredentialsFrom, dmCallIds, dmCallOrigin, dmCallRefFrom, dmCallRoomKey } from '../utils/dmCall';
 import { turnCameraOnInDmCall } from '../utils/voiceActions';
 import { applySpaceVoiceState } from '../utils/voiceStateSync';
@@ -572,7 +573,7 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       // Populate voice user statuses (mute/deafen/camera/screenshare) from server
       if (event.voiceUserStates) {
         for (const [uid, status] of Object.entries(event.voiceUserStates)) {
-          setVoiceUserStatus(uid, status.isMuted, status.isDeafened, status.isCameraOn, status.isScreenSharing);
+          setVoiceUserStatus(uid, status.isMuted, status.isDeafened, status.isCameraOn, status.isScreenSharing, { devices: status.devices, micDeviceTag: status.micDeviceTag });
         }
       }
       // Build new restriction Sets atomically from ready payload, then apply in one setState
@@ -887,9 +888,19 @@ function handleEvent(origin: string, event: ServerEvent, readyAlreadyDelivered =
       }
       break;
 
-    case 'voice_status_update':
-      setVoiceUserStatus(event.userId, event.isMuted, event.isDeafened, event.isCameraOn, event.isScreenSharing);
+    case 'voice_status_update': {
+      setVoiceUserStatus(event.userId, event.isMuted, event.isDeafened, event.isCameraOn, event.isScreenSharing, {
+        devices: event.devices,
+        micDeviceTag: event.micDeviceTag,
+      });
+      // One account, several sessions in the same call: only the session that
+      // took the microphone last keeps it open. When another of MY sessions
+      // takes it, this one yields instead of leaving two live mics (echo, and a
+      // "who is talking" that flips between devices).
+      const myStatusId = isHome ? useAuthStore.getState().user?.id : getMyUserIdForOrigin(origin);
+      if (event.userId === myStatusId) yieldMicToSiblingDevice(event.micDeviceTag, event.devices);
       break;
+    }
 
     case 'space_voice_state':
       // A space the user just joined mid-session — bootstrap its current voice

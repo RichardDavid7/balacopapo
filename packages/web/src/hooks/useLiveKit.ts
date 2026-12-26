@@ -1047,8 +1047,20 @@ export function useLiveKit() {
         isPartMuted = vs.isMuted || vs.spaceMutedUserIds.has(localKey) || vs.permissionMutedUserIds.has(localKey);
         isPartDeafened = vs.isDeafened || vs.spaceDeafenedUserIds.has(localKey);
       } else {
-        isPartDeafened = userState?.isDeafened ?? useVoiceStore.getState().deafenedUserIds.has(userId);
-        if (userState) isPartMuted = userState.isMuted;
+        const deviceEntry = deviceTag
+          ? userState?.devices?.find((d) => d.deviceTag === deviceTag)
+          : undefined;
+        isPartDeafened =
+          deviceEntry?.isDeafened
+          ?? userState?.isDeafened
+          ?? useVoiceStore.getState().deafenedUserIds.has(userId);
+        if (deviceEntry) {
+          isPartMuted = deviceEntry.isMuted;
+        } else if (hasSiblingSession) {
+          isPartMuted = !p.isMicrophoneEnabled;
+        } else if (userState) {
+          isPartMuted = userState.isMuted;
+        }
       }
 
       allParticipants.push({

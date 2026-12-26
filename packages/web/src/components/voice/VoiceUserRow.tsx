@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next';
+import type { VoiceDevicePayload } from '@backspace/shared';
 import { Avatar } from '../ui/Avatar';
+import { voiceDeviceKind } from '../../utils/voiceDevice';
 
 export interface VoiceUserRowProps {
   userId: string;
@@ -19,6 +21,9 @@ export interface VoiceUserRowProps {
   isSpeaking?: boolean;
   activeSoundboard?: { emoji: string; name: string } | null;
   activeGame?: { name: string } | null;
+  /** Present when this user is connected to the call from 2+ devices simultaneously. */
+  devices?: VoiceDevicePayload[];
+  micDeviceTag?: string | null;
   connectionWarning?: string | null;
   size?: 'compact' | 'default';
   className?: string;
@@ -44,6 +49,8 @@ export function VoiceUserRow({
   isSpeaking,
   activeSoundboard,
   activeGame,
+  devices,
+  micDeviceTag,
   connectionWarning,
   size = 'default',
   className = '',
@@ -100,6 +107,33 @@ export function VoiceUserRow({
       )}
       {/* Status badges */}
       <div className="flex items-center gap-1 flex-shrink-0">
+        {devices && devices.length > 1 && (
+          <span
+            className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-accent-sky/15 text-accent-sky text-[10px] font-semibold leading-none tabular-nums"
+            title={t('voice:multiDevice.tooltip', {
+              n: devices.length,
+              summary: devices
+                .map((d) => {
+                  const kind = voiceDeviceKind(d.deviceTag);
+                  const label = t(`voice:multiDevice.kind.${kind}`);
+                  const state = d.isDeafened
+                    ? t('voice:multiDevice.state.deafened')
+                    : d.isMuted
+                      ? t('voice:multiDevice.state.muted')
+                      : d.deviceTag === micDeviceTag
+                        ? t('voice:multiDevice.state.micActive')
+                        : t('voice:multiDevice.state.open');
+                  return `${label} (${state})`;
+                })
+                .join(' · '),
+            })}
+          >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z" />
+            </svg>
+            <span>{devices.length}</span>
+          </span>
+        )}
         {isAfk && (
           <span
             className="inline-flex items-center px-1 py-0.5 rounded bg-status-idle/20 text-status-idle text-[10px] font-bold leading-none tracking-tight"

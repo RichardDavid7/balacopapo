@@ -1,4 +1,5 @@
 import type { PersonalSticker } from '@backspace/shared/src/stickers';
+import { getVoiceDeviceTag } from '../utils/voiceDevice';
 import { isErrorCode, type ErrorCode, type ErrorDetails } from '@backspace/shared/src/errors';
 import type {
   NotificationSetting,
@@ -1030,21 +1031,6 @@ export class BackspaceApiClient {
         params.set('offset', String(offset));
         return request<{ users: DiscoverUser[]; total: number }>('GET', `/social/discover?${params}`);
       },
-    };
-
-    const getVoiceDeviceTag = (): string => {
-      const globalKey = '__balacopapoVoiceDeviceTag';
-      const w = globalThis as unknown as Record<string, string | undefined>;
-      if (!w[globalKey]) {
-        const prefix = typeof window !== 'undefined' && 'backspace' in window
-          ? 'pc'
-          : typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
-            ? 'mobile'
-            : 'web';
-        const suffix = Math.random().toString(36).slice(2, 6);
-        w[globalKey] = `${prefix}-${suffix}`;
-      }
-      return w[globalKey]!;
     };
 
     this.livekit = {

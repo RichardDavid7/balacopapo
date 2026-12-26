@@ -928,5 +928,22 @@
     "queueButton": "Очередь",
     "inQueue": "В очереди ({{n}})",
     "queueWaiting": "Очередь ({{n}})"
+  },
+  "multiDevice": {
+    "tooltip": "Устройств в звонке ({{n}}): {{summary}}",
+    "micHandedOff": "Микрофон передан на другое ваше устройство ({{device}}).",
+    "kind": {
+      "pc": "ПК",
+      "android": "Андроид",
+      "mobile": "Телефон",
+      "web": "Браузер",
+      "unknown": "Устройство"
+    },
+    "state": {
+      "micActive": "Активный мик.",
+      "open": "Включён",
+      "muted": "Без звука",
+      "deafened": "Заглушён"
+    }
   }
 }
