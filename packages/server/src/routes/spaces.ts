@@ -153,7 +153,9 @@ function checkSingleRoleChange(
     return { status: 403, code: 'role_hierarchy' };
   }
   if (change === 'add') {
-    const refusal = roleGrantRefusal(spaceId, actorId, role.permissions);
+    const refusal =
+      roleGrantRefusal(spaceId, actorId, role.permissions)
+      ?? roleGrantRefusal(spaceId, actorId, role.denyPermissions);
     if (refusal) return { status: 403, code: refusal };
   }
   return null;

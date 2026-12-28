@@ -251,12 +251,71 @@ function friendReader(peerOrigin: string): SyncLogReader {
   };
 }
 
-function profileReader(): SyncLogReader {
+function profileReader(peerOrigin: string): SyncLogReader {
+  const peerHost = identityHost(peerOrigin);
+  // Scope profile sync to users who have a real relationship with this peer:
+  // replicated onto this peer, or sharing a DM / friendship / space with a user
+  // homed on this peer. Prevents an arbitrary peer from harvesting all local profiles.
+  const allowedUserIds = new Set<string>();
+  if (peerHost) {
+    const rawDb = getRawDb();
+    const peerUsers = rawDb.prepare(`
+      SELECT id, home_instance FROM users
+      WHERE is_deleted = 0 AND federation_home_orphaned = 0 AND home_instance IS NOT NULL AND home_instance != ''
+    `).all() as Array<{ id: string; home_instance: string }>;
+    const peerLocalIds = peerUsers
+      .filter((u) => identityHost(u.home_instance) === peerHost)
+      .map((u) => u.id);
+
+    for (const pid of peerLocalIds) allowedUserIds.add(pid);
+
+    if (peerLocalIds.length > 0) {
+      const peerIdJson = JSON.stringify(peerLocalIds);
+      const dmCoMembers = rawDb.prepare(`
+        SELECT DISTINCT m2.user_id AS uid
+        FROM dm_members m1
+        JOIN dm_members m2 ON m2.dm_channel_id = m1.dm_channel_id
+        WHERE m1.user_id IN (SELECT value FROM json_each(?))
+      `).all(peerIdJson) as Array<{ uid: string }>;
+      for (const r of dmCoMembers) allowedUserIds.add(r.uid);
+
+      const friendCoMembers = rawDb.prepare(`
+        SELECT DISTINCT CASE WHEN user_id IN (SELECT value FROM json_each(?)) THEN friend_id ELSE user_id END AS uid
+        FROM friends
+        WHERE user_id IN (SELECT value FROM json_each(?)) OR friend_id IN (SELECT value FROM json_each(?))
+      `).all(peerIdJson, peerIdJson, peerIdJson) as Array<{ uid: string }>;
+      for (const r of friendCoMembers) allowedUserIds.add(r.uid);
+
+      const spaceCoMembers = rawDb.prepare(`
+        SELECT DISTINCT sm2.user_id AS uid
+        FROM space_members sm1
+        JOIN space_members sm2 ON sm2.space_id = sm1.space_id
+        WHERE sm1.user_id IN (SELECT value FROM json_each(?))
+      `).all(peerIdJson) as Array<{ uid: string }>;
+      for (const r of spaceCoMembers) allowedUserIds.add(r.uid);
+    }
+
+    // Also include native users who explicitly replicated their profile to this peer
+    const replicatedRows = rawDb.prepare(`
+      SELECT id, replicated_instances FROM users
+      WHERE replicated_instances IS NOT NULL AND replicated_instances != '' AND replicated_instances != '[]'
+    `).all() as Array<{ id: string; replicated_instances: string }>;
+    for (const r of replicatedRows) {
+      try {
+        const list = JSON.parse(r.replicated_instances) as unknown;
+        if (Array.isArray(list) && list.some((orig) => typeof orig === 'string' && identityHost(orig) === peerHost)) {
+          allowedUserIds.add(r.id);
+        }
+      } catch { /* ignore malformed JSON */ }
+    }
+  }
+
   return {
     channelFederatedIds: new Map(),
     read(after, limit) {
       const read = readLogPage("ml.context_type = 'profile'", [], after, limit);
-      return { read, served: read };
+      const served = read.filter((row) => allowedUserIds.has(row.context_id) || allowedUserIds.has(row.entity_id));
+      return { read, served };
     },
   };
 }
@@ -286,7 +345,7 @@ export async function buildSyncResponse(
   const reader = scope.contextType === 'friend'
     ? friendReader(peerOrigin)
     : scope.contextType === 'profile'
-      ? profileReader()
+      ? profileReader(peerOrigin)
       : dmReader(peerOrigin, scope);
 
   const events: FederationRelayEvent[] = [];

@@ -2000,14 +2000,14 @@ class ConnectionManager implements ReplicaSessionHost {
     }
   }
 
-  /** Send to a room — routes to sendToSpace (space rooms) or sendToDmMembers (DM rooms). */
+  /** Send to a room — routes to sendToChannel (space rooms, VIEW_CHANNEL-gated) or sendToDmMembers (DM rooms). */
   sendToRoom(roomId: string, event: ServerEvent, excludeUserId?: string): void {
     const room = this.voiceRooms.get(roomId);
     if (!room) return;
 
     if (room.roomType === 'space') {
       const meta = room.metadata as SpaceRoomMeta;
-      this.sendToSpace(meta.spaceId, event, excludeUserId);
+      this.sendToChannel(meta.spaceId, roomId, event, excludeUserId);
     } else {
       this.sendToDmMembers(roomId, event, excludeUserId);
     }
@@ -2765,9 +2765,37 @@ export function buildReadyPayload(userId: string): {
   return { supportsPoke: true, unreadCounts, user, spaces, dmChannels, folders, spaceLayout, layoutUpdatedAt, voiceStates, voiceChannelElapsedSeconds, voiceUserStates, spaceVoiceStates, readStates, activeCalls, userActivities, userActivityIdentities, rejectedPeerOrigins, awaitingApprovalPeerOrigins, activePeerOrigins, pendingApprovalCount };
 }
 
+const MAX_UNAUTH_WS_PER_IP = 30;
+const unauthWsCountByIp = new Map<string, number>();
+
 export async function registerWebSocket(app: FastifyInstance): Promise<void> {
   app.get('/ws', { websocket: true }, (socket, request) => {
     const ws = socket as unknown as WebSocket;
+    const clientIp = request.ip || 'unknown';
+    const bypassUnauthCap =
+      process.env.DISABLE_RATE_LIMITS === '1' || process.env.DISABLE_RATE_LIMITS === 'true';
+
+    if (!bypassUnauthCap) {
+      const currentUnauth = unauthWsCountByIp.get(clientIp) ?? 0;
+      if (currentUnauth >= MAX_UNAUTH_WS_PER_IP) {
+        try {
+          ws.send(JSON.stringify({ type: 'error', message: 'Too many pending connections' }));
+          ws.close(1008, 'Too many pending connections');
+        } catch { /* ignore */ }
+        return;
+      }
+      unauthWsCountByIp.set(clientIp, currentUnauth + 1);
+    }
+
+    let releasedUnauthSlot = bypassUnauthCap;
+    const releaseUnauthSlot = () => {
+      if (releasedUnauthSlot) return;
+      releasedUnauthSlot = true;
+      const cur = unauthWsCountByIp.get(clientIp) ?? 0;
+      if (cur <= 1) unauthWsCountByIp.delete(clientIp);
+      else unauthWsCountByIp.set(clientIp, cur - 1);
+    };
+
     // Per-address limits on events key on this, as the HTTP limiter does.
     recordSocketAddress(ws, request.ip);
     let authenticated = false;
@@ -2778,16 +2806,25 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     // Set auth timeout - must authenticate within 10 seconds
     const authTimeout = setTimeout(() => {
       if (!authenticated) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Authentication timeout' }));
-        ws.close();
+        releaseUnauthSlot();
+        try {
+          ws.send(JSON.stringify({ type: 'error', message: 'Authentication timeout' }));
+          ws.close();
+        } catch { /* ignore */ }
       }
     }, 10000);
 
     ws.on('message', (data: Buffer | string) => {
+      try {
       let parsed: Record<string, unknown>;
       try {
         const raw = typeof data === 'string' ? data : data.toString('utf-8');
-        parsed = JSON.parse(raw) as Record<string, unknown>;
+        const decoded: unknown = JSON.parse(raw);
+        if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON object' }));
+          return;
+        }
+        parsed = decoded as Record<string, unknown>;
       } catch {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' }));
         return;
@@ -2833,6 +2870,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           }
 
           authenticated = true;
+          releaseUnauthSlot();
           isFederated = !!userRow.homeInstance;
           clearTimeout(authTimeout);
           recordUserClientIp(userId, socketAddressOf(ws));
@@ -2943,10 +2981,17 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
           } catch { /* ws may already be closed */ }
         }
       }
+      } catch (err) {
+        app.log.error({ err, userId }, 'Unhandled error in WS message listener');
+        try {
+          ws.send(JSON.stringify({ type: 'error', message: 'Internal server error' }));
+        } catch { /* ws may already be closed */ }
+      }
     });
 
     ws.on('close', () => {
       clearTimeout(authTimeout);
+      releaseUnauthSlot();
       if (userId) {
         connectionManager.removeConnection(ws);
       }

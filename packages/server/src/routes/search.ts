@@ -48,12 +48,15 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
     const conditions: ReturnType<typeof eq>[] = [eq(schema.messages.channelId, id), userWrittenMessages()];
 
     if (q && q.trim()) {
-      conditions.push(like(schema.messages.content, `%${q.trim()}%`), notStickerContent(schema.messages.content));
+      const escapedQ = q.trim().slice(0, 200).replace(/[\\%_]/g, '\\$&');
+      const pattern = `%${escapedQ}%`;
+      conditions.push(sql`${schema.messages.content} LIKE ${pattern} ESCAPE '\\'`, notStickerContent(schema.messages.content));
     }
 
     if (from && from.trim()) {
+      const escapedFrom = from.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&');
       const user = db.select().from(schema.users)
-        .where(like(schema.users.username, from.trim()))
+        .where(sql`${schema.users.username} LIKE ${escapedFrom} ESCAPE '\\'`)
         .get();
       if (user) {
         conditions.push(eq(schema.messages.userId, user.id));
@@ -144,12 +147,15 @@ export async function searchRoutes(app: FastifyInstance): Promise<void> {
     const conditions: ReturnType<typeof eq>[] = [eq(schema.dmMessages.dmChannelId, id)];
 
     if (q && q.trim()) {
-      conditions.push(like(schema.dmMessages.content, `%${q.trim()}%`), notStickerContent(schema.dmMessages.content));
+      const escapedQ = q.trim().slice(0, 200).replace(/[\\%_]/g, '\\$&');
+      const pattern = `%${escapedQ}%`;
+      conditions.push(sql`${schema.dmMessages.content} LIKE ${pattern} ESCAPE '\\'`, notStickerContent(schema.dmMessages.content));
     }
 
     if (from && from.trim()) {
+      const escapedFrom = from.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&');
       const user = db.select().from(schema.users)
-        .where(like(schema.users.username, from.trim()))
+        .where(sql`${schema.users.username} LIKE ${escapedFrom} ESCAPE '\\'`)
         .get();
       if (user) {
         conditions.push(eq(schema.dmMessages.userId, user.id));

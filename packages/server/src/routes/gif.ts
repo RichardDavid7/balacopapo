@@ -106,7 +106,10 @@ export async function gifRoutes(app: FastifyInstance): Promise<void> {
         page: String(page),
       });
 
-      const response = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/trending?${params}`);
+      const response = await fetch(
+        `https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/trending?${params}`,
+        { signal: AbortSignal.timeout(8_000) },
+      );
       if (!response.ok) {
         const body = await response.text().catch(() => '');
         console.error(`[GIF] Klipy trending error: HTTP ${response.status} — ${body.slice(0, 200)}`);
@@ -161,7 +164,10 @@ export async function gifRoutes(app: FastifyInstance): Promise<void> {
         page: String(page),
       });
 
-      const response = await fetch(`https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/search?${params}`);
+      const response = await fetch(
+        `https://api.klipy.com/api/v1/${encodeURIComponent(key)}/gifs/search?${params}`,
+        { signal: AbortSignal.timeout(8_000) },
+      );
       if (!response.ok) {
         const body = await response.text().catch(() => '');
         console.error(`[GIF] Klipy search error: HTTP ${response.status} — ${body.slice(0, 200)}`);

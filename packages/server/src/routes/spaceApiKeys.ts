@@ -74,7 +74,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       for (const ch of voiceChannels) {
         const lock = getChannelActiveBotLock(ch.id, {
           onExpired: (state) => {
-            connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state });
+            connectionManager.sendToChannel(spaceId, ch.id, { type: 'music_state_updated', state });
           },
         });
         if (lock?.keyId) {
@@ -123,6 +123,15 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const scopes = sanitizeRequestedScopes(request.body?.scopes);
+      if (scopes.includes('voice_bridge')) {
+        const actor = db.select({ isAdmin: schema.users.isAdmin }).from(schema.users).where(eq(schema.users.id, request.userId)).get();
+        const isSpaceAdmin =
+          actor?.isAdmin === 1
+          || hasPermission(request.userId, spaceId, PermissionBits.ADMINISTRATOR);
+        if (!isSpaceAdmin) {
+          return sendError(reply, 403, 'missing_permission', { permission: 'ADMINISTRATOR' });
+        }
+      }
       const { secret, keyPrefix, keyHash } = generateSpaceApiKey();
       const now = Date.now();
       const id = crypto.randomUUID();
@@ -177,8 +186,8 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const released = releaseBotLocksForKey(keyId);
-      for (const { state } of released) {
-        connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state });
+      for (const { channelId: releasedChId, state } of released) {
+        connectionManager.sendToChannel(spaceId, releasedChId, { type: 'music_state_updated', state });
       }
 
       return reply.code(200).send({ success: true });
@@ -213,7 +222,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
     const mappedChannels = voiceChannels.map((ch) => {
       const lock = getChannelActiveBotLock(ch.id, {
         onExpired: (state) => {
-          connectionManager.sendToSpace(resolved.spaceId, { type: 'music_state_updated', state });
+          connectionManager.sendToChannel(resolved.spaceId, ch.id, { type: 'music_state_updated', state });
         },
       });
       return {
@@ -273,7 +282,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         claimRole: 'voice_bridge',
         botName,
         onExpired: (state) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state });
         },
       });
       if (!slot.ok) {
@@ -371,14 +380,14 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       };
       const result = releaseBotSlot(channelId, caller, role, {
         onExpired: (expiredState) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: expiredState });
         },
       });
       if (!result.ok) {
         return sendError(reply, 409, 'bot_channel_occupied', { botName: result.occupiedBy.botName });
       }
       if (result.stateChanged) {
-        connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+        connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: result.state });
       }
 
       return reply.code(200).send({ ok: true });
@@ -425,7 +434,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         mode: 'claim',
         claimRole: role,
         onExpired: (expiredState) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: expiredState });
         },
       });
       if (!slot.ok) {

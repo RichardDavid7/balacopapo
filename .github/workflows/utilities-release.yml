@@ -105,11 +105,14 @@ jobs:
 
           NODE_VERSION=$(node -p "process.versions.node")
           NODE_NAME="node-v${NODE_VERSION}-${{ matrix.node-os }}-x64"
-          curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_NAME}.${{ matrix.node-ext }}" -o node-archive
+          NODE_FILE="${NODE_NAME}.${{ matrix.node-ext }}"
+          curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_FILE}" -o "${NODE_FILE}"
+          curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" -o SHASUMS256.txt
+          grep "  ${NODE_FILE}\$" SHASUMS256.txt | sha256sum -c -
           if [ "${{ matrix.node-ext }}" = "zip" ]; then
-            mkdir -p node-extract && 7z x -y -onode-extract node-archive > /dev/null
+            mkdir -p node-extract && 7z x -y -onode-extract "${NODE_FILE}" > /dev/null
           else
-            mkdir -p node-extract && tar -xf node-archive -C node-extract
+            mkdir -p node-extract && tar -xf "${NODE_FILE}" -C node-extract
           fi
           cp -r node-extract/${NODE_NAME}/* dist/pkg/runtime/
 

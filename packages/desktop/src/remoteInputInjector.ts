@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { screen } from 'electron';
+import { app, screen } from 'electron';
 import { parseHwndFromSourceId } from './winProcessAudio';
 
 export const DEFAULT_KEY_HOLD_WATCHDOG_MS = 3_500;
@@ -147,17 +147,20 @@ export const DOM_CODE_TO_WIN32_VK: Record<string, number> = {
 export function findRemoteInputBinary(platform: NodeJS.Platform = process.platform): string | null {
   if (platform !== 'win32') return null;
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '';
+  const packaged = Boolean((app as { isPackaged?: boolean } | undefined)?.isPackaged);
   const candidates: string[] = [];
   if (resourcesPath) {
     candidates.push(path.join(resourcesPath, 'bin', 'balacopapo-remote-input.exe'));
   }
-  candidates.push(path.resolve(__dirname, '..', 'resources', 'bin', 'balacopapo-remote-input.exe'));
-  candidates.push(
-    path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'release', 'balacopapo-remote-input.exe'),
-  );
-  candidates.push(
-    path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'debug', 'balacopapo-remote-input.exe'),
-  );
+  if (!packaged) {
+    candidates.push(path.resolve(__dirname, '..', 'resources', 'bin', 'balacopapo-remote-input.exe'));
+    candidates.push(
+      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'release', 'balacopapo-remote-input.exe'),
+    );
+    candidates.push(
+      path.resolve(__dirname, '..', '..', '..', 'clients', 'remote-input-helper', 'target', 'debug', 'balacopapo-remote-input.exe'),
+    );
+  }
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate)) return candidate;
@@ -634,6 +637,7 @@ export class RemoteInputInjector {
         return false;
       }
       if (this.platform === 'linux') {
+        if (!this.canSpawnLinuxInput()) return false;
         const tool = this.detectLinuxTool();
         if (tool === 'xdotool') {
           const child = this.spawnFn('xdotool', ['mousemove_relative', '--', String(dx), String(dy)], { stdio: 'ignore' });
@@ -704,6 +708,7 @@ export class RemoteInputInjector {
     }
 
     if (this.platform === 'linux') {
+      if (!this.canSpawnLinuxInput()) return false;
       const tool = this.detectLinuxTool();
       if (tool === 'xdotool') {
         const args: string[] = event.relative
@@ -892,6 +897,7 @@ export class RemoteInputInjector {
     }
 
     if (this.platform === 'linux') {
+      if (down && !this.canSpawnLinuxInput()) return false;
       const tool = this.detectLinuxTool();
       if (tool === 'xdotool') {
         const keysym = domCodeToX11Keysym(code);
@@ -910,6 +916,20 @@ export class RemoteInputInjector {
     }
 
     return false;
+  }
+
+  private linuxSpawnWindowStart = 0;
+  private linuxSpawnCount = 0;
+
+  private canSpawnLinuxInput(): boolean {
+    const now = Date.now();
+    if (now - this.linuxSpawnWindowStart >= 1000) {
+      this.linuxSpawnWindowStart = now;
+      this.linuxSpawnCount = 0;
+    }
+    if (this.linuxSpawnCount >= 60) return false;
+    this.linuxSpawnCount += 1;
+    return true;
   }
 
   private resolveDisplayGeometry(): { target: DisplayRect; virtualDesktop: DisplayRect } {

@@ -4,6 +4,35 @@ import { getDb, schema } from '../../../db/index.js';
 import { parseFederationHeaders, verifyPeerSignature } from '../../../utils/federationAuth.js';
 import { isNonceDuplicate } from '../rateLimits.js';
 
+// Per-IP pre-auth failure throttle so an unauthenticated spoofer cannot flood
+// HMAC verification or exhaust a legitimate peer's origin-keyed rate limiter (MED-6).
+const S2S_BAD_AUTH_WINDOW_MS = 60_000;
+const S2S_BAD_AUTH_MAX_PER_IP = 60;
+const s2sBadAuthByIp = new Map<string, { count: number; resetAt: number }>();
+
+function isS2sIpAuthThrottled(ip: string): boolean {
+  if (process.env.DISABLE_RATE_LIMITS === '1' || process.env.DISABLE_RATE_LIMITS === 'true') return false;
+  const now = Date.now();
+  const entry = s2sBadAuthByIp.get(ip);
+  if (!entry || entry.resetAt <= now) return false;
+  return entry.count >= S2S_BAD_AUTH_MAX_PER_IP;
+}
+
+function recordS2sIpAuthFailure(ip: string): void {
+  const now = Date.now();
+  if (s2sBadAuthByIp.size > 5000) {
+    for (const [k, v] of s2sBadAuthByIp) {
+      if (v.resetAt <= now) s2sBadAuthByIp.delete(k);
+    }
+  }
+  const entry = s2sBadAuthByIp.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    s2sBadAuthByIp.set(ip, { count: 1, resetAt: now + S2S_BAD_AUTH_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
 /** A `federation_peers` row, as returned by a `select().from(...).get()`. */
 type FederationPeerRow = typeof schema.federationPeers.$inferSelect;
 
@@ -79,6 +108,12 @@ export function authenticateS2SPeer(
   reply: FastifyReply,
   opts: S2SAuthOptions = {},
 ): S2SAuthResult {
+  const clientIp = request.ip || 'unknown';
+  if (isS2sIpAuthThrottled(clientIp)) {
+    reply.code(429).send({ error: 'Too many failed federation requests', statusCode: 429 });
+    return { ok: false };
+  }
+
   const db = getDb();
 
   // 1. Parse and require federation headers.
@@ -86,6 +121,7 @@ export function authenticateS2SPeer(
     request.headers as Record<string, string | string[] | undefined>,
   );
   if (!fedHeaders) {
+    recordS2sIpAuthFailure(clientIp);
     reply.code(401).send({ error: 'Missing or malformed federation headers', statusCode: 401 });
     return { ok: false };
   }
@@ -98,24 +134,27 @@ export function authenticateS2SPeer(
     .get();
 
   if (!peer || peer.status !== 'active') {
+    recordS2sIpAuthFailure(clientIp);
     reply.code(403).send({ error: 'Unknown or inactive peer', statusCode: 403 });
     return { ok: false };
   }
 
-  // 3. Rate-limit BEFORE signature verification (avoid HMAC work on a flood).
+  // 3. Verify the HMAC signature BEFORE consuming the peer's origin-keyed rate
+  // limit bucket, so a spoofing IP cannot DoS a legitimate peer's quota (MED-6).
+  const bodyString = JSON.stringify(request.body);
+  if (!verifyPeerSignature(bodyString, fedHeaders.signature, fedHeaders.timestamp, fedHeaders.nonce, peer)) {
+    recordS2sIpAuthFailure(clientIp);
+    reply.code(401).send({ error: 'Invalid signature', statusCode: 401 });
+    return { ok: false };
+  }
+
+  // 4. Rate-limit on authenticated peer.origin.
   if (opts.rateLimiter && opts.rateLimiter.limited(peer.origin)) {
     reply.code(429);
     if (opts.rateLimiter.retryAfterSeconds !== undefined) {
       reply.header('Retry-After', String(opts.rateLimiter.retryAfterSeconds));
     }
     reply.send({ error: 'Rate limit exceeded', statusCode: 429 });
-    return { ok: false };
-  }
-
-  // 4. Verify the HMAC signature over the exact serialized body.
-  const bodyString = JSON.stringify(request.body);
-  if (!verifyPeerSignature(bodyString, fedHeaders.signature, fedHeaders.timestamp, fedHeaders.nonce, peer)) {
-    reply.code(401).send({ error: 'Invalid signature', statusCode: 401 });
     return { ok: false };
   }
 

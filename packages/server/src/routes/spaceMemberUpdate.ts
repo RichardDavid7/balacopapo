@@ -446,7 +446,12 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
 
     if (write.spaceMuted !== undefined) {
       connectionManager.setSpaceMuted(id, uid, write.spaceMuted);
-      const channelId = connectionManager.getUserRoom(uid)?.roomId ?? '';
+      const userRoom = connectionManager.getUserRoom(uid);
+      const channelId =
+        userRoom?.room.roomType === 'space'
+        && (userRoom.room.metadata as { spaceId?: string }).spaceId === id
+          ? userRoom.roomId
+          : '';
       recordSpaceAuditLog({
         spaceId: id,
         actorId: request.userId,
@@ -457,18 +462,33 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
         targetLabel,
         metadata: { muted: write.spaceMuted, channelId: channelId || null },
       });
-      connectionManager.sendToSpace(id, {
-        type: 'voice_space_muted',
-        userId: uid,
-        channelId,
-        spaceId: id,
-        muted: write.spaceMuted,
-      });
+      if (channelId) {
+        connectionManager.sendToChannel(id, channelId, {
+          type: 'voice_space_muted',
+          userId: uid,
+          channelId,
+          spaceId: id,
+          muted: write.spaceMuted,
+        });
+      } else {
+        connectionManager.sendToSpace(id, {
+          type: 'voice_space_muted',
+          userId: uid,
+          channelId: '',
+          spaceId: id,
+          muted: write.spaceMuted,
+        });
+      }
     }
 
     if (write.spaceDeafened !== undefined) {
       connectionManager.setSpaceDeafened(id, uid, write.spaceDeafened);
-      const channelId = connectionManager.getUserRoom(uid)?.roomId ?? '';
+      const userRoom = connectionManager.getUserRoom(uid);
+      const channelId =
+        userRoom?.room.roomType === 'space'
+        && (userRoom.room.metadata as { spaceId?: string }).spaceId === id
+          ? userRoom.roomId
+          : '';
       recordSpaceAuditLog({
         spaceId: id,
         actorId: request.userId,
@@ -479,13 +499,23 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
         targetLabel,
         metadata: { deafened: write.spaceDeafened, channelId: channelId || null },
       });
-      connectionManager.sendToSpace(id, {
-        type: 'voice_space_deafened',
-        userId: uid,
-        channelId,
-        spaceId: id,
-        deafened: write.spaceDeafened,
-      });
+      if (channelId) {
+        connectionManager.sendToChannel(id, channelId, {
+          type: 'voice_space_deafened',
+          userId: uid,
+          channelId,
+          spaceId: id,
+          deafened: write.spaceDeafened,
+        });
+      } else {
+        connectionManager.sendToSpace(id, {
+          type: 'voice_space_deafened',
+          userId: uid,
+          channelId: '',
+          spaceId: id,
+          deafened: write.spaceDeafened,
+        });
+      }
     }
 
     return publishUpdatedMember(id, uid, reply);

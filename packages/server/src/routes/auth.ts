@@ -197,23 +197,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const userId = generateSnowflake();
     const now = Date.now();
 
-    // First registered user becomes instance admin (replicated users are never admins)
-    const anyExistingUser = db.select({ id: schema.users.id }).from(schema.users).limit(1).get();
-    const isFirstUser = !anyExistingUser && !homeInstance;
-
     const avatarColor = (requestedAvatarColor && (AVATAR_COLORS as readonly string[]).includes(requestedAvatarColor))
       ? requestedAvatarColor
       : AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 
-    // Note: status is left at the schema default ('offline') and is set to
-    // 'online' exclusively by the WebSocket auth path (ws/handler.ts). A
-    // successful REST /register does not by itself imply a live connection —
-    // the client may never establish a WS (transient network failure, mobile
-    // background, error path between this 201 response and /ws connect),
-    // which would otherwise produce a permanently stuck-online row that no
-    // disconnect timer can clean up. The WS handshake will flip it to
-    // 'online' once a real socket attaches.
-    const userRow = {
+    // Only the LOCAL-CLOSED-WITH-VALID-TOKEN path consumes an invite. The
+    // federated path (gated above on federatedRegistrationOpen) and the
+    // local-open path never touch the invite_links table.
+    const consumesInvite = !homeInstance && !registrationOpen && !!inviteToken;
+
+    const buildUserRow = (isFirstUser: boolean) => ({
       id: userId,
       username: trimmedUsername,
       displayName: displayName?.trim() || null,
@@ -223,12 +216,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       homeUserId: (homeInstance && homeUserId && typeof homeUserId === 'string') ? homeUserId : null,
       avatarColor,
       createdAt: now,
-    };
-
-    // Only the LOCAL-CLOSED-WITH-VALID-TOKEN path consumes an invite. The
-    // federated path (gated above on federatedRegistrationOpen) and the
-    // local-open path never touch the invite_links table.
-    const consumesInvite = !homeInstance && !registrationOpen && !!inviteToken;
+    });
 
     if (consumesInvite) {
       // Atomic redemption: the user INSERT, the usedCount bump, and the
@@ -238,7 +226,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       // we never burn a redemption on a failed registration.
       try {
         redeemInvite(inviteToken!, () => {
-          db.insert(schema.users).values(userRow).run();
+          const anyExisting = db.select({ id: schema.users.id }).from(schema.users).limit(1).get();
+          db.insert(schema.users).values(buildUserRow(!anyExisting && !homeInstance)).run();
           return { id: userId, username: trimmedUsername };
         });
       } catch (err) {
@@ -249,8 +238,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
     } else {
-      // Standard local-open or federated-new-user path: plain user insert.
-      db.insert(schema.users).values(userRow).run();
+      // Atomic first-user admin check + insert inside a transaction so two
+      // concurrent signups on an empty database cannot both become admin.
+      db.transaction((tx) => {
+        const anyExisting = tx.select({ id: schema.users.id }).from(schema.users).limit(1).get();
+        tx.insert(schema.users).values(buildUserRow(!anyExisting && !homeInstance)).run();
+      });
     }
 
     const user = db.select().from(schema.users).where(eq(schema.users.id, userId)).get();
@@ -382,15 +375,6 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 401, 'account_deleted');
     }
 
-    if (isUserSourceOfActiveIpBan(user.id)) {
-      const ban = autoBanEvadingAccount(request.ip, user.id);
-      return reply.code(403).send({
-        error: 'ip_banned',
-        reason: ban?.reason ?? 'Auto-ban: banned account login attempt',
-        expiresAt: ban?.expiresAt ?? null,
-      });
-    }
-
     const validPassword = await verifyPassword(password, user.passwordHash);
     if (!validPassword) {
       // For federated users, try verifying against the home instance.
@@ -514,6 +498,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       } else {
         return sendError(reply, 401, 'invalid_credentials');
       }
+    }
+
+    // Enforce active IP-ban evasion ONLY after password verification succeeds,
+    // so an unauthenticated attacker cannot ban arbitrary victim IPs by sending
+    // a banned username with a guessed/wrong password.
+    if (isUserSourceOfActiveIpBan(user.id)) {
+      const ban = autoBanEvadingAccount(request.ip, user.id);
+      return reply.code(403).send({
+        error: 'ip_banned',
+        reason: ban?.reason ?? 'Auto-ban: banned account login attempt',
+        expiresAt: ban?.expiresAt ?? null,
+      });
     }
 
     // Note: status='online' is set exclusively by the WebSocket auth path

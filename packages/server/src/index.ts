@@ -192,7 +192,11 @@ async function main(): Promise<void> {
     }),
   });
 
-  await app.register(websocket);
+  await app.register(websocket, {
+    options: {
+      maxPayload: 128 * 1024, // 128 KB max WS frame to prevent OOM DoS
+    },
+  });
 
   // Serve built frontend in production
   const webDistPath = path.resolve(import.meta.dirname ?? '.', '../../web/dist');

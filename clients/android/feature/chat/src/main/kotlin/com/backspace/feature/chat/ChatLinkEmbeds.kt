@@ -1247,6 +1247,7 @@ private fun SafeEmbedWebView(
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
@@ -1261,7 +1262,7 @@ private fun SafeEmbedWebView(
                             openSafeExternalUrl(ctx, reqUrl)
                             return true
                         }
-                        return LinkEmbedHelper.sanitizeHttpUrl(reqUrl) == null
+                        return !reqUrl.startsWith("https://", ignoreCase = true)
                     }
                 }
                 val host = runCatching { URI(verifiedUrl).host?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()

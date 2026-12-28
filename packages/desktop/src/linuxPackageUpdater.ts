@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +26,7 @@ export interface LinuxPackageCandidate {
   assetName: string;
   downloadUrl: string;
   size: number;
+  checksumUrl?: string | null;
 }
 
 const GITHUB_OWNER = 'RichardDavid7';
@@ -144,11 +146,21 @@ export function selectLinuxReleaseCandidate(
       continue;
     }
 
+    const checksumAsset = assets.find((asset) => {
+      if (typeof asset?.name !== 'string' || typeof asset?.browser_download_url !== 'string') return false;
+      const lower = asset.name.toLowerCase();
+      return (lower === 'sha256sums-desktop.txt' || lower === 'sha256sums.txt')
+        && isTrustedReleaseDownloadUrl(asset.browser_download_url);
+    });
+
     return {
       version,
       assetName: path.basename(match.name),
       downloadUrl: match.browser_download_url,
       size: typeof match.size === 'number' && Number.isFinite(match.size) ? match.size : 0,
+      checksumUrl: typeof checksumAsset?.browser_download_url === 'string'
+        ? checksumAsset.browser_download_url
+        : null,
     };
   }
   return null;
@@ -187,7 +199,7 @@ export function resolveLinuxInstallCommand(
   if (existsSync('/usr/bin/zypper')) {
     return {
       bin: pkexec,
-      args: ['/usr/bin/zypper', '--non-interactive', 'install', '--allow-unsigned-rpm', packagePath],
+      args: ['/usr/bin/zypper', '--non-interactive', 'install', packagePath],
     };
   }
   if (existsSync('/usr/bin/rpm')) {
@@ -248,7 +260,16 @@ export class LinuxPackageUpdater extends EventEmitter {
     this.format = deps.format;
     this.currentVersion = deps.currentVersion ?? app.getVersion();
     this.arch = deps.arch ?? process.arch;
-    this.tempDir = deps.tempDir ?? path.join(os.tmpdir(), 'balacopapo-linux-updates');
+    // Security (CRIT-7): Stage updates inside user-owned 0700 userData directory
+    // instead of predictable shared /tmp to prevent local root LPE via symlink/race.
+    const defaultStagingBase = (() => {
+      try {
+        return path.join(app.getPath('userData'), 'linux-updates');
+      } catch {
+        return path.join(os.homedir(), '.cache', 'balacopapo-linux-updates');
+      }
+    })();
+    this.tempDir = deps.tempDir ?? defaultStagingBase;
     this.fetchFn = deps.fetchFn ?? fetch;
     this.spawnFn = deps.spawnFn ?? spawn;
     this.existsSync = deps.existsSync ?? fs.existsSync;
@@ -325,17 +346,63 @@ export class LinuxPackageUpdater extends EventEmitter {
     }
   }
 
+  private async fetchTrustedWithManualRedirects(url: string, timeoutMs: number): Promise<Response> {
+    let current = url;
+    for (let hop = 0; hop <= 5; hop++) {
+      if (!isTrustedReleaseDownloadUrl(current)) {
+        throw new Error(`Refused untrusted update download URL: ${current}`);
+      }
+      const res = await this.fetchFn(current, {
+        headers: { 'User-Agent': `Balacopapo/${this.currentVersion}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) throw new Error('Update download redirect missing Location header');
+        current = new URL(location, current).toString();
+        continue;
+      }
+      return res;
+    }
+    throw new Error('Too many redirects while downloading update');
+  }
+
+  private async fetchExpectedSha256(candidate: LinuxPackageCandidate): Promise<string | null> {
+    if (!candidate.checksumUrl) return null;
+    try {
+      const res = await this.fetchTrustedWithManualRedirects(candidate.checksumUrl, 15_000);
+      if (!res.ok) return null;
+      const text = await res.text();
+      for (const line of text.split(/\r?\n/)) {
+        const m = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+        if (m && path.basename(m[2]!.trim()) === candidate.assetName) {
+          return m[1]!.toLowerCase();
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   private async downloadCandidate(candidate: LinuxPackageCandidate): Promise<void> {
     fs.mkdirSync(this.tempDir, { recursive: true, mode: 0o700 });
+    const baseStat = fs.lstatSync(this.tempDir);
+    if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) {
+      throw new Error('Update staging directory is not a safe directory');
+    }
+    if (typeof process.getuid === 'function' && baseStat.uid !== process.getuid()) {
+      throw new Error('Update staging directory is not owned by the current user');
+    }
+    const runDir = fs.mkdtempSync(path.join(this.tempDir, 'pkg-'));
+    try { fs.chmodSync(runDir, 0o700); } catch { /* ignore */ }
     const safeName = candidate.assetName.replace(/[^A-Za-z0-9._-]/g, '_');
-    const destPath = path.join(this.tempDir, safeName);
+    const destPath = path.join(runDir, safeName);
     const partPath = `${destPath}.part`;
 
-    const res = await this.fetchFn(candidate.downloadUrl, {
-      headers: { 'User-Agent': `Balacopapo/${this.currentVersion}` },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(5 * 60_000),
-    });
+    const expectedSha256 = await this.fetchExpectedSha256(candidate);
+    const res = await this.fetchTrustedWithManualRedirects(candidate.downloadUrl, 5 * 60_000);
 
     if (!res.ok || !res.body) {
       throw new Error(`Failed to download ${safeName} (HTTP ${res.status})`);
@@ -343,7 +410,8 @@ export class LinuxPackageUpdater extends EventEmitter {
 
     const headerTotal = Number(res.headers.get('content-length') ?? '0');
     const totalBytes = headerTotal > 0 ? headerTotal : candidate.size;
-    const out = fs.createWriteStream(partPath, { mode: 0o600 });
+    const out = fs.createWriteStream(partPath, { mode: 0o600, flags: 'wx' });
+    const hasher = crypto.createHash('sha256');
     const reader = res.body.getReader();
 
     let downloaded = 0;
@@ -355,7 +423,9 @@ export class LinuxPackageUpdater extends EventEmitter {
         const { done, value } = await reader.read();
         if (done) break;
         if (value && value.byteLength > 0) {
-          out.write(Buffer.from(value));
+          const buf = Buffer.from(value);
+          hasher.update(buf);
+          out.write(buf);
           downloaded += value.byteLength;
           const now = Date.now();
           if (now - lastEmitAt >= 200) {
@@ -375,13 +445,17 @@ export class LinuxPackageUpdater extends EventEmitter {
       if (downloaded === 0) {
         throw new Error('Downloaded package file is empty.');
       }
+      const actualSha256 = hasher.digest('hex').toLowerCase();
+      if (expectedSha256 && actualSha256 !== expectedSha256) {
+        throw new Error(`Package SHA-256 mismatch for ${safeName}`);
+      }
       fs.renameSync(partPath, destPath);
       this.downloadedFile = { version: candidate.version, filePath: destPath };
       this.emit('download-progress', { percent: 100, bytesPerSecond: 0, transferred: downloaded, total: downloaded });
       this.emit('update-downloaded', { version: candidate.version });
     } catch (err) {
       try { out.destroy(); } catch { /* ignore */ }
-      try { fs.rmSync(partPath, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(runDir, { recursive: true, force: true }); } catch { /* ignore */ }
       throw err;
     }
   }
@@ -392,6 +466,20 @@ export class LinuxPackageUpdater extends EventEmitter {
     const staged = this.downloadedFile;
     if (!staged || !this.existsSync(staged.filePath)) {
       this.emit('error', new Error('No downloaded Linux package is ready to install.'));
+      return;
+    }
+    try {
+      const st = fs.lstatSync(staged.filePath);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        this.emit('error', new Error('Staged update package failed safety verification.'));
+        return;
+      }
+      if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+        this.emit('error', new Error('Staged update package is not owned by the current user.'));
+        return;
+      }
+    } catch {
+      this.emit('error', new Error('Unable to verify staged update package.'));
       return;
     }
 

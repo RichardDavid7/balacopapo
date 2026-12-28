@@ -1787,7 +1787,10 @@ private fun UserProfileDialog(
                             .clickable(enabled = !openUrl.isNullOrBlank()) {
                                 openUrl?.let { url ->
                                     runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        val parsed = Uri.parse(url)
+                                        if (parsed.scheme.equals("https", ignoreCase = true) || parsed.scheme.equals("http", ignoreCase = true)) {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                                        }
                                     }
                                 }
                             },

@@ -666,6 +666,9 @@ EOF
   info "livekit.yaml (placeholder — voice disabled)"
 fi
 
+# Security (MED-26): restrict permissions on secret-bearing config files
+chmod 600 .env livekit.yaml 2>/dev/null || true
+
 # ── Data directory ──────────────────────────────────────────
 
 mkdir -p ./data/uploads
@@ -799,7 +802,7 @@ if [[ "$healthy" == true && -n "$INSTANCE_NAME" && "$INSTANCE_NAME" != "Backspac
   # Pass the name through the container environment (never string-interpolated
   # into the JS source) so names with quotes/spaces/'$' are stored verbatim and
   # can't break or inject into the node -e program.
-  $DOCKER exec -e BS_INSTANCE_NAME="$INSTANCE_NAME" -w /app/packages/server backspace node -e '
+  $DOCKER exec -u node -e BS_INSTANCE_NAME="$INSTANCE_NAME" -w /app/packages/server backspace node -e '
     const Database = require("better-sqlite3");
     const db = new Database("/app/data/backspace.db");
     const changes = db.prepare("UPDATE instance_settings SET instance_name = ? WHERE id = 1").run(process.env.BS_INSTANCE_NAME).changes;

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Embed } from '@backspace/shared';
 import { useUIStore } from '../../../stores/uiStore';
+import { sanitizeImageSrc } from '../../../utils/safeUrl';
 
 interface ImageEmbedProps {
   embed: Embed;
@@ -8,7 +9,8 @@ interface ImageEmbedProps {
 
 export function ImageEmbed({ embed }: ImageEmbedProps) {
   const openImagePreview = useUIStore((s) => s.openImagePreview);
-  const imageUrl = embed.image ?? embed.url;
+  const imageUrl = sanitizeImageSrc(embed.image ?? embed.url, { allowBlob: false });
+  if (!imageUrl) return null;
   const { width, height } = embed;
 
   return (

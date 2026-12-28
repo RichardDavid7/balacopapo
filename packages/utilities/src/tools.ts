@@ -1,10 +1,48 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { appDataDir, binDir } from './paths.js';
+
+const TRUSTED_TOOL_DOWNLOAD_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+function isTrustedToolUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && TRUSTED_TOOL_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+async function fetchTrustedToolUrl(url: string, timeoutMs = 120_000): Promise<Response> {
+  let current = url;
+  for (let hop = 0; hop <= 5; hop++) {
+    if (!isTrustedToolUrl(current)) {
+      throw new Error(`URL de download não confiável bloqueada: ${current}`);
+    }
+    const res = await fetch(current, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Balacopapo-Utilidades/1.3.0' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) throw new Error(`Redirecionamento inválido sem Location: ${current}`);
+      current = new URL(location, current).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error(`Limite de redirecionamentos excedido: ${url}`);
+}
 
 export interface ToolPaths {
   ytdlpPath: string;
@@ -67,15 +105,34 @@ export async function getYtdlpVersion(ytdlpPath: string): Promise<string | null>
   return raw ? raw.split(/\r?\n/)[0]?.trim() || null : null;
 }
 
-async function download(url: string, dest: string): Promise<void> {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'User-Agent': 'Balacopapo-Utilidades/1.3.0' },
-    signal: AbortSignal.timeout(120_000),
-  });
+async function download(url: string, dest: string): Promise<string> {
+  const res = await fetchTrustedToolUrl(url, 120_000);
   if (!res.ok || !res.body) throw new Error(`Download falhou (${res.status}): ${url}`);
   await fs.mkdir(path.dirname(dest), { recursive: true });
-  await pipeline(Readable.fromWeb(res.body as never), createWriteStream(dest));
+  const hasher = crypto.createHash('sha256');
+  const nodeStream = Readable.fromWeb(res.body as never);
+  nodeStream.on('data', (chunk: Buffer) => {
+    hasher.update(chunk);
+  });
+  await pipeline(nodeStream, createWriteStream(dest));
+  return hasher.digest('hex').toLowerCase();
+}
+
+async function fetchExpectedYtdlpSha256(assetName: string): Promise<string | null> {
+  try {
+    const res = await fetchTrustedToolUrl('https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS', 20_000);
+    if (!res.ok) return null;
+    const text = await res.text();
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+      if (m && path.basename(m[2]!.trim()) === assetName) {
+        return m[1]!.toLowerCase();
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function run(cmd: string, args: string[]): Promise<void> {
@@ -116,11 +173,19 @@ async function fetchLatestYtdlpTag(): Promise<string | null> {
 
 async function downloadManagedYtdlp(managedPath: string): Promise<string | null> {
   const tmpPath = `${managedPath}.download-${process.pid}`;
+  const asset = ytdlpAssetName();
   try {
-    await download(
-      `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${ytdlpAssetName()}`,
+    const expectedSha256 = await fetchExpectedYtdlpSha256(asset);
+    if (!expectedSha256) {
+      throw new Error('Não foi possível obter SHA2-256SUMS oficial do yt-dlp para validação de integridade');
+    }
+    const actualSha256 = await download(
+      `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}`,
       tmpPath,
     );
+    if (actualSha256 !== expectedSha256) {
+      throw new Error(`Checksum SHA-256 inválido para ${asset}`);
+    }
     if (!isWin) await fs.chmod(tmpPath, 0o755);
     const ver = await getYtdlpVersion(tmpPath);
     if (!ver) {

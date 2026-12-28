@@ -81,11 +81,12 @@ class GitHubReleaseUpdater(
                     it.name.endsWith(".apk", ignoreCase = true)
                 }
 
+                val rawDownloadUrl = apkAsset?.downloadUrl?.ifBlank { target.htmlUrl } ?: target.htmlUrl
                 UpdateCheckResult(
                     currentVersion = currentVersion,
                     latestTag = target.tagName,
                     updateAvailable = isNewerSemVer(target.tagName, currentVersion),
-                    downloadUrl = apkAsset?.downloadUrl?.ifBlank { target.htmlUrl } ?: target.htmlUrl,
+                    downloadUrl = sanitizeGitHubUpdateUrl(rawDownloadUrl) ?: "",
                 )
             }
         }.getOrNull()
@@ -105,14 +106,27 @@ class GitHubReleaseUpdater(
                 val dto = json.decodeFromString(GitHubReleaseDto.serializer(), raw)
                 val apkAsset = dto.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
 
+                val rawFallbackUrl = apkAsset?.downloadUrl?.ifBlank { dto.htmlUrl } ?: dto.htmlUrl
                 UpdateCheckResult(
                     currentVersion = currentVersion,
                     latestTag = dto.tagName,
                     updateAvailable = isNewerSemVer(dto.tagName, currentVersion),
-                    downloadUrl = apkAsset?.downloadUrl?.ifBlank { dto.htmlUrl } ?: dto.htmlUrl,
+                    downloadUrl = sanitizeGitHubUpdateUrl(rawFallbackUrl) ?: "",
                 )
             }
         }.getOrNull()
+    }
+
+    private fun sanitizeGitHubUpdateUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        val host = uri.host?.lowercase(java.util.Locale.ROOT) ?: return null
+        val allowed = host == "github.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com"
+        return if (allowed) trimmed else null
     }
 
     companion object {

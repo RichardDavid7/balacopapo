@@ -102,7 +102,8 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 400, 'validation_failed');
       }
 
-      // Resolve snapshot/metadata from local DB when reporting a message
+      // Resolve snapshot/metadata authoritatively from local DB when reporting a message.
+      // Never trust client-supplied targetUserId, channelId, spaceId, or messageSnapshot for local messages.
       if (targetMessageId) {
         const channelMsg = db
           .select({
@@ -129,8 +130,8 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
             return sendError(reply, 403, 'forbidden');
           }
           channelId = channelMsg.channelId;
-          targetUserId = targetUserId ?? channelMsg.userId;
-          messageSnapshot = messageSnapshot ?? (channelMsg.content ?? '').slice(0, 1000);
+          targetUserId = channelMsg.userId;
+          messageSnapshot = (channelMsg.content ?? '').slice(0, 1000) || null;
           spaceId = ch.spaceId;
         } else {
           const dmMsg = db
@@ -149,10 +150,16 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
               return sendError(reply, 403, 'forbidden');
             }
             channelId = dmMsg.dmChannelId;
-            targetUserId = targetUserId ?? dmMsg.userId;
-            messageSnapshot = messageSnapshot ?? (dmMsg.content ?? '').slice(0, 1000);
+            targetUserId = dmMsg.userId;
+            messageSnapshot = (dmMsg.content ?? '').slice(0, 1000) || null;
+            spaceId = null;
+          } else {
+            return sendError(reply, 404, 'message_not_found');
           }
         }
+      } else {
+        // User reports must not carry forged message snapshots
+        messageSnapshot = null;
       }
 
       // Verify target user exists locally if specified (avoid FK failure)

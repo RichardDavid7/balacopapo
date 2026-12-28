@@ -13,21 +13,23 @@ interface ScoreLimit {
   minDurationSec: number;
 }
 
-const GAME_SCORE_LIMITS: Record<string, ScoreLimit> = {
-  snake: { maxPerSecond: 20, grace: 60, maxScore: 50_000, minDurationSec: 1.5 },
-  tetris: { maxPerSecond: 140, grace: 600, maxScore: 500_000, minDurationSec: 2 },
-  plane1943: { maxPerSecond: 180, grace: 400, maxScore: 500_000, minDurationSec: 1.5 },
-  tank1990: { maxPerSecond: 120, grace: 400, maxScore: 300_000, minDurationSec: 1.5 },
-  tictactoe: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  battleship: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  checkers: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  chess: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  domino: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  uno: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  blackjack: { maxPerSecond: 200, grace: 3_000, maxScore: 1_000_000, minDurationSec: 1 },
-  gartic: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-  garticphone: { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 },
-};
+const GAME_SCORE_LIMITS: ReadonlyMap<string, ScoreLimit> = new Map<string, ScoreLimit>([
+  ['snake', { maxPerSecond: 20, grace: 60, maxScore: 50_000, minDurationSec: 1.5 }],
+  ['tetris', { maxPerSecond: 140, grace: 600, maxScore: 500_000, minDurationSec: 2 }],
+  ['plane1943', { maxPerSecond: 180, grace: 400, maxScore: 500_000, minDurationSec: 1.5 }],
+  ['tank1990', { maxPerSecond: 120, grace: 400, maxScore: 300_000, minDurationSec: 1.5 }],
+  ['tictactoe', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['battleship', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['checkers', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['chess', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['domino', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['uno', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['blackjack', { maxPerSecond: 200, grace: 3_000, maxScore: 1_000_000, minDurationSec: 1 }],
+  ['gartic', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['garticphone', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+]);
+
+const MAX_ACTIVE_RUNS = 5000;
 
 interface ActiveRun {
   runId: string;
@@ -79,9 +81,15 @@ function verifyRunToken(
 }
 
 function pruneExpiredRuns(now: number): void {
-  if (activeRuns.size < 200) return;
-  for (const [id, run] of activeRuns) {
-    if (now - run.startedAt > RUN_TTL_MS) activeRuns.delete(id);
+  if (activeRuns.size >= 200) {
+    for (const [id, run] of activeRuns) {
+      if (now - run.startedAt > RUN_TTL_MS) activeRuns.delete(id);
+    }
+  }
+  while (activeRuns.size >= MAX_ACTIVE_RUNS) {
+    const oldestKey = activeRuns.keys().next().value;
+    if (oldestKey === undefined) break;
+    activeRuns.delete(oldestKey);
   }
 }
 
@@ -131,7 +139,7 @@ export async function activityRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: authenticate },
     async (request, reply) => {
       const gameId = typeof request.body?.gameId === 'string' ? request.body.gameId : '';
-      if (!GAME_SCORE_LIMITS[gameId]) {
+      if (!GAME_SCORE_LIMITS.has(gameId)) {
         return sendError(reply, 400, 'validation_failed');
       }
 
@@ -163,7 +171,7 @@ export async function activityRoutes(app: FastifyInstance): Promise<void> {
       const rawScore = request.body?.score;
       const runToken = typeof request.body?.runToken === 'string' ? request.body.runToken : '';
 
-      const limit = GAME_SCORE_LIMITS[gameId];
+      const limit = GAME_SCORE_LIMITS.get(gameId);
       if (!limit || typeof rawScore !== 'number' || !Number.isInteger(rawScore) || rawScore <= 0) {
         return sendError(reply, 400, 'validation_failed');
       }
@@ -253,7 +261,7 @@ export async function activityRoutes(app: FastifyInstance): Promise<void> {
       ensureActivityScoreTables(db);
       const monthKey = currentMonthKey();
       const filterGameId =
-        typeof request.query?.gameId === 'string' && GAME_SCORE_LIMITS[request.query.gameId]
+        typeof request.query?.gameId === 'string' && GAME_SCORE_LIMITS.has(request.query.gameId)
           ? request.query.gameId
           : null;
 
@@ -304,8 +312,12 @@ export async function activityRoutes(app: FastifyInstance): Promise<void> {
       ) as LeaderboardDbRow[];
 
       const groupByGame = (rows: LeaderboardDbRow[]) => {
-        const out: Record<string, Array<{ userId: string; userName: string; avatar: string | null; score: number; achievedAt: number }>> = {};
+        const out = Object.create(null) as Record<
+          string,
+          Array<{ userId: string; userName: string; avatar: string | null; score: number; achievedAt: number }>
+        >;
         for (const r of rows) {
+          if (!GAME_SCORE_LIMITS.has(r.gameId)) continue;
           const list = out[r.gameId] ?? [];
           if (list.length < 15) {
             list.push({

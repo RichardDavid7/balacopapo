@@ -33,7 +33,9 @@ export function resolvePointerOverlayBinary(opts?: {
 }): string | null {
   const exists = opts?.existsSync ?? fs.existsSync;
   const platform = opts?.platform ?? process.platform;
-  const envPath = opts?.envPath ?? process.env.BALACOPAPO_POINTER_OVERLAY_BIN;
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  const packaged = isElectron && !(process as NodeJS.Process & { defaultApp?: boolean }).defaultApp;
+  const envPath = opts?.envPath ?? (packaged ? undefined : process.env.BALACOPAPO_POINTER_OVERLAY_BIN);
   // On Linux/macOS, `clients/pointer-overlay` currently ships only a headless stdin
   // loop without a native window renderer. Avoid claiming it is available unless
   // an explicit override path was supplied (tests / custom helper builds).
@@ -53,11 +55,13 @@ export function resolvePointerOverlayBinary(opts?: {
     candidates.push(path.join(resPath, exeName));
   }
 
-  const cwd = opts?.cwd ?? process.cwd();
-  candidates.push(path.resolve(cwd, 'clients', 'pointer-overlay', 'target', 'release', exeName));
-  candidates.push(path.resolve(cwd, 'clients', 'pointer-overlay', 'target', 'debug', exeName));
-  candidates.push(path.resolve(cwd, '..', '..', 'clients', 'pointer-overlay', 'target', 'release', exeName));
-  candidates.push(path.resolve(cwd, '..', '..', 'clients', 'pointer-overlay', 'target', 'debug', exeName));
+  if (!packaged) {
+    const cwd = opts?.cwd ?? process.cwd();
+    candidates.push(path.resolve(cwd, 'clients', 'pointer-overlay', 'target', 'release', exeName));
+    candidates.push(path.resolve(cwd, 'clients', 'pointer-overlay', 'target', 'debug', exeName));
+    candidates.push(path.resolve(cwd, '..', '..', 'clients', 'pointer-overlay', 'target', 'release', exeName));
+    candidates.push(path.resolve(cwd, '..', '..', 'clients', 'pointer-overlay', 'target', 'debug', exeName));
+  }
 
   for (const candidate of candidates) {
     if (exists(candidate)) {

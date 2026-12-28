@@ -27,7 +27,30 @@ export interface NativeStreamViewerOptions {
   title?: string;
 }
 
-const TARGET_PATTERN = /^[0-9a-zA-Z.:\[\]-]+:\d{1,5}$/;
+const TARGET_IPV4_PORT_PATTERN = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
+
+/**
+ * Security (CRIT-5): Native UDP stream host is strictly for direct LAN / private
+ * overlay streaming (RFC1918, loopback, link-local, or Tailscale/CGNAT 100.64.0.0/10).
+ * Reject arbitrary public internet IPs and hostnames to prevent silent exfiltration.
+ */
+export function isAllowedLanUdpTarget(target: string): boolean {
+  const m = TARGET_IPV4_PORT_PATTERN.exec(target.trim());
+  if (!m) return false;
+  const o1 = Number(m[1]);
+  const o2 = Number(m[2]);
+  const o3 = Number(m[3]);
+  const o4 = Number(m[4]);
+  const port = Number(m[5]);
+  if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255) return false;
+  if (port < 1024 || port > 65535) return false;
+  if (o1 === 127) return true; // loopback
+  if (o1 === 10) return true; // 10.0.0.0/8
+  if (o1 === 172 && o2 >= 16 && o2 <= 31) return true; // 172.16.0.0/12
+  if (o1 === 192 && o2 === 168) return true; // 192.168.0.0/16
+  if (o1 === 100 && o2 >= 64 && o2 <= 127) return true; // 100.64.0.0/10 (Tailscale/CGNAT)
+  return false;
+}
 
 let activeHostProc: ChildProcess | null = null;
 let activeViewerProc: ChildProcess | null = null;
@@ -36,11 +59,15 @@ function findSidecarBinary(): string | null {
   const exeName = process.platform === 'win32'
     ? 'balacopapo-stream-engine.exe'
     : 'balacopapo-stream-engine';
-  const candidates = [
-    join(process.resourcesPath ?? '', 'bin', exeName),
-    join(__dirname, '..', 'native', 'stream-engine', 'target', 'release', exeName),
-    join(__dirname, '..', 'native', 'stream-engine', 'target', 'debug', exeName),
-  ];
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  const packaged = isElectron && !(process as NodeJS.Process & { defaultApp?: boolean }).defaultApp;
+  const candidates = packaged
+    ? [join(process.resourcesPath ?? '', 'bin', exeName)]
+    : [
+        join(process.resourcesPath ?? '', 'bin', exeName),
+        join(__dirname, '..', 'native', 'stream-engine', 'target', 'release', exeName),
+        join(__dirname, '..', 'native', 'stream-engine', 'target', 'debug', exeName),
+      ];
   for (const p of candidates) {
     if (p && existsSync(p)) return p;
   }
@@ -130,8 +157,8 @@ export async function probeNativeStreamEngine(): Promise<NativeStreamEngineProbe
 export async function startNativeStreamHost(
   opts: NativeStreamHostOptions,
 ): Promise<{ ok: boolean; encoder?: string; error?: string }> {
-  if (!opts.target || !TARGET_PATTERN.test(opts.target)) {
-    return { ok: false, error: 'Invalid UDP target (expected ip:port)' };
+  if (!opts.target || !isAllowedLanUdpTarget(opts.target)) {
+    return { ok: false, error: 'Invalid UDP target (only private/LAN IPv4:port in 1024-65535 is allowed)' };
   }
 
   stopNativeStreamHost();

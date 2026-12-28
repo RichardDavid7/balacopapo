@@ -58,6 +58,15 @@ interface PendingLoginTicket {
   expiresAt: number;
 }
 
+interface PendingHandoffConfirmation {
+  handoffId: string;
+  userId: string;
+  username: string;
+  redirect: string;
+  csrfToken: string;
+  expiresAt: number;
+}
+
 interface CachedDiscovery {
   doc: OidcDiscoveryDoc;
   expiresAt: number;
@@ -74,7 +83,9 @@ const AUTH_STATE_TTL_MS = 5 * 60 * 1000;
 const LINK_TOKEN_TTL_MS = 15 * 60 * 1000;
 const LOGIN_TICKET_TTL_MS = 60 * 1000;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
+const HANDOFF_CONFIRM_TTL_MS = 3 * 60 * 1000;
 const MAX_PENDING_HANDOFFS = 500;
+const MAX_PENDING_MAP_ENTRIES = 2000;
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
 const discoveryCache = new Map<string, CachedDiscovery>();
@@ -83,6 +94,15 @@ const pendingStates = new Map<string, PendingAuthState>();
 const pendingLinkTokens = new Map<string, PendingLinkToken>();
 const pendingLoginTickets = new Map<string, PendingLoginTicket>();
 const pendingHandoffs = new Map<string, PendingOidcHandoff>();
+const pendingHandoffConfirmations = new Map<string, PendingHandoffConfirmation>();
+
+function evictOldestIfFull<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 export function normalizeIssuer(url: string): string {
   return url.trim().replace(/\/+$/, '');
@@ -120,6 +140,9 @@ function sweepExpired(): void {
   for (const [k, v] of pendingHandoffs) {
     if (v.expiresAt <= now) pendingHandoffs.delete(k);
   }
+  for (const [k, v] of pendingHandoffConfirmations) {
+    if (v.expiresAt <= now) pendingHandoffConfirmations.delete(k);
+  }
 }
 
 export function createOidcAuthState(opts: {
@@ -129,11 +152,16 @@ export function createOidcAuthState(opts: {
   handoffId?: string | null;
 }): { state: string; nonce: string; codeChallenge: string } {
   sweepExpired();
+  evictOldestIfFull(pendingStates, MAX_PENDING_MAP_ENTRIES);
   const state = crypto.randomBytes(24).toString('base64url');
   const nonce = crypto.randomBytes(24).toString('base64url');
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-  const safeRedirect = opts.redirect && opts.redirect.startsWith('/') && !opts.redirect.startsWith('//')
+  const safeRedirect =
+    opts.redirect
+    && opts.redirect.startsWith('/')
+    && !opts.redirect.startsWith('//')
+    && !opts.redirect.includes('\\')
     ? opts.redirect
     : '/channels/@me';
 
@@ -161,6 +189,7 @@ export function consumeOidcAuthState(state: string): PendingAuthState | null {
 
 export function createAdminOidcLinkToken(userId: string): { token: string; expiresAt: number } {
   sweepExpired();
+  evictOldestIfFull(pendingLinkTokens, MAX_PENDING_MAP_ENTRIES);
   const token = crypto.randomBytes(24).toString('base64url');
   const expiresAt = Date.now() + LINK_TOKEN_TTL_MS;
   pendingLinkTokens.set(token, { userId, expiresAt });
@@ -178,12 +207,59 @@ export function consumeAdminOidcLinkToken(token: string): string | null {
 
 export function createOidcLoginTicket(userId: string): string {
   sweepExpired();
+  evictOldestIfFull(pendingLoginTickets, MAX_PENDING_MAP_ENTRIES);
   const ticket = crypto.randomBytes(32).toString('base64url');
   pendingLoginTickets.set(ticket, {
     userId,
     expiresAt: Date.now() + LOGIN_TICKET_TTL_MS,
   });
   return ticket;
+}
+
+export function createOidcHandoffConfirmation(opts: {
+  handoffId: string;
+  userId: string;
+  username: string;
+  redirect: string;
+}): { confirmToken: string; csrfToken: string } {
+  sweepExpired();
+  evictOldestIfFull(pendingHandoffConfirmations, MAX_PENDING_HANDOFFS);
+  const confirmToken = crypto.randomBytes(24).toString('base64url');
+  const csrfToken = crypto.randomBytes(24).toString('base64url');
+  pendingHandoffConfirmations.set(confirmToken, {
+    handoffId: opts.handoffId,
+    userId: opts.userId,
+    username: opts.username,
+    redirect: opts.redirect,
+    csrfToken,
+    expiresAt: Date.now() + HANDOFF_CONFIRM_TTL_MS,
+  });
+  return { confirmToken, csrfToken };
+}
+
+export function consumeOidcHandoffConfirmation(
+  confirmToken: string,
+  csrfCookie: string | null | undefined,
+): { handoffId: string; userId: string; username: string; redirect: string } | null {
+  sweepExpired();
+  if (!confirmToken || !csrfCookie) return null;
+  const entry = pendingHandoffConfirmations.get(confirmToken);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    pendingHandoffConfirmations.delete(confirmToken);
+    return null;
+  }
+  const expected = Buffer.from(entry.csrfToken, 'utf8');
+  const actual = Buffer.from(csrfCookie, 'utf8');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    return null;
+  }
+  pendingHandoffConfirmations.delete(confirmToken);
+  return {
+    handoffId: entry.handoffId,
+    userId: entry.userId,
+    username: entry.username,
+    redirect: entry.redirect,
+  };
 }
 
 export function consumeOidcLoginTicket(ticket: string): string | null {

@@ -213,9 +213,10 @@ export async function exploreRoutes(app: FastifyInstance): Promise<void> {
     const params: (string | number)[] = [];
 
     if (q) {
-      const likePattern = `%${q}%`;
-      querySql += ` AND (s.name LIKE ? COLLATE NOCASE OR s.description LIKE ? COLLATE NOCASE)`;
-      countSql += ` AND (s.name LIKE ? COLLATE NOCASE OR s.description LIKE ? COLLATE NOCASE)`;
+      const escapedQ = q.slice(0, 100).replace(/[\\%_]/g, '\\$&');
+      const likePattern = `%${escapedQ}%`;
+      querySql += ` AND (s.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.description LIKE ? ESCAPE '\\' COLLATE NOCASE)`;
+      countSql += ` AND (s.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR s.description LIKE ? ESCAPE '\\' COLLATE NOCASE)`;
       params.push(likePattern, likePattern);
     }
 

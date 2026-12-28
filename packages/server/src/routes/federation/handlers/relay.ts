@@ -61,20 +61,26 @@ export function registerRelayRoutes(app: FastifyInstance): void {
         return reply.code(400).send({ error: 'Invalid request: homeUserId, homeInstance, and mode (soft|full) required', statusCode: 400 });
       }
 
-      // 3. Resolve the live (non-deleted) federated user.
-      // Must filter isDeleted=0: after a prior deletion + re-federation,
-      // multiple records share the same homeUserId (one deleted, one live).
-      const user = db.select().from(schema.users)
+      // 3. Resolve the live (non-deleted) federated user homed at the signing peer.
+      // Must filter isDeleted=0 AND match homeInstance domain: homeUserId is only
+      // unique within an instance, so querying .get() by homeUserId alone can pick
+      // a user from a different instance or let a rogue peer collide with another.
+      const peerDomain = extractDomain(peer.origin);
+      const candidates = db.select().from(schema.users)
         .where(and(eq(schema.users.homeUserId, homeUserId), eq(schema.users.isDeleted, 0)))
-        .get();
+        .all();
 
       // Idempotent: no live user means already deleted or never existed
-      if (!user) {
+      if (candidates.length === 0) {
         return reply.code(200).send({ success: true });
       }
 
+      const user = candidates.find(
+        (c) => c.homeInstance && extractDomain(c.homeInstance) === peerDomain,
+      );
+
       // 4. Attribution guard: only the user's home instance can delete them
-      if (!user.homeInstance || extractDomain(user.homeInstance) !== extractDomain(peer.origin)) {
+      if (!user) {
         return reply.code(403).send({ error: 'Attribution mismatch: you can only delete users from your own instance', statusCode: 403 });
       }
 

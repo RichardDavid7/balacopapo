@@ -5,6 +5,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useTransferStore } from '../../stores/transferStore';
 import { Tooltip } from '../ui/Tooltip';
 import { useFormatters } from '../../i18n/formatters';
+import { sanitizeImageSrc } from '../../utils/safeUrl';
 
 interface AttachmentRendererProps {
   attachment: Attachment;
@@ -46,8 +47,9 @@ const BROWSER_SUPPORTS_HEVC: boolean = (() => {
  * exported so right-click menus can use it without duplicating the rule.
  */
 export function attUrlOf(filename: string): string {
-  if (filename.startsWith('http') || filename.startsWith('/')) return filename;
-  return `/api/uploads/${filename}`;
+  const safe = sanitizeImageSrc(filename, { allowBlob: false });
+  if (safe) return safe;
+  return `/api/uploads/${encodeURIComponent(filename)}`;
 }
 
 interface VideoAttachmentProps {

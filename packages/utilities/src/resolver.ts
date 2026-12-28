@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import type { MusicTrack } from '@backspace/shared';
 import type { AudioCache } from './cache.js';
@@ -118,6 +120,73 @@ export function assertSafeRemoteUrl(
   return trimmed;
 }
 
+function isPrivateResolvedIp(ip: string): boolean {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (clean.startsWith('::ffff:')) {
+    return isPrivateResolvedIp(clean.slice('::ffff:'.length));
+  }
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts as [number, number, number, number];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(clean)) {
+    if (clean === '::' || clean === '::1') return true;
+    if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true;
+    if (clean.startsWith('ff')) return true;
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Security (HIGH-U1): Async DNS check complementing `assertSafeRemoteUrl`.
+ * Resolves all A/AAAA records and rejects if ANY record points to loopback,
+ * RFC1918, link-local, CGNAT, or ULA (unless the origin is explicitly allowlisted).
+ */
+export async function assertSafeRemoteUrlAsync(
+  raw: string,
+  allowedOrigins?: string | Set<string> | null,
+): Promise<string> {
+  const safe = assertSafeRemoteUrl(raw, allowedOrigins);
+  const parsed = new URL(safe);
+  const originAllowed =
+    typeof allowedOrigins === 'string'
+      ? parsed.origin === allowedOrigins
+      : allowedOrigins instanceof Set
+        ? allowedOrigins.has(parsed.origin)
+        : false;
+  if (originAllowed) return safe;
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isPrivateResolvedIp(host)) throw new Error('Host interno bloqueado');
+    return safe;
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    const rawLookup = await dns.promises.lookup(host, { all: true }) as
+      | Array<{ address: string }>
+      | { address: string };
+    resolved = Array.isArray(rawLookup) ? rawLookup : [rawLookup];
+  } catch {
+    throw new Error('Falha ao resolver DNS do host remoto');
+  }
+  if (resolved.length === 0 || resolved.some((r) => isPrivateResolvedIp(r.address))) {
+    throw new Error('Host interno bloqueado');
+  }
+  return safe;
+}
+
 export class TrackResolver {
   private readonly inflight = new Map<string, Promise<ResolvedAudio>>();
 
@@ -181,7 +250,7 @@ export class TrackResolver {
       if (resolvedPath.startsWith(`${cacheRoot}${path.sep}`)) {
         return { input: resolvedPath };
       }
-      return { input: assertSafeRemoteUrl(track.url, allowedOrigins) };
+      return { input: await assertSafeRemoteUrlAsync(track.url, allowedOrigins) };
     }
 
     let targetInput: string;
@@ -192,7 +261,7 @@ export class TrackResolver {
       }
       targetInput = rawUrl;
     } else {
-      targetInput = assertSafeRemoteUrl(rawUrl);
+      targetInput = await assertSafeRemoteUrlAsync(rawUrl);
     }
 
     const key = cacheKey(targetInput);

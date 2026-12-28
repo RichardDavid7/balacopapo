@@ -88,20 +88,37 @@ class SoundboardAudioPlayer(
     private fun downloadToCache(fullUrl: String, target: File?): File? {
         if (target == null) return null
         return runCatching {
-            val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(fullUrl)
+            if (parsed.protocol != "https" && parsed.protocol != "http") return@runCatching null
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5_000
                 readTimeout = 10_000
-                instanceFollowRedirects = true
+                // Security (MED-23): Disable automatic redirects to prevent cross-origin SSRF/redirect abuse.
+                instanceFollowRedirects = false
             }
             try {
                 if (conn.responseCode !in 200..299) return@runCatching null
+                val maxSingleFileBytes = 5L * 1024L * 1024L
+                val declaredLen = conn.contentLengthLong
+                if (declaredLen > maxSingleFileBytes) return@runCatching null
                 val tmp = File(target.parentFile, "${target.name}.tmp")
+                var totalRead = 0L
+                val buffer = ByteArray(8192)
                 conn.inputStream.use { input ->
                     tmp.outputStream().use { out ->
-                        input.copyTo(out)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            totalRead += read
+                            if (totalRead > maxSingleFileBytes) {
+                                tmp.delete()
+                                return@runCatching null
+                            }
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
-                if (tmp.length() > 0L) {
+                if (totalRead > 0L) {
                     if (target.exists()) target.delete()
                     if (tmp.renameTo(target)) {
                         trimCacheLru()

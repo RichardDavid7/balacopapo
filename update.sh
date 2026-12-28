@@ -149,7 +149,7 @@ success "Compose project and running container found"
 # update has to move, and step 9 is the only check that catches a container that
 # comes up healthy while still running the old code.
 running_version() {
-  $DOCKER exec "$CONTAINER" node -e '
+  $DOCKER exec -u node "$CONTAINER" node -e '
     const port = process.env.PORT || 3000;
     fetch("http://localhost:" + port + "/api/instance/info")
       .then((r) => r.json())

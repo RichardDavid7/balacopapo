@@ -16,7 +16,7 @@ export interface SnapshotInfo {
 const REASONS: SnapshotReason[] = ['pre-migration', 'scheduled', 'manual'];
 
 function ensureDir(): string {
-  fs.mkdirSync(config.backup.dir, { recursive: true });
+  fs.mkdirSync(config.backup.dir, { recursive: true, mode: 0o700 });
   return config.backup.dir;
 }
 
@@ -39,6 +39,11 @@ export function createSnapshot(db: Database.Database, reason: SnapshotReason): s
     file = path.join(dir, `backspace-${ts}-${String(n).padStart(3, '0')}-${reason}.db`);
   }
   db.prepare('VACUUM INTO ?').run(file);
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Non-POSIX filesystems (e.g. Windows) may ignore chmod
+  }
   runOffsite(file);
   return file;
 }

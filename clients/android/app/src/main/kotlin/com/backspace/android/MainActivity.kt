@@ -245,12 +245,13 @@ private fun BackspaceRootApp(
             onConsumeDeepLink()
             return@LaunchedEffect
         }
+        val safeIdRegex = Regex("^[A-Za-z0-9_-]{1,64}$")
         when (uri.host) {
             "join" -> {
                 val code = uri.pathSegments.firstOrNull()?.trim().orEmpty()
                 val active = session
                 onConsumeDeepLink()
-                if (code.isBlank()) return@LaunchedEffect
+                if (code.isBlank() || !safeIdRegex.matches(code)) return@LaunchedEffect
                 if (active != null) {
                     val preview = runCatching {
                         container.restClient.getInvitePreview(active.instanceUrl, code)
@@ -267,7 +268,9 @@ private fun BackspaceRootApp(
             }
             "auth" -> {
                 val ticket = uri.getQueryParameter("oidc_ticket")?.trim()
-                if (!ticket.isNullOrBlank()) {
+                // Security (HIGH-A1): Only accept OIDC callback tickets when not already signed in
+                // and matching expected base64url ticket shape to prevent Login CSRF session overwrite.
+                if (session == null && !ticket.isNullOrBlank() && Regex("^[A-Za-z0-9_-]{16,128}$").matches(ticket)) {
                     pendingOidcTicket = ticket
                 }
                 onConsumeDeepLink()
@@ -275,18 +278,19 @@ private fun BackspaceRootApp(
             "open" -> {
                 val segments = uri.pathSegments
                 val kind = segments.getOrNull(0)
-                val targetId = segments.getOrNull(1)?.let { Uri.decode(it) }.orEmpty()
-                val titleArg = segments.getOrNull(2)?.let { Uri.decode(it) }.orEmpty()
+                val targetId = segments.getOrNull(1)?.let { Uri.decode(it) }?.trim().orEmpty()
+                val rawTitle = segments.getOrNull(2)?.let { Uri.decode(it) }.orEmpty()
+                val safeTitle = rawTitle.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim().take(80)
                 onConsumeDeepLink()
                 if (session != null) {
                     when (kind) {
-                        "dm" -> if (targetId.isNotBlank()) {
+                        "dm" -> if (safeIdRegex.matches(targetId)) {
                             homeTab = 2
-                            navController.navigate("dm/$targetId/${Uri.encode(titleArg.ifBlank { "DM" })}")
+                            navController.navigate("dm/$targetId/${Uri.encode(safeTitle.ifBlank { "DM" })}")
                         }
-                        "channel" -> if (targetId.isNotBlank()) {
+                        "channel" -> if (safeIdRegex.matches(targetId)) {
                             homeTab = 1
-                            navController.navigate("chat/$targetId/${Uri.encode(titleArg.ifBlank { "canal" })}")
+                            navController.navigate("chat/$targetId/${Uri.encode(safeTitle.ifBlank { "canal" })}")
                         }
                         "voice" -> {
                             navController.navigate("voice") {

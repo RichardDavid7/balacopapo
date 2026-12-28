@@ -48,7 +48,6 @@
                 <data android:scheme="balacopapo" android:host="join" />
                 <data android:scheme="balacopapo" android:host="channel" />
                 <data android:scheme="balacopapo" android:host="auth" />
-                <data android:scheme="balacopapo" android:host="open" />
             </intent-filter>
         </activity>
 

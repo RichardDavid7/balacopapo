@@ -180,12 +180,14 @@ export async function auditLogRoutes(app: FastifyInstance): Promise<void> {
         if (entry.targetType === 'channel' && entry.targetId && !canSeeChannel(entry.targetId)) {
           return false;
         }
-        const metaChannelId =
-          entry.metadata && typeof entry.metadata.channelId === 'string'
-            ? entry.metadata.channelId
-            : null;
-        if (metaChannelId && !canSeeChannel(metaChannelId)) {
-          return false;
+        const meta = entry.metadata;
+        if (meta) {
+          for (const key of ['channelId', 'fromChannelId', 'toChannelId'] as const) {
+            const cid = meta[key];
+            if (typeof cid === 'string' && cid.length > 0 && !canSeeChannel(cid)) {
+              return false;
+            }
+          }
         }
         return true;
       });

@@ -4,6 +4,7 @@ import { GenericEmbed } from './embeds/GenericEmbed';
 import { VideoEmbed } from './embeds/VideoEmbed';
 import { ImageEmbed } from './embeds/ImageEmbed';
 import { RichEmbed } from './embeds/RichEmbed';
+import { sanitizeHttpUrl } from '../../utils/safeExternalUrl';
 
 interface EmbedRendererProps {
   embed: Embed;
@@ -19,12 +20,14 @@ export function EmbedRenderer({ embed }: EmbedRendererProps) {
       // i18n-check: allow-literal (switch/case punctuation between JSX returns, not text)
       return <ImageEmbed embed={embed} />;
 
-    case 'audio':
+    case 'audio': {
+      const safeAudioUrl = sanitizeHttpUrl(embed.url);
+      if (!safeAudioUrl) return null;
       return (
         <div className="mt-2 max-w-[400px] bg-surface-channel rounded-[4px] border-l-4 border-border-hard p-3">
           {embed.title && (
             <a
-              href={embed.url}
+              href={safeAudioUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-[14px] text-sky-400 font-semibold hover:underline block mb-2 truncate"
@@ -33,13 +36,14 @@ export function EmbedRenderer({ embed }: EmbedRendererProps) {
             </a>
           )}
           <audio
-            src={embed.url}
+            src={safeAudioUrl}
             controls
             preload="metadata"
             className="w-full"
           />
         </div>
       );
+    }
 
     case 'rich':
       // i18n-check: allow-literal (switch/case punctuation between JSX returns, not text)

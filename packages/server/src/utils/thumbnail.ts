@@ -9,6 +9,7 @@ const execFile = promisify(execFileCb);
 const FFMPEG_TIMEOUT = 10_000; // 10 seconds
 const JXL_FFMPEG_TIMEOUT = 15_000;
 const JXL_HEAD_READ_BYTES = 4096;
+const SHARP_LIMIT_INPUT_PIXELS = 50_000_000; // 50 MP cap against decompression bombs
 
 let ffmpegAvailable: boolean | null = null;
 
@@ -105,7 +106,7 @@ export async function resizeProfileImage(
 
   try {
     const inputBuf = await fs.promises.readFile(filepath);
-    const metadata = await sharp(inputBuf, { animated: true }).metadata();
+    const metadata = await sharp(inputBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).metadata();
     const width = metadata.width;
     const frameHeight = metadata.pageHeight ?? metadata.height;
     if (!width || !frameHeight) return;
@@ -117,7 +118,7 @@ export async function resizeProfileImage(
       if (type === 'avatar' || type === 'icon') {
         if (width <= maxDim && frameHeight <= maxDim && width === frameHeight) return;
         const target = Math.min(maxDim, Math.min(width, frameHeight));
-        pipeline = sharp(inputBuf, { animated: true }).resize({
+        pipeline = sharp(inputBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
           width: target,
           height: target,
           fit: 'cover',
@@ -125,7 +126,7 @@ export async function resizeProfileImage(
         });
       } else {
         if (width <= maxDim) return;
-        pipeline = sharp(inputBuf, { animated: true }).resize({
+        pipeline = sharp(inputBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
           width: maxDim,
           withoutEnlargement: true,
         });
@@ -150,8 +151,8 @@ export async function resizeProfileImage(
     if (!needsResize && !hasExifRotation) return;
 
     const staticPipeline = type === 'banner'
-      ? sharp(inputBuf).rotate().resize({ width: maxDim, withoutEnlargement: true })
-      : sharp(inputBuf).rotate().resize({
+      ? sharp(inputBuf, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).rotate().resize({ width: maxDim, withoutEnlargement: true })
+      : sharp(inputBuf, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).rotate().resize({
         width: maxDim,
         height: maxDim,
         fit: 'inside',
@@ -251,7 +252,7 @@ export async function finalizeProfileImage(
             const resizeOpts = type === 'banner'
               ? { width: maxDim, withoutEnlargement: true }
               : { width: maxDim, height: maxDim, fit: 'cover' as const, withoutEnlargement: true };
-            await sharp(pngBuf)
+            await sharp(pngBuf, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
               .rotate()
               .resize(resizeOpts)
               .webp({ quality: 92, effort: 5, smartSubsample: true })
@@ -269,7 +270,7 @@ export async function finalizeProfileImage(
 
   try {
     const initialBuf = await fs.promises.readFile(srcPath);
-    const meta = await sharp(initialBuf, { animated: true }).metadata();
+    const meta = await sharp(initialBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).metadata();
     const isMultiPage = (meta.pages ?? 1) > 1;
     const isApng = !isMultiPage && (ext === '.png' || ext === '.apng') && await isAnimatedPngFile(srcPath);
 
@@ -297,7 +298,7 @@ export async function finalizeProfileImage(
 
           if (isMultiPage) {
             const resizedBuf = await fs.promises.readFile(srcPath);
-            await sharp(resizedBuf, { animated: true })
+            await sharp(resizedBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
               .webp({ quality: 92, effort: 4, loop: 0 })
               .toFile(tmpCompatPath);
           } else if (codecs.hasLibWebpAnim) {
@@ -348,7 +349,7 @@ export async function finalizeProfileImage(
         const resizeOpts = type === 'banner'
           ? { width: maxDim, withoutEnlargement: true }
           : { width: maxDim, height: maxDim, fit: 'inside' as const, withoutEnlargement: true };
-        await sharp(resizedBuf)
+        await sharp(resizedBuf, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
           .rotate()
           .resize(resizeOpts)
           .webp({ quality: 92, effort: 5, smartSubsample: true })
@@ -471,7 +472,7 @@ export async function generateThumbnail(
 
       // Always generate a universal WebP preview for JXL even when width <= 800,
       // because stock Electron/Chromium relies on _thumb.webp for inline & lightbox display.
-      await sharp(pngBuf)
+      await sharp(pngBuf, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
         .rotate()
         .resize({ width: JXL_PREVIEW_MAX_WIDTH, withoutEnlargement: true })
         .webp({ quality: JXL_PREVIEW_QUALITY, effort: 5, smartSubsample: true })
@@ -485,7 +486,7 @@ export async function generateThumbnail(
   }
 
   try {
-    const image = sharp(originalPath);
+    const image = sharp(originalPath, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS });
     const metadata = await image.metadata();
     const oriented = getOrientedDimensions(metadata);
 
@@ -506,7 +507,7 @@ export async function generateThumbnail(
     // Auto-orient pixels from EXIF Orientation before resizing, because Sharp
     // strips EXIF metadata when writing WebP — without .rotate(), portrait
     // camera photos render sideways in chat previews until opened full-size.
-    await sharp(originalPath)
+    await sharp(originalPath, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
       .rotate()
       .resize({ width: THUMBNAIL_MAX_WIDTH, withoutEnlargement: true })
       .webp(WEBP_THUMBNAIL_OPTIONS)
@@ -574,7 +575,7 @@ export async function probeImageDimensions(
   }
 
   try {
-    const metadata = await sharp(filepath).metadata();
+    const metadata = await sharp(filepath, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).metadata();
     return getOrientedDimensions(metadata);
   } catch {
     return null;
@@ -678,7 +679,7 @@ export async function generateVideoThumbnail(
     if (!frameBuffer) return null;
 
     // Read the frame's actual dimensions (rotation-corrected by ffmpeg)
-    const frameImage = sharp(frameBuffer);
+    const frameImage = sharp(frameBuffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS });
     const frameMeta = await frameImage.metadata();
     if (!frameMeta.width || !frameMeta.height) return null;
 
@@ -690,7 +691,7 @@ export async function generateVideoThumbnail(
     const thumbName = thumbFilename(originalFilename);
     const thumbPath = path.join(uploadDir, thumbName);
 
-    await sharp(frameBuffer)
+    await sharp(frameBuffer, { limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
       .resize({ width: THUMBNAIL_MAX_WIDTH, withoutEnlargement: true })
       .webp(WEBP_THUMBNAIL_OPTIONS)
       .toFile(thumbPath);

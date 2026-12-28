@@ -2,7 +2,7 @@ import path from 'node:path';
 import { getDb, schema } from '../../../db/index.js';
 import { authenticate, requireAdmin } from '../../../utils/auth.js';
 import { parseFederationHeaders, verifyPeerSignature } from '../../../utils/federationAuth.js';
-import { getInstanceId } from '../../../utils/federationEpoch.js';
+import { getInstanceId, probeEpoch } from '../../../utils/federationEpoch.js';
 import { markPeerReset } from '../../../utils/federationReset.js';
 import { claimAdminHandshake, isHandshakeInFlight, releaseAdminHandshake } from '../../../utils/federationPeering.js';
 import { decideInboundHandshake, insertPeer, transitionPeer } from '../../../utils/federationPeerState.js';
@@ -160,13 +160,20 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
       if (!rawOrigin || typeof rawOrigin !== 'string') {
         return reply.code(400).send({ error: 'sourceOrigin is required', statusCode: 400 });
       }
-      if (!hmacSecret || typeof hmacSecret !== 'string') {
+      if (!hmacSecret || typeof hmacSecret !== 'string' || !hmacSecret.trim() || hmacSecret.length > 512) {
         return reply.code(400).send({ error: 'hmacSecret is required', statusCode: 400 });
+      }
+      if (reqInstanceId !== undefined && (typeof reqInstanceId !== 'string' || reqInstanceId.length > 128)) {
+        return reply.code(400).send({ error: 'instanceId is invalid', statusCode: 400 });
       }
 
       const sourceOrigin = validateOrigin(rawOrigin);
       if (!sourceOrigin) {
         return reply.code(400).send({ error: 'sourceOrigin must be a valid HTTPS URL (HTTP is only allowed for localhost)', statusCode: 400 });
+      }
+      const ourOrigin = resolveLocalOrigin();
+      if (sourceOrigin === ourOrigin) {
+        return reply.code(400).send({ error: 'Cannot peer with yourself', statusCode: 400 });
       }
 
       const db = getDb();
@@ -253,11 +260,17 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
           // We hold an established peering for the caller (active, unreachable
           // or needs_attention) and do not adopt a secret from an unauthenticated
           // request over it. Reported honestly (409) so the initiator never
-          // activates on a secret we did not take. Detection only: a different
-          // epoch means a new incarnation on that domain (markPeerReset routes
-          // the row to needs_attention and journals it; it never re-keys).
+          // activates on a secret we did not take.
+          // Security (HIGH-S7): before letting an unauthenticated mismatched
+          // `reqInstanceId` mark an active peer as reset (`needs_attention`),
+          // probe the real peer with our existing secret. If the real peer still
+          // verifies with its baseline epoch, this request is a spoofed kill-switch
+          // attempt and must NOT disrupt the active peering.
           if (existing && reqInstanceId && existing.peerInstanceId && reqInstanceId !== existing.peerInstanceId) {
-            markPeerReset(existing.id, sourceOrigin, existing.peerInstanceId, reqInstanceId);
+            const liveProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret: existing.hmacSecret });
+            if (!(liveProbe.kind === 'verified' && liveProbe.instanceId === existing.peerInstanceId)) {
+              markPeerReset(existing.id, sourceOrigin, existing.peerInstanceId, reqInstanceId);
+            }
           }
           return reply.code(409).send({
             accepted: false,

@@ -77,13 +77,32 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
     if (!success) return new Response(null, { status: 429 });
   }
 
-  // The body is read in full and measured afterwards, so a lying or absent
-  // Content-Length changes nothing. This is the cheap check, over UTF-16 code
-  // units, and it never over-rejects: a string of N code units encodes to at
-  // least N bytes. `parsePing` then measures the encoded bytes, and that is
-  // the check that decides.
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return new Response(null, { status: 400 });
+  // Security (MED-29): Stream-read with a hard byte cap so oversized payloads
+  // cannot exhaust Worker memory before rejection.
+  let text = '';
+  if (request.body) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          return new Response(null, { status: 400 });
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    text = await request.text();
+    if (text.length > MAX_BODY_BYTES) return new Response(null, { status: 400 });
+  }
 
   const receivedAt = new Date().toISOString();
   const result = parsePing(text, receivedAt.slice(0, 10));

@@ -8,5 +8,5 @@ if ! docker ps --format '{{.Names}}' | grep -q '^backspace$'; then
   exit 1
 fi
 
-docker exec -w /app/packages/server backspace \
+docker exec -u node -w /app/packages/server backspace \
   node --import tsx/esm src/scripts/snapshot.ts

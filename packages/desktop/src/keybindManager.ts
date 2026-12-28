@@ -204,6 +204,59 @@ export interface KeybindManagerOptions {
   findHelperBinary?: () => string | null;
 }
 
+// Security (CRIT-6): Strict allowlist of legitimate voice/overlay keybind actions
+// and hard caps on bindings and watched virtual keys so a compromised renderer
+// cannot turn keybinds-sync into an OS-wide keylogger.
+const ALLOWED_KEYBIND_ACTIONS = new Set([
+  'pushToTalk',
+  'toggleMute',
+  'toggleDeafen',
+  'toggleCamera',
+  'toggleScreenShare',
+  'toggleStreamPointer',
+  'toggleSoundboardMute',
+  'disconnect',
+  'remoteControlKillSwitch',
+]);
+const SOUNDBOARD_ACTION_RE = /^soundboard:[A-Za-z0-9_-]{1,64}$/;
+const MAX_SOUNDBOARD_KEYBINDS = 8;
+const MAX_KEYS_PER_COMBO = 4;
+const MAX_WATCHED_NON_PANIC_VKS = 16;
+
+function sanitizeKeybinds(raw: unknown): KeybindConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: KeybindConfig[] = [];
+  let soundboardCount = 0;
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const kb = entry as Partial<KeybindConfig>;
+    if (typeof kb.actionId !== 'string') continue;
+    const isStandard = ALLOWED_KEYBIND_ACTIONS.has(kb.actionId);
+    const isSoundboard = !isStandard && SOUNDBOARD_ACTION_RE.test(kb.actionId);
+    if (!isStandard && !isSoundboard) continue;
+    if (seen.has(kb.actionId)) continue;
+    if (isSoundboard) {
+      if (soundboardCount >= MAX_SOUNDBOARD_KEYBINDS) continue;
+      soundboardCount += 1;
+    }
+
+    const keys = Array.isArray(kb.keys)
+      ? kb.keys.filter((k): k is number => typeof k === 'number' && Number.isInteger(k)).slice(0, MAX_KEYS_PER_COMBO)
+      : [];
+    const mouseButton =
+      typeof kb.mouseButton === 'number' && Number.isInteger(kb.mouseButton) && kb.mouseButton >= 1 && kb.mouseButton <= 5
+        ? kb.mouseButton
+        : undefined;
+    if (keys.length === 0 && mouseButton === undefined) continue;
+
+    seen.add(kb.actionId);
+    out.push({ actionId: kb.actionId, keys, ...(mouseButton !== undefined ? { mouseButton } : {}) });
+  }
+  return out;
+}
+
 export class KeybindManager {
   private keybinds: KeybindConfig[] = [];
   private pressedKeys = new Set<number>();
@@ -290,19 +343,20 @@ export class KeybindManager {
       this.sendPortalStatus(this.portalStatus);
       return;
     }
-    this.keybinds = keybinds;
+    const sanitized = sanitizeKeybinds(keybinds);
+    this.keybinds = sanitized;
     for (const actionId of this.activeActions) {
-      if (!keybinds.some((kb) => kb.actionId === actionId)) {
+      if (!sanitized.some((kb) => kb.actionId === actionId)) {
         this.sendAction(actionId, false);
         this.activeActions.delete(actionId);
       }
     }
-    if (keybinds.length > 0 && !this.started) {
+    if (sanitized.length > 0 && !this.started) {
       this.start();
-    } else if (keybinds.length > 0 && this.started && this.platform === 'win32') {
+    } else if (sanitized.length > 0 && this.started && this.platform === 'win32') {
       this.syncWinWatchedKeys();
     }
-    if (keybinds.length === 0 && this.started) {
+    if (sanitized.length === 0 && this.started) {
       this.stop();
     }
   }
@@ -412,14 +466,21 @@ export class KeybindManager {
 
   private computeWatchedWinVks(): number[] {
     const vks = new Set<number>(WIN32_PANIC_VKS);
+    const nonPanicVks = new Set<number>();
     for (const kb of this.keybinds) {
       for (const keyHash of kb.keys) {
         const vk = HASH_TO_WIN32_VK.get(keyHash);
-        if (vk !== undefined) vks.add(vk);
+        if (vk !== undefined && !vks.has(vk) && nonPanicVks.size < MAX_WATCHED_NON_PANIC_VKS) {
+          nonPanicVks.add(vk);
+          vks.add(vk);
+        }
       }
       if (kb.mouseButton !== undefined) {
         const mouseVk = MOUSE_BUTTON_TO_WIN32_VK[kb.mouseButton];
-        if (mouseVk !== undefined) vks.add(mouseVk);
+        if (mouseVk !== undefined && !vks.has(mouseVk) && nonPanicVks.size < MAX_WATCHED_NON_PANIC_VKS) {
+          nonPanicVks.add(mouseVk);
+          vks.add(mouseVk);
+        }
       }
     }
     return Array.from(vks).sort((a, b) => a - b);

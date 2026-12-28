@@ -90,6 +90,14 @@ export function GarticPhoneGame() {
         setPhase('draw');
       } else if (p.kind === 'drawing' && typeof p.image === 'string' && typeof p.authorName === 'string') {
         if (typeof p.targetId === 'string' && p.targetId !== userId) return;
+        // Security (MED-14): accept only bounded base64 raster data URLs from DataChannel
+        // so peers cannot force arbitrary external image requests (IP/referrer leak).
+        if (
+          p.image.length > 2_500_000
+          || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(p.image)
+        ) {
+          return;
+        }
         const step: BookStep = {
           type: 'drawing',
           authorId: msg.senderId,
@@ -442,6 +450,7 @@ export function GarticPhoneGame() {
             <img
               src={receivedDrawing}
               alt=""
+              referrerPolicy="no-referrer"
               className="w-full rounded-xl border-2 border-white/15 bg-white shadow-lg"
             />
           )}
@@ -483,6 +492,7 @@ export function GarticPhoneGame() {
                   <img
                     src={step.content}
                     alt=""
+                    referrerPolicy="no-referrer"
                     className="w-full rounded-lg border border-white/10 bg-white"
                   />
                 )}

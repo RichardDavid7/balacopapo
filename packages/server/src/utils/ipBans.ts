@@ -137,7 +137,7 @@ export interface ActiveIpBan {
  */
 export function normalizeClientIp(rawIp: string | undefined | null): string {
   if (!rawIp) return '';
-  let ip = rawIp.trim();
+  let ip = rawIp.trim().toLowerCase();
   if (ip.startsWith('::ffff:')) {
     ip = ip.slice('::ffff:'.length);
   }

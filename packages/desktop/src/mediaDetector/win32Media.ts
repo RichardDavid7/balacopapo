@@ -370,8 +370,10 @@ function closeMonitorResources(): void {
 function startMonitor(): void {
   if (!shouldRun || monitorProcess) return;
 
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const powershellExe = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const child = spawn(
-    'powershell',
+    powershellExe,
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SMTC_MONITOR_SCRIPT],
     { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { eq, and, or, ne, like, sql, inArray, isNull } from 'drizzle-orm';
+import { eq, and, or, ne, sql, inArray, isNull } from 'drizzle-orm';
 import { getDb, getRawDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { generateSnowflake } from '../utils/snowflake.js';
@@ -645,6 +645,10 @@ export async function socialRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 403, 'friend_request_not_recipient');
     }
 
+    if (friendRequest.status !== 'pending') {
+      return sendError(reply, 409, 'validation_failed');
+    }
+
     if (status === 'accepted') {
       // Insert friend and update request status atomically
       const now = Date.now();
@@ -934,10 +938,11 @@ export async function socialRoutes(app: FastifyInstance): Promise<void> {
     ];
 
     if (q) {
-      const pattern = `%${q}%`;
+      const escapedQ = q.slice(0, 100).replace(/[\\%_]/g, '\\$&');
+      const pattern = `%${escapedQ}%`;
       conditions.push(or(
-        like(schema.users.username, pattern),
-        like(schema.users.displayName, pattern),
+        sql`${schema.users.username} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${schema.users.displayName} LIKE ${pattern} ESCAPE '\\'`,
       )!);
     }
 
@@ -1091,7 +1096,8 @@ export async function socialRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send([]);
     }
 
-    const pattern = `%${q}%`;
+    const escapedQ = q.slice(0, 100).replace(/[\\%_]/g, '\\$&');
+    const pattern = `%${escapedQ}%`;
 
     const conditions = [
       eq(schema.users.isDeleted, 0),
@@ -1103,8 +1109,8 @@ export async function socialRoutes(app: FastifyInstance): Promise<void> {
       // the client-side cross-instance fan-out instead.
       sql`(${schema.users.homeInstance} IS NULL OR ${schema.users.homeInstance} = '')`,
       or(
-        like(schema.users.username, pattern),
-        like(schema.users.displayName, pattern),
+        sql`${schema.users.username} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${schema.users.displayName} LIKE ${pattern} ESCAPE '\\'`,
       )!,
     ];
 

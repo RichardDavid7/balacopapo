@@ -133,7 +133,16 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // POST /api/users/@me/verify-password — verify password matches current account
-  app.post<{ Body: VerifyPasswordRequest }>('/api/users/@me/verify-password', { preHandler: authenticate }, async (request, reply) => {
+  app.post<{ Body: VerifyPasswordRequest }>('/api/users/@me/verify-password', {
+    preHandler: authenticate,
+    config: {
+      rateLimit: {
+        max: 15,
+        timeWindow: '2 minutes',
+        keyGenerator: (request) => request.ip,
+      },
+    },
+  }, async (request, reply) => {
     const { password } = request.body;
 
     if (!password || typeof password !== 'string') {
@@ -537,13 +546,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    if (homeUserId !== undefined) {
-      // Only allow setting homeUserId for replicated users (has homeInstance)
-      const currentUser = db.select().from(schema.users).where(eq(schema.users.id, request.userId)).get();
-      if (currentUser?.homeInstance && typeof homeUserId === 'string' && homeUserId.length > 0) {
-        updateData.homeUserId = homeUserId;
-      }
-    }
+    // homeUserId is never user-editable via PATCH /api/users/@me — binding or
+    // reattaching a federated identity requires S2S proof via POST /api/users/@me/reattach.
+    void homeUserId;
 
     if (discoverable !== undefined) {
       if (typeof discoverable !== 'boolean') {

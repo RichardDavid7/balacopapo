@@ -1,5 +1,6 @@
 import { useUIStore } from '../stores/uiStore';
 import { useTransferStore } from '../stores/transferStore';
+import { sanitizeImageSrc } from './safeUrl';
 
 function deriveFilename(url: string): string {
   try {
@@ -16,10 +17,12 @@ function deriveFilename(url: string): string {
  * tab if the transfer pipeline can't fetch the URL (e.g., CORS).
  */
 export async function saveImage(url: string, filename?: string): Promise<void> {
-  const fname = filename ?? deriveFilename(url);
+  const safeUrl = sanitizeImageSrc(url);
+  if (!safeUrl) return;
+  const fname = filename ?? deriveFilename(safeUrl);
 
   try {
-    const transferId = await useTransferStore.getState().startDownload(url, {
+    const transferId = await useTransferStore.getState().startDownload(safeUrl, {
       filename: fname,
       mimetype: 'image/*',
       tray: true,
@@ -31,7 +34,7 @@ export async function saveImage(url: string, filename?: string): Promise<void> {
       throw new Error(t.error?.message ?? 'Download failed');
     }
   } catch {
-    window.open(url, '_blank', 'noopener');
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
     useUIStore.getState().addToast('Opened in new tab', 'info', 3000);
   }
 }
@@ -42,15 +45,17 @@ export async function saveImage(url: string, filename?: string): Promise<void> {
  * Falls back to copying the URL as text if CORS or clipboard API blocks it.
  */
 export async function copyImageToClipboard(url: string): Promise<void> {
+  const safeUrl = sanitizeImageSrc(url);
+  if (!safeUrl) return;
   // GIFs lose animation when converted to PNG — copy the URL instead
-  if (isGifUrl(url)) {
-    await navigator.clipboard.writeText(url);
+  if (isGifUrl(safeUrl)) {
+    await navigator.clipboard.writeText(safeUrl);
     useUIStore.getState().addToast('Copied GIF link', 'success', 3000);
     return;
   }
 
   try {
-    const res = await fetch(url);
+    const res = await fetch(safeUrl);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
 

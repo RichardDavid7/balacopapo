@@ -23,7 +23,6 @@ import {
   createProfileInStore,
   deleteProfileInStore,
   encryptSettingsBackup,
-  exportSettingsBackup,
   getActiveProfile,
   isMaskedSecret,
   loadSettings,
@@ -305,12 +304,12 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       if (req.method === 'POST' && url === '/api/settings/export') {
         const body = await readJson(req);
         const password = typeof body.password === 'string' ? body.password : '';
-        const allowPlaintext = body.plaintext === true;
+        // Security (HIGH-U2): Plaintext secret export is disabled; always require an encryption passphrase.
+        if (password.trim().length < 4) {
+          return send(res, 400, { error: 'Defina uma senha para criptografar o backup das configurações' });
+        }
         const backup = await withStoreLock(async () => {
           const diskStore = await loadSettingsStore(home, {});
-          if (allowPlaintext && !password) {
-            return exportSettingsBackup(diskStore);
-          }
           return encryptSettingsBackup(diskStore, password);
         });
         return send(res, 200, backup);
@@ -373,7 +372,21 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       // ─── Navidrome (Subsonic / OpenSubsonic) ───────────────────────────────
       if (req.method === 'POST' && url === '/api/navidrome/test') {
         const current = await loadSettings(home);
-        const merged = normalizeSettings((await readJson(req)) as never, current);
+        const reqBody = await readJson(req);
+        const requestedUrl = typeof reqBody.navidromeUrl === 'string' ? reqBody.navidromeUrl.trim() : '';
+        // Security (HIGH-U2): Prevent credential exfiltration oracle — do not send
+        // the saved Navidrome password to a different origin unless explicitly re-entered.
+        let safeBase = current;
+        if (requestedUrl && current.navidromeUrl) {
+          try {
+            if (new URL(requestedUrl).origin !== new URL(current.navidromeUrl).origin) {
+              safeBase = { ...current, navidromePassword: '' };
+            }
+          } catch {
+            safeBase = { ...current, navidromePassword: '' };
+          }
+        }
+        const merged = normalizeSettings(reqBody as never, safeBase);
         const info = await pingNavidrome(merged);
         return send(res, 200, info);
       }
@@ -600,7 +613,21 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       // ─── Conexão principal ao Espaço ───────────────────────────────────────
       if (req.method === 'POST' && url === '/api/test') {
         const current = await loadSettings(home);
-        const merged = normalizeSettings((await readJson(req)) as never, current);
+        const reqBody = await readJson(req);
+        const requestedBase = typeof reqBody.baseUrl === 'string' ? reqBody.baseUrl.trim() : '';
+        // Security (HIGH-U2): Prevent API key exfiltration oracle — if baseUrl points
+        // to a different origin than the saved profile, do not reuse the saved apiKey.
+        let safeBase = current;
+        if (requestedBase && current.baseUrl) {
+          try {
+            if (new URL(requestedBase).origin !== new URL(current.baseUrl).origin) {
+              safeBase = { ...current, apiKey: '' };
+            }
+          } catch {
+            safeBase = { ...current, apiKey: '' };
+          }
+        }
+        const merged = normalizeSettings(reqBody as never, safeBase);
         const info = await controller.test(merged);
         return send(res, 200, info);
       }

@@ -37,15 +37,17 @@ export async function validateExternalUrl(url: string): Promise<void> {
   // Strip them and let the classifier decide.
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
 
-  let address: string;
+  let addresses: string[];
   try {
-    const result = await dns.promises.lookup(hostname);
-    address = result.address;
+    const raw = await dns.promises.lookup(hostname, { all: true }) as
+      | Array<{ address: string }>
+      | { address: string };
+    addresses = Array.isArray(raw) ? raw.map((r) => r.address) : [raw.address];
   } catch {
     throw new Error('DNS lookup failed');
   }
 
-  if (isPrivateIp(address)) {
+  if (addresses.length === 0 || addresses.some((addr) => isPrivateIp(addr))) {
     throw new Error('Private IP not allowed');
   }
 }

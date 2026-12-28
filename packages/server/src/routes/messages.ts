@@ -341,6 +341,10 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 404, 'channel_not_found');
     }
 
+    if (!hasPermission(request.userId, spaceId, PermissionBits.VIEW_CHANNEL, id)) {
+      return sendError(reply, 403, 'missing_permission', { permission: 'VIEW_CHANNEL' });
+    }
+
     if (!hasPermission(request.userId, spaceId, PermissionBits.SEND_MESSAGES, id)) {
       return sendError(reply, 403, 'missing_permission', { permission: 'SEND_MESSAGES' });
     }
@@ -726,6 +730,10 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     const channel = db.select().from(schema.channels).where(eq(schema.channels.id, message.channelId)).get();
     if (!channel) {
       return sendError(reply, 404, 'channel_not_found');
+    }
+
+    if (!hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)) {
+      return sendError(reply, 403, 'missing_permission', { permission: 'VIEW_CHANNEL' });
     }
 
     if (!hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MESSAGES, channel.id)) {

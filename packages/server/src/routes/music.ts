@@ -15,6 +15,7 @@ import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
 import { hasPermission, isMember, PermissionBits } from '../utils/permissions.js';
 import { sendError } from '../utils/httpErrors.js';
+import { validateExternalUrl } from '../utils/ssrf.js';
 import { connectionManager } from '../ws/handler.js';
 import {
   extractApiKeyFromRequest,
@@ -134,6 +135,7 @@ async function authorizeBotForSpace(
   request: FastifyRequest,
   reply: FastifyReply,
   channelSpaceId: string,
+  channelId?: string,
 ): Promise<BotCallerIdentity | null> {
   const rawApiKey = extractApiKeyFromRequest(request);
   if (rawApiKey) {
@@ -164,7 +166,20 @@ async function authorizeBotForSpace(
   if (reply.sent) return null;
   const db = getDb();
   const user = db.select({ isAdmin: schema.users.isAdmin }).from(schema.users).where(eq(schema.users.id, request.userId)).get();
-  if (user?.isAdmin === 1 || hasPermission(request.userId, channelSpaceId, PermissionBits.MANAGE_SPACE)) {
+  if (user?.isAdmin === 1) {
+    return {
+      ownerId: `user:${request.userId}`,
+      keyId: null,
+      defaultName: 'Balacopapo Música',
+    };
+  }
+  const hasChannelAccess =
+    !channelId
+    || (
+      hasPermission(request.userId, channelSpaceId, PermissionBits.VIEW_CHANNEL, channelId)
+      && hasPermission(request.userId, channelSpaceId, PermissionBits.CONNECT, channelId)
+    );
+  if (hasChannelAccess && hasPermission(request.userId, channelSpaceId, PermissionBits.MANAGE_SPACE)) {
     return {
       ownerId: `user:${request.userId}`,
       keyId: null,
@@ -215,7 +230,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         }
         const state = getActiveMusicStateIfAny(ch.id, countVoiceListeners(ch.id), {
           onExpired: (expiredState) => {
-            connectionManager.sendToSpace(spaceId, { type: 'music_state_updated', state: expiredState });
+            connectionManager.sendToChannel(spaceId, ch.id, { type: 'music_state_updated', state: expiredState });
           },
         });
         if (state && (state.botConnected || state.currentTrack !== null || state.queue.length > 0)) {
@@ -243,7 +258,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send(
         getMusicState(channelId, countVoiceListeners(channelId), {
           onExpired: (state) => {
-            connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+            connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state });
           },
         }),
       );
@@ -260,6 +275,17 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!normalized) {
         return sendError(reply, 400, 'validation_failed');
       }
+      if (/^https?:\/\//i.test(normalized.url)) {
+        try {
+          await validateExternalUrl(normalized.url);
+        } catch {
+          return sendError(reply, 400, 'validation_failed');
+        }
+      }
+      const safeThumbnailUrl =
+        typeof thumbnailUrl === 'string' && /^https?:\/\/.{1,500}$/i.test(thumbnailUrl.trim())
+          ? thumbnailUrl.trim()
+          : undefined;
 
       const db = getDb();
       const channel = db.select().from(schema.channels).where(eq(schema.channels.id, channelId)).get();
@@ -291,7 +317,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
           artist,
           source: normalized.source,
           durationSec,
-          thumbnailUrl,
+          thumbnailUrl: safeThumbnailUrl,
           playNext: effectivePlayNext,
           requestedByUserId: request.userId,
           requestedByName: user?.displayName || user?.username || 'User',
@@ -299,7 +325,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         countVoiceListeners(channelId),
       );
 
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);
     },
   );
@@ -322,7 +348,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const result = toggleVoteSkip(channelId, request.userId, countVoiceListeners(channelId));
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: result.state });
       return reply.code(200).send(result);
     },
   );
@@ -353,7 +379,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const result = toggleMusicVote(channelId, request.userId, action, countVoiceListeners(channelId), trackId);
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: result.state });
       return reply.code(200).send(result);
     },
   );
@@ -373,7 +399,10 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      if (!hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)) {
+      if (
+        !hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id)
+        || !hasPermission(request.userId, channel.spaceId, PermissionBits.CONNECT, channel.id)
+      ) {
         return sendError(reply, 403, 'missing_permission', { permission: 'CONNECT' });
       }
 
@@ -398,7 +427,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const state = applyMusicControl(channelId, request.userId, action, value, listeners);
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);
     },
   );
@@ -426,7 +455,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const result = updateMusicSettings(channelId, voteSkipThresholdPct, request.userId, countVoiceListeners(channelId));
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: result.state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: result.state });
       return reply.code(200).send(result.state);
     },
   );
@@ -442,7 +471,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
+      const auth = await authorizeBotForSpace(request, reply, channel.spaceId, channelId);
       if (!auth) return;
 
       const rawBody = (request.body ?? {}) as Record<string, unknown>;
@@ -454,7 +483,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         botName: typeof rawBody.botName === 'string' ? rawBody.botName : undefined,
         listenerCount,
         onExpired: (expiredState) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: expiredState });
         },
       });
       if (!slot.ok) {
@@ -462,7 +491,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const state = applyBotStateReport(channelId, rawBody, listenerCount, auth);
-      connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state });
+      connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state });
       return reply.code(200).send(state);
     },
   );
@@ -476,13 +505,13 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
+      const auth = await authorizeBotForSpace(request, reply, channel.spaceId, channelId);
       if (!auth) return;
 
       const result = drainBotCommandsForCaller(channelId, auth, {
         listenerCount: countVoiceListeners(channelId),
         onExpired: (expiredState) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: expiredState });
         },
       });
       if (!result.ok) {
@@ -505,7 +534,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
-      const auth = await authorizeBotForSpace(request, reply, channel.spaceId);
+      const auth = await authorizeBotForSpace(request, reply, channel.spaceId, channelId);
       if (!auth) return;
 
       const botName = (request.body?.botName?.trim() || auth.defaultName).slice(0, 48);
@@ -519,7 +548,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         resetMusicGrace: true,
         listenerCount: countVoiceListeners(channelId),
         onExpired: (expiredState) => {
-          connectionManager.sendToSpace(channel.spaceId, { type: 'music_state_updated', state: expiredState });
+          connectionManager.sendToChannel(channel.spaceId, channelId, { type: 'music_state_updated', state: expiredState });
         },
       });
       if (!slot.ok) {

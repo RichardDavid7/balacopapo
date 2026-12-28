@@ -1510,9 +1510,23 @@ export const useInstanceStore = create<InstanceState>((set, get) => ({
     // Tear down all remote WebSocket connections
     disconnectAllRemote();
 
+    // Security (MED-15): Purge cached remote Bearer tokens from localStorage on
+    // explicit logout/reset so federated credentials do not persist on shared machines.
+    const currentUserId = useAuthStore.getState().user?.id;
+    if (currentUserId) {
+      try {
+        localStorage.removeItem(storageKey(currentUserId));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
 
     set({ instances: [], isLoading: false, error: null, _autoConnectDone: false, registry: new Map(), registryUpdatedAt: 0, _registrySyncReady: false });
-    // Token cache preserved — scoped per user, survives logout for seamless reconnect
   },
 }));
 

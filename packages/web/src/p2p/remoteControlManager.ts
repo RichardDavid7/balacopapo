@@ -185,7 +185,13 @@ function defaultTransportSender(targetUserId: string | null, msg: P2PScreenContr
     ? useVoiceStore.getState().participants.find((p) => p.userId === targetUserId)?.identity
     : undefined;
   const payload = encodeLiveKitRemoteControl(msg, targetUserId ?? undefined, targetIdentity);
-  void room.localParticipant.publishData(payload, { reliable: true }).catch(() => {});
+  // Security (HIGH-W2): Unicast directed control messages (especially `input:grant`
+  // carrying `sessionToken`) via `destinationIdentities` so other call participants
+  // cannot eavesdrop on the session token over LiveKit DataChannel.
+  const publishOpts = targetIdentity
+    ? { reliable: true, destinationIdentities: [targetIdentity] }
+    : { reliable: true };
+  void room.localParticipant.publishData(payload, publishOpts).catch(() => {});
 }
 
 function getLocalUserId(): string | null {
@@ -1116,8 +1122,9 @@ class RemoteControlManager {
           || prevControlling.hostUserId !== senderUserId
           || prevControlling.sessionToken !== msg.sessionToken;
         const voiceState = useVoiceStore.getState();
-        const isWatchingHost = voiceState.watchingStreams.has(senderUserId);
-        if (!alreadyControlling && (!outgoing || outgoing.hostUserId !== senderUserId) && !isWatchingHost) {
+        // Security (HIGH-W2): Reject unsolicited input:grant messages so a malicious
+        // host cannot force a passive viewer into immersive mode without a request.
+        if (!alreadyControlling && (!outgoing || outgoing.hostUserId !== senderUserId)) {
           return;
         }
 

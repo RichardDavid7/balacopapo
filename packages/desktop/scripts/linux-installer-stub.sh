@@ -278,16 +278,33 @@ chmod 0755 "$LAUNCHER_DEST"
 
 ln -sf "$LAUNCHER_DEST" "${BIN_DIR}/balacopapo"
 
-# Write standalone uninstaller so the user can uninstall even after deleting the .run file
+# Write standalone uninstaller safely using printf '%q' (MED-30: no shell injection)
+Q_APPIMAGE_DEST=$(printf '%q' "${APPIMAGE_DEST}")
+Q_INSTALL_DIR=$(printf '%q' "${INSTALL_DIR}")
+Q_BIN_LINK=$(printf '%q' "${BIN_DIR}/balacopapo")
+Q_DESKTOP_FILE=$(printf '%q' "${DESKTOP_FILE}")
+Q_ICON_DEST=$(printf '%q' "${ICON_DEST}")
+Q_APPS_DIR=$(printf '%q' "${APPS_DIR}")
+Q_ICON_BASE=$(printf '%q' "${ICON_BASE}")
+Q_APP_NAME=$(printf '%q' "${APP_NAME}")
+
 cat > "$UNINSTALL_DEST" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-pkill -TERM -f "${APPIMAGE_DEST}" >/dev/null 2>&1 || true
-rm -rf "${INSTALL_DIR}"
-rm -f "${BIN_DIR}/balacopapo" "${DESKTOP_FILE}" "${ICON_DEST}"
-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
-command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${ICON_BASE}" >/dev/null 2>&1 || true
-echo "${APP_NAME} desinstalado. Configuracoes em ~/.config/Balacopapo preservadas."
+APPIMAGE_DEST=${Q_APPIMAGE_DEST}
+INSTALL_DIR=${Q_INSTALL_DIR}
+BIN_LINK=${Q_BIN_LINK}
+DESKTOP_FILE=${Q_DESKTOP_FILE}
+ICON_DEST=${Q_ICON_DEST}
+APPS_DIR=${Q_APPS_DIR}
+ICON_BASE=${Q_ICON_BASE}
+APP_NAME=${Q_APP_NAME}
+pkill -TERM -x "Balacopapo" >/dev/null 2>&1 || true
+rm -rf "\${INSTALL_DIR}"
+rm -f "\${BIN_LINK}" "\${DESKTOP_FILE}" "\${ICON_DEST}"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "\${APPS_DIR}" >/dev/null 2>&1 || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "\${ICON_BASE}" >/dev/null 2>&1 || true
+printf '%s desinstalado. Configuracoes em ~/.config/Balacopapo preservadas.\n' "\${APP_NAME}"
 EOF
 chmod 0755 "$UNINSTALL_DEST"
 

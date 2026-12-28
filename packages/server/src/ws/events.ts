@@ -517,6 +517,7 @@ function handleTypingStart(event: Record<string, unknown>, userId: string, usern
   const spaceId = getChannelSpaceId(channelId);
   if (!spaceId) return;
 
+  if (!hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, channelId)) return;
   if (!hasPermission(userId, spaceId, PermissionBits.SEND_MESSAGES, channelId)) return;
 
   // Clear previous typing timeout for this user+channel
@@ -594,7 +595,7 @@ function handleActivityUpdate(event: Record<string, unknown>, userId: string, ws
 function broadcastRoomLeave(roomId: string, room: VoiceRoom, userId: string): void {
   if (room.roomType === 'space') {
     const meta = room.metadata as SpaceRoomMeta;
-    connectionManager.sendToSpace(meta.spaceId, {
+    connectionManager.sendToChannel(meta.spaceId, roomId, {
       type: 'voice_state_update',
       channelId: roomId,
       userId,
@@ -822,7 +823,7 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
   for (const r of restrictions) {
     if (r.restrictionType === 'mute') {
       connectionManager.setSpaceMuted(spaceId, userId, true);
-      connectionManager.sendToSpace(spaceId, {
+      connectionManager.sendToChannel(spaceId, channelId, {
         type: 'voice_space_muted',
         userId,
         channelId,
@@ -831,7 +832,7 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
       });
     } else if (r.restrictionType === 'deafen') {
       connectionManager.setSpaceDeafened(spaceId, userId, true);
-      connectionManager.sendToSpace(spaceId, {
+      connectionManager.sendToChannel(spaceId, channelId, {
         type: 'voice_space_deafened',
         userId,
         channelId,
@@ -847,7 +848,7 @@ function handleVoiceJoin(event: Record<string, unknown>, userId: string, ws: Web
     const canSpeak = (perms & PermissionBits.SPEAK) !== 0n || (perms & PermissionBits.ADMINISTRATOR) !== 0n;
     if (!canSpeak) {
       connectionManager.setPermissionMuted(spaceId, userId, true);
-      connectionManager.sendToSpace(spaceId, {
+      connectionManager.sendToChannel(spaceId, channelId, {
         type: 'voice_permission_muted',
         userId,
         spaceId,
@@ -1211,10 +1212,16 @@ function handleDmMessageDelete(event: Record<string, unknown>, userId: string, w
 // ─── Reaction Handlers ─────────────────────────────────────────────────────
 
 function handleReactionAdd(event: Record<string, unknown>, userId: string): void {
-  const messageId = event.messageId as string;
-  const emoji = event.emoji as string;
+  const messageId = event.messageId;
+  const emoji = event.emoji;
 
-  if (!messageId || !emoji) return;
+  if (
+    typeof messageId !== 'string'
+    || messageId.length === 0
+    || typeof emoji !== 'string'
+    || emoji.length === 0
+    || emoji.length > 256
+  ) return;
 
   const db = getDb();
 
@@ -1223,6 +1230,11 @@ function handleReactionAdd(event: Record<string, unknown>, userId: string): void
   if (message) {
     const spaceId = getChannelSpaceId(message.channelId);
     if (!spaceId || !isMember(spaceId, userId)) return;
+
+    if (!hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, message.channelId)) {
+      connectionManager.sendToUser(userId, { type: 'error', message: 'Missing VIEW_CHANNEL permission' });
+      return;
+    }
 
     if (!hasPermission(userId, spaceId, PermissionBits.ADD_REACTIONS, message.channelId)) {
       connectionManager.sendToUser(userId, { type: 'error', message: 'Missing ADD_REACTIONS permission' });
@@ -1312,10 +1324,16 @@ function handleReactionAdd(event: Record<string, unknown>, userId: string): void
 }
 
 function handleReactionRemove(event: Record<string, unknown>, userId: string): void {
-  const messageId = event.messageId as string;
-  const emoji = event.emoji as string;
+  const messageId = event.messageId;
+  const emoji = event.emoji;
 
-  if (!messageId || !emoji) return;
+  if (
+    typeof messageId !== 'string'
+    || messageId.length === 0
+    || typeof emoji !== 'string'
+    || emoji.length === 0
+    || emoji.length > 256
+  ) return;
 
   const db = getDb();
 
@@ -1324,6 +1342,7 @@ function handleReactionRemove(event: Record<string, unknown>, userId: string): v
   if (message) {
     const spaceId = getChannelSpaceId(message.channelId);
     if (!spaceId || !isMember(spaceId, userId)) return;
+    if (!hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, message.channelId)) return;
 
     const result = db.delete(schema.reactions)
       .where(and(
@@ -1787,6 +1806,15 @@ async function handleDmCallAccept(event: Record<string, unknown>, userId: string
       : undefined;
 
   if (fedCall) {
+    const isAuthorizedForFedCall =
+      fedCall.ringedUserIds.includes(userId)
+      || fedCall.joinedUserIds.includes(userId)
+      || (typeof fedCall.dmChannelId === 'string' && fedCall.dmChannelId.length > 0 && isDmMember(fedCall.dmChannelId, userId));
+    if (!isAuthorizedForFedCall) {
+      refuseDmCall(ws, 'not_dm_member', (event.dmChannelId as string) || federatedCallId || undefined);
+      return;
+    }
+
     // The member is in one call at a time: whatever voice they hold here, or
     // another call hosted on a peer, they leave first.
     connectionManager.leaveCurrentRoomAnnounced(userId);
@@ -1894,6 +1922,12 @@ async function handleDmCallReject(event: Record<string, unknown>, userId: string
       : undefined;
 
   if (fedCall) {
+    const isAuthorizedForFedCall =
+      fedCall.ringedUserIds.includes(userId)
+      || fedCall.joinedUserIds.includes(userId)
+      || (typeof fedCall.dmChannelId === 'string' && fedCall.dmChannelId.length > 0 && isDmMember(fedCall.dmChannelId, userId));
+    if (!isAuthorizedForFedCall) return;
+
     const host = fedCall.federatedCallHost;
     const fedId = fedCall.federatedId;
     const dmId = fedCall.dmChannelId;
@@ -1989,6 +2023,12 @@ async function handleDmCallEnd(event: Record<string, unknown>, userId: string): 
       : undefined;
 
   if (fedCall) {
+    const isAuthorizedForFedCall =
+      fedCall.ringedUserIds.includes(userId)
+      || fedCall.joinedUserIds.includes(userId)
+      || (typeof fedCall.dmChannelId === 'string' && fedCall.dmChannelId.length > 0 && isDmMember(fedCall.dmChannelId, userId));
+    if (!isAuthorizedForFedCall) return;
+
     const host = fedCall.federatedCallHost;
     const fedId = fedCall.federatedId;
     const dmId = fedCall.dmChannelId;
@@ -2451,7 +2491,7 @@ function handleVoiceSpaceMute(event: Record<string, unknown>, userId: string): v
     targetLabel: muteTarget ? (muteTarget.displayName ?? muteTarget.username) : targetUserId,
     metadata: { muted, channelId: targetRoom.roomId },
   });
-  connectionManager.sendToSpace(meta.spaceId, {
+  connectionManager.sendToChannel(meta.spaceId, targetRoom.roomId, {
     type: 'voice_space_muted',
     userId: targetUserId,
     channelId: targetRoom.roomId,
@@ -2516,7 +2556,7 @@ function handleVoiceSpaceDeafen(event: Record<string, unknown>, userId: string):
     targetLabel: deafenTarget ? (deafenTarget.displayName ?? deafenTarget.username) : targetUserId,
     metadata: { deafened, channelId: targetRoom.roomId },
   });
-  connectionManager.sendToSpace(meta.spaceId, {
+  connectionManager.sendToChannel(meta.spaceId, targetRoom.roomId, {
     type: 'voice_space_deafened',
     userId: targetUserId,
     channelId: targetRoom.roomId,
@@ -2574,8 +2614,8 @@ function handleVoiceMove(event: Record<string, unknown>, userId: string): void {
   // Leave current room
   connectionManager.leaveRoom(oldChannelId, targetUserId);
 
-  // Broadcast leave from old channel
-  connectionManager.sendToSpace(meta.spaceId, {
+  // Broadcast leave from old channel (VIEW_CHANNEL-gated)
+  connectionManager.sendToChannel(meta.spaceId, oldChannelId, {
     type: 'voice_state_update',
     channelId: oldChannelId,
     userId: targetUserId,
@@ -2592,8 +2632,8 @@ function handleVoiceMove(event: Record<string, unknown>, userId: string): void {
   // just occupied.
   const targetRoom = connectionManager.getRoom(targetChannelId);
 
-  // Broadcast join to new channel
-  connectionManager.sendToSpace(meta.spaceId, {
+  // Broadcast join to new channel (VIEW_CHANNEL-gated)
+  connectionManager.sendToChannel(meta.spaceId, targetChannelId, {
     type: 'voice_state_update',
     channelId: targetChannelId,
     userId: targetUserId,
@@ -2680,8 +2720,8 @@ function handleVoiceDisconnect(event: Record<string, unknown>, userId: string): 
   // Clear ephemeral voice status (mute/camera/etc)
   connectionManager.clearVoiceUserStatus(targetUserId);
 
-  // Broadcast leave to all space members
-  connectionManager.sendToSpace(meta.spaceId, {
+  // Broadcast leave to channel viewers (VIEW_CHANNEL-gated)
+  connectionManager.sendToChannel(meta.spaceId, channelId, {
     type: 'voice_state_update',
     channelId,
     userId: targetUserId,

@@ -502,7 +502,8 @@ enum class StatusRevertDuration(val minutes: Int?) {
 object SoundboardUrlValidator {
     private val safePathRegex = Regex("""^/api/soundboard/files/[a-zA-Z0-9._-]+$""")
 
-    fun isSafeFileUrl(fileUrl: String): Boolean = safePathRegex.matches(fileUrl)
+    fun isSafeFileUrl(fileUrl: String): Boolean =
+        safePathRegex.matches(fileUrl) && !fileUrl.contains("..")
 }
 
 @Serializable

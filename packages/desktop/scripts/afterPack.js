@@ -136,12 +136,13 @@ async function flipElectronFuses(context, platform) {
   await flipFuses(electronBinaryPath, {
     version: FuseVersion.V1,
     [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
   });
 
   console.log(
-    `[afterPack] Electron fuses flipped for ${platform}: RunAsNode=off, EnableNodeCliInspectArguments=off, OnlyLoadAppFromAsar=on`
+    `[afterPack] Electron fuses flipped for ${platform}: RunAsNode=off, EnableNodeOptionsEnvironmentVariable=off, EnableNodeCliInspectArguments=off, OnlyLoadAppFromAsar=on`
   );
 }
 

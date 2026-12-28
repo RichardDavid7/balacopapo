@@ -773,7 +773,7 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
       for (const participantId of Array.from(participants)) {
         connectionManager.leaveRoom(id, participantId);
         connectionManager.clearVoiceUserStatus(participantId);
-        connectionManager.sendToSpace(spaceId, {
+        connectionManager.sendToChannel(spaceId, id, {
           type: 'voice_state_update', channelId: id, userId: participantId, action: 'leave',
         });
         connectionManager.sendToUser(participantId, {

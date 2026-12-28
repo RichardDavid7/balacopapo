@@ -674,9 +674,11 @@ function createWindow(forceShow = false): void {
 
   // Intercept own-instance /join/* URLs so they open in-app instead of the
   // system browser. Allow Balacopapo voice call popout and pinned stream/camera
-  // floating popup windows. Other URLs continue to open externally.
+  // floating popup windows ONLY for blank windows (MED-12). Other URLs continue
+  // to open externally.
   mainWindow.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (frameName === 'balacopapo-call-popout') {
+    const isBlankPopup = url === '' || url === 'about:blank';
+    if (frameName === 'balacopapo-call-popout' && isBlankPopup) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -690,11 +692,12 @@ function createWindow(forceShow = false): void {
           webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
+            sandbox: true,
           },
         },
       };
     }
-    if (frameName && frameName.startsWith('balacopapo-pin-')) {
+    if (frameName && frameName.startsWith('balacopapo-pin-') && isBlankPopup) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -709,6 +712,7 @@ function createWindow(forceShow = false): void {
           webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
+            sandbox: true,
           },
         },
       };
@@ -728,6 +732,15 @@ function createWindow(forceShow = false): void {
       shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  // Lock down any allowed blank popout/pin child windows so they cannot navigate
+  // to arbitrary external URLs or spawn further windows (MED-12).
+  mainWindow.webContents.on('did-create-window', (childWin) => {
+    childWin.webContents.on('will-navigate', (event) => {
+      event.preventDefault();
+    });
+    childWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
 
   // Deny foreign top-level navigations. See navigationPolicy.ts for the
@@ -1218,14 +1231,16 @@ function registerIpcHandlers(): void {
     lastScreenEnumerationAt = Date.now();
     return lastServedScreenSources;
   });
+  let screenShareAudioArmed = false;
+
   ipcMain.handle('get-screen-share-picker-mode', (event) => {
-    if (event.sender !== mainWindow?.webContents) return 'app';
+    if (!isTrustedMainFrame(event)) return 'app';
     return currentPickerMode();
   });
   // Whether System Audio on this OS build carries Backspace's own playback
   // (the call) to viewers; the stream settings say so before it is turned on.
   ipcMain.handle('get-system-audio-capability', (event, clientUsesSource: unknown) => {
-    if (event.sender !== mainWindow?.webContents) return 'unknown';
+    if (!isTrustedMainFrame(event)) return 'unknown';
     return withSystemAudioSource(
       ownAudioInSystemAudio(process.platform, process.getSystemVersion()),
       clientUsesSource,
@@ -1236,20 +1251,21 @@ function registerIpcHandlers(): void {
   // renderer opens it like a microphone and calls stop when the share, or its
   // audio, ends.
   ipcMain.handle('system-audio-start', (event, opts?: { targetAppName?: string }) => {
-    if (event.sender !== mainWindow?.webContents) return { ok: false, reason: 'unsupported-platform' };
+    if (!isTrustedMainFrame(event) || !screenShareAudioArmed) return { ok: false, reason: 'unauthorized' };
     const targetAppName = typeof opts?.targetAppName === 'string' ? opts.targetAppName.slice(0, 200) : undefined;
     return systemAudio.start(targetAppName ? { targetAppName } : undefined);
   });
   ipcMain.handle('system-audio-stop', (event) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
+    screenShareAudioArmed = false;
     systemAudio.stop();
   });
   ipcMain.handle('win-process-audio-available', (event) => {
-    if (event.sender !== mainWindow?.webContents) return false;
+    if (!isTrustedMainFrame(event)) return false;
     return winProcessAudio.isAvailable();
   });
   ipcMain.handle('win-process-audio-start', async (event, opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) => {
-    if (event.sender !== mainWindow?.webContents) return { ok: false, reason: 'unauthorized' };
+    if (!isTrustedMainFrame(event) || !screenShareAudioArmed) return { ok: false, reason: 'unauthorized' };
     const sourceId = typeof opts?.sourceId === 'string' ? opts.sourceId.slice(0, 128) : null;
     const excludeSelf = opts?.excludeSelf !== false;
     const channels = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
@@ -1260,26 +1276,43 @@ function registerIpcHandlers(): void {
     });
   });
   ipcMain.handle('win-process-audio-stop', (event) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
+    screenShareAudioArmed = false;
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
   });
 
   // Native GPU Stream Engine sidecar (DXGI + NVENC/AMF/QSV + direct UDP, outside Electron)
   ipcMain.handle('stream-engine:probe', (event) => {
-    if (event.sender !== mainWindow?.webContents) return null;
+    if (!isTrustedMainFrame(event)) return null;
     return probeNativeStreamEngine();
   });
-  ipcMain.handle('stream-engine:start-host', (event, opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }) => {
-    if (event.sender !== mainWindow?.webContents) return { ok: false, error: 'Unauthorized' };
+  ipcMain.handle('stream-engine:start-host', async (event, opts: { target: string; codec: 'hevc' | 'h264'; bitrateMbps: number; fps: number; monitor?: number }) => {
+    if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'Unauthorized' };
+    }
+    const targetStr = typeof opts?.target === 'string' ? opts.target.trim() : '';
+    const confirm = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Permitir Transmissão LAN', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Confirmar Transmissão GPU Direta (UDP)',
+      message: `Permitir captura direta da tela via GPU para ${targetStr}?`,
+      detail: 'Isso captura toda a tela do monitor selecionado e envia diretamente por UDP na rede local.',
+    });
+    if (confirm.response !== 0) {
+      return { ok: false, error: 'User cancelled native stream host' };
+    }
     return startNativeStreamHost(opts);
   });
   ipcMain.handle('stream-engine:start-viewer', (event, opts: { listenPort: number; title?: string }) => {
-    if (event.sender !== mainWindow?.webContents) return { ok: false, error: 'Unauthorized' };
+    if (!isTrustedMainFrame(event)) return { ok: false, error: 'Unauthorized' };
     return startNativeStreamViewer(opts);
   });
   ipcMain.handle('stream-engine:stop', (event, role?: 'host' | 'viewer' | 'all') => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     if (role === 'host') stopNativeStreamHost();
     else if (role === 'viewer') stopNativeStreamViewer();
     else stopAllNativeStreamEngine();
@@ -1437,19 +1470,24 @@ function registerIpcHandlers(): void {
   // runs. Fire-and-forget left the two unordered — the handler could win, fall
   // back to the prompted flow, and leave this armed to hijack the next share.
   ipcMain.handle('screen-share-preselect', (event, sourceId: string, shareAudio?: boolean) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     if (typeof sourceId !== 'string' || !sourceId) return;
     pendingScreenSelection = { sourceId, shareAudio: shareAudio === true, at: Date.now() };
+    screenShareAudioArmed = shareAudio === true;
   });
   // System-picker sessions have no tile to preselect; the renderer only tells
   // us whether loopback audio should ride along with whatever the portal returns.
   ipcMain.on('screen-share-audio-preference', (event, shareAudio?: boolean) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     lastSystemPickerShareAudio = shareAudio === true;
+    screenShareAudioArmed = shareAudio === true;
   });
 
   // Auto-launch settings
-  ipcMain.handle('get-auto-launch-settings', (): { openAtLogin: boolean; startMinimized: boolean } => {
+  ipcMain.handle('get-auto-launch-settings', (event): { openAtLogin: boolean; startMinimized: boolean } => {
+    if (!isTrustedMainFrame(event)) {
+      return { openAtLogin: false, startMinimized: false };
+    }
     if (isSandboxed()) {
       return { openAtLogin: false, startMinimized: false };
     }
@@ -1487,7 +1525,10 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('set-auto-launch-settings', (_event, settings: { openAtLogin?: boolean; startMinimized?: boolean }) => {
+  ipcMain.handle('set-auto-launch-settings', (event, settings: { openAtLogin?: boolean; startMinimized?: boolean }) => {
+    if (!isTrustedMainFrame(event)) {
+      return { openAtLogin: false, startMinimized: false };
+    }
     if (isSandboxed()) {
       return { openAtLogin: false, startMinimized: false };
     }
@@ -1532,18 +1573,24 @@ function registerIpcHandlers(): void {
     return { openAtLogin: newOpenAtLogin, startMinimized: newStartMinimized };
   });
 
-  // Keybinds
-  ipcMain.handle('keybinds-sync', (_event, keybinds) => {
+  // Keybinds (CRIT-6 / MED-13: trusted main frame only)
+  ipcMain.handle('keybinds-sync', (event, keybinds) => {
+    if (!isTrustedMainFrame(event)) return false;
     keybindManager.updateKeybinds(keybinds);
     return keybindManager.isHookRunning();
   });
-  ipcMain.handle('keybind-portal-status', () => {
+  ipcMain.handle('keybind-portal-status', (event) => {
+    if (!isTrustedMainFrame(event)) return null;
     keybindManager.refreshPortal();
     return keybindManager.getPortalStatus();
   });
-  ipcMain.on('keybind-portal-retry', () => keybindManager.retryPortal());
+  ipcMain.on('keybind-portal-retry', (event) => {
+    if (!isTrustedMainFrame(event)) return;
+    keybindManager.retryPortal();
+  });
 
-  ipcMain.handle('check-accessibility', () => {
+  ipcMain.handle('check-accessibility', (event) => {
+    if (!isTrustedMainFrame(event)) return false;
     return keybindManager.checkAccessibility();
   });
 
@@ -2185,6 +2232,13 @@ if (!gotTheLock) {
         return isMainWindow;
       }
     };
+    // Security (MED-12): Block webview attachment globally across all WebContents.
+    app.on('web-contents-created', (_event, contents) => {
+      contents.on('will-attach-webview', (ev) => {
+        ev.preventDefault();
+      });
+    });
+
     session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) =>
       decidePermission(webContents, permission, {
         requestingOrigin,

@@ -58,7 +58,9 @@ export function resolveCameraUvcBinary(opts: ResolveCameraUvcBinaryOptions = {})
   const exeName = platform === 'win32' ? 'balacopapo-camera-uvc.exe' : 'balacopapo-camera-uvc';
   const check = opts.existsSync ?? fs.existsSync;
 
-  const envOverride = (opts.envPath ?? process.env.BALACOPAPO_CAMERA_UVC_BIN ?? '').trim();
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  const packaged = isElectron && !(process as NodeJS.Process & { defaultApp?: boolean }).defaultApp;
+  const envOverride = (opts.envPath ?? (packaged ? '' : (process.env.BALACOPAPO_CAMERA_UVC_BIN ?? ''))).trim();
   if (envOverride && check(envOverride)) {
     return envOverride;
   }
@@ -69,15 +71,17 @@ export function resolveCameraUvcBinary(opts: ResolveCameraUvcBinaryOptions = {})
     candidates.push(path.join(resPath, 'bin', exeName));
   }
 
-  const modDir = opts.moduleDir ?? __dirname;
-  candidates.push(path.resolve(modDir, '..', '..', '..', 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
-  candidates.push(path.resolve(modDir, '..', '..', '..', 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
+  if (!packaged) {
+    const modDir = opts.moduleDir ?? __dirname;
+    candidates.push(path.resolve(modDir, '..', '..', '..', 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
+    candidates.push(path.resolve(modDir, '..', '..', '..', 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
 
-  const cwd = opts.cwd ?? process.cwd();
-  candidates.push(path.resolve(cwd, 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
-  candidates.push(path.resolve(cwd, 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
-  candidates.push(path.resolve(cwd, '..', '..', 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
-  candidates.push(path.resolve(cwd, '..', '..', 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
+    const cwd = opts.cwd ?? process.cwd();
+    candidates.push(path.resolve(cwd, 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
+    candidates.push(path.resolve(cwd, 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
+    candidates.push(path.resolve(cwd, '..', '..', 'clients', 'camera-uvc-helper', 'target', 'release', exeName));
+    candidates.push(path.resolve(cwd, '..', '..', 'clients', 'camera-uvc-helper', 'target', 'debug', exeName));
+  }
 
   for (const candidate of candidates) {
     try {

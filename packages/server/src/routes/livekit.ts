@@ -18,13 +18,16 @@ export async function generateFederatedCallToken(
   homeUserId: string,
   displayName: string,
 ): Promise<string> {
+  // Namespace federated DM rooms with `fed-dm-` so a malicious federatedId
+  // can never collide with a numeric space voice channelId on LiveKit.
+  const namespacedRoom = roomName.startsWith('fed-dm-') ? roomName : `fed-dm-${roomName}`;
   const token = new AccessToken(config.livekit.apiKey!, config.livekit.apiSecret!, {
     identity: `${homeUserId}:${displayName}`,
     ttl: '5m',
   });
 
   token.addGrant({
-    room: roomName,
+    room: namespacedRoom,
     roomJoin: true,
     canPublish: true,
     canPublishSources: [
@@ -76,7 +79,7 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(schema.dmChannels.id, dmChannelId))
         .get();
 
-      roomName = channel?.federatedId ? channel.federatedId : `dm-${dmChannelId}`;
+      roomName = channel?.federatedId ? `fed-dm-${channel.federatedId}` : `dm-${dmChannelId}`;
     } else if (channelId && typeof channelId === 'string') {
       // Space voice channel token
       const db = getDb();

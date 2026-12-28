@@ -97,6 +97,15 @@ export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return { ok: false };
   const host = url.hostname;
   if (!host.includes('.') || host.startsWith('[') || IPV4.test(host)) return { ok: false };
+  if (
+    host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host.endsWith('.localhost')
+    || host.endsWith('.lan')
+    || host.endsWith('.home.arpa')
+  ) {
+    return { ok: false };
+  }
   if (host === selfHost.toLowerCase()) return { ok: false };
   return { ok: true, origin: url.origin };
 }
@@ -127,7 +136,7 @@ function canonicalOrigin(value: string): string | null {
  */
 function isAssetUrl(v: unknown, origin: string): v is string | null {
   if (v === null) return true;
-  if (typeof v !== 'string') return false;
+  if (typeof v !== 'string' || v.length > 512) return false;
   let url: URL;
   try { url = new URL(v); } catch { return false; }
   return url.protocol === 'https:' && url.origin === origin && url.pathname.length > 1;
@@ -136,7 +145,7 @@ function isAssetUrl(v: unknown, origin: string): v is string | null {
 function parseSpace(raw: unknown, origin: string): ValidSpace | null {
   if (!isRecord(raw)) return null;
   const { id, name, description, icon, banner, avatarColor, visibility, memberCount, createdAt } = raw;
-  if (typeof id !== 'string' || id.length === 0) return null;
+  if (typeof id !== 'string' || id.length === 0 || id.length > 64) return null;
   if (typeof name !== 'string' || name.length === 0 || name.length > MAX_NAME_LENGTH) return null;
   if (description !== null && (typeof description !== 'string' || description.length > MAX_DESCRIPTION_LENGTH)) return null;
   if (!isAssetUrl(icon, origin) || !isAssetUrl(banner, origin)) return null;

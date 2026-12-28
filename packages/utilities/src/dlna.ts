@@ -1,6 +1,37 @@
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
+import dns from 'node:dns';
 import os from 'node:os';
+
+const MAX_DLNA_XML_BYTES = 4 * 1024 * 1024; // 4 MB cap against hostile LAN OOM (MED-21)
+
+async function readBoundedResponseText(response: Response, maxBytes = MAX_DLNA_XML_BYTES): Promise<string> {
+  const declared = Number(response.headers.get('content-length') ?? '0');
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error('Resposta XML DLNA excedeu o limite máximo de tamanho');
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Resposta XML DLNA excedeu o limite máximo de tamanho');
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export const DLNA_URI_PREFIX = 'dlna://';
 
@@ -452,6 +483,24 @@ async function safeLanFetch(
     if (!isPrivateLanHttpUrl(currentUrl)) {
       throw new Error('URL DLNA bloqueada: apenas endereços privados da rede local (LAN/Tailscale) são permitidos');
     }
+    const parsedHost = new URL(currentUrl).hostname.toLowerCase();
+    if (parsedHost.endsWith('.local')) {
+      try {
+        const raw = await dns.promises.lookup(parsedHost, { all: true }) as
+          | Array<{ address: string }>
+          | { address: string };
+        const list = Array.isArray(raw) ? raw : [raw];
+        for (const entry of list) {
+          const octets = parseIpv4Octets(entry.address);
+          if (!octets || !isPrivateOrTailscaleIpv4(octets)) {
+            throw new Error('Host mDNS .local resolveu para endereço não-LAN bloqueado');
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('bloqueado')) throw err;
+        // DNS failure will naturally fail fetch below or throw if unreachable
+      }
+    }
 
     const response = await fetch(currentUrl, {
       ...init,
@@ -508,7 +557,7 @@ export async function fetchDlnaServerDescription(locationUrl: string, manual?: b
     throw new Error(`Falha ao consultar a descrição do servidor DLNA (HTTP ${response.status})`);
   }
 
-  const xml = await response.text();
+  const xml = await readBoundedResponseText(response);
   const parsed = parseDeviceDescriptionXml(xml, finalUrl);
   if (!parsed) {
     throw new Error(

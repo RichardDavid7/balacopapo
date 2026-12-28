@@ -13,10 +13,12 @@ import {
   completeOidcHandoff,
   consumeAdminOidcLinkToken,
   consumeOidcAuthState,
+  consumeOidcHandoffConfirmation,
   consumeOidcLoginTicket,
   createAdminOidcLinkToken,
   createOidcAuthState,
   createOidcHandoff,
+  createOidcHandoffConfirmation,
   createOidcLoginTicket,
   extractOidcGroups,
   failOidcHandoff,
@@ -110,6 +112,19 @@ function syncAdminRoleFromOidc(userId: string, claims: Record<string, unknown>):
 }
 
 export async function oidcRoutes(app: FastifyInstance): Promise<void> {
+  // Parse application/x-www-form-urlencoded inside OIDC routes so the handoff
+  // confirmation POST form works under strict CSP without any inline script.
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_req, body, done) => {
+    try {
+      const params = new URLSearchParams(typeof body === 'string' ? body : String(body ?? ''));
+      const out: Record<string, string> = {};
+      for (const [k, v] of params.entries()) out[k] = v;
+      done(null, out);
+    } catch (err) {
+      done(err as Error);
+    }
+  });
+
   // ─── Public OIDC Flow ────────────────────────────────────────────────────
 
   app.post('/api/auth/oidc/handoff', {
@@ -150,6 +165,106 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).header('Cache-Control', 'no-store').send({ status: 'expired' });
     }
     return reply.code(200).header('Cache-Control', 'no-store').send(result);
+  });
+
+  app.post<{ Body: { confirmToken?: string; action?: string } }>('/api/auth/oidc/handoff/confirm', {
+    config: {
+      rateLimit: {
+        max: 30,
+        timeWindow: '5 minutes',
+        keyGenerator: (request: FastifyRequest) => request.ip,
+      },
+    },
+  }, async (request, reply) => {
+    const confirmToken = typeof request.body?.confirmToken === 'string' ? request.body.confirmToken : '';
+    const action = typeof request.body?.action === 'string' ? request.body.action : 'approve';
+    const rawCookie = String(request.headers.cookie ?? '');
+    const cookieMatch = /(?:^|;\s*)bp_oidc_confirm=([^;]+)/.exec(rawCookie);
+    const csrfCookie = cookieMatch?.[1] ?? null;
+
+    const confirmed = consumeOidcHandoffConfirmation(confirmToken, csrfCookie);
+    const clearCookie = 'bp_oidc_confirm=; Path=/api/auth/oidc/handoff/confirm; HttpOnly; SameSite=Lax; Max-Age=0';
+    const isPt = /\bpt\b/i.test(String(request.headers['accept-language'] ?? ''));
+
+    if (!confirmed) {
+      const title = isPt ? 'Sessão expirada ou inválida' : 'Session expired or invalid';
+      const msg = isPt
+        ? 'Esta solicitação de login expirou ou já foi utilizada. Tente entrar novamente pelo aplicativo.'
+        : 'This sign-in request has expired or was already used. Please try signing in again from the app.';
+      const html = `<!doctype html><html lang="${isPt ? 'pt-BR' : 'en'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Balacopapo</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}.card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}h1{margin:0 0 10px;font-size:20px}p{margin:0;font-size:14px;color:#9ca3af;line-height:1.55}</style></head><body><div class="card"><h1>${title}</h1><p>${msg}</p></div></body></html>`;
+      return reply
+        .code(400)
+        .header('Set-Cookie', clearCookie)
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .header('Cache-Control', 'no-store')
+        .send(html);
+    }
+
+    if (action === 'cancel') {
+      failOidcHandoff(confirmed.handoffId, 'user_cancelled');
+      const title = isPt ? 'Login cancelado' : 'Sign-in cancelled';
+      const msg = isPt
+        ? 'O acesso ao aplicativo foi cancelado. Você pode fechar esta aba com segurança.'
+        : 'App sign-in was cancelled. You can safely close this tab.';
+      const html = `<!doctype html><html lang="${isPt ? 'pt-BR' : 'en'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Balacopapo</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}.card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}h1{margin:0 0 10px;font-size:20px}p{margin:0;font-size:14px;color:#9ca3af;line-height:1.55}</style></head><body><div class="card"><h1>${title}</h1><p>${msg}</p></div></body></html>`;
+      return reply
+        .code(200)
+        .header('Set-Cookie', clearCookie)
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .header('Cache-Control', 'no-store')
+        .send(html);
+    }
+
+    const appTicket = createOidcLoginTicket(confirmed.userId);
+    const browserTicket = createOidcLoginTicket(confirmed.userId);
+    completeOidcHandoff(confirmed.handoffId, {
+      ticket: appTicket,
+      redirect: confirmed.redirect,
+    });
+    const webParams = new URLSearchParams();
+    webParams.set('oidc_ticket', browserTicket);
+    if (confirmed.redirect && confirmed.redirect !== '/channels/@me') {
+      webParams.set('redirect', confirmed.redirect);
+    }
+    const webFallback = `/auth/callback?${webParams.toString()}`;
+    const heading = isPt ? 'Login concluído!' : 'Authentication complete!';
+    const subtitle = isPt
+      ? 'Volte para o aplicativo Balacopapo — sua conta já está sendo conectada automaticamente. Você já pode fechar esta aba.'
+      : 'Return to the Balacopapo app — your account is signing in automatically. You can close this tab now.';
+    const fallbackLabel = isPt ? 'Ou continuar aqui no navegador' : 'Or continue here in the browser';
+    const html = `<!doctype html>
+<html lang="${isPt ? 'pt-BR' : 'en'}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Balacopapo</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}
+    .card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}
+    .icon{width:52px;height:52px;margin:0 auto 16px;border-radius:999px;background:rgba(16,185,129,.15);color:#34d399;display:flex;align-items:center;justify-content:center}
+    h1{margin:0 0 10px;font-size:20px;font-weight:700}
+    p{margin:0 0 22px;font-size:14px;color:#9ca3af;line-height:1.55}
+    .sub{display:inline-block;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.12);color:#d1d5db;text-decoration:none;font-size:13px;font-weight:500}
+    .sub:hover{background:rgba(255,255,255,.06)}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>
+    <h1>${heading}</h1>
+    <p>${subtitle}</p>
+    <a class="sub" href="${webFallback}">${fallbackLabel}</a>
+  </div>
+</body>
+</html>`;
+    return reply
+      .code(200)
+      .header('Set-Cookie', clearCookie)
+      .header('Content-Type', 'text/html; charset=utf-8')
+      .header('Cache-Control', 'no-store')
+      .send(html);
   });
 
   app.get<{
@@ -506,24 +621,28 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (pending.handoffId) {
-        const appTicket = createOidcLoginTicket(user.id);
-        const browserTicket = createOidcLoginTicket(user.id);
-        completeOidcHandoff(pending.handoffId, {
-          ticket: appTicket,
+        // Security (CRIT-3): NEVER auto-complete an OIDC handoff on the GET callback.
+        // An attacker could send a victim `/api/auth/oidc/start?handoff=<attacker_id>`
+        // and silently steal their session via 1-click SSO. Require an explicit POST
+        // confirmation bound to a same-browser HttpOnly CSRF cookie.
+        const { confirmToken, csrfToken } = createOidcHandoffConfirmation({
+          handoffId: pending.handoffId,
+          userId: user.id,
+          username: user.username,
           redirect: pending.redirect,
         });
-        const webParams = new URLSearchParams();
-        webParams.set('oidc_ticket', browserTicket);
-        if (pending.redirect && pending.redirect !== '/channels/@me') {
-          webParams.set('redirect', pending.redirect);
-        }
-        const webFallback = `/auth/callback?${webParams.toString()}`;
         const isPt = /\bpt\b/i.test(String(request.headers['accept-language'] ?? ''));
-        const heading = isPt ? 'Login concluído!' : 'Authentication complete!';
+        const safeUser = user.username
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+        const heading = isPt ? 'Confirmar login no aplicativo?' : 'Confirm sign-in to the app?';
         const subtitle = isPt
-          ? 'Volte para o aplicativo Balacopapo — sua conta já está sendo conectada automaticamente. Você já pode fechar esta aba.'
-          : 'Return to the Balacopapo app — your account is signing in automatically. You can close this tab now.';
-        const fallbackLabel = isPt ? 'Ou continuar aqui no navegador' : 'Or continue here in the browser';
+          ? `Você está prestes a conectar a conta <strong>@${safeUser}</strong> no aplicativo Balacopapo. Só confirme se foi você quem iniciou este login a partir do aplicativo.`
+          : `You are about to sign in as <strong>@${safeUser}</strong> in the Balacopapo app. Only confirm if you initiated this sign-in from the app yourself.`;
+        const approveLabel = isPt ? 'Confirmar e conectar aplicativo' : 'Confirm and sign in to app';
+        const cancelLabel = isPt ? 'Cancelar' : 'Cancel';
         const html = `<!doctype html>
 <html lang="${isPt ? 'pt-BR' : 'en'}">
 <head>
@@ -532,27 +651,50 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
   <title>Balacopapo</title>
   <style>
     body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}
-    .card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}
-    .icon{width:52px;height:52px;margin:0 auto 16px;border-radius:999px;background:rgba(16,185,129,.15);color:#34d399;display:flex;align-items:center;justify-content:center}
-    h1{margin:0 0 10px;font-size:20px;font-weight:700}
-    p{margin:0 0 22px;font-size:14px;color:#9ca3af;line-height:1.55}
-    .sub{display:inline-block;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.12);color:#d1d5db;text-decoration:none;font-size:13px;font-weight:500}
-    .sub:hover{background:rgba(255,255,255,.06)}
+    .card{max-width:440px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}
+    h1{margin:0 0 12px;font-size:20px;font-weight:700}
+    p{margin:0 0 24px;font-size:14px;color:#9ca3af;line-height:1.55}
+    strong{color:#f3f4f6}
+    .actions{display:flex;flex-direction:column;gap:10px}
+    .btn{width:100%;padding:12px 16px;border-radius:8px;border:none;background:#7c3aed;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
+    .btn:hover{background:#6d28d9}
+    .cancel{width:100%;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#d1d5db;font-weight:500;font-size:13px;cursor:pointer}
+    .cancel:hover{background:rgba(255,255,255,.06)}
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="icon">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-    </div>
     <h1>${heading}</h1>
     <p>${subtitle}</p>
-    <a class="sub" href="${webFallback}">${fallbackLabel}</a>
+    <div class="actions">
+      <form method="POST" action="/api/auth/oidc/handoff/confirm">
+        <input type="hidden" name="confirmToken" value="${confirmToken}" />
+        <input type="hidden" name="action" value="approve" />
+        <button class="btn" type="submit">${approveLabel}</button>
+      </form>
+      <form method="POST" action="/api/auth/oidc/handoff/confirm">
+        <input type="hidden" name="confirmToken" value="${confirmToken}" />
+        <input type="hidden" name="action" value="cancel" />
+        <button class="cancel" type="submit">${cancelLabel}</button>
+      </form>
+    </div>
   </div>
 </body>
 </html>`;
+        const isHttps =
+          request.protocol === 'https'
+          || String(request.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
+        const cookieFlags = [
+          `bp_oidc_confirm=${csrfToken}`,
+          'Path=/api/auth/oidc/handoff/confirm',
+          'HttpOnly',
+          'SameSite=Lax',
+          'Max-Age=180',
+          ...(isHttps ? ['Secure'] : []),
+        ].join('; ');
         return reply
           .code(200)
+          .header('Set-Cookie', cookieFlags)
           .header('Content-Type', 'text/html; charset=utf-8')
           .header('Cache-Control', 'no-store')
           .send(html);

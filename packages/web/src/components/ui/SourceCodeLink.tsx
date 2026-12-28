@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { sanitizeHttpUrl } from '../../utils/safeExternalUrl';
 
 interface SourceCodeLinkProps {
   /** URL to the Corresponding Source of the running version (AGPL § 13). */
@@ -24,12 +25,14 @@ interface SourceCodeLinkProps {
  */
 export function SourceCodeLink({ sourceCodeUrl, version, commit, className }: SourceCodeLinkProps) {
   const { t } = useTranslation('common');
+  const safeHref = sanitizeHttpUrl(sourceCodeUrl);
+  if (!safeHref) return null;
   const build = version ? `v${version}${commit ? ` (${commit})` : ''}` : '';
   const label = build ? t('sourceCode.labelWithBuild', { build }) : t('sourceCode.label');
 
   return (
     <a
-      href={sourceCodeUrl}
+      href={safeHref}
       target="_blank"
       rel="noreferrer noopener"
       className={`inline-flex items-center gap-1.5 text-xs text-txt-tertiary hover:text-txt-secondary transition-colors${

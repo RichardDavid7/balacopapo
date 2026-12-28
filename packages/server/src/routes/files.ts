@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Server as TusServer } from '@tus/server';
 import { FileStore } from '@tus/file-store';
@@ -117,8 +118,21 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
     relativeLocation: true,
     disableTerminationForFinishedUploads: true,
 
+    maxSize: () => {
+      const db = getDb();
+      const settings = db
+        .select({ maxUploadSizeBytes: schema.instanceSettings.maxUploadSizeBytes })
+        .from(schema.instanceSettings)
+        .where(eq(schema.instanceSettings.id, 1))
+        .get();
+      return settings?.maxUploadSizeBytes ?? config.maxUploadSize;
+    },
+
     // ── Auth: verify JWT on every incoming request ─────────────────────────
     async onIncomingRequest(req, _res, uploadId) {
+      if (req.headers['upload-defer-length'] !== undefined) {
+        throw { status_code: 400, body: 'Deferred upload length is not supported' };
+      }
       const authHeader = req.headers.authorization;
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         throw { status_code: 401, body: 'Missing or invalid authorization header' };
@@ -189,7 +203,10 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
         .get();
       const maxSize = settings?.maxUploadSizeBytes ?? config.maxUploadSize;
 
-      if (upload.size !== undefined && upload.size > maxSize) {
+      if (upload.size === undefined || !Number.isFinite(upload.size) || upload.size < 0) {
+        throw { status_code: 400, body: 'Upload-Length header is required' };
+      }
+      if (upload.size > maxSize) {
         throw { status_code: 413, body: 'File too large' };
       }
 
@@ -240,9 +257,27 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const ext = extractExtension(originalName);
-      const filename = `${snowflakeId}${ext}`;
+      // Include 128 bits of CSPRNG entropy so uploaded filenames cannot be
+      // enumerated by guessing sequential Snowflake IDs (HIGH-S1).
+      const unguessableToken = crypto.randomBytes(16).toString('hex');
+      const filename = `${snowflakeId}_${unguessableToken}${ext}`;
       const srcPath = path.join(config.tusUploadDir, upload.id);
       const dstPath = path.join(config.uploadDir, filename);
+
+      // Defense in depth: verify actual staged file size on disk against current limit
+      const dbForSize = getDb();
+      const sizeSettings = dbForSize
+        .select({ maxUploadSizeBytes: schema.instanceSettings.maxUploadSizeBytes })
+        .from(schema.instanceSettings)
+        .where(eq(schema.instanceSettings.id, 1))
+        .get();
+      const currentMaxSize = sizeSettings?.maxUploadSizeBytes ?? config.maxUploadSize;
+      const actualSize = fs.statSync(srcPath).size;
+      if (actualSize > currentMaxSize) {
+        try { fs.unlinkSync(srcPath); } catch { /* ignore */ }
+        try { fs.unlinkSync(`${srcPath}.json`); } catch { /* ignore */ }
+        throw { status_code: 413, body: 'File too large' };
+      }
 
       // Ensure upload dir exists (may differ from tus staging dir) — needed
       // before media processing because thumbnails are written there.
