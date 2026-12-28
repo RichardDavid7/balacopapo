@@ -706,6 +706,7 @@ step "Deploying Backspace"
 # install) or git is unavailable → the server treats the commit as null. A pulled
 # prebuilt image already carries the commit baked at CI build time.
 BUILD_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo '')"
+BUILD_VERSION="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//' || echo '')"
 
 build_from_source() {
   if [[ -n "$BUILD_COMMIT" ]]; then
@@ -713,7 +714,7 @@ build_from_source() {
   else
     info "Building Backspace image (first build takes a few minutes)..."
   fi
-  $COMPOSE build --build-arg BACKSPACE_COMMIT="$BUILD_COMMIT"
+  $COMPOSE build --build-arg BACKSPACE_COMMIT="$BUILD_COMMIT" --build-arg BACKSPACE_VERSION="$BUILD_VERSION"
 }
 
 # Default path: pull the prebuilt multi-arch image (fast, and it spares weak/ARM

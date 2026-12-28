@@ -17,10 +17,10 @@ services:
     build:
       context: .
       args:
-        # AGPL-3.0 § 13: bake the running build's git commit into the image so
-        # /api/instance/info advertises the exact version. deploy.sh exports
-        # BACKSPACE_COMMIT before `docker compose build`; empty when unset.
+        # AGPL-3.0 § 13: bake the running build's git commit and release tag into
+        # the image so /api/instance/info advertises the exact version.
         BACKSPACE_COMMIT: ${BACKSPACE_COMMIT:-}
+        BACKSPACE_VERSION: ${BACKSPACE_VERSION:-}
     container_name: backspace
     restart: unless-stopped
     volumes:

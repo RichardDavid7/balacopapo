@@ -21,6 +21,7 @@ cd "$(dirname "$0")"
 # remote build. rsync excludes .git, so the remote cannot resolve it itself.
 # Empty when git is unavailable → server treats the commit as null.
 BUILD_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo '')"
+BUILD_VERSION="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//' || echo '')"
 
 # ── Targets ─────────────────────────────────────────────────
 
@@ -100,7 +101,7 @@ deploy() {
   # Rebuild
   echo "  [3/4] Building and restarting..."
   # Clean up stale renamed containers left by failed recreates (e.g. "d420a6c00439_backspace")
-  ssh "$PI_USER@$host" "cd $path && docker rm -f \$(docker ps -aq --filter 'name=_backspace' 2>/dev/null) 2>/dev/null; BACKSPACE_COMMIT='$BUILD_COMMIT' docker compose up -d --build"
+  ssh "$PI_USER@$host" "cd $path && docker rm -f \$(docker ps -aq --filter 'name=_backspace' 2>/dev/null) 2>/dev/null; BACKSPACE_COMMIT='$BUILD_COMMIT' BACKSPACE_VERSION='$BUILD_VERSION' docker compose up -d --build"
 
   # Prune old images; keep build cache capped at 2GB for fast rebuilds
   echo "  [4/4] Pruning stale Docker data..."
