@@ -448,8 +448,8 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
       connectionManager.setSpaceMuted(id, uid, write.spaceMuted);
       const userRoom = connectionManager.getUserRoom(uid);
       const channelId =
-        userRoom?.room.roomType === 'space'
-        && (userRoom.room.metadata as { spaceId?: string }).spaceId === id
+        userRoom?.room?.roomType === 'space'
+        && (userRoom.room.metadata as { spaceId?: string })?.spaceId === id
           ? userRoom.roomId
           : '';
       recordSpaceAuditLog({
@@ -485,8 +485,8 @@ export function updateSpaceMemberRoutes(app: FastifyInstance): void {
       connectionManager.setSpaceDeafened(id, uid, write.spaceDeafened);
       const userRoom = connectionManager.getUserRoom(uid);
       const channelId =
-        userRoom?.room.roomType === 'space'
-        && (userRoom.room.metadata as { spaceId?: string }).spaceId === id
+        userRoom?.room?.roomType === 'space'
+        && (userRoom.room.metadata as { spaceId?: string })?.spaceId === id
           ? userRoom.roomId
           : '';
       recordSpaceAuditLog({

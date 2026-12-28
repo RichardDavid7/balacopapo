@@ -19,6 +19,7 @@ let app: FastifyInstance;
 let currentUserId = 'owner';
 
 const sendToSpace = vi.fn();
+const sendToChannel = vi.fn();
 const announceSpaceAccessChange = vi.fn();
 const setSpaceMuted = vi.fn();
 const setSpaceDeafened = vi.fn();
@@ -34,6 +35,7 @@ vi.mock('../utils/auth.js', () => ({
 vi.mock('../ws/handler.js', () => ({
   connectionManager: {
     sendToSpace: (...args: unknown[]) => sendToSpace(...args),
+    sendToChannel: (...args: unknown[]) => sendToChannel(...args),
     announceSpaceAccessChange: (...args: unknown[]) => announceSpaceAccessChange(...args),
     setSpaceMuted: (...args: unknown[]) => setSpaceMuted(...args),
     setSpaceDeafened: (...args: unknown[]) => setSpaceDeafened(...args),
@@ -321,13 +323,13 @@ describe('space mute & space deafen via PATCH /api/spaces/:id/members/:uid', () 
       spaceDeafened: true,
     });
 
-    // Online unmute includes active roomId in broadcast and deletes restriction row
-    getUserRoom.mockReturnValue({ roomId: 'vc-1' });
+    // Online unmute includes active roomId in channel-scoped broadcast and deletes restriction row
+    getUserRoom.mockReturnValue({ roomId: 'vc-1', room: { roomType: 'space', metadata: { spaceId: 'space' } } });
     const unmuteRes = await patchMember({ spaceMuted: false });
     expect(unmuteRes.statusCode).toBe(200);
     expect(unmuteRes.json().spaceMuted).toBe(false);
     expect(unmuteRes.json().spaceDeafened).toBe(true);
-    expect(sendToSpace).toHaveBeenCalledWith('space', {
+    expect(sendToChannel).toHaveBeenCalledWith('space', 'vc-1', {
       type: 'voice_space_muted',
       userId: 'member',
       channelId: 'vc-1',

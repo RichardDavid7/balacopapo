@@ -45,6 +45,7 @@ vi.mock('../ws/handler.js', () => ({
       participants: { size: mockRoomListenerCount },
     }),
     sendToSpace: sendToSpaceMock,
+    sendToChannel: (spaceId: string, _channelId: string, event: unknown) => sendToSpaceMock(spaceId, event),
   },
 }));
 

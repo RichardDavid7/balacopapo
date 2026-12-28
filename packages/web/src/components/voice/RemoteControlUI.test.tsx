@@ -309,7 +309,8 @@ describe('Remote Control UI (Viewer request, Host granular approval, and Gamepad
       focusedParticipantId: 'host-1:Richard:stream',
     });
 
-    // Host grants control -> activates immersive mode and keeps stream focused
+    // Viewer requests control, then host grants it -> activates immersive mode and keeps stream focused
+    remoteControlManager.requestControl('host-1', 'Richard');
     remoteControlManager.handleIncomingControlMessage('host-1', 'Richard', {
       type: 'input:grant',
       controllerId: 'viewer-local',

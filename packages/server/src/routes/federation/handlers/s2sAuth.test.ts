@@ -178,15 +178,17 @@ describe('authenticateS2SPeer', () => {
     expect(JSON.parse(res.body)).toEqual({ error: 'Rate limit exceeded', statusCode: 429 });
   });
 
-  it('rate-limit fires BEFORE signature verification (verifyPeerSignature not reached)', async () => {
+  it('signature verification runs BEFORE per-peer origin rate-limit (spoofers cannot exhaust peer quota)', async () => {
     seedPeer('active');
-    const app = await buildApp({ rateLimiter: { limited: () => true, retryAfterSeconds: 60 } });
-    // Deliberately BAD signature: if signature ran first we would see 401, not 429.
+    const limitedSpy = vi.fn(() => true);
+    const app = await buildApp({ rateLimiter: { limited: limitedSpy, retryAfterSeconds: 60 } });
+    // Deliberately BAD signature: must fail with 401 before touching the peer's origin rate-limit bucket.
     const headers = signedHeaders(JSON.stringify({ hello: 'world' }));
     headers['X-Federation-Signature'] = 'sha256=' + 'f'.repeat(64);
     const res = await probe(app, headers, { hello: 'world' });
-    expect(res.statusCode).toBe(429);
-    expect(verifySpy).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(401);
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(limitedSpy).not.toHaveBeenCalled();
   });
 
   it('bad signature → 401 with exact body', async () => {

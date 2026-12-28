@@ -67,7 +67,7 @@ describe('saveImage', () => {
 
     await saveImage('https://media.tenor.com/abc/tenor.gif');
 
-    expect(openSpy).toHaveBeenCalledWith('https://media.tenor.com/abc/tenor.gif', '_blank', 'noopener');
+    expect(openSpy).toHaveBeenCalledWith('https://media.tenor.com/abc/tenor.gif', '_blank', 'noopener,noreferrer');
     expect(mockAddToast).toHaveBeenCalledWith('Opened in new tab', 'info', 3000);
   });
 
@@ -84,7 +84,7 @@ describe('saveImage', () => {
 
     await saveImage('https://external.com/img.png');
 
-    expect(openSpy).toHaveBeenCalledWith('https://external.com/img.png', '_blank', 'noopener');
+    expect(openSpy).toHaveBeenCalledWith('https://external.com/img.png', '_blank', 'noopener,noreferrer');
     expect(mockAddToast).toHaveBeenCalledWith('Opened in new tab', 'info', 3000);
   });
 
