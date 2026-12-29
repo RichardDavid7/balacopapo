@@ -5,6 +5,7 @@ import { FileStore } from '@tus/file-store';
 import { config } from '../config.js';
 import { getDb, getRawDb, schema } from '../db/index.js';
 import { deleteUploadFile, deleteAttachmentFiles } from './fileCleanup.js';
+import { signedUploadPath } from './uploadAccess.js';
 import { thumbFilename } from './thumbnail.js';
 import { generateSnowflake } from './snowflake.js';
 import { federationFetch } from './federationFetch.js';
@@ -495,7 +496,10 @@ export function getRetainedAttachments(): AdminRetainedAttachment[] {
     WHERE COALESCE(a.retain_files, 0) = 1 OR COALESCE(m.retain_files, 0) = 1
     ORDER BY a.created_at DESC
   `).all() as AdminRetainedAttachment[];
-  return rows;
+  return rows.map((row) => ({
+    ...row,
+    url: signedUploadPath(row.filename),
+  }));
 }
 
 /**

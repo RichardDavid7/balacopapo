@@ -620,7 +620,7 @@ export function StoragePanel() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0">
                         <a
-                          href={`/api/uploads/${encodeURIComponent(file.filename)}`}
+                          href={file.url || `/api/uploads/${encodeURIComponent(file.filename)}`}
                           target="_blank"
                           rel="noreferrer"
                           className="text-sm font-medium text-txt-primary hover:underline truncate"

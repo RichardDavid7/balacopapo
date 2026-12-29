@@ -1609,6 +1609,7 @@ export interface AdminSpaceRetentionItem {
 export interface AdminRetainedAttachment {
   id: string;
   filename: string;
+  url?: string | null;
   originalName: string;
   mimetype: string;
   size: number;

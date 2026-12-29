@@ -135,7 +135,7 @@ export function fetchReplyToMessages(
       editedAt: rm.editedAt,
       createdAt: rm.createdAt,
       user: sanitizeUser(user),
-      attachments: atts.map(a => ({
+      attachments: atts.map(a => withSignedAttachmentUrls({
         id: a.id,
         messageId: a.messageId ?? rm.id,
         filename: a.filename,

@@ -642,6 +642,12 @@ export async function stageScreenCapture(captureOpts?: { targetAppName?: string;
     // that track stands in for Chromium's loopback track.
     const wantWindowOnly = (config.audioScope ?? 'window') === 'window';
     const channels = resolveAudioChannelCount(config.streamAudioChannels);
+    // Acquire display video FIRST so Electron's setDisplayMediaRequestHandler
+    // authorizes and binds the active session in the main process (HIGH-W1)
+    // before we request isolated per-app WASAPI / PipeWire audio.
+    const stream = await navigator.mediaDevices.getDisplayMedia(
+      buildCaptureConstraints(config, opts),
+    );
     const ownFree = config.shareAudio
       ? await acquireAppExcludedSystemAudio({
           targetAppName: wantWindowOnly ? captureOpts?.targetAppName : undefined,
@@ -650,18 +656,9 @@ export async function stageScreenCapture(captureOpts?: { targetAppName?: string;
           channels,
         })
       : null;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia(
-        buildCaptureConstraints(ownFree ? { ...config, shareAudio: false } : config, opts),
-      );
-    } catch (err) {
-      ownFree?.stop();
-      throw err;
-    }
     if (ownFree) {
-      // Strip any loopback audio track Electron may have attached despite audio:false
-      // so publishScreenShare always publishes the isolated per-app WASAPI/PipeWire track.
+      // Replace any loopback audio track Electron attached with the isolated
+      // per-app / self-excluded WASAPI or PipeWire track.
       for (const existingAudio of stream.getAudioTracks()) {
         stream.removeTrack(existingAudio);
         existingAudio.stop();

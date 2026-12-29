@@ -2401,14 +2401,14 @@ if (!gotTheLock) {
             return;
           }
           const includeLoopbackAudio = pending.shareAudio && request.audioRequested !== false;
-          console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', includeLoopbackAudio);
+          console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', pending.shareAudio, 'loopback:', includeLoopbackAudio);
           activeDisplayMediaSession = {
             sourceId: selected.id,
             isFullScreen: selected.id.startsWith('screen:'),
-            shareAudio: includeLoopbackAudio,
+            shareAudio: pending.shareAudio,
             startedAt: Date.now(),
           };
-          screenShareAudioArmed = includeLoopbackAudio;
+          screenShareAudioArmed = pending.shareAudio;
           overlayManager.setTargetDisplayId(selected.display_id || null);
           remoteInputInjector.setTargetCaptureSource(selected.display_id || null, selected.id);
           callback({ video: selected, ...(includeLoopbackAudio ? { audio: 'loopback' } : {}) });
