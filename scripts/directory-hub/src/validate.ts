@@ -85,6 +85,12 @@ function isNonNegativeInteger(v: unknown, max: number): v is number {
  * hub fetches whatever passes here, so this is the whole allow-list for its
  * outbound requests.
  */
+function stripTrailingDots(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 46) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   if (typeof raw !== 'string') return { ok: false };
   let url: URL;
@@ -95,8 +101,9 @@ export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   // The parser turns `https://host` into `https://host/`, so a pathname of exactly
   // `/` is not a path and `https://host/` canonicalises like `https://host`.
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return { ok: false };
+
   // Strip trailing DNS root dot(s) before checking reserved local/internal TLDs (MED-28).
-  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+  const host = stripTrailingDots(url.hostname.toLowerCase());
   if (!host.includes('.') || host.startsWith('[') || IPV4.test(host)) return { ok: false };
   if (
     host === 'localhost'
@@ -108,7 +115,7 @@ export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   ) {
     return { ok: false };
   }
-  if (host === selfHost.toLowerCase().replace(/\.+$/, '')) return { ok: false };
+  if (host === stripTrailingDots(selfHost.toLowerCase())) return { ok: false };
   return { ok: true, origin: `https://${host}` };
 }
 

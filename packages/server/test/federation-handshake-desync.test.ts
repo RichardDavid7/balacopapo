@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   bootTwoInstancesForHandshake,
   registerAdmin,
+  enableAutoAcceptPeering,
   initiatePeering,
   resetPeer,
   getPeer,
@@ -36,7 +37,8 @@ describe('federation handshake desync (BUG-1/BUG-2)', () => {
   it('#1 control: clean handshake activates both sides with matching secret', async () => {
     h = await bootTwoInstancesForHandshake();
     const adminI = await registerAdmin(h.home);
-    await registerAdmin(h.remote);
+    const adminR = await registerAdmin(h.remote);
+    await enableAutoAcceptPeering(h.remote, adminR.token);
 
     const { status } = await initiatePeering(h.home, adminI.token, h.remote);
     expect(status).toBe(200);
@@ -61,7 +63,8 @@ describe('federation handshake desync (BUG-1/BUG-2)', () => {
   it('#2 BUG-1: initiator must NOT false-activate against a survivor that holds a row', async () => {
     h = await bootTwoInstancesForHandshake();
     const adminI = await registerAdmin(h.home);
-    await registerAdmin(h.remote);
+    const adminR = await registerAdmin(h.remote);
+    await enableAutoAcceptPeering(h.remote, adminR.token);
 
     // Establish peering, then reset home (fresh incarnation, no row).
     // remote still holds its old active row for home's origin.
@@ -92,6 +95,7 @@ describe('federation handshake desync (BUG-1/BUG-2)', () => {
     h = await bootTwoInstancesForHandshake();
     const adminI = await registerAdmin(h.home);
     const adminR = await registerAdmin(h.remote);
+    await enableAutoAcceptPeering(h.remote, adminR.token);
 
     await initiatePeering(h.home, adminI.token, h.remote);
     expect(await s2sHealthy(h.home, h.remote)).toBe(true);

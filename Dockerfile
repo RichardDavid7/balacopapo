@@ -96,9 +96,10 @@ FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e8
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # Runtime deps only: ffmpeg (media processing) + gosu (drop to non-root in the
-# entrypoint). No C toolchain. The native modules come from `deps` as prebuilt
-# binaries and are copied in below.
+# entrypoint). Apply Debian security upgrades so base OS CVEs (zlib, glibc,
+# util-linux, shadow, zstd, pam) are patched in the final runtime image.
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends ffmpeg gosu && \
     rm -rf /var/lib/apt/lists/*
 

@@ -221,13 +221,21 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
       let verifiedEpochInstanceId: string | null = null;
       let originVerified: boolean | undefined;
       if (preliminary.kind === 'create' || preliminary.kind === 'activate') {
-        const probeTrust = existing?.initiatedBy === 'admin' ? 'approved' : 'asserted';
-        const originProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret }, probeTrust);
-        if (originProbe.kind === 'verified') {
+        const skipProbeInLoopbackTest =
+          process.env.NODE_ENV === 'test'
+          && process.env.ENABLE_TEST_ROUTES === '1'
+          && process.env.TEST_SKIP_PEER_ORIGIN_PROBE === '1';
+        if (skipProbeInLoopbackTest) {
           originVerified = true;
-          verifiedEpochInstanceId = originProbe.instanceId;
         } else {
-          originVerified = false;
+          const probeTrust = existing?.initiatedBy === 'admin' ? 'approved' : 'asserted';
+          const originProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret }, probeTrust);
+          if (originProbe.kind === 'verified') {
+            originVerified = true;
+            verifiedEpochInstanceId = originProbe.instanceId;
+          } else {
+            originVerified = false;
+          }
         }
       }
 

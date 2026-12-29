@@ -95,11 +95,29 @@ function normalizeWord(s: string): string {
     .toLowerCase();
 }
 
+function secureRandomIndex(length: number): number {
+  if (length <= 1) return 0;
+  const maxUnbiased = Math.floor(0x1_0000_0000 / length) * length;
+  const buf = new Uint32Array(1);
+  let val: number;
+  do {
+    crypto.getRandomValues(buf);
+    val = buf[0]!;
+  } while (val >= maxUnbiased);
+  return val % length;
+}
+
+function secureRandomIdSuffix(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function pickTwoWords(category: WordCategoryId, exclude?: string): [string, string] {
   const pool = (category === 'all' ? ALL_WORDS : WORD_CATEGORIES[category]).filter((w) => w !== exclude);
-  const a = pool[Math.floor(Math.random() * pool.length)] ?? 'capivara';
+  const a = pool[secureRandomIndex(pool.length)] ?? 'capivara';
   const rest = pool.filter((w) => w !== a);
-  const b = rest[Math.floor(Math.random() * rest.length)] ?? 'coxinha';
+  const b = rest[secureRandomIndex(rest.length)] ?? 'coxinha';
   return [a, b];
 }
 
@@ -235,7 +253,7 @@ export function GarticGame() {
           const correct = Boolean(curWord) && isDrawer && !solvedBy && normalizeWord(text) === normalizeWord(curWord);
           setGuesses((prev) => [
             ...prev.slice(-30),
-            { id: `${Date.now()}-${Math.random()}`, userId: gUserId, userName: gUserName, text, correct },
+            { id: `${Date.now()}-${secureRandomIdSuffix()}`, userId: gUserId, userName: gUserName, text, correct },
           ]);
           if (correct) {
             setSolvedBy(gUserName);
@@ -408,7 +426,7 @@ export function GarticGame() {
     if (!canGiveHint) return;
     const hidden = letterIndices.filter((i) => !revealedIndices.includes(i));
     if (hidden.length === 0) return;
-    const pick = hidden[Math.floor(Math.random() * hidden.length)];
+    const pick = hidden[secureRandomIndex(hidden.length)];
     if (pick === undefined) return;
     const nextRevealed = [...revealedIndices, pick];
     const nextHint = maskWord(secretWord, new Set(nextRevealed));
@@ -426,7 +444,7 @@ export function GarticGame() {
     setGuessInput('');
     setGuesses((prev) => [
       ...prev.slice(-30),
-      { id: `${Date.now()}-${Math.random()}`, userId, userName: myName, text: trimmed, correct: false },
+      { id: `${Date.now()}-${secureRandomIdSuffix()}`, userId, userName: myName, text: trimmed, correct: false },
     ]);
     if (!isSolo) {
       sendMove({ kind: 'guess', text: trimmed, userId, userName: myName }, userId);

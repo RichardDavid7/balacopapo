@@ -188,6 +188,12 @@ export interface SpawnInstanceOptions {
    * at its local stub hub.
    */
   directoryEndpoint?: string;
+  /**
+   * Test-only opt-in for non-resolving identity-profile domains (`*.test.local`)
+   * or RelayTap proxies where inbound `/peer/accept` cannot callback-probe
+   * `https://home.test.local/api/federation/epoch` over loopback.
+   */
+  skipOriginProbe?: boolean;
 }
 
 /**
@@ -260,9 +266,12 @@ async function spawnOnPort(port: number, opts: SpawnInstanceOptions): Promise<Sp
   if (opts.publicOriginAsTransport) {
     env.PUBLIC_ORIGIN = origin;
   }
+  if (opts.skipOriginProbe) {
+    env.TEST_SKIP_PEER_ORIGIN_PROBE = '1';
+  }
   // From packages/server/test/helpers → packages/server is up two levels.
   const serverDir = path.resolve(__dirname, '../../');
-  const proc = spawn('pnpm', ['exec', 'tsx', 'src/index.ts'], {
+  const proc = spawn(process.execPath, ['--import', 'tsx/esm', 'src/index.ts'], {
     cwd: serverDir,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -324,6 +333,12 @@ export interface BootOptions {
    * pinger runs. See `spawnInstance`'s option of the same name.
    */
   directoryEndpoint?: string;
+  /**
+   * Test-only opt-in for non-resolving identity-profile domains (`*.test.local`)
+   * or RelayTap proxies where inbound `/peer/accept` cannot callback-probe
+   * `https://home.test.local/api/federation/epoch` over loopback.
+   */
+  skipOriginProbe?: boolean;
 }
 
 /**
@@ -347,6 +362,7 @@ export async function bootHomePlusRemotes(
   const enableFederationWorkers = options.enableFederationWorkers ?? false;
   const livekit = options.enableLiveKit ? { ...TEST_LIVEKIT } : undefined;
   const directoryEndpoint = options.directoryEndpoint;
+  const skipOriginProbe = options.skipOriginProbe ?? false;
   const runId = crypto.randomBytes(4).toString('hex');
   // From packages/server/test/helpers → repo root is up four levels: helpers → test → server → packages → repo-root.
   const runDir = path.resolve(__dirname, `../../../../tests/.tmp/${runId}`);
@@ -363,6 +379,7 @@ export async function bootHomePlusRemotes(
     enableFederationWorkers,
     livekit,
     directoryEndpoint,
+    skipOriginProbe,
   });
 
   const remotes: SpawnedInstance[] = [];
@@ -379,6 +396,7 @@ export async function bootHomePlusRemotes(
       enableFederationWorkers,
       livekit,
       directoryEndpoint,
+      skipOriginProbe,
     });
     remotes.push(r);
   }

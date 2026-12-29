@@ -12,11 +12,25 @@ import { computeEffectiveBrushSize, floodFillCanvas } from './canvasDrawing';
 type Phase = 'write' | 'draw' | 'describe' | 'album';
 type DrawTool = 'brush' | 'fill' | 'eraser';
 
-interface BookStep {
-  type: 'text' | 'drawing';
-  authorId: string;
-  authorName: string;
-  content: string; // phrase or dataURL
+type BookStep =
+  | {
+      type: 'text';
+      authorId: string;
+      authorName: string;
+      text: string;
+    }
+  | {
+      type: 'drawing';
+      authorId: string;
+      authorName: string;
+      imageDataUrl: string;
+    };
+
+const CANVAS_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+
+function sanitizeCanvasDataUrl(raw: string): string | null {
+  if (raw.length > 2_500_000 || !CANVAS_DATA_URL_RE.test(raw)) return null;
+  return raw;
 }
 
 const PALETTE = [
@@ -82,7 +96,7 @@ export function GarticPhoneGame() {
           type: 'text',
           authorId: msg.senderId,
           authorName: p.authorName,
-          content: p.text,
+          text: p.text,
         };
         setReceivedPrompt(p.text);
         setAlbum((prev) => [...prev, step]);
@@ -92,19 +106,15 @@ export function GarticPhoneGame() {
         if (typeof p.targetId === 'string' && p.targetId !== userId) return;
         // Security (MED-14): accept only bounded base64 raster data URLs from DataChannel
         // so peers cannot force arbitrary external image requests (IP/referrer leak).
-        if (
-          p.image.length > 2_500_000
-          || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(p.image)
-        ) {
-          return;
-        }
+        const safeImage = sanitizeCanvasDataUrl(p.image);
+        if (!safeImage) return;
         const step: BookStep = {
           type: 'drawing',
           authorId: msg.senderId,
           authorName: p.authorName,
-          content: p.image,
+          imageDataUrl: safeImage,
         };
-        setReceivedDrawing(p.image);
+        setReceivedDrawing(safeImage);
         setAlbum((prev) => [...prev, step]);
         setWaitingPeer(false);
         setPhase('describe');
@@ -113,7 +123,7 @@ export function GarticPhoneGame() {
           type: 'text',
           authorId: msg.senderId,
           authorName: p.authorName,
-          content: p.text,
+          text: p.text,
         };
         setAlbum((prev) => [...prev, step]);
         setWaitingPeer(false);
@@ -139,7 +149,7 @@ export function GarticPhoneGame() {
     e.preventDefault();
     const text = promptInput.trim();
     if (!text) return;
-    const step: BookStep = { type: 'text', authorId: userId, authorName: myName, content: text };
+    const step: BookStep = { type: 'text', authorId: userId, authorName: myName, text };
     setAlbum([step]);
     setPromptInput('');
 
@@ -161,15 +171,16 @@ export function GarticPhoneGame() {
     tmp.height = 315;
     const tctx = tmp.getContext('2d');
     if (tctx) tctx.drawImage(canvas, 0, 0, tmp.width, tmp.height);
-    const image = tmp.toDataURL('image/jpeg', 0.55);
-    const step: BookStep = { type: 'drawing', authorId: userId, authorName: myName, content: image };
+    const safeImage = sanitizeCanvasDataUrl(tmp.toDataURL('image/jpeg', 0.55));
+    if (!safeImage) return;
+    const step: BookStep = { type: 'drawing', authorId: userId, authorName: myName, imageDataUrl: safeImage };
     setAlbum((prev) => [...prev, step]);
 
     if (isSolo) {
-      setReceivedDrawing(image);
+      setReceivedDrawing(safeImage);
       setPhase('describe');
     } else {
-      sendMove({ kind: 'drawing', image, authorName: myName, targetId: nextRecipient?.userId }, userId);
+      sendMove({ kind: 'drawing', image: safeImage, authorName: myName, targetId: nextRecipient?.userId }, userId);
       setWaitingPeer(true);
     }
   };
@@ -178,7 +189,7 @@ export function GarticPhoneGame() {
     e.preventDefault();
     const text = promptInput.trim();
     if (!text) return;
-    const step: BookStep = { type: 'text', authorId: userId, authorName: myName, content: text };
+    const step: BookStep = { type: 'text', authorId: userId, authorName: myName, text };
     setAlbum((prev) => [...prev, step]);
     setPromptInput('');
 
@@ -486,16 +497,19 @@ export function GarticPhoneGame() {
                 />
                 {step.type === 'text' ? (
                   <div className="px-3 py-2 rounded-lg bg-surface-channel text-sm font-semibold text-txt-primary">
-                    &ldquo;{step.content}&rdquo;
+                    &ldquo;{step.text}&rdquo;
                   </div>
-                ) : (
-                  <img
-                    src={step.content}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="w-full rounded-lg border border-white/10 bg-white"
-                  />
-                )}
+                ) : (() => {
+                  const safeSrc = sanitizeCanvasDataUrl(step.imageDataUrl);
+                  return safeSrc ? (
+                    <img
+                      src={safeSrc}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-full rounded-lg border border-white/10 bg-white"
+                    />
+                  ) : null;
+                })()}
               </div>
             ))}
           </div>

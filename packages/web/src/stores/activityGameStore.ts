@@ -331,7 +331,10 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
         senderId: userId,
       });
     }
-    const sessionId = `${gameId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`;
+    const randBytes = new Uint8Array(6);
+    crypto.getRandomValues(randBytes);
+    const randSuffix = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    const sessionId = `${gameId}:${Date.now()}:${randSuffix}`;
     set((state) => ({
       modalOpen: true,
       lobbyView: false,

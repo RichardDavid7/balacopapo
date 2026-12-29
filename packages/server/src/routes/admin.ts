@@ -834,4 +834,26 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send({ result, retried });
     },
   );
+
+  // Test-only: bind a verified homeUserId on a test-registered federated user row
+  // when the loopback harness uses non-resolving `.test.local` domains where S2S
+  // attach-proof callbacks cannot dial `https://home.test.local`.
+  app.post<{ Body: { userId: string; homeInstance: string; homeUserId: string } }>(
+    '/api/admin/test/bind-home-identity',
+    async (request, reply) => {
+      if (process.env.NODE_ENV !== 'test' || process.env.ENABLE_TEST_ROUTES !== '1') {
+        return reply.code(404).send({ error: 'Not Found', statusCode: 404 });
+      }
+      const { userId, homeInstance, homeUserId } = request.body ?? {};
+      if (typeof userId !== 'string' || typeof homeInstance !== 'string' || typeof homeUserId !== 'string') {
+        return reply.code(400).send({ error: 'userId, homeInstance and homeUserId are required', statusCode: 400 });
+      }
+      getDb()
+        .update(schema.users)
+        .set({ homeInstance, homeUserId })
+        .where(eq(schema.users.id, userId))
+        .run();
+      return reply.code(200).send({ ok: true });
+    },
+  );
 }

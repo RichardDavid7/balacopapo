@@ -89,6 +89,28 @@ export async function registerAdmin(inst: SpawnedInstance): Promise<{ token: str
 }
 
 /**
+ * Enable `autoAcceptPeering` via the admin settings route so a test instance
+ * accepts inbound `/peer/accept` handshakes without manual queue approval
+ * (CRIT-2 changed the shipped default to fail-closed `false`).
+ */
+export async function enableAutoAcceptPeering(
+  inst: SpawnedInstance,
+  adminToken: string,
+): Promise<void> {
+  const res = await fetch(`${inst.origin}/api/settings/instance`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ autoAcceptPeering: true }),
+  });
+  if (!res.ok) {
+    throw new Error(`enableAutoAcceptPeering failed on ${inst.origin}: ${res.status} ${await res.text()}`);
+  }
+}
+
+/**
  * Drive the real handshake: `POST /api/federation/peer/initiate` on `fromInst`
  * targeting `toInst.origin`. Returns the HTTP status and parsed body (tolerating
  * a non-JSON body → `{}`).

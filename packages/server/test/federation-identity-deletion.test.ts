@@ -154,6 +154,16 @@ async function mirrorOnRemote(
   });
   if (!regRes.ok) throw new Error(`mirror register failed (${remote.origin}): ${regRes.status} ${await regRes.text()}`);
   const data = await regRes.json() as { user: { id: string }; token: string };
+  const bindRes = await fetch(`${remote.origin}/api/admin/test/bind-home-identity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      userId: data.user.id,
+      homeInstance: home.domain,
+      homeUserId: homeUser.id,
+    }),
+  });
+  if (!bindRes.ok) throw new Error(`bind-home-identity failed (${remote.origin}): ${bindRes.status} ${await bindRes.text()}`);
   const remoteUser: TestUser = {
     id: data.user.id,
     username: federatedUsername,

@@ -1891,12 +1891,12 @@ mod win_input {
         // window (or one of its owned dialogs) is the active foreground window, so
         // remote clicks cannot land on an unrelated elevated/sensitive window.
         let fg = unsafe { GetForegroundWindow() };
-        if fg == 0 {
+        if fg.is_null() {
             return false;
         }
         let fg_root = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
         let target_root = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) };
-        if fg != hwnd && (fg_root == 0 || fg_root != target_root) {
+        if fg != hwnd && (fg_root.is_null() || fg_root != target_root) {
             return false;
         }
         let Some(rect) = query_window_frame_rect(hwnd) else {

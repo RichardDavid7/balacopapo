@@ -75,10 +75,9 @@ const MAX_HANDOFF_CODE_ATTEMPTS = 5;
 const SHARP_AVATAR_LIMIT_INPUT_PIXELS = 50_000_000;
 
 function generateHandoffUserCode(): string {
-  const bytes = crypto.randomBytes(8);
   let raw = '';
   for (let i = 0; i < 8; i++) {
-    raw += USER_CODE_ALPHABET[bytes[i]! % USER_CODE_ALPHABET.length]!;
+    raw += USER_CODE_ALPHABET[crypto.randomInt(0, USER_CODE_ALPHABET.length)]!;
   }
   return `${raw.slice(0, 4)}-${raw.slice(4)}`;
 }

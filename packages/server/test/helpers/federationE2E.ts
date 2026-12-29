@@ -6,7 +6,7 @@ import {
   type BootOptions,
   type SpawnedInstance,
 } from './twoInstanceHarness.js';
-import { registerAdmin, initiatePeering } from './realHandshake.js';
+import { registerAdmin, initiatePeering, enableAutoAcceptPeering } from './realHandshake.js';
 import { openInspector } from './dbInspect.js';
 import { buildHeadersForOrigin } from './hmacSign.js';
 
@@ -119,8 +119,11 @@ async function bootAndPeer(
   try {
     if (beforePeering) await beforePeering(m.home, m.remotes);
     harness.homeAdminToken = (await registerAdmin(m.home)).token;
+    await enableAutoAcceptPeering(m.home, harness.homeAdminToken);
     for (const r of m.remotes) {
-      harness.remoteAdminTokens.push((await registerAdmin(r)).token);
+      const token = (await registerAdmin(r)).token;
+      await enableAutoAcceptPeering(r, token);
+      harness.remoteAdminTokens.push(token);
     }
     for (let i = 0; i < m.remotes.length; i++) {
       const remote = m.remotes[i]!;
@@ -156,7 +159,7 @@ export async function bootIdentityPeered(
   remoteCount = 1,
   peering: Pick<PeeringOptions, 'reverse'> = {},
 ): Promise<PeeredHarness> {
-  return bootAndPeer(remoteCount, { publicOriginAsTransport: false }, peering);
+  return bootAndPeer(remoteCount, { publicOriginAsTransport: false, skipOriginProbe: true }, peering);
 }
 
 /**
@@ -174,6 +177,9 @@ export async function bootTransportPeered(
       publicOriginAsTransport: true,
       enableFederationWorkers: true,
       enableLiveKit: true,
+      // When dialOrigins points through a RelayTap proxy, the responder's
+      // origin differs from the tap URL stored on home's pending row.
+      ...(peering.dialOrigins ? { skipOriginProbe: true } : {}),
     },
     peering,
   );

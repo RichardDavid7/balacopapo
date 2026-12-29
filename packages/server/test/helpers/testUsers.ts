@@ -90,6 +90,22 @@ export async function createFederatedUser(
   }
   const data = await res.json() as { user: { id: string }; token: string };
 
+  // CRIT-4 prevents unauthenticated /api/auth/register from persisting an
+  // unverified homeUserId; bind the test mirror identity via the test-only
+  // loopback route (since `home.test.local` does not resolve in DNS).
+  const bindRes = await fetch(`${remote.origin}/api/admin/test/bind-home-identity`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      userId: data.user.id,
+      homeInstance: home.domain,
+      homeUserId: homeUser.id,
+    }),
+  });
+  if (!bindRes.ok) {
+    throw new Error(`bind-home-identity failed: ${bindRes.status} ${await bindRes.text()}`);
+  }
+
   const remoteUser: TestUser = {
     id: data.user.id,
     username: federatedUsername,
