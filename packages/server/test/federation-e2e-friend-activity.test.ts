@@ -95,7 +95,17 @@ describe("#340: a new friend's current activity", () => {
     // A drops it (no replicated row to apply it to).
     const bobWs = track(await connectWs(B.origin, bob.token));
     bobWs.send({ type: 'activity_update', activities: [{ type: 'playing', name: 'Factorio' }] });
-    expect(await waitUntil(() => pendingGameRelays(B, bob.id) > 0, 10_000, 50)).toBe(true);
+    // Wait until B has processed bob's activity_update (either the outbox row is
+    // visible or the outbox worker already delivered it after B broadcast the
+    // local presence_update echo on bobWs), then wait for the outbox to drain.
+    expect(await waitUntil(
+      () => pendingGameRelays(B, bob.id) > 0
+        || presenceAbout(bobWs, bob.id).some(e =>
+          Array.isArray(e.activities) && (e.activities as Array<{ name?: string }>).some(a => a.name === 'Factorio'),
+        ),
+      10_000,
+      50,
+    )).toBe(true);
     await waitForRelay(() => pendingGameRelays(B, bob.id) === 0, {
       sender: B, receiver: A, what: "bob's Factorio presence relay delivered to A",
     });
