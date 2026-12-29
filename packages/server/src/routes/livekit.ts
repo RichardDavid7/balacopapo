@@ -143,8 +143,11 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      // Security (HIGH-S8): namespace space voice rooms with `space-`
-      roomName = `space-${channelId}`;
+      // Space voice rooms use the pure Snowflake `channelId` (backward-compatible
+      // with existing clients/sessions); local DMs use `dm-*` and federated DMs
+      // enforce `fed-dm-*` via `assertSafeFederatedRoomId`, keeping all three
+      // namespaces strictly disjoint (HIGH-S8).
+      roomName = channelId;
     } else {
       return sendError(reply, 400, 'validation_failed');
     }

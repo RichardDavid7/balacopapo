@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.js';
 import { sendError } from '../utils/httpErrors.js';
 import { getDb, schema } from '../db/index.js';
-import { thumbFilename } from '../utils/thumbnail.js';
+import { thumbFilename, finalizeProfileImage } from '../utils/thumbnail.js';
 import { verifyJwt } from '../utils/auth.js';
 import { hasPermission, getChannelSpaceId, isDmMember, PermissionBits } from '../utils/permissions.js';
 import { verifyUploadAccessQuery } from '../utils/uploadAccess.js';
@@ -112,11 +112,87 @@ function authorizePrivateAttachment(
   return 'unauthorized';
 }
 
+function isPublicAssetReference(db: ReturnType<typeof getDb>, safeName: string): boolean {
+  const apiPath = `/api/uploads/${safeName}`;
+  const inSpace = db
+    .select({ id: schema.spaces.id })
+    .from(schema.spaces)
+    .where(or(
+      eq(schema.spaces.icon, safeName),
+      eq(schema.spaces.icon, apiPath),
+      eq(schema.spaces.banner, safeName),
+      eq(schema.spaces.banner, apiPath),
+    ))
+    .get();
+  if (inSpace) return true;
+
+  const inUser = db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(or(
+      eq(schema.users.avatar, safeName),
+      eq(schema.users.avatar, apiPath),
+      eq(schema.users.banner, safeName),
+      eq(schema.users.banner, apiPath),
+    ))
+    .get();
+  if (inUser) return true;
+
+  const inSoundboard = db
+    .select({ id: schema.soundboardSounds.id })
+    .from(schema.soundboardSounds)
+    .where(or(
+      eq(schema.soundboardSounds.fileName, safeName),
+      eq(schema.soundboardSounds.fileName, apiPath),
+    ))
+    .get();
+  return Boolean(inSoundboard);
+}
+
+/**
+ * One-time background backfill at server startup: ensures every existing `.jxl`
+ * space icon/banner or user avatar/banner has a pre-generated `_thumb.webp`
+ * companion on disk so browsers/Electron without native JXL support render them
+ * without ever spawning ffmpeg inside the public GET handler (MED-9).
+ */
+function scheduleProfileJxlBackfill(): void {
+  if (process.env.NODE_ENV === 'test') return;
+  setImmediate(async () => {
+    try {
+      const db = getDb();
+      const jobs: Array<{ file: string; kind: 'icon' | 'avatar' | 'banner' }> = [];
+      for (const s of db.select({ icon: schema.spaces.icon, banner: schema.spaces.banner }).from(schema.spaces).all()) {
+        if (s.icon) jobs.push({ file: s.icon, kind: 'icon' });
+        if (s.banner) jobs.push({ file: s.banner, kind: 'banner' });
+      }
+      for (const u of db.select({ avatar: schema.users.avatar, banner: schema.users.banner }).from(schema.users).all()) {
+        if (u.avatar) jobs.push({ file: u.avatar, kind: 'avatar' });
+        if (u.banner) jobs.push({ file: u.banner, kind: 'banner' });
+      }
+      const seen = new Set<string>();
+      for (const job of jobs) {
+        if (job.file.startsWith('http://') || job.file.startsWith('https://')) continue;
+        const base = path.basename(job.file);
+        if (!base.toLowerCase().endsWith('.jxl') || seen.has(base)) continue;
+        seen.add(base);
+        const fullPath = path.join(config.uploadDir, base);
+        const compatPath = path.join(config.uploadDir, thumbFilename(base));
+        if (fs.existsSync(fullPath) && !fs.existsSync(compatPath)) {
+          await finalizeProfileImage(base, job.kind, config.uploadDir).catch(() => undefined);
+        }
+      }
+    } catch {
+      // Best-effort startup backfill
+    }
+  });
+}
+
 export async function uploadRoutes(app: FastifyInstance): Promise<void> {
   // Ensure upload directory exists
   if (!fs.existsSync(config.uploadDir)) {
     fs.mkdirSync(config.uploadDir, { recursive: true });
   }
+  scheduleProfileJxlBackfill();
 
   // GET /api/uploads/:filename - Serve uploaded file
   app.get<{ Params: { filename: string } }>('/api/uploads/:filename', async (request, reply) => {
@@ -143,7 +219,17 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
 
     // Security (HIGH-S1): gate private channel/DM/staged attachments behind
     // VIEW_CHANNEL / isDmMember / signed time-limited access token.
-    if (attachment) {
+    // Legacy rows in `attachments` with no messageId/dmMessageId that are
+    // referenced as public space/profile/soundboard/sticker assets remain public.
+    const isGatedPrivateAttachment = Boolean(
+      attachment
+      && (
+        attachment.messageId !== null
+        || attachment.dmMessageId !== null
+        || !isPublicAssetReference(db, safeName)
+      ),
+    );
+    if (attachment && isGatedPrivateAttachment) {
       const verdict = authorizePrivateAttachment(request, safeName, attachment);
       if (verdict === 'unauthorized') {
         return sendError(reply, 401, 'unauthorized');
@@ -196,7 +282,7 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
     // Set caching and security headers (private cache for gated attachments)
     reply.header(
       'Cache-Control',
-      attachment ? 'private, max-age=3600' : 'public, max-age=31536000, immutable',
+      isGatedPrivateAttachment ? 'private, max-age=3600' : 'public, max-age=31536000, immutable',
     );
     reply.header('Content-Type', serveMimetype);
     reply.header('X-Content-Type-Options', 'nosniff');

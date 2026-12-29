@@ -339,7 +339,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         }),
         ttl: '6h',
       });
-      const lkRoom = `space-${channelId}`;
+      const lkRoom = channelId;
       token.addGrant({
         room: lkRoom,
         roomJoin: true,
