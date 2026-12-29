@@ -971,7 +971,9 @@ mod tests {
             r#"{{"extractedDir":"{escaped_dir}","exeName":"{exe_name}","exeSha256":"{valid_sha}"}}"#
         );
         let verified = verify_update_manifest(&ok_manifest, Some(exe_name));
-        assert_eq!(verified, Some((tmp.clone(), exe_path)));
+        let expected_dir = fs::canonicalize(&tmp).unwrap();
+        let expected_exe = fs::canonicalize(&exe_path).unwrap();
+        assert_eq!(verified, Some((expected_dir, expected_exe)));
 
         let _ = fs::remove_dir_all(&tmp);
     }

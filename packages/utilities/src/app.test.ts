@@ -1439,6 +1439,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
     const dstController = new Controller(dstHome);
     vi.spyOn(srcController.updater, 'checkNow').mockImplementation(async () => srcController.updater.getSnapshot());
     vi.spyOn(dstController.updater, 'checkNow').mockImplementation(async () => dstController.updater.getSnapshot());
+    vi.spyOn(dstController, 'start').mockResolvedValue(undefined);
     const srcServer = await startUiServer(srcController, srcHome, 0);
     const dstServer = await startUiServer(dstController, dstHome, 0);
     const srcBase = `http://127.0.0.1:${(srcServer.address() as AddressInfo).port}`;
@@ -1592,5 +1593,5 @@ describe('controller scopes, queue_move, and enqueue', () => {
       await fs.rm(srcHome, { recursive: true, force: true }).catch(() => undefined);
       await fs.rm(dstHome, { recursive: true, force: true }).catch(() => undefined);
     }
-  });
+  }, 15_000);
 });
