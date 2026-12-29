@@ -34,6 +34,9 @@
     "noHistoryPermission": "Você não tem permissão para ver o histórico de mensagens neste canal",
     "loading": "Carregando mensagens",
     "loadingOlder": "Carregando mensagens mais antigas",
+    "waitLoading": "Aguarde, carregando mensagens...",
+    "waitLoadingOlder": "Aguarde, carregando mensagens antigas...",
+    "waitRateLimited": "Muitas solicitações — aguarde um instante...",
     "loadFailed": "Não foi possível carregar as mensagens",
     "jumpToPresent": "Ir para o presente",
     "jump": {

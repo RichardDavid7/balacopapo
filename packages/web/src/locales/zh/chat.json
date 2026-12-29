@@ -32,6 +32,9 @@
     "noHistoryPermission": "您没有权限查看此频道的历史消息",
     "loading": "正在加载消息",
     "loadingOlder": "正在加载更早的消息",
+    "waitLoading": "请稍候，正在加载消息...",
+    "waitLoadingOlder": "请稍候，正在加载更早的消息...",
+    "waitRateLimited": "请求过多 — 请稍候片刻...",
     "loadFailed": "无法加载消息",
     "jumpToPresent": "跳转至最新",
     "jump": {

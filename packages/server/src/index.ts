@@ -167,7 +167,13 @@ async function main(): Promise<void> {
   });
 
   await app.register(rateLimit, {
-    max: 200,
+    // Separate budgets for reads vs mutations: login boot, fast chat scrolling,
+    // and multi-user NATs generate bursts of read-only GET/HEAD requests, while
+    // writes (POST/PUT/PATCH/DELETE, including unauthenticated sinks like
+    // `/api/csp-report`) stay tightly bounded at 200/min per IP. Static/media
+    // serving (`GET /api/uploads/:filename`) defines its own higher route-level
+    // bucket so avatars, icons, stickers, and thumbnails never starve API reads.
+    max: (request: FastifyRequest) => (request.method === 'GET' || request.method === 'HEAD' ? 600 : 200),
     timeWindow: '1 minute',
     // The budget is per client address, and only per address. The limiter runs
     // on `onRequest`, while `authenticate` is a route `preHandler`, so nothing
@@ -175,7 +181,7 @@ async function main(): Promise<void> {
     // reached for `request.userId` would read undefined on every request and
     // fall back here anyway. Stated plainly instead, because the consequence is
     // an operator's to know: everyone behind one NAT, VPN exit or corporate
-    // proxy shares one 200-per-minute budget. Which address that is comes from
+    // proxy shares one per-IP budget. Which address that is comes from
     // `config.trustedProxyHops`, which is what keeps a client from choosing
     // its own. See docs/systems/api.md, "Rate limiting".
     keyGenerator: (request: FastifyRequest) => request.ip,

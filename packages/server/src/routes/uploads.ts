@@ -195,7 +195,20 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
   scheduleProfileJxlBackfill();
 
   // GET /api/uploads/:filename - Serve uploaded file
-  app.get<{ Params: { filename: string } }>('/api/uploads/:filename', async (request, reply) => {
+  // Dedicated generous media bucket so avatars, space icons, stickers,
+  // thumbnails, and chat attachments never starve the API rate-limit bucket
+  // during login boot or fast chat scrolling.
+  app.get<{ Params: { filename: string } }>(
+    '/api/uploads/:filename',
+    {
+      config: {
+        rateLimit: {
+          max: 1500,
+          timeWindow: '1 minute',
+        },
+      },
+    },
+    async (request, reply) => {
     const { filename } = request.params;
 
     // Prevent directory traversal

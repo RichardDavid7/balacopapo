@@ -91,3 +91,66 @@ describe('history after a cursor', () => {
     expect(url).toBe('https://home.test/api/dm/dm-1/messages?after=10&limit=50');
   });
 });
+
+describe('GET deduplication and loading priority', () => {
+  it('coalesces identical in-flight GET requests into a single fetch', async () => {
+    const client = createApiClient('https://home.test', () => 'tok-1');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      await gate;
+      return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    (globalThis.fetch as unknown) = fetchMock;
+
+    const p1 = client.users.me();
+    const p2 = client.users.me();
+    release();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(r1).toEqual({ id: 'u1', username: 'alice' });
+    expect(r2).toEqual({ id: 'u1', username: 'alice' });
+  });
+
+  it('dispatches high-priority channel reads ahead of queued low-priority metadata reads', async () => {
+    const client = createApiClient('https://home.test', () => 'tok-1');
+    const startedUrls: string[] = [];
+    const resolvers: Array<() => void> = [];
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      startedUrls.push(url);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(() => resolve(new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })));
+      });
+    });
+    (globalThis.fetch as unknown) = fetchMock;
+
+    // Fill all 6 concurrent GET slots with distinct channel fetches
+    const initial = Array.from({ length: 6 }, (_, i) => client.channels.messages(`slot-${i}`));
+    expect(startedUrls).toHaveLength(6);
+
+    // Queue a low-priority fetch first, then a high-priority fetch
+    const lowP = client.settings.getStreaming();
+    const highP = client.channels.messages('priority-channel');
+
+    // Release one slot — the high-priority channel fetch must start before the low-priority settings fetch
+    resolvers.shift()!();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(startedUrls[6]).toBe('https://home.test/api/channels/priority-channel/messages?limit=50');
+
+    // Release everything remaining so promises settle cleanly
+    while (resolvers.length > 0) {
+      resolvers.shift()!();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await Promise.all([...initial, lowP, highP]);
+  });
+});

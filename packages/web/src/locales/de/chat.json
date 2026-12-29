@@ -33,6 +33,9 @@
     "noHistoryPermission": "Du hast keine Berechtigung, den Nachrichtenverlauf dieses Kanals zu sehen",
     "loading": "Nachrichten werden geladen",
     "loadingOlder": "Ältere Nachrichten werden geladen",
+    "waitLoading": "Bitte warten, Nachrichten werden geladen...",
+    "waitLoadingOlder": "Bitte warten, ältere Nachrichten werden geladen...",
+    "waitRateLimited": "Zu viele Anfragen — bitte einen Moment warten...",
     "loadFailed": "Nachrichten konnten nicht geladen werden",
     "jumpToPresent": "Zu den neuesten Nachrichten",
     "jump": {

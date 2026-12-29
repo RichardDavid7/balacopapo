@@ -33,6 +33,9 @@
     "noHistoryPermission": "You do not have permission to view message history in this channel",
     "loading": "Loading messages",
     "loadingOlder": "Loading older messages",
+    "waitLoading": "Please wait, loading messages...",
+    "waitLoadingOlder": "Please wait, loading older messages...",
+    "waitRateLimited": "Too many requests — please wait a moment...",
     "loadFailed": "Couldn't load messages",
     "jumpToPresent": "Jump to Present",
     "jump": {

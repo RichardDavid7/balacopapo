@@ -239,6 +239,7 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
   const isDetached = useChatStore((s) => s.detachedChannels.has(channelId));
   const addToast = useUIStore((s) => s.addToast);
   const loadState = useChatStore((s) => s.loadStates.get(channelId));
+  const rateLimitedUntil = useChatStore((s) => s.rateLimitedUntil.get(channelId) ?? 0);
   // Waiting for the ready that lists the channel is a load the list cannot
   // start yet; it shows the same skeleton.
   const isLoading = loadState?.status === 'loading' || loadState?.status === 'waiting';
@@ -295,7 +296,21 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
   // smooth scroll's terminal frames don't fight a deliberate user gesture.
   const SMOOTH_SCROLL_USER_INTENT_THRESHOLD = 5000;
   const SMOOTH_SCROLL_DEADLINE_MS = 800;
+  const PAGINATION_COOLDOWN_MS = 400;
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
+  const lastLoadMoreAtRef = useRef(0);
+  const [rateLimitActive, setRateLimitActive] = useState(false);
+  useEffect(() => {
+    const remaining = rateLimitedUntil - Date.now();
+    if (remaining <= 0) {
+      setRateLimitActive(false);
+      return;
+    }
+    setRateLimitActive(true);
+    const timer = setTimeout(() => setRateLimitActive(false), remaining);
+    return () => clearTimeout(timer);
+  }, [rateLimitedUntil]);
   const showInitialSkeleton = useDelayedLoading(isLoading && messages.length === 0);
   // 50 ms threshold (vs the 200 ms default on showInitialSkeleton above) is
   // safe here because the constant-height slot eliminated the layout
@@ -658,6 +673,8 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
       // channel. `handleScroll`'s try/finally normally clears it when the await
       // resolves; if the network hangs and it never resolves, the new channel would
       // inherit the flag and render a phantom pagination skeleton.
+      loadingMoreRef.current = false;
+      lastLoadMoreAtRef.current = 0;
       setIsLoadingMore(false);
     }
 
@@ -1101,21 +1118,30 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
     // scrollTop >= 0 guards against iOS Safari rubber-band overscroll producing
     // briefly-negative scrollTop values, which would otherwise satisfy the
     // upper bound and fire a spurious load during a rubber-band gesture.
+    const nowPerf = performance.now();
+    const rateLimited = Date.now() < rateLimitedUntil;
+    const inCooldown = nowPerf - lastLoadMoreAtRef.current < PAGINATION_COOLDOWN_MS;
     if (
       !suppressLoadMore &&
       container.scrollTop >= 0 &&
       container.scrollTop < PAGINATION_SLOT_HEIGHT_PX + 50 &&
       hasMore &&
-      !isLoadingMore
+      !isLoadingMore &&
+      !loadingMoreRef.current &&
+      !rateLimited &&
+      !inCooldown
     ) {
+      loadingMoreRef.current = true;
       setIsLoadingMore(true);
       try {
         await loadMoreMessages(channelId);
       } finally {
+        lastLoadMoreAtRef.current = performance.now();
+        loadingMoreRef.current = false;
         setIsLoadingMore(false);
       }
     }
-  }, [channelId, hasMore, isLoadingMore, loadMoreMessages, applyAnchor, setAnchor, anchorFromLayout, recordGeometry, loadNewerIfAtEnd]);
+  }, [channelId, hasMore, isLoadingMore, rateLimitedUntil, loadMoreMessages, applyAnchor, setAnchor, anchorFromLayout, recordGeometry, loadNewerIfAtEnd]);
 
   if (!canReadHistory) {
     return (
@@ -1232,12 +1258,33 @@ export function MessageList({ channelId, jumpToMessageId, onJumpHandled }: Messa
         <div ref={bottomRef} />
       </div>
 
+      {(isLoadingMore || rateLimitActive) && !showInitialSkeleton && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none animate-fade-in"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-elevated/95 border border-border-hard shadow-lg text-[12px] font-medium text-txt-primary backdrop-blur-md">
+            <span className="w-3.5 h-3.5 rounded-full border-2 border-accent-primary border-t-transparent animate-spin flex-shrink-0" aria-hidden="true" />
+            <span>
+              {rateLimitActive ? t('chat:list.waitRateLimited') : t('chat:list.waitLoadingOlder')}
+            </span>
+          </div>
+        </div>
+      )}
+
       {showInitialSkeleton && (
         <div
           className="absolute inset-0 z-10 bg-surface-chat flex flex-col justify-end px-4 pb-6 pointer-events-none"
           role="status"
           aria-label={t('chat:list.loading')}
         >
+          <div className="absolute top-3 left-1/2 -translate-x-1/2">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-elevated/95 border border-border-hard shadow-lg text-[12px] font-medium text-txt-secondary backdrop-blur-md">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-accent-primary border-t-transparent animate-spin flex-shrink-0" aria-hidden="true" />
+              <span>{t('chat:list.waitLoading')}</span>
+            </div>
+          </div>
           {Array.from({ length: 7 }, (_, i) => (
             <div key={i} className="flex gap-3 mb-5" style={{ animationDelay: `${i * 0.15}s` }}>
               <div className="skeleton skeleton-circle w-10 h-10 flex-shrink-0" style={{ animationDelay: `${i * 0.15}s` }} />

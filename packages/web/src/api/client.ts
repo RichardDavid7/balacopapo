@@ -624,8 +624,83 @@ export class BackspaceApiClient {
   };
 
   constructor(baseUrl: string, getToken: () => string | null, onUnauthorized?: () => void) {
-    /** Send a request and return the successful response; a failure throws. */
-    async function send(
+    // Per-origin GET scheduler: prioritizes critical UI/chat/auth fetches over
+    // background metadata (settings, stickers, soundboard, social, explore) and
+    // caps concurrent GETs so login boot and rapid navigation don't burst into
+    // 429 rate limits. Mutations (POST/PUT/PATCH/DELETE) always bypass the queue.
+    const MAX_CONCURRENT_GETS = 6;
+    let activeGets = 0;
+    const pendingGets: Array<{ priority: 0 | 1 | 2; seq: number; run: () => void }> = [];
+    let nextQueueSeq = 0;
+
+    function getRequestPriority(path: string): 0 | 1 | 2 {
+      const p = path.startsWith('/api/') ? path.slice(4) : path;
+      if (
+        p.startsWith('/auth/')
+        || p === '/users/me'
+        || p.startsWith('/spaces')
+        || p.startsWith('/channels/')
+        || p.startsWith('/dm')
+        || p.startsWith('/voice')
+        || p.startsWith('/livekit')
+      ) {
+        return 0;
+      }
+      if (
+        p.startsWith('/settings/')
+        || p.startsWith('/gif')
+        || p.startsWith('/admin/update-status')
+        || p.startsWith('/notification-settings')
+        || p.startsWith('/soundboard')
+        || p.startsWith('/stickers')
+        || p.startsWith('/social/')
+        || p.startsWith('/activities')
+        || p.startsWith('/games')
+        || p.startsWith('/explore')
+        || p.startsWith('/directory')
+        || p.startsWith('/instance/info')
+        || p.startsWith('/audit-logs')
+      ) {
+        return 2;
+      }
+      return 1;
+    }
+
+    function scheduleGet<T>(priority: 0 | 1 | 2, task: () => Promise<T>): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        const execute = () => {
+          activeGets += 1;
+          task().then(resolve, reject).finally(() => {
+            activeGets -= 1;
+            const next = pendingGets.shift();
+            if (next) next.run();
+          });
+        };
+
+        if (activeGets < MAX_CONCURRENT_GETS) {
+          execute();
+          return;
+        }
+
+        const entry = { priority, seq: nextQueueSeq++, run: execute };
+        // Insert sorted by priority (0 < 1 < 2), preserving FIFO within same priority.
+        let insertAt = pendingGets.length;
+        for (let i = 0; i < pendingGets.length; i++) {
+          if (pendingGets[i]!.priority > priority) {
+            insertAt = i;
+            break;
+          }
+        }
+        pendingGets.splice(insertAt, 0, entry);
+      });
+    }
+
+    // Coalesce identical in-flight GETs (same origin + path + auth token) so
+    // duplicate mounts/effects never fire redundant HTTP requests simultaneously.
+    const inFlightGets = new Map<string, { promise: Promise<Response>; callers: number }>();
+
+    /** Execute a single HTTP request and return the successful response; a failure throws. */
+    async function executeFetch(
       method: string,
       path: string,
       body?: unknown,
@@ -669,15 +744,51 @@ export class BackspaceApiClient {
           onUnauthorized();
         }
         if (response.status === 429) {
-          const body: unknown = await response.json().catch(() => ({}));
-          const retryAfter = (body as { retryAfter?: number }).retryAfter
+          const errBody: unknown = await response.json().catch(() => ({}));
+          const retryAfter = (errBody as { retryAfter?: number }).retryAfter
             ?? (parseInt(response.headers.get('retry-after') || '', 10) || 60);
-          throw new RateLimitError(retryAfter, body);
+          throw new RateLimitError(retryAfter, errBody);
         }
         throw HttpError.fromBody(response.status, await response.json().catch(() => null));
       }
 
       return response;
+    }
+
+    /** Send a request and return the successful response; a failure throws. */
+    async function send(
+      method: string,
+      path: string,
+      body?: unknown,
+      requireAuth = true,
+    ): Promise<Response> {
+      if (method !== 'GET' || body !== undefined) {
+        return executeFetch(method, path, body, requireAuth);
+      }
+
+      const authKey = requireAuth ? (getToken() ?? '') : '';
+      const dedupeKey = `${baseUrl}|${path}|${authKey}`;
+      const existing = inFlightGets.get(dedupeKey);
+      if (existing) {
+        existing.callers += 1;
+        const res = await existing.promise;
+        return typeof res.clone === 'function' ? res.clone() : res;
+      }
+
+      const priority = getRequestPriority(path);
+      const entry = {
+        callers: 1,
+        promise: scheduleGet(priority, () => executeFetch(method, path, undefined, requireAuth)),
+      };
+      inFlightGets.set(dedupeKey, entry);
+      try {
+        const res = await entry.promise;
+        return entry.callers > 1 && typeof res.clone === 'function' ? res.clone() : res;
+      } finally {
+        if (inFlightGets.get(dedupeKey) === entry) {
+          inFlightGets.delete(dedupeKey);
+        }
+      }
     }
 
     async function request<T>(

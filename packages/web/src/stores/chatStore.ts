@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { MessageWithUser, Reaction, ReadState, User } from '@backspace/shared';
 import { wsSend } from '../hooks/useWebSocket';
-import { HttpError } from '../api/client';
+import { HttpError, RateLimitError } from '../api/client';
 import { isDmChannel, getChannelOrigin, getApiForOrigin, useSpaceStore } from './spaceStore';
 import { isMe, myRowForOrigin } from './authStore';
 import { normalizeMessageAssets } from '../utils/assetUrls';
@@ -221,6 +221,7 @@ interface ChatState {
   typingUsers: Map<string, TypingUser[]>;
   hasMore: Map<string, boolean>;
   loadStates: Map<string, ChannelLoadState>;
+  rateLimitedUntil: Map<string, number>;
   /**
    * The message each channel's composer is replying to, keyed by channel or
    * DM channel id. A reply can only target a message in the channel it is
@@ -466,6 +467,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   typingUsers: new Map(),
   hasMore: new Map(),
   loadStates: new Map(),
+  rateLimitedUntil: new Map(),
   replyTargets: new Map(),
   editingMessageId: null,
   readStates: new Map(),
@@ -551,6 +553,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     presentReturns: new Map(),
     reactionAddsInFlight: new Map(),
     loadStates: new Map(),
+    rateLimitedUntil: new Map(),
     currentChannelId: null,
     replyTargets: new Map(),
     editingMessageId: null,
@@ -635,10 +638,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
           newMessages.set(channelId, [...olderMessages, ...current]);
           const newHasMore = new Map(state.hasMore);
           newHasMore.set(channelId, olderMessages.length >= HISTORY_PAGE_LIMIT);
-          return { messages: newMessages, hasMore: newHasMore };
+          let nextRateLimited = state.rateLimitedUntil;
+          if (nextRateLimited.has(channelId)) {
+            nextRateLimited = new Map(nextRateLimited);
+            nextRateLimited.delete(channelId);
+          }
+          return { messages: newMessages, hasMore: newHasMore, rateLimitedUntil: nextRateLimited };
         });
         return olderMessages.length > 0;
-      } catch {
+      } catch (err) {
+        if (err instanceof RateLimitError) {
+          const waitSeconds = Math.min(Math.max(err.retryAfter || 2, 2), 15);
+          const until = Date.now() + waitSeconds * 1000;
+          set((state) => {
+            const nextRateLimited = new Map(state.rateLimitedUntil);
+            nextRateLimited.set(channelId, until);
+            return { rateLimitedUntil: nextRateLimited };
+          });
+        }
         return false;
       }
     });

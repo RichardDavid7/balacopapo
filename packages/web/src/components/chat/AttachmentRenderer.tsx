@@ -311,7 +311,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
             </div>
           </div>
         </div>
-        <audio controls preload="metadata" className="w-full mt-2 h-8">
+        <audio controls preload="none" className="w-full mt-2 h-8">
           <source src={attUrl} type={mimetype} />
           {t('chat:attachment.audio.unsupportedBrowser')}
         </audio>
