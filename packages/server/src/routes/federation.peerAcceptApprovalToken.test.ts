@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
 import { setWorkerId } from '../utils/snowflake.js';
+import { buildFederationHeaders, verifySignature } from '../utils/federationAuth.js';
 
 setWorkerId(1);
 
@@ -16,6 +17,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 type TestDb = ReturnType<typeof drizzle<typeof schema>>;
 let sqlite: Database.Database;
 let testDb: TestDb;
+
+vi.mock('dns', () => ({
+  default: { promises: { lookup: async () => [{ address: '93.184.216.34', family: 4 }] } },
+}));
 
 vi.mock('../db/index.js', () => ({
   getDb: () => testDb,
@@ -76,6 +81,17 @@ async function buildApp(): Promise<FastifyInstance> {
   return app;
 }
 
+const KNOWN_TEST_SECRETS = [
+  'a'.repeat(64),
+  'b'.repeat(64),
+  'c'.repeat(64),
+  'd'.repeat(64),
+  '1'.repeat(64),
+  '2'.repeat(64),
+  '6279706173732d73656372657400000000000000000000000000000000000000',
+  '66726573682d7365637265740000000000000000000000000000000000000000',
+];
+
 describe('POST /api/federation/peer/accept — approval token verification', () => {
   let app: FastifyInstance;
 
@@ -83,6 +99,30 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     sqlite = new Database(':memory:');
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
+    vi.stubGlobal('fetch', (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/api/federation/epoch')) {
+        const h = (init?.headers ?? {}) as Record<string, string>;
+        const sig = String(h['X-Federation-Signature'] ?? h['x-federation-signature'] ?? '').replace(/^sha256=/, '');
+        const ts = Number(h['X-Federation-Timestamp'] ?? h['x-federation-timestamp']);
+        const nonce = h['X-Federation-Nonce'] ?? h['x-federation-nonce'] ?? null;
+        const bodyStr = String(init?.body ?? '{}');
+        const matched = KNOWN_TEST_SECRETS.find((s) => verifySignature(bodyStr, sig, s, ts, nonce));
+        if (matched) {
+          const respBody = JSON.stringify({ instanceId: 'remote-epoch' });
+          return new Response(respBody, {
+            status: 200,
+            headers: buildFederationHeaders(respBody, matched, new URL(u).origin),
+          });
+        }
+        return new Response(JSON.stringify({ error: 'Invalid signature' }), { status: 401 });
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    }) as typeof globalThis.fetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   async function setupAutoAccept(value: 0 | 1): Promise<void> {
@@ -98,7 +138,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote',
       },
     });
@@ -123,7 +163,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       id: 'approval-old',
       origin: 'https://remote.example',
       instanceName: 'Remote',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       requestedAt: now - 1000,
       expiresAt: now + 30 * 24 * 60 * 60 * 1000,
       approvalToken: oldToken,
@@ -134,7 +174,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'fresh-secret',
+        hmacSecret: '66726573682d7365637265740000000000000000000000000000000000000000',
         instanceName: 'Remote',
       },
     });
@@ -147,7 +187,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     const row = testDb.select().from(schema.peerApprovalRequests)
       .where(eq(schema.peerApprovalRequests.origin, 'https://remote.example')).get();
     expect(row?.approvalToken).toBe(body.approvalToken);
-    expect(row?.hmacSecret).toBe('fresh-secret');
+    expect(row?.hmacSecret).toBe('66726573682d7365637265740000000000000000000000000000000000000000');
   });
 
   it('promotes awaiting_approval → active when token matches (autoAccept=0)', async () => {
@@ -157,7 +197,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -172,7 +212,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'fresh-secret',
+        hmacSecret: '66726573682d7365637265740000000000000000000000000000000000000000',
         instanceName: 'Remote',
         approvalToken: token,
       },
@@ -182,7 +222,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     const peer = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.origin, 'https://remote.example')).get();
     expect(peer?.status).toBe('active');
-    expect(peer?.hmacSecret).toBe('fresh-secret');
+    expect(peer?.hmacSecret).toBe('66726573682d7365637265740000000000000000000000000000000000000000');
     expect(peer?.approvalToken).toBeNull();
   });
 
@@ -193,7 +233,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -207,7 +247,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       id: 'stale-request',
       origin: 'https://remote.example',
       instanceName: 'Remote',
-      hmacSecret: 'bypass-secret',
+      hmacSecret: '6279706173732d73656372657400000000000000000000000000000000000000',
       requestedAt: now,
       expiresAt: now + 30 * 24 * 60 * 60 * 1000,
       approvalToken: 'stale-token',
@@ -218,7 +258,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'fresh-secret',
+        hmacSecret: '66726573682d7365637265740000000000000000000000000000000000000000',
         approvalToken: token,
       },
     });
@@ -235,7 +275,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -250,7 +290,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'bypass-secret',
+        hmacSecret: '6279706173732d73656372657400000000000000000000000000000000000000',
         // no approvalToken
       },
     });
@@ -264,7 +304,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     const peer = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.origin, 'https://remote.example')).get();
     expect(peer?.status).toBe('awaiting_approval');
-    expect(peer?.hmacSecret).toBe('old-secret');
+    expect(peer?.hmacSecret).toBe('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');
     expect(peer?.approvalToken).toBe(token);
 
     // New approval-request row exists with a fresh token (different from the existing peer's).
@@ -279,7 +319,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -294,7 +334,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'bypass-secret',
+        hmacSecret: '6279706173732d73656372657400000000000000000000000000000000000000',
         approvalToken: 'e'.repeat(64),
       },
     });
@@ -310,7 +350,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-legacy',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -325,7 +365,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'fresh-secret',
+        hmacSecret: '66726573682d7365637265740000000000000000000000000000000000000000',
       },
     });
 
@@ -340,7 +380,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       // Every row here models the admin-initiated handshake ('/peer/initiate'
       // → 202 → awaiting_approval). Without the admin provenance the accept
@@ -355,7 +395,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'fresh-secret',
+        hmacSecret: '66726573682d7365637265740000000000000000000000000000000000000000',
         // no approvalToken
       },
     });
@@ -364,7 +404,7 @@ describe('POST /api/federation/peer/accept — approval token verification', () 
     const peer = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.origin, 'https://remote.example')).get();
     expect(peer?.status).toBe('active');
-    expect(peer?.hmacSecret).toBe('fresh-secret');
+    expect(peer?.hmacSecret).toBe('66726573682d7365637265740000000000000000000000000000000000000000');
     expect(peer?.approvalToken).toBeNull();
   });
 });

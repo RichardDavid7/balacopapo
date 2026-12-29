@@ -25,7 +25,7 @@ describe('parsePing', () => {
     expect(body.users.registered).toBe(12000);
     expect(body.content.messages).toBe(12000);
     expect(body.users.active1d).toBe(7);
-    expect(body.extra).toEqual({ future: 'field' });
+    expect((body as Record<string, unknown>).extra).toBeUndefined();
   });
   it('leaves the non-numeric schema 1 fields untouched', () => {
     const r = parsePing(JSON.stringify(good), '2026-09-06');

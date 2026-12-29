@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { Server as TusServer } from '@tus/server';
 import { FileStore } from '@tus/file-store';
 import { config } from '../config.js';
+import { withSignedAttachmentUrls } from '../utils/uploadAccess.js';
 import { getDb, schema } from '../db/index.js';
 import { generateSnowflake } from '../utils/snowflake.js';
 import { verifyJwtAndUser, AuthError } from '../utils/auth.js';
@@ -399,7 +400,7 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
         throw err;
       }
 
-      const attachment: Attachment = {
+      const attachment: Attachment = withSignedAttachmentUrls({
         id: snowflakeId,
         messageId: '',
         filename,
@@ -412,7 +413,7 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
         duration: duration ?? undefined,
         playable,
         createdAt: now,
-      };
+      });
 
       return {
         res,

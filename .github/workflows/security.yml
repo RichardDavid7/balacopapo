@@ -61,8 +61,13 @@ jobs:
           scan-args: |-
             --config=osv-scanner.toml
             --lockfile=./pnpm-lock.yaml
+            --lockfile=./clients/camera-uvc-helper/Cargo.lock
+            --lockfile=./clients/remote-input-helper/Cargo.lock
+            --lockfile=./clients/wasapi-audio-helper/Cargo.lock
+            --lockfile=./packages/desktop/native/wasapi-loopback/Cargo.lock
+            --lockfile=./packages/utilities/src-tauri/Cargo.lock
             --format=sarif
-            --output=osv-results.sarif
+            --output-file=osv-results.sarif
       - name: Print OSV findings summary
         if: failure()
         run: |
@@ -117,6 +122,39 @@ jobs:
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
+
+  trivy-image:
+    name: Container image scan (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build local container image for scanning
+        run: docker build -t balacopapo:trivy-scan .
+      - name: Trivy image scan (OS + app packages)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: balacopapo:trivy-scan
+          trivyignores: .trivyignore
+          format: sarif
+          output: trivy-image.sarif
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Upload Trivy image SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
 
   trivy-license:
     name: License compliance scan (Trivy)

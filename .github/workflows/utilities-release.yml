@@ -38,6 +38,12 @@ jobs:
           - { os: windows-latest, target: windows-x64, node-os: win, node-ext: zip }
           - { os: ubuntu-22.04, target: linux-x64, node-os: linux, node-ext: tar.xz }
     steps:
+      - name: Harden the runner
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -53,10 +59,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: packages/utilities/src-tauri
 
@@ -83,8 +89,10 @@ jobs:
           RELEASE_TAG: ${{ github.event.inputs.tag || '' }}
           BUILD_SHA: ${{ github.sha }}
         run: |
-          mkdir -p dist/pkg/app dist/pkg/runtime
-          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('packages/utilities/package.json','utf8'));delete p.devDependencies;p.overrides={...(p.overrides||{}),'prism-media':{opusscript:p.dependencies.opusscript||'^0.1.1'}};fs.writeFileSync('dist/pkg/app/package.json',JSON.stringify(p,null,2)+'\n');"
+          mkdir -p dist/pkg/runtime
+          # Security (HIGH-C3): assemble production dependencies from the frozen
+          # pnpm-lock.yaml with scripts disabled instead of an unpinned `npm install`.
+          pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts deploy dist/pkg/app
           cp -r packages/utilities/dist dist/pkg/app/dist
           node -e "
             const fs = require('fs');
@@ -99,9 +107,6 @@ jobs:
             };
             fs.writeFileSync('dist/pkg/app/dist/build-info.json', JSON.stringify(info, null, 2) + '\n');
           "
-
-          # Usa npm install --omit=dev --legacy-peer-deps (+ overrides acima) para gerar node_modules plano sem symlinks do pnpm nem conflito peerOptional (prism-media vs opusscript@0.1.1)
-          (cd dist/pkg/app && npm install --omit=dev --legacy-peer-deps --no-audit --no-fund)
 
           NODE_VERSION=$(node -p "process.versions.node")
           NODE_NAME="node-v${NODE_VERSION}-${{ matrix.node-os }}-x64"

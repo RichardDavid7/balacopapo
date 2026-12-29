@@ -280,7 +280,16 @@ describe('TrackResolver navidrome:// and SSRF protection', () => {
     });
     const resolver = new TrackResolver(cfg, new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes));
 
-    const resolved = await resolver.resolve(makeTrack({ source: 'navidrome', url: 'navidrome://TrackCaseMixed' }));
+    // Security (MED-18): untrusted/remote commands cannot resolve navidrome:// URIs
+    await expect(
+      resolver.resolve(makeTrack({ source: 'navidrome', url: 'navidrome://TrackCaseMixed' })),
+    ).rejects.toThrow(/localmente/);
+
+    const resolved = await resolver.resolve(
+      makeTrack({ source: 'navidrome', url: 'navidrome://TrackCaseMixed' }),
+      undefined,
+      { trustedLocal: true },
+    );
     const parsed = new URL(resolved.input);
 
     expect(parsed.origin).toBe(DEMO_LAN_URL);
@@ -301,9 +310,14 @@ describe('TrackResolver navidrome:// and SSRF protection', () => {
     });
     const resolver = new TrackResolver(cfg, new AudioCache(cfg.cacheDir, cfg.cacheMaxBytes));
 
-    // Exact configured LAN origin is permitted
+    // Exact configured LAN origin is permitted for trusted local enqueues, blocked for untrusted remote
     const sameOriginUrl = `${DEMO_LAN_URL}/rest/stream.view?id=demo`;
-    const ok = await resolver.resolve(makeTrack({ source: 'navidrome', url: sameOriginUrl }));
+    await expect(resolver.resolve(makeTrack({ source: 'navidrome', url: sameOriginUrl }))).rejects.toThrow(
+      /Host interno bloqueado/,
+    );
+    const ok = await resolver.resolve(makeTrack({ source: 'navidrome', url: sameOriginUrl }), undefined, {
+      trustedLocal: true,
+    });
     expect(ok.input).toBe(sameOriginUrl);
 
     // Other private/LAN hosts, ports, or protocols remain strictly blocked
@@ -324,10 +338,10 @@ describe('TrackResolver navidrome:// and SSRF protection', () => {
       await expect(resolver.resolve(makeTrack({ source: 'url', url: blocked }))).rejects.toThrow(/Host interno bloqueado/);
     }
 
-    // YouTube source never bypasses SSRF even for the configured Navidrome origin
+    // YouTube source never bypasses SSRF or YouTube domain allowlist even for the configured Navidrome origin
     await expect(
       resolver.resolve(makeTrack({ source: 'youtube', url: `${DEMO_LAN_URL}/watch?v=demo` })),
-    ).rejects.toThrow(/Host interno bloqueado/);
+    ).rejects.toThrow(/URL do YouTube fora dos domínios permitidos|Host interno bloqueado/);
   });
 
   it('blocks LAN hosts when Navidrome is not configured and rejects navidrome:// URIs', async () => {
@@ -339,7 +353,9 @@ describe('TrackResolver navidrome:// and SSRF protection', () => {
     ).rejects.toThrow(/Host interno bloqueado/);
 
     await expect(
-      resolver.resolve(makeTrack({ source: 'navidrome', url: 'navidrome://song-demo' })),
+      resolver.resolve(makeTrack({ source: 'navidrome', url: 'navidrome://song-demo' }), undefined, {
+        trustedLocal: true,
+      }),
     ).rejects.toThrow(/Navidrome não está configurado/);
 
     expect(() => assertSafeRemoteUrl('http://192.168.1.50:4533/a.mp3')).toThrow(/Host interno bloqueado/);
@@ -353,12 +369,17 @@ describe('UI HTTP server Navidrome routes & password masking', () => {
     const server = await startUiServer(controller, tmpHome, 0);
     const port = (server.address() as AddressInfo).port;
     const base = `http://127.0.0.1:${port}`;
+    const auth = { 'X-BP-Auth': server.authToken };
 
     try {
+      // Unauthenticated request must be rejected (HIGH-U2)
+      const unauthRes = await fetch(`${base}/api/settings`);
+      expect(unauthRes.status).toBe(401);
+
       // Save initial Navidrome credentials
       const saveRes = await fetch(`${base}/api/settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body: JSON.stringify({
           navidromeUrl: `${DEMO_LAN_URL}/`,
           navidromeUser: 'alice',
@@ -368,7 +389,7 @@ describe('UI HTTP server Navidrome routes & password masking', () => {
       expect(saveRes.status).toBe(200);
 
       // GET /api/settings must NEVER leak plaintext password
-      const getRes = await fetch(`${base}/api/settings`);
+      const getRes = await fetch(`${base}/api/settings`, { headers: auth });
       expect(getRes.status).toBe(200);
       const rawText = await getRes.text();
       expect(rawText).not.toContain(DEMO_PASSWORD);
@@ -381,7 +402,7 @@ describe('UI HTTP server Navidrome routes & password masking', () => {
       // POST /api/settings with empty or masked password keeps the stored password
       await fetch(`${base}/api/settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body: JSON.stringify({ navidromeUser: 'alice', navidromePassword: '••••••••' }),
       });
       const storedAfterMask = await loadSettings(tmpHome);
@@ -389,7 +410,7 @@ describe('UI HTTP server Navidrome routes & password masking', () => {
 
       await fetch(`${base}/api/settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body: JSON.stringify({ navidromeUser: 'alice', navidromePassword: '' }),
       });
       const storedAfterEmpty = await loadSettings(tmpHome);
@@ -439,19 +460,19 @@ describe('UI HTTP server Navidrome routes & password masking', () => {
 
       const testRes = await fetch(`${base}/api/navidrome/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body: JSON.stringify({}),
       });
       expect(testRes.status).toBe(200);
       expect(await testRes.json()).toMatchObject({ ok: true, version: '1.16.1', type: 'navidrome' });
 
-      const searchRes = await fetch(`${base}/api/navidrome/search?q=echo`);
+      const searchRes = await fetch(`${base}/api/navidrome/search?q=echo`, { headers: auth });
       expect(searchRes.status).toBe(200);
       expect(await searchRes.json()).toEqual({
         songs: [{ id: 'track-x', title: 'Echoes', artist: 'Band', album: null, durationSec: 150, uri: 'navidrome://track-x' }],
       });
 
-      const playlistsRes = await fetch(`${base}/api/navidrome/playlists`);
+      const playlistsRes = await fetch(`${base}/api/navidrome/playlists`, { headers: auth });
       expect(playlistsRes.status).toBe(200);
       expect(await playlistsRes.json()).toEqual({
         playlists: [{ id: 'pl-fav', name: 'Favorites', songCount: 2, durationSec: 300, owner: null }],

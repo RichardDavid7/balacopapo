@@ -298,7 +298,10 @@ function handleMessageCreate(event: Record<string, unknown>, userId: string): vo
     return;
   }
 
-  if (!hasPermission(userId, spaceId, PermissionBits.SEND_MESSAGES, channelId)) {
+  if (
+    !hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+    || !hasPermission(userId, spaceId, PermissionBits.SEND_MESSAGES, channelId)
+  ) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Missing SEND_MESSAGES permission' });
     return;
   }
@@ -391,6 +394,18 @@ function handleMessageEdit(event: Record<string, unknown>, userId: string): void
     return;
   }
 
+  // Security (MED-2): former/kicked/banned members and members without VIEW_CHANNEL
+  // cannot edit messages in that channel.
+  const editSpaceId = getChannelSpaceId(message.channelId);
+  if (
+    !editSpaceId
+    || !isMember(editSpaceId, userId)
+    || !hasPermission(userId, editSpaceId, PermissionBits.VIEW_CHANNEL, message.channelId)
+  ) {
+    connectionManager.sendToUser(userId, { type: 'error', message: 'You cannot edit messages in this channel' });
+    return;
+  }
+
   // The same rule as PATCH /api/messages/:id: adding a mass mention needs
   // MENTION_EVERYONE, keeping one the message already has does not.
   const mentionSpaceId = getChannelSpaceId(message.channelId);
@@ -460,11 +475,14 @@ function handleMessageDelete(event: Record<string, unknown>, userId: string): vo
   const spaceId = getChannelSpaceId(message.channelId);
   if (!spaceId) return;
 
-  // Allow author or MANAGE_MESSAGES permission holder to delete
+  // Allow active author with VIEW_CHANNEL or moderator with VIEW_CHANNEL + MANAGE_MESSAGES to delete
   const isAuthor = message.userId === userId;
-  const canManageMessages = hasPermission(userId, spaceId, PermissionBits.MANAGE_MESSAGES, message.channelId);
+  const canViewChannel = hasPermission(userId, spaceId, PermissionBits.VIEW_CHANNEL, message.channelId);
+  const canManageMessages =
+    canViewChannel
+    && hasPermission(userId, spaceId, PermissionBits.MANAGE_MESSAGES, message.channelId);
 
-  if (!isAuthor && !canManageMessages) {
+  if (!((isAuthor && isMember(spaceId, userId) && canViewChannel) || canManageMessages)) {
     connectionManager.sendToUser(userId, { type: 'error', message: 'You cannot delete this message' });
     return;
   }
@@ -2457,10 +2475,28 @@ function handleVoiceSpaceMute(event: Record<string, unknown>, userId: string): v
 
   if (refusedByRoleHierarchy(meta.spaceId, userId, targetUserId)) return;
 
+  // Security (MED-4): a moderator who was space-muted by ANOTHER moderator cannot
+  // self-unmute unless they hold ADMINISTRATOR.
+  const db = getDb();
+  if (targetUserId === userId && !muted && !hasPermission(userId, meta.spaceId, PermissionBits.ADMINISTRATOR)) {
+    const existingMute = db
+      .select({ moderatorId: schema.voiceRestrictions.moderatorId })
+      .from(schema.voiceRestrictions)
+      .where(and(
+        eq(schema.voiceRestrictions.spaceId, meta.spaceId),
+        eq(schema.voiceRestrictions.userId, targetUserId),
+        eq(schema.voiceRestrictions.restrictionType, 'mute'),
+      ))
+      .get();
+    if (existingMute && existingMute.moderatorId !== userId) {
+      connectionManager.sendToUser(userId, { type: 'error', message: 'You cannot remove a space mute placed by another moderator' });
+      return;
+    }
+  }
+
   connectionManager.setSpaceMuted(meta.spaceId, targetUserId, muted);
 
   // Persist to DB
-  const db = getDb();
   if (muted) {
     db.insert(schema.voiceRestrictions).values({
       spaceId: meta.spaceId,
@@ -2523,10 +2559,28 @@ function handleVoiceSpaceDeafen(event: Record<string, unknown>, userId: string):
 
   if (refusedByRoleHierarchy(meta.spaceId, userId, targetUserId)) return;
 
+  // Security (MED-4): a moderator who was space-deafened by ANOTHER moderator
+  // cannot self-undeafen unless they hold ADMINISTRATOR.
+  const db = getDb();
+  if (targetUserId === userId && !deafened && !hasPermission(userId, meta.spaceId, PermissionBits.ADMINISTRATOR)) {
+    const existingDeafen = db
+      .select({ moderatorId: schema.voiceRestrictions.moderatorId })
+      .from(schema.voiceRestrictions)
+      .where(and(
+        eq(schema.voiceRestrictions.spaceId, meta.spaceId),
+        eq(schema.voiceRestrictions.userId, targetUserId),
+        eq(schema.voiceRestrictions.restrictionType, 'deafen'),
+      ))
+      .get();
+    if (existingDeafen && existingDeafen.moderatorId !== userId) {
+      connectionManager.sendToUser(userId, { type: 'error', message: 'You cannot remove a space deafen placed by another moderator' });
+      return;
+    }
+  }
+
   connectionManager.setSpaceDeafened(meta.spaceId, targetUserId, deafened);
 
   // Persist to DB
-  const db = getDb();
   if (deafened) {
     db.insert(schema.voiceRestrictions).values({
       spaceId: meta.spaceId,
@@ -2602,6 +2656,16 @@ function handleVoiceMove(event: Record<string, unknown>, userId: string): void {
   }
   if (targetChannel.type !== 'voice') {
     connectionManager.sendToUser(userId, { type: 'error', message: 'Target channel is not a voice channel' });
+    return;
+  }
+  // Security (MED-4): require VIEW_CHANNEL and MOVE_MEMBERS (or CONNECT) on the
+  // destination channel so a moderator cannot move members into private channels
+  // they cannot access.
+  if (
+    !hasPermission(userId, meta.spaceId, PermissionBits.VIEW_CHANNEL, targetChannelId)
+    || !hasPermission(userId, meta.spaceId, PermissionBits.MOVE_MEMBERS, targetChannelId)
+  ) {
+    connectionManager.sendToUser(userId, { type: 'error', message: 'Missing permission on target voice channel' });
     return;
   }
   if (targetChannelId === currentRoom.roomId) {

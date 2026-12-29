@@ -141,14 +141,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Harden the runner
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: startsWith(matrix.target_label, 'windows-')
         with:
           workspaces: |
@@ -157,7 +163,7 @@ jobs:
             clients/remote-input-helper
             clients/camera-uvc-helper
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: startsWith(matrix.target_label, 'linux-')
         with:
           workspaces: |
@@ -263,17 +269,22 @@ jobs:
       run:
         working-directory: clients/android
     steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           gradle-version: '8.10.2'
           cache-cleanup: on-success
@@ -328,10 +339,11 @@ jobs:
           mkdir -p dist
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
             SRC_APK="app/build/outputs/apk/release/app-release.apk"
+            OUT_APK="dist/Balacopapo-${RELEASE_TAG}-android.apk"
           else
             SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+            OUT_APK="dist/Balacopapo-${RELEASE_TAG}-android-debug.apk"
           fi
-          OUT_APK="dist/Balacopapo-${RELEASE_TAG}-android.apk"
           cp "$SRC_APK" "$OUT_APK"
           (cd dist && sha256sum "$(basename "$OUT_APK")" > SHA256SUMS-android.txt)
           cp obtainium.json dist/obtainium.json
@@ -353,17 +365,29 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Download Build Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-artifacts
           merge-multiple: true
 
-      - name: List Release Artifacts
-        run: ls -lh release-artifacts/
+      - name: Generate Desktop SHA-256 Checksums
+        working-directory: release-artifacts
+        run: |
+          shopt -s nullglob
+          files=(*.exe *.AppImage *.deb *.rpm *.run)
+          if [ ${#files[@]} -gt 0 ]; then
+            sha256sum "${files[@]}" > SHA256SUMS-desktop.txt
+          fi
+          ls -lh
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag_name }}
           name: "Balacopapo ${{ needs.prepare-release.outputs.tag_name }}"
@@ -379,6 +403,7 @@ jobs:
             release-artifacts/*.deb
             release-artifacts/*.rpm
             release-artifacts/*.run
+            release-artifacts/SHA256SUMS-desktop.txt
             release-artifacts/*.apk
             release-artifacts/SHA256SUMS-android.txt
             release-artifacts/obtainium.json

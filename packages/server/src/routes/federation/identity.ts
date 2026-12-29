@@ -317,14 +317,17 @@ export function resolveRelayActor(
     .all();
   if (candidates.length === 0) return { kind: 'unknown' };
   const actorDomain = extractDomain(actor.homeInstance).toLowerCase();
-  const user = candidates.find((candidate) => {
+  const matches = candidates.filter((candidate) => {
     const former = formerIdentityOf(candidate);
     if (former !== null && sameRelayActor(former, actor)) return true;
     if (!candidate.homeInstance) return candidate.id === actor.homeUserId && isOwnDomain(actorDomain);
     const identity = relayActorOfUser(candidate);
     return identity !== null && sameRelayActor(identity, actor);
   });
-  return user ? { kind: 'found', user } : { kind: 'mismatch' };
+  // Security (CRIT-4): refuse ambiguous multi-row identity collisions instead of
+  // silently choosing the first live row.
+  if (matches.length === 1) return { kind: 'found', user: matches[0]! };
+  return { kind: 'mismatch' };
 }
 
 /**

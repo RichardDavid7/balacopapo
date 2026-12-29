@@ -23,8 +23,8 @@ export const MAX_NAME_LENGTH = 100;
 export const MAX_DESCRIPTION_LENGTH = 200;
 export const MAX_INSTANCE_NAME_LENGTH = 100;
 
-/** No real member count comes near this; anything above it is a broken or hostile sender. */
-export const MAX_MEMBER_COUNT = 1_000_000_000;
+/** No real member count comes near this; anything above it is a broken or hostile sender (MED-28). */
+export const MAX_MEMBER_COUNT = 1_000_000;
 
 /**
  * The telemetry receiver's version pattern, so both Workers bound the one free
@@ -95,10 +95,12 @@ export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   // The parser turns `https://host` into `https://host/`, so a pathname of exactly
   // `/` is not a path and `https://host/` canonicalises like `https://host`.
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return { ok: false };
-  const host = url.hostname;
+  // Strip trailing DNS root dot(s) before checking reserved local/internal TLDs (MED-28).
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
   if (!host.includes('.') || host.startsWith('[') || IPV4.test(host)) return { ok: false };
   if (
-    host.endsWith('.local')
+    host === 'localhost'
+    || host.endsWith('.local')
     || host.endsWith('.internal')
     || host.endsWith('.localhost')
     || host.endsWith('.lan')
@@ -106,8 +108,8 @@ export function parseOrigin(raw: unknown, selfHost: string): OriginResult {
   ) {
     return { ok: false };
   }
-  if (host === selfHost.toLowerCase()) return { ok: false };
-  return { ok: true, origin: url.origin };
+  if (host === selfHost.toLowerCase().replace(/\.+$/, '')) return { ok: false };
+  return { ok: true, origin: `https://${host}` };
 }
 
 /**

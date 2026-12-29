@@ -170,6 +170,37 @@ export function computePermissions(userId: string, spaceId: string, channelId?: 
     base = (base & ~deny) | allow;
   }
 
+  // Security (HIGH-S4): when computing effective permissions for a specific channel,
+  // a member who cannot VIEW_CHANNEL (and is not ADMINISTRATOR) loses all
+  // channel-dependent text/voice permissions in that channel.
+  if (
+    (base & PermissionBits.ADMINISTRATOR) === 0n
+    && (base & PermissionBits.VIEW_CHANNEL) === 0n
+  ) {
+    const CHANNEL_DEPENDENT_MASK =
+      PermissionBits.SEND_MESSAGES
+      | PermissionBits.MANAGE_MESSAGES
+      | PermissionBits.ATTACH_FILES
+      | PermissionBits.READ_MESSAGE_HISTORY
+      | PermissionBits.ADD_REACTIONS
+      | PermissionBits.MENTION_EVERYONE
+      | PermissionBits.CREATE_POLLS
+      | PermissionBits.CONNECT
+      | PermissionBits.SPEAK
+      | PermissionBits.MUTE_MEMBERS
+      | PermissionBits.DEAFEN_MEMBERS
+      | PermissionBits.MOVE_MEMBERS
+      | PermissionBits.STREAM
+      | PermissionBits.DISCONNECT_MEMBERS
+      | PermissionBits.USE_SOUNDBOARD
+      | PermissionBits.MANAGE_MUSIC
+      | PermissionBits.USE_STREAM_POINTER
+      | PermissionBits.CUSTOM_STREAM_BITRATE
+      | PermissionBits.USE_P2P
+      | PermissionBits.SET_VOICE_STATUS;
+    base &= ~CHANNEL_DEPENDENT_MASK;
+  }
+
   return base;
 }
 

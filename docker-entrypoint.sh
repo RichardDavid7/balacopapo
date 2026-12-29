@@ -12,7 +12,7 @@
 #   (the old root container booted fine on such mounts).
 set -e
 mkdir -p /app/data/uploads
-chown node:node /app/data /app/data/uploads 2>/dev/null || true
-find /app/data ! -user node -exec chown node:node {} + 2>/dev/null || \
+chown -h node:node /app/data /app/data/uploads 2>/dev/null || true
+find /app/data ! -user node -exec chown -h node:node {} + 2>/dev/null || \
   echo "docker-entrypoint: warning: could not chown /app/data; continuing (ensure it is writable by uid 1000)"
 exec gosu node "$@"

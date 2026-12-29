@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { MusicBotCommandType } from '@backspace/shared';
@@ -64,8 +65,21 @@ async function readJson(req: http.IncomingMessage, maxBytes = 64 * 1024): Promis
   return body ? (JSON.parse(body) as Record<string, unknown>) : {};
 }
 
-/** UI local (somente 127.0.0.1). Valida Host/Origin contra DNS rebinding e CSRF. */
-export function startUiServer(controller: Controller, home: string | undefined, port: number): Promise<http.Server> {
+/** UI local (somente 127.0.0.1). Valida Host/Origin + token aleatório por sessão (HIGH-U2). */
+export type UiServer = http.Server & { authToken: string };
+
+export function startUiServer(controller: Controller, home: string | undefined, port: number): Promise<UiServer> {
+  const uiAuthToken = crypto.randomBytes(32).toString('hex');
+  const expectedTokenBuf = Buffer.from(uiAuthToken, 'utf8');
+  const isAuthorizedToken = (candidate: unknown): boolean => {
+    if (typeof candidate !== 'string' || candidate.length !== uiAuthToken.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(candidate, 'utf8'), expectedTokenBuf);
+  };
+  const uiHtmlWithToken = UI_HTML.replace(
+    '<script src="/livekit-client.js"></script>',
+    `<script>window.__BP_UI_TOKEN__=${JSON.stringify(uiAuthToken)};</script>\n<script src="/livekit-client.js"></script>`,
+  );
+
   let storeChain: Promise<void> = Promise.resolve();
   const withStoreLock = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = storeChain.then(fn, fn);
@@ -81,10 +95,12 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       'Content-Type': `${type}; charset=utf-8`,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'X-Frame-Options': 'DENY',
     };
     if (type === 'text/html') {
       headers['Content-Security-Policy'] =
-        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' blob:; connect-src 'self' https: http: wss: ws:;";
+        "default-src 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; media-src 'self' blob:; connect-src 'self' https: http: wss: ws:;";
     }
     res.writeHead(code, headers);
     res.end(type === 'application/json' ? JSON.stringify(body) : String(body));
@@ -95,18 +111,28 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       const addr = server.address();
       const activePort = typeof addr === 'object' && addr ? addr.port : port;
       if (!isLocalHost(req.headers.host, activePort)) return send(res, 403, { error: 'host inválido' });
+      const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`);
+      const url = parsedUrl.pathname;
+
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         const origin = req.headers.origin;
         if (origin && !isLocalHost(origin.replace(/^https?:\/\//, ''), activePort)) {
           return send(res, 403, { error: 'origem inválida' });
         }
       }
-      const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`);
-      const url = parsedUrl.pathname;
 
-      if (req.method === 'GET' && url === '/') return send(res, 200, UI_HTML, 'text/html');
+      if (req.method === 'GET' && url === '/') return send(res, 200, uiHtmlWithToken, 'text/html');
       if (req.method === 'GET' && url === '/livekit-client.js') {
         return send(res, 200, await getLivekitBundle(), 'application/javascript');
+      }
+
+      // Security (HIGH-U2): require the per-run random auth token on every /api/* route.
+      if (url.startsWith('/api/')) {
+        const headerToken = typeof req.headers['x-bp-auth'] === 'string' ? req.headers['x-bp-auth'].trim() : '';
+        const queryToken = parsedUrl.searchParams.get('token') ?? '';
+        if (!isAuthorizedToken(headerToken) && !isAuthorizedToken(queryToken)) {
+          return send(res, 401, { error: 'autenticação local necessária' });
+        }
       }
       if (req.method === 'GET' && url === '/api/status') return send(res, 200, controller.status());
       if (req.method === 'GET' && url === '/api/cache') return send(res, 200, await controller.cacheStats());
@@ -304,9 +330,9 @@ export function startUiServer(controller: Controller, home: string | undefined, 
       if (req.method === 'POST' && url === '/api/settings/export') {
         const body = await readJson(req);
         const password = typeof body.password === 'string' ? body.password : '';
-        // Security (HIGH-U2): Plaintext secret export is disabled; always require an encryption passphrase.
-        if (password.trim().length < 4) {
-          return send(res, 400, { error: 'Defina uma senha para criptografar o backup das configurações' });
+        // Security (HIGH-U2 / Low): require at least 8 characters for encrypted backup export.
+        if (password.trim().length < 8) {
+          return send(res, 400, { error: 'Defina uma senha com pelo menos 8 caracteres para criptografar o backup das configurações' });
         }
         const backup = await withStoreLock(async () => {
           const diskStore = await loadSettingsStore(home, {});
@@ -776,14 +802,19 @@ export function startUiServer(controller: Controller, home: string | undefined, 
     const activePort = typeof addr === 'object' && addr ? addr.port : port;
     const hostOk = isLocalHost(req.headers.host, activePort);
     const origin = req.headers.origin;
-    const originOk = !origin || isLocalHost(origin.replace(/^https?:\/\//, ''), activePort);
+    const originOk = Boolean(origin) && isLocalHost(origin!.replace(/^https?:\/\//, ''), activePort);
     let pathname = '';
+    let wsToken = '';
     try {
-      pathname = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`).pathname;
+      const u = new URL(req.url ?? '/', `http://127.0.0.1:${activePort}`);
+      pathname = u.pathname;
+      wsToken = u.searchParams.get('token') ?? '';
     } catch {
       pathname = '';
     }
-    if (!hostOk || !originOk || pathname !== '/ws/bridge') {
+    const headerToken = typeof req.headers['x-bp-auth'] === 'string' ? req.headers['x-bp-auth'].trim() : '';
+    const tokenOk = isAuthorizedToken(wsToken) || isAuthorizedToken(headerToken);
+    if (!hostOk || !originOk || !tokenOk || pathname !== '/ws/bridge') {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -800,8 +831,11 @@ export function startUiServer(controller: Controller, home: string | undefined, 
     wss.close();
   });
 
+  const typedServer = server as UiServer;
+  typedServer.authToken = uiAuthToken;
+
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
+    server.listen(port, '127.0.0.1', () => resolve(typedServer));
   });
 }

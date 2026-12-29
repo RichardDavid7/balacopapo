@@ -3648,8 +3648,12 @@ fun InstanceUpdatesSubScreen(
                         OutlinedButton(
                             onClick = {
                                 runCatching {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(latest.url))
-                                    context.startActivity(intent)
+                                    val parsed = Uri.parse(latest.url)
+                                    val scheme = parsed.scheme?.lowercase()
+                                    if (scheme == "https" || scheme == "http") {
+                                        val intent = Intent(Intent.ACTION_VIEW, parsed)
+                                        context.startActivity(intent)
+                                    }
                                 }.onFailure {
                                     feedback = "Não foi possível abrir o link." to true
                                 }

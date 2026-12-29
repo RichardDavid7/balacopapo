@@ -107,6 +107,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -335,6 +336,26 @@ class BackspaceRestClient(
         )
     }
 
+    /**
+     * Security (HIGH-A2): construct REST URLs using OkHttp `HttpUrl.Builder.addPathSegment()`
+     * so untrusted path parameters (`channelId`, `dmChannelId`, `messageId`, `targetId`) can
+     * never traverse or inject query/fragment components into the request path.
+     */
+    private fun buildApiUrl(
+        base: String,
+        vararg segments: String,
+        query: Map<String, String?> = emptyMap(),
+    ): String {
+        val builder = base.toHttpUrl().newBuilder()
+        for (segment in segments) {
+            builder.addPathSegment(segment)
+        }
+        for ((k, v) in query) {
+            if (v != null) builder.addQueryParameter(k, v)
+        }
+        return builder.build().toString()
+    }
+
     suspend fun getDmMessages(
         instanceUrl: String,
         token: String,
@@ -343,10 +364,14 @@ class BackspaceRestClient(
         before: String? = null,
     ): List<DmMessage> {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        val beforeParam = before?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            "&before=${URLEncoder.encode(it, "UTF-8")}"
-        }.orEmpty()
-        return executeGet("$base/api/dm/$dmChannelId/messages?limit=$limit$beforeParam", token = token)
+        val url = buildApiUrl(
+            base, "api", "dm", dmChannelId, "messages",
+            query = mapOf(
+                "limit" to limit.toString(),
+                "before" to before?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
+        return executeGet(url, token = token)
     }
 
     suspend fun searchChannelMessages(
@@ -363,7 +388,8 @@ class BackspaceRestClient(
     ): SearchMessagesResponse {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val params = buildSearchQueryString(q, from, has, before, after, offset, limit)
-        return executeGet("$base/api/channels/$channelId/search?$params", token = token)
+        val pathUrl = buildApiUrl(base, "api", "channels", channelId, "search")
+        return executeGet("$pathUrl?$params", token = token)
     }
 
     suspend fun searchDmMessages(
@@ -380,7 +406,8 @@ class BackspaceRestClient(
     ): SearchDmMessagesResponse {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val params = buildSearchQueryString(q, from, has, before, after, offset, limit)
-        return executeGet("$base/api/dm/$dmChannelId/search?$params", token = token)
+        val pathUrl = buildApiUrl(base, "api", "dm", dmChannelId, "search")
+        return executeGet("$pathUrl?$params", token = token)
     }
 
     private fun buildSearchQueryString(
@@ -409,8 +436,11 @@ class BackspaceRestClient(
         limit: Int = 50,
     ): List<Message> {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        val encoded = URLEncoder.encode(messageId, "UTF-8")
-        return executeGet("$base/api/channels/$channelId/messages/around?messageId=$encoded&limit=$limit", token = token)
+        val url = buildApiUrl(
+            base, "api", "channels", channelId, "messages", "around",
+            query = mapOf("messageId" to messageId, "limit" to limit.toString()),
+        )
+        return executeGet(url, token = token)
     }
 
     suspend fun getDmMessagesAround(
@@ -421,8 +451,11 @@ class BackspaceRestClient(
         limit: Int = 50,
     ): List<DmMessage> {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        val encoded = URLEncoder.encode(messageId, "UTF-8")
-        return executeGet("$base/api/dm/$dmChannelId/messages/around?messageId=$encoded&limit=$limit", token = token)
+        val url = buildApiUrl(
+            base, "api", "dm", dmChannelId, "messages", "around",
+            query = mapOf("messageId" to messageId, "limit" to limit.toString()),
+        )
+        return executeGet(url, token = token)
     }
 
     suspend fun sendDmMessage(
@@ -435,7 +468,7 @@ class BackspaceRestClient(
     ): DmMessage {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePost(
-            url = "$base/api/dm/$dmChannelId/messages",
+            url = buildApiUrl(base, "api", "dm", dmChannelId, "messages"),
             body = json.encodeToString(
                 SendMessageRequest.serializer(),
                 SendMessageRequest(
@@ -455,7 +488,7 @@ class BackspaceRestClient(
     ) = withContext(Dispatchers.IO) {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         val req = Request.Builder()
-            .url("$base/api/dm/messages/$messageId")
+            .url(buildApiUrl(base, "api", "dm", "messages", messageId))
             .header("Authorization", "Bearer $token")
             .delete()
             .build()
@@ -808,11 +841,14 @@ class BackspaceRestClient(
         limit: Int = 50,
     ): List<Message> {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
-        val query = buildString {
-            append("limit=$limit")
-            if (!before.isNullOrBlank()) append("&before=$before")
-        }
-        return executeGet("$base/api/channels/$channelId/messages?$query", token = token)
+        val url = buildApiUrl(
+            base, "api", "channels", channelId, "messages",
+            query = mapOf(
+                "limit" to limit.toString(),
+                "before" to before?.takeIf { it.isNotBlank() },
+            ),
+        )
+        return executeGet(url, token = token)
     }
 
     suspend fun sendMessage(
@@ -825,7 +861,7 @@ class BackspaceRestClient(
     ): Message {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePost(
-            url = "$base/api/channels/$channelId/messages",
+            url = buildApiUrl(base, "api", "channels", channelId, "messages"),
             body = json.encodeToString(
                 SendMessageRequest.serializer(),
                 SendMessageRequest(
@@ -878,7 +914,7 @@ class BackspaceRestClient(
     ): DmMessage {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePatch(
-            url = "$base/api/dm/messages/$messageId",
+            url = buildApiUrl(base, "api", "dm", "messages", messageId),
             body = json.encodeToString(EditMessageRequest.serializer(), EditMessageRequest(content)),
             token = token,
         )
@@ -1059,7 +1095,7 @@ class BackspaceRestClient(
     suspend fun renameChannel(instanceUrl: String, token: String, channelId: String, newName: String): Channel {
         val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
         return executePatch(
-            url = "$base/api/channels/$channelId",
+            url = buildApiUrl(base, "api", "channels", channelId),
             body = json.encodeToString(UpdateChannelNameRequest.serializer(), UpdateChannelNameRequest(newName)),
             token = token,
         )
@@ -1069,7 +1105,7 @@ class BackspaceRestClient(
         withContext(Dispatchers.IO) {
             val base = SecureSessionStorage.normalizeInstanceUrl(instanceUrl)
             val req = Request.Builder()
-                .url("$base/api/channels/$channelId")
+                .url(buildApiUrl(base, "api", "channels", channelId))
                 .header("Authorization", "Bearer $token")
                 .delete()
                 .build()
@@ -2359,7 +2395,7 @@ class BackspaceRestClient(
             if (retainFiles != null) put("retainFiles", JsonPrimitive(retainFiles))
         }.toString()
         return executePatch(
-            url = "$base/api/channels/$channelId",
+            url = buildApiUrl(base, "api", "channels", channelId),
             body = payload,
             token = token,
         )
@@ -2426,8 +2462,9 @@ class BackspaceRestClient(
         } else {
             ""
         }
+        val pathUrl = buildApiUrl(base, "api", "channels", channelId, "overrides", targetType, targetId)
         executeDeleteVoid(
-            url = "$base/api/channels/$channelId/overrides/$targetType/$targetId$query",
+            url = "$pathUrl$query",
             token = token,
         )
     }
@@ -3173,7 +3210,7 @@ class BackspaceRestClient(
             }
         }.toString()
         return executePatch(
-            url = "$base/api/channels/$channelId/voice-status",
+            url = buildApiUrl(base, "api", "channels", channelId, "voice-status"),
             body = payload,
             token = token,
         )
@@ -3326,7 +3363,7 @@ class BackspaceRestClient(
             suppressDirect = suppressDirect,
         )
         return executePatch(
-            url = "$base/api/channels/$channelId/notification-settings",
+            url = buildApiUrl(base, "api", "channels", channelId, "notification-settings"),
             body = payload,
             token = token,
         )

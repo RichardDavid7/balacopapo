@@ -187,6 +187,81 @@ export async function assertSafeRemoteUrlAsync(
   return safe;
 }
 
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+]);
+
+const PLAYLIST_EXT_RE = /\.(?:m3u8?|pls|mpd)(?:$|[?#])/i;
+
+function assertAllowedYoutubeUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_YOUTUBE_HOSTS.has(host)) {
+    throw new Error('URL do YouTube fora dos domínios permitidos');
+  }
+  return parsed.toString();
+}
+
+/**
+ * Pre-resolve up to 5 HTTP 3xx redirects while re-checking `assertSafeRemoteUrlAsync`
+ * on every hop so ffmpeg cannot follow a public URL's 302 into localhost/LAN/metadata
+ * (HIGH-U1). Also blocks playlist manifests (.m3u8/.mpd/.pls) from untrusted hosts.
+ */
+async function resolveSafeHttpRedirects(
+  rawUrl: string,
+  allowedOrigins?: Set<string> | null,
+  signal?: AbortSignal,
+): Promise<string> {
+  let current = await assertSafeRemoteUrlAsync(rawUrl, allowedOrigins);
+  if (allowedOrigins?.has(new URL(current).origin)) {
+    return current;
+  }
+  if (PLAYLIST_EXT_RE.test(current)) {
+    const parsed = new URL(current);
+    if (!allowedOrigins?.has(parsed.origin)) {
+      throw new Error('Playlists HLS/DASH externas não são permitidas para evitar SSRF');
+    }
+  }
+  for (let hop = 0; hop < 5; hop++) {
+    let res: Response;
+    try {
+      res = await fetch(current, {
+        method: 'HEAD',
+        redirect: 'manual',
+        signal: signal ?? AbortSignal.timeout(5000),
+      });
+    } catch {
+      return current;
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) return current;
+      const nextUrl = new URL(loc, current).toString();
+      current = await assertSafeRemoteUrlAsync(nextUrl, allowedOrigins);
+      if (PLAYLIST_EXT_RE.test(current)) {
+        const parsed = new URL(current);
+        if (!allowedOrigins?.has(parsed.origin)) {
+          throw new Error('Redirecionamento para playlist HLS/DASH externa bloqueado');
+        }
+      }
+      continue;
+    }
+    const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (ct.includes('mpegurl') || ct.includes('dash+xml')) {
+      const parsed = new URL(current);
+      if (!allowedOrigins?.has(parsed.origin)) {
+        throw new Error('Manifesto HLS/DASH externo bloqueado para evitar SSRF');
+      }
+    }
+    return current;
+  }
+  throw new Error('Limite de redirecionamentos excedido ao resolver faixa');
+}
+
 export class TrackResolver {
   private readonly inflight = new Map<string, Promise<ResolvedAudio>>();
 
@@ -209,11 +284,15 @@ export class TrackResolver {
     return origins.size > 0 ? origins : null;
   }
 
-  async resolve(track: MusicTrack, signal?: AbortSignal): Promise<ResolvedAudio> {
+  async resolve(track: MusicTrack, signal?: AbortSignal, opts?: { trustedLocal?: boolean }): Promise<ResolvedAudio> {
     const rawUrl = track.url.trim();
-    const allowedOrigins = this.buildAllowedOrigins();
+    const trustedLocal = opts?.trustedLocal === true;
+    const allowedOrigins = trustedLocal ? this.buildAllowedOrigins() : null;
 
     if (/^navidrome:\/\//i.test(rawUrl)) {
+      if (!trustedLocal) {
+        throw new Error('Faixas navidrome:// só podem ser enfileiradas localmente pelo operador do Utilidades');
+      }
       const songId = parseNavidromeUri(rawUrl);
       if (!songId) {
         throw new Error('URI navidrome:// inválida');
@@ -224,6 +303,9 @@ export class TrackResolver {
     }
 
     if (/^dlna:\/\//i.test(rawUrl)) {
+      if (!trustedLocal) {
+        throw new Error('Faixas dlna:// só podem ser enfileiradas localmente pelo operador do Utilidades');
+      }
       if (!this.dlna) {
         throw new Error('DLNA não está habilitado neste resolver');
       }
@@ -248,9 +330,12 @@ export class TrackResolver {
       const resolvedPath = path.resolve(track.url);
       const cacheRoot = path.resolve(this.cache.dir);
       if (resolvedPath.startsWith(`${cacheRoot}${path.sep}`)) {
+        if (!trustedLocal) {
+          throw new Error('Arquivos locais em cache não podem ser solicitados remotamente');
+        }
         return { input: resolvedPath };
       }
-      return { input: await assertSafeRemoteUrlAsync(track.url, allowedOrigins) };
+      return { input: await resolveSafeHttpRedirects(track.url, allowedOrigins, signal) };
     }
 
     let targetInput: string;
@@ -261,7 +346,8 @@ export class TrackResolver {
       }
       targetInput = rawUrl;
     } else {
-      targetInput = await assertSafeRemoteUrlAsync(rawUrl);
+      const safeYoutube = assertAllowedYoutubeUrl(rawUrl);
+      targetInput = await assertSafeRemoteUrlAsync(safeYoutube);
     }
 
     const key = cacheKey(targetInput);
@@ -274,8 +360,8 @@ export class TrackResolver {
   }
 
   /** Pré-baixa em segundo plano (ex.: próxima da fila). Erros são ignorados. */
-  prefetch(track: MusicTrack): void {
-    void this.resolve(track).catch(() => undefined);
+  prefetch(track: MusicTrack, opts?: { trustedLocal?: boolean }): void {
+    void this.resolve(track, undefined, opts).catch(() => undefined);
   }
 
   private async download(url: string, key: string, signal?: AbortSignal): Promise<ResolvedAudio> {

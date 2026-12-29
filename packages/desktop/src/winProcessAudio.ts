@@ -87,10 +87,13 @@ function defaultLoadAddon(addonPath: string): WasapiLoopbackModule {
 export function createWinProcessAudioController(
   overrides: Partial<WinProcessAudioDeps> = {},
 ): WinProcessAudioController {
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  const isPackaged = isElectron && !(process as NodeJS.Process & { defaultApp?: boolean }).defaultApp;
+
   const deps: WinProcessAudioDeps = {
     platform: process.platform,
     resourcesPath: (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? '',
-    devResourcesDir: path.join(__dirname, '..', 'resources'),
+    devResourcesDir: isPackaged ? '' : path.join(__dirname, '..', 'resources'),
     loadAddon: defaultLoadAddon,
     log: (message, ...args) => console.warn('[Main:WinProcessAudio]', message, ...args),
     ...overrides,

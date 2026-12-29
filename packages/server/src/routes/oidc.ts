@@ -167,7 +167,74 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(200).header('Cache-Control', 'no-store').send(result);
   });
 
-  app.post<{ Body: { confirmToken?: string; action?: string } }>('/api/auth/oidc/handoff/confirm', {
+  const renderHandoffConfirmHtml = (opts: {
+    isPt: boolean;
+    username: string;
+    confirmToken: string;
+    errorMessage?: string;
+  }): string => {
+    const safeUser = opts.username
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    const heading = opts.isPt ? 'Confirmar login no aplicativo' : 'Confirm sign-in to the app';
+    const subtitle = opts.isPt
+      ? `Você está prestes a conectar a conta <strong>@${safeUser}</strong> no aplicativo Balacopapo. Digite o código de 8 caracteres exibido no aplicativo para confirmar. <strong>Nunca</strong> digite um código enviado por outra pessoa.`
+      : `You are about to sign in as <strong>@${safeUser}</strong> in the Balacopapo app. Enter the 8-character code displayed in your app to confirm. <strong>Never</strong> enter a code sent to you by someone else.`;
+    const codeLabel = opts.isPt ? 'Código exibido no aplicativo' : 'Code shown in the app';
+    const approveLabel = opts.isPt ? 'Confirmar e conectar aplicativo' : 'Confirm and sign in to app';
+    const cancelLabel = opts.isPt ? 'Cancelar' : 'Cancel';
+    const errBlock = opts.errorMessage
+      ? `<div class="err">${opts.errorMessage.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`
+      : '';
+    return `<!doctype html>
+<html lang="${opts.isPt ? 'pt-BR' : 'en'}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Balacopapo</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}
+    .card{max-width:440px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}
+    h1{margin:0 0 12px;font-size:20px;font-weight:700}
+    p{margin:0 0 20px;font-size:14px;color:#9ca3af;line-height:1.55}
+    strong{color:#f3f4f6}
+    .err{margin:0 0 16px;padding:10px 12px;border-radius:8px;background:rgba(244,63,94,.14);border:1px solid rgba(244,63,94,.35);color:#fda4af;font-size:13px}
+    label{display:block;text-align:left;font-size:12px;font-weight:600;color:#d1d5db;margin-bottom:6px}
+    input[type="text"]{width:100%;box-sizing:border-box;padding:12px 14px;margin-bottom:14px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#0f1117;color:#f9fafb;font-size:18px;font-weight:700;letter-spacing:.18em;text-align:center;text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+    .actions{display:flex;flex-direction:column;gap:10px}
+    .btn{width:100%;padding:12px 16px;border-radius:8px;border:none;background:#7c3aed;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
+    .btn:hover{background:#6d28d9}
+    .cancel{width:100%;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#d1d5db;font-weight:500;font-size:13px;cursor:pointer}
+    .cancel:hover{background:rgba(255,255,255,.06)}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${heading}</h1>
+    <p>${subtitle}</p>
+    ${errBlock}
+    <div class="actions">
+      <form method="POST" action="/api/auth/oidc/handoff/confirm">
+        <input type="hidden" name="confirmToken" value="${opts.confirmToken}" />
+        <input type="hidden" name="action" value="approve" />
+        <label for="userCode">${codeLabel}</label>
+        <input id="userCode" name="userCode" type="text" required maxlength="12" autocomplete="one-time-code" placeholder="XXXX-XXXX" autofocus />
+        <button class="btn" type="submit">${approveLabel}</button>
+      </form>
+      <form method="POST" action="/api/auth/oidc/handoff/confirm">
+        <input type="hidden" name="confirmToken" value="${opts.confirmToken}" />
+        <input type="hidden" name="action" value="cancel" />
+        <button class="cancel" type="submit">${cancelLabel}</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>`;
+  };
+
+  app.post<{ Body: { confirmToken?: string; userCode?: string; action?: string } }>('/api/auth/oidc/handoff/confirm', {
     config: {
       rateLimit: {
         max: 30,
@@ -177,16 +244,31 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
     },
   }, async (request, reply) => {
     const confirmToken = typeof request.body?.confirmToken === 'string' ? request.body.confirmToken : '';
-    const action = typeof request.body?.action === 'string' ? request.body.action : 'approve';
-    const rawCookie = String(request.headers.cookie ?? '');
-    const cookieMatch = /(?:^|;\s*)bp_oidc_confirm=([^;]+)/.exec(rawCookie);
-    const csrfCookie = cookieMatch?.[1] ?? null;
-
-    const confirmed = consumeOidcHandoffConfirmation(confirmToken, csrfCookie);
-    const clearCookie = 'bp_oidc_confirm=; Path=/api/auth/oidc/handoff/confirm; HttpOnly; SameSite=Lax; Max-Age=0';
+    const userCode = typeof request.body?.userCode === 'string' ? request.body.userCode : '';
+    const action = request.body?.action === 'cancel' ? 'cancel' : 'approve';
     const isPt = /\bpt\b/i.test(String(request.headers['accept-language'] ?? ''));
 
-    if (!confirmed) {
+    // Security (CRIT-3): verify the RFC 8628 user verification code shown in the
+    // app alongside the one-time confirmToken — zero cookies, preserves the
+    // server's strict cookie-free CORS invariant (`cors-posture.test.ts`).
+    const confirmed = consumeOidcHandoffConfirmation(confirmToken, userCode, action);
+
+    if (!confirmed.ok) {
+      if (confirmed.reason === 'invalid_code' && confirmed.username) {
+        const errMsg = isPt
+          ? `Código incorreto. Verifique o código no aplicativo (${confirmed.remainingAttempts} tentativa(s) restante(s)).`
+          : `Incorrect code. Check the code shown in your app (${confirmed.remainingAttempts} attempt(s) remaining).`;
+        return reply
+          .code(400)
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .header('Cache-Control', 'no-store')
+          .send(renderHandoffConfirmHtml({
+            isPt,
+            username: confirmed.username,
+            confirmToken,
+            errorMessage: errMsg,
+          }));
+      }
       const title = isPt ? 'Sessão expirada ou inválida' : 'Session expired or invalid';
       const msg = isPt
         ? 'Esta solicitação de login expirou ou já foi utilizada. Tente entrar novamente pelo aplicativo.'
@@ -194,7 +276,6 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
       const html = `<!doctype html><html lang="${isPt ? 'pt-BR' : 'en'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Balacopapo</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}.card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}h1{margin:0 0 10px;font-size:20px}p{margin:0;font-size:14px;color:#9ca3af;line-height:1.55}</style></head><body><div class="card"><h1>${title}</h1><p>${msg}</p></div></body></html>`;
       return reply
         .code(400)
-        .header('Set-Cookie', clearCookie)
         .header('Content-Type', 'text/html; charset=utf-8')
         .header('Cache-Control', 'no-store')
         .send(html);
@@ -209,7 +290,6 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
       const html = `<!doctype html><html lang="${isPt ? 'pt-BR' : 'en'}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Balacopapo</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}.card{max-width:420px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}h1{margin:0 0 10px;font-size:20px}p{margin:0;font-size:14px;color:#9ca3af;line-height:1.55}</style></head><body><div class="card"><h1>${title}</h1><p>${msg}</p></div></body></html>`;
       return reply
         .code(200)
-        .header('Set-Cookie', clearCookie)
         .header('Content-Type', 'text/html; charset=utf-8')
         .header('Cache-Control', 'no-store')
         .send(html);
@@ -261,7 +341,6 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
 </html>`;
     return reply
       .code(200)
-      .header('Set-Cookie', clearCookie)
       .header('Content-Type', 'text/html; charset=utf-8')
       .header('Cache-Control', 'no-store')
       .send(html);
@@ -621,83 +700,28 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
       }
 
       if (pending.handoffId) {
-        // Security (CRIT-3): NEVER auto-complete an OIDC handoff on the GET callback.
-        // An attacker could send a victim `/api/auth/oidc/start?handoff=<attacker_id>`
-        // and silently steal their session via 1-click SSO. Require an explicit POST
-        // confirmation bound to a same-browser HttpOnly CSRF cookie.
-        const { confirmToken, csrfToken } = createOidcHandoffConfirmation({
+        // Security (CRIT-3): NEVER auto-complete an OIDC handoff on the GET callback,
+        // and NEVER set cookies (preserving the server's zero-cookie CORS invariant).
+        // Require the user to enter the RFC 8628 verification code displayed in the app.
+        const confirmation = createOidcHandoffConfirmation({
           handoffId: pending.handoffId,
           userId: user.id,
           username: user.username,
           redirect: pending.redirect,
         });
+        if (!confirmation) {
+          return reply.redirect('/login?oidc_error=invalid_state');
+        }
         const isPt = /\bpt\b/i.test(String(request.headers['accept-language'] ?? ''));
-        const safeUser = user.username
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
-        const heading = isPt ? 'Confirmar login no aplicativo?' : 'Confirm sign-in to the app?';
-        const subtitle = isPt
-          ? `Você está prestes a conectar a conta <strong>@${safeUser}</strong> no aplicativo Balacopapo. Só confirme se foi você quem iniciou este login a partir do aplicativo.`
-          : `You are about to sign in as <strong>@${safeUser}</strong> in the Balacopapo app. Only confirm if you initiated this sign-in from the app yourself.`;
-        const approveLabel = isPt ? 'Confirmar e conectar aplicativo' : 'Confirm and sign in to app';
-        const cancelLabel = isPt ? 'Cancelar' : 'Cancel';
-        const html = `<!doctype html>
-<html lang="${isPt ? 'pt-BR' : 'en'}">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Balacopapo</title>
-  <style>
-    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif;padding:24px}
-    .card{max-width:440px;width:100%;background:#181b24;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:32px 28px;text-align:center}
-    h1{margin:0 0 12px;font-size:20px;font-weight:700}
-    p{margin:0 0 24px;font-size:14px;color:#9ca3af;line-height:1.55}
-    strong{color:#f3f4f6}
-    .actions{display:flex;flex-direction:column;gap:10px}
-    .btn{width:100%;padding:12px 16px;border-radius:8px;border:none;background:#7c3aed;color:#fff;font-weight:600;font-size:14px;cursor:pointer}
-    .btn:hover{background:#6d28d9}
-    .cancel{width:100%;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#d1d5db;font-weight:500;font-size:13px;cursor:pointer}
-    .cancel:hover{background:rgba(255,255,255,.06)}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>${heading}</h1>
-    <p>${subtitle}</p>
-    <div class="actions">
-      <form method="POST" action="/api/auth/oidc/handoff/confirm">
-        <input type="hidden" name="confirmToken" value="${confirmToken}" />
-        <input type="hidden" name="action" value="approve" />
-        <button class="btn" type="submit">${approveLabel}</button>
-      </form>
-      <form method="POST" action="/api/auth/oidc/handoff/confirm">
-        <input type="hidden" name="confirmToken" value="${confirmToken}" />
-        <input type="hidden" name="action" value="cancel" />
-        <button class="cancel" type="submit">${cancelLabel}</button>
-      </form>
-    </div>
-  </div>
-</body>
-</html>`;
-        const isHttps =
-          request.protocol === 'https'
-          || String(request.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
-        const cookieFlags = [
-          `bp_oidc_confirm=${csrfToken}`,
-          'Path=/api/auth/oidc/handoff/confirm',
-          'HttpOnly',
-          'SameSite=Lax',
-          'Max-Age=180',
-          ...(isHttps ? ['Secure'] : []),
-        ].join('; ');
         return reply
           .code(200)
-          .header('Set-Cookie', cookieFlags)
           .header('Content-Type', 'text/html; charset=utf-8')
           .header('Cache-Control', 'no-store')
-          .send(html);
+          .send(renderHandoffConfirmHtml({
+            isPt,
+            username: user.username,
+            confirmToken: confirmation.confirmToken,
+          }));
       }
 
       const ticket = createOidcLoginTicket(user.id);

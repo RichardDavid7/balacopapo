@@ -253,7 +253,7 @@ export class LinuxPackageUpdater extends EventEmitter {
   private repo = GITHUB_REPO;
   private checking = false;
   private installing = false;
-  private downloadedFile: { version: string; filePath: string } | null = null;
+  private downloadedFile: { version: string; filePath: string; sha256: string } | null = null;
 
   constructor(deps: LinuxPackageUpdaterDeps) {
     super();
@@ -313,6 +313,7 @@ export class LinuxPackageUpdater extends EventEmitter {
           Accept: 'application/vnd.github+json',
           'User-Agent': `Balacopapo/${this.currentVersion}`,
         },
+        redirect: 'manual',
         signal: AbortSignal.timeout(15_000),
       });
 
@@ -402,6 +403,13 @@ export class LinuxPackageUpdater extends EventEmitter {
     const partPath = `${destPath}.part`;
 
     const expectedSha256 = await this.fetchExpectedSha256(candidate);
+    // Security (CRIT-7): fail CLOSED when SHA-256 checksum manifest is absent
+    // or does not list the downloaded package — never install an unverified
+    // package as root via pkexec.
+    if (!expectedSha256) {
+      try { fs.rmSync(runDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      throw new Error(`Refused update ${safeName}: SHA-256 checksum manifest missing or asset not listed`);
+    }
     const res = await this.fetchTrustedWithManualRedirects(candidate.downloadUrl, 5 * 60_000);
 
     if (!res.ok || !res.body) {
@@ -446,11 +454,11 @@ export class LinuxPackageUpdater extends EventEmitter {
         throw new Error('Downloaded package file is empty.');
       }
       const actualSha256 = hasher.digest('hex').toLowerCase();
-      if (expectedSha256 && actualSha256 !== expectedSha256) {
+      if (actualSha256 !== expectedSha256) {
         throw new Error(`Package SHA-256 mismatch for ${safeName}`);
       }
       fs.renameSync(partPath, destPath);
-      this.downloadedFile = { version: candidate.version, filePath: destPath };
+      this.downloadedFile = { version: candidate.version, filePath: destPath, sha256: actualSha256 };
       this.emit('download-progress', { percent: 100, bytesPerSecond: 0, transferred: downloaded, total: downloaded });
       this.emit('update-downloaded', { version: candidate.version });
     } catch (err) {
@@ -476,6 +484,13 @@ export class LinuxPackageUpdater extends EventEmitter {
       }
       if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
         this.emit('error', new Error('Staged update package is not owned by the current user.'));
+        return;
+      }
+      // Security (CRIT-7): re-hash staged file right before elevating via pkexec
+      // to close any TOCTOU window between download and install.
+      const rehash = crypto.createHash('sha256').update(fs.readFileSync(staged.filePath)).digest('hex').toLowerCase();
+      if (rehash !== staged.sha256) {
+        this.emit('error', new Error('Staged update package SHA-256 changed before installation.'));
         return;
       }
     } catch {

@@ -293,7 +293,10 @@ describe('resolver DLNA, ytsearch1, and allowed origins', () => {
       addedAt: 0,
     };
 
-    const resolved = await resolver.resolve(track);
+    // Security (MED-18): untrusted/remote commands cannot enqueue dlna:// URIs
+    await expect(resolver.resolve(track)).rejects.toThrow(/localmente/);
+
+    const resolved = await resolver.resolve(track, undefined, { trustedLocal: true });
     expect(resolved.input).toBe('http://192.168.1.25:8200/MediaItems/1.flac');
     expect(resolved.meta).toEqual({
       title: 'Faixa FLAC',
@@ -479,6 +482,7 @@ describe('ui server', () => {
       },
       document: { createElement: () => fakeAudio },
       fetch: async () => ({ ok: true }),
+      authHeaders: (h?: Record<string, string>) => h ?? {},
       api: async () => ({}),
       refresh: async () => {},
       showBox: () => {},
@@ -530,7 +534,7 @@ describe('ui server', () => {
 
       const saveRes = await fetch(`${base}/api/settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           discordBotToken: 'super-secret-discord-token',
           updateChannel: 'alpha',
@@ -540,7 +544,7 @@ describe('ui server', () => {
       });
       expect(saveRes.status).toBe(200);
 
-      const getRes = await fetch(`${base}/api/settings`);
+      const getRes = await fetch(`${base}/api/settings`, { headers: { 'X-BP-Auth': server.authToken } });
       expect(getRes.status).toBe(200);
       const raw = await getRes.text();
       expect(raw).not.toContain('super-secret-discord-token');
@@ -557,7 +561,7 @@ describe('ui server', () => {
       // Update channel route persists & returns snapshot
       const chRes = await fetch(`${base}/api/update/channel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({ channel: 'stable' }),
       });
       expect(chRes.status).toBe(200);
@@ -660,7 +664,7 @@ describe('ui server', () => {
       // Configure Profile 1 + shared Navidrome globals
       await fetch(`${base}/api/settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           profileName: 'Espaço Um',
           baseUrl: 'https://one.example.com',
@@ -679,7 +683,7 @@ describe('ui server', () => {
       // Create Profile 2 with distinct Discord bridge & credentials (activate=false)
       const createRes = await fetch(`${base}/api/profiles`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           name: 'Espaço Dois',
           baseUrl: 'https://two.example.com',
@@ -710,12 +714,12 @@ describe('ui server', () => {
       const prof2Id = createdJson.profile.id;
 
       // Connect Profile 1
-      const startRes = await fetch(`${base}/api/start`, { method: 'POST' });
+      const startRes = await fetch(`${base}/api/start`, { method: 'POST', headers: { 'X-BP-Auth': server.authToken } });
       expect(startRes.status).toBe(200);
       expect(controller.status().space).toBe('Primeiro Espaço');
 
       // Activate Profile 2 -> stops Profile 1 (releasing lock) and connects Profile 2
-      const actRes = await fetch(`${base}/api/profiles/${prof2Id}/activate`, { method: 'POST' });
+      const actRes = await fetch(`${base}/api/profiles/${prof2Id}/activate`, { method: 'POST', headers: { 'X-BP-Auth': server.authToken } });
       expect(actRes.status).toBe(200);
       const actJson = (await actRes.json()) as { activeProfileId: string; status: { space: string } };
       expect(actJson.activeProfileId).toBe(prof2Id);
@@ -723,7 +727,7 @@ describe('ui server', () => {
       expect(releasedChannels.some((u) => u.includes('/vc-1/release'))).toBe(true);
 
       // Verify GET /api/settings reflects Profile 2 bridge + shared Navidrome, with zero secrets
-      const settingsRes = await fetch(`${base}/api/settings`);
+      const settingsRes = await fetch(`${base}/api/settings`, { headers: { 'X-BP-Auth': server.authToken } });
       const settingsRaw = await settingsRes.text();
       expect(settingsRaw).not.toContain('bp_key_two');
       expect(settingsRaw).not.toContain('discord-secret-2');
@@ -738,7 +742,7 @@ describe('ui server', () => {
       // PATCH with masked secrets preserves existing secrets
       const patchRes = await fetch(`${base}/api/profiles/${prof2Id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           name: 'Espaço Dois Editado',
           apiKey: '••••••••••••',
@@ -753,9 +757,9 @@ describe('ui server', () => {
       expect(prof2Stored.discordBotToken).toBe('discord-secret-2');
 
       // Delete active profile falls back to remaining profile, and deleting last profile fails with 400
-      const delRes = await fetch(`${base}/api/profiles/${prof2Id}`, { method: 'DELETE' });
+      const delRes = await fetch(`${base}/api/profiles/${prof2Id}`, { method: 'DELETE', headers: { 'X-BP-Auth': server.authToken } });
       expect(delRes.status).toBe(200);
-      const delLastRes = await fetch(`${base}/api/profiles/default`, { method: 'DELETE' });
+      const delLastRes = await fetch(`${base}/api/profiles/default`, { method: 'DELETE', headers: { 'X-BP-Auth': server.authToken } });
       expect(delLastRes.status).toBe(400);
     } finally {
       await controller.stop();
@@ -1149,7 +1153,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
 
       const activateReq = fetch(`${base}/api/profiles`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           name: 'Space B',
           baseUrl: 'https://b.example.com',
@@ -1164,7 +1168,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       // Concurrent non-activating profile creation while stopLocked() is in progress
       const createCReq = await fetch(`${base}/api/profiles`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': server.authToken },
         body: JSON.stringify({
           name: 'Space C',
           baseUrl: 'https://c.example.com',
@@ -1179,7 +1183,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       const actRes = await activateReq;
       expect(actRes.status).toBe(200);
 
-      const listRes = await fetch(`${base}/api/profiles`);
+      const listRes = await fetch(`${base}/api/profiles`, { headers: { 'X-BP-Auth': server.authToken } });
       const listJson = (await listRes.json()) as { activeProfileId: string; profiles: Array<{ id: string; name: string }> };
       const names = listJson.profiles.map((p) => p.name);
       expect(names).toContain('Space B');
@@ -1502,7 +1506,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       // Short password must be rejected
       const shortRes = await fetch(`${srcBase}/api/settings/export`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': srcServer.authToken },
         body: JSON.stringify({ password: '123' }),
       });
       expect(shortRes.status).toBe(400);
@@ -1510,7 +1514,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       // Encrypted export must NOT contain any plaintext secrets
       const expRes = await fetch(`${srcBase}/api/settings/export`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': srcServer.authToken },
         body: JSON.stringify({ password: backupPass }),
       });
       expect(expRes.status).toBe(200);
@@ -1529,7 +1533,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       // Wrong password fails cleanly with 400
       const wrongRes = await fetch(`${dstBase}/api/settings/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': dstServer.authToken },
         body: JSON.stringify({ backup: encryptedBackup, password: 'wrong-password' }),
       });
       expect(wrongRes.status).toBe(400);
@@ -1538,7 +1542,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       const tampered = { ...encryptedBackup, ciphertext: 'AAAA' };
       const tamperRes = await fetch(`${dstBase}/api/settings/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': dstServer.authToken },
         body: JSON.stringify({ backup: tampered, password: backupPass }),
       });
       expect(tamperRes.status).toBe(400);
@@ -1546,7 +1550,7 @@ describe('controller scopes, queue_move, and enqueue', () => {
       // Valid import restores all profiles, keys, tokens, and globals without leaking secrets in response
       const impRes = await fetch(`${dstBase}/api/settings/import`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-BP-Auth': dstServer.authToken },
         body: JSON.stringify({ backup: encryptedBackup, password: backupPass }),
       });
       expect(impRes.status).toBe(200);

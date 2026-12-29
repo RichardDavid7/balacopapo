@@ -84,6 +84,7 @@ import { ownAudioInSystemAudio } from './systemAudioCapability';
 import { createSystemAudioController, withSystemAudioSource, type PatchBayModule } from './systemAudio';
 import { createWinProcessAudioController } from './winProcessAudio';
 import {
+  isAllowedLanUdpTarget,
   probeNativeStreamEngine,
   startNativeStreamHost,
   startNativeStreamViewer,
@@ -251,7 +252,10 @@ async function resolveSourceUrl(): Promise<string> {
   let base: string | null = process.env.BACKSPACE_URL ?? loadInstanceUrl();
   if (!base && mainWindow && !mainWindow.isDestroyed()) {
     const current = mainWindow.webContents.getURL();
-    if (current.startsWith('http://') || current.startsWith('https://')) base = current;
+    try {
+      const parsed = new URL(current);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') base = parsed.origin;
+    } catch { /* ignore */ }
   }
   if (!base) return UPSTREAM_SOURCE_URL;
 
@@ -260,8 +264,11 @@ async function resolveSourceUrl(): Promise<string> {
     const res = await fetch(`${origin}/api/instance/info`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return UPSTREAM_SOURCE_URL;
     const info = (await res.json()) as { sourceCodeUrl?: unknown };
-    if (typeof info.sourceCodeUrl === 'string' && /^https?:\/\//i.test(info.sourceCodeUrl)) {
-      return info.sourceCodeUrl;
+    if (typeof info.sourceCodeUrl === 'string') {
+      const parsedSource = new URL(info.sourceCodeUrl);
+      if ((parsedSource.protocol === 'https:' || parsedSource.protocol === 'http:') && !parsedSource.username && !parsedSource.password) {
+        return parsedSource.toString();
+      }
     }
   } catch {
     // Unreachable / malformed — fall back to upstream.
@@ -611,7 +618,9 @@ function createWindow(forceShow = false): void {
   // committed cross-document main-frame load; `did-fail-load` for the main frame is the error
   // page that replaced it (-3, ERR_ABORTED, is a cancelled navigation that replaced nothing).
   const resetPrivilegedSession = () => {
-    remoteInputSessionApproved = false;
+    remoteInputApproved = { mouse: false, keyboard: false, gamepad: false };
+    screenShareAudioArmed = false;
+    activeDisplayMediaSession = null;
     systemAudio.stop();
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
@@ -719,18 +728,14 @@ function createWindow(forceShow = false): void {
     }
     try {
       const u = new URL(url);
-      if (
-        (u.protocol === 'http:' || u.protocol === 'https:') &&
-        knownInstanceOrigins.has(u.origin) &&
-        u.pathname.startsWith('/join/')
-      ) {
-        mainWindow?.webContents.send('open-internal-route', u.pathname + u.search);
-        return { action: 'deny' };
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        if (knownInstanceOrigins.has(u.origin) && u.pathname.startsWith('/join/')) {
+          mainWindow?.webContents.send('open-internal-route', u.pathname + u.search);
+          return { action: 'deny' };
+        }
+        shell.openExternal(u.toString());
       }
-    } catch { /* malformed URL — fall through to external */ }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      shell.openExternal(url);
-    }
+    } catch { /* malformed URL — deny */ }
     return { action: 'deny' };
   });
 
@@ -949,8 +954,15 @@ function takePendingScreenSelection(): PendingScreenSelection | null {
   return isPendingSelectionFresh(pending, Date.now()) ? pending : null;
 }
 
-let remoteInputSessionApproved = false;
+let remoteInputApproved = { mouse: false, keyboard: false, gamepad: false };
 let remoteInputPromptInFlight = false;
+let screenShareAudioArmed = false;
+let activeDisplayMediaSession: {
+  sourceId: string;
+  isFullScreen: boolean;
+  shareAudio: boolean;
+  startedAt: number;
+} | null = null;
 
 function isTrustedMainFrame(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
@@ -1108,12 +1120,14 @@ function registerIpcHandlers(): void {
     }
   });
 
-  // Auto-update IPC
-  ipcMain.on('install-update', () => {
+  // Auto-update IPC (MED-13: trusted main frame only)
+  ipcMain.on('install-update', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     runUpdaterQuitAndInstall();
   });
 
-  ipcMain.on('check-for-updates', () => {
+  ipcMain.on('check-for-updates', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     if (getUpdateCapability() === 'external') return;
     const store = getUpdateStore();
     if (!app.isPackaged) {
@@ -1139,13 +1153,20 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('get-update-status', () => getUpdateStore().get());
+  ipcMain.handle('get-update-status', (event) => {
+    if (!isTrustedMainFrame(event)) return null;
+    return getUpdateStore().get();
+  });
 
   // Sandbox restrictions are independent of update capability. A package may
   // delegate updates while still supporting host login-item registration.
-  ipcMain.handle('is-sandboxed', () => isSandboxed());
+  ipcMain.handle('is-sandboxed', (event) => {
+    if (!isTrustedMainFrame(event)) return true;
+    return isSandboxed();
+  });
 
-  ipcMain.on('dismiss-update', (_event, payload: { version?: unknown }) => {
+  ipcMain.on('dismiss-update', (event, payload: { version?: unknown }) => {
+    if (!isTrustedMainFrame(event)) return;
     const version = typeof payload?.version === 'string' ? payload.version.trim() : '';
     if (version === '') return;
     setDismissedVersion(version);
@@ -1155,7 +1176,8 @@ function registerIpcHandlers(): void {
     getUpdateStore().setDismissedVersion(loadDismissedVersion());
   });
 
-  ipcMain.on('open-release-page', () => {
+  ipcMain.on('open-release-page', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     void shell.openExternal(releasesUrlForChannel(getUpdateStore().get().channel));
   });
 
@@ -1183,9 +1205,13 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('get-app-version', () => app.getVersion());
+  ipcMain.handle('get-app-version', (event) => {
+    if (!isTrustedMainFrame(event)) return '';
+    return app.getVersion();
+  });
 
-  ipcMain.handle('get-system-idle-seconds', () => {
+  ipcMain.handle('get-system-idle-seconds', (event) => {
+    if (!isTrustedMainFrame(event)) return 0;
     try {
       return powerMonitor.getSystemIdleTime();
     } catch {
@@ -1193,21 +1219,26 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('get-background-unload', () => backgroundUnload.isEnabled());
-  ipcMain.handle('set-background-unload', (_event, enabled: boolean) => {
+  ipcMain.handle('get-background-unload', (event) => {
+    if (!isTrustedMainFrame(event)) return false;
+    return backgroundUnload.isEnabled();
+  });
+  ipcMain.handle('set-background-unload', (event, enabled: boolean) => {
+    if (!isTrustedMainFrame(event)) return;
     const next = Boolean(enabled);
     saveBackgroundUnloadEnabled(app.getPath('userData'), next);
     backgroundUnload.setEnabled(next);
   });
   ipcMain.on('voice-call-active-changed', (event, active: boolean) => {
-    if (event.sender !== mainWindow?.webContents) return;
+    if (!isTrustedMainFrame(event)) return;
     const isActive = Boolean(active);
     backgroundUnload.setInVoiceCall(isActive);
     setVoicePowerSaveBlocker(isActive);
   });
 
   // Screen share picker coordination (used by setDisplayMediaRequestHandler)
-  ipcMain.on('screen-share-selected', () => {
+  ipcMain.on('screen-share-selected', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     // Handled via ipcMain.once in the display media handler — this is just
     // a safety net to prevent unhandled-message warnings
   });
@@ -1219,6 +1250,7 @@ function registerIpcHandlers(): void {
   // cache window, so a page polling on a timer cannot quietly photograph
   // whatever the user switched to.
   ipcMain.handle('get-screen-sources', async (event): Promise<SerializedScreenSource[]> => {
+    if (!isTrustedMainFrame(event)) return [];
     const decision = screenEnumerationDecision({
       fromMainWindow: event.sender === mainWindow?.webContents,
       windowFocused: mainWindow?.isFocused() ?? false,
@@ -1231,7 +1263,6 @@ function registerIpcHandlers(): void {
     lastScreenEnumerationAt = Date.now();
     return lastServedScreenSources;
   });
-  let screenShareAudioArmed = false;
 
   ipcMain.handle('get-screen-share-picker-mode', (event) => {
     if (!isTrustedMainFrame(event)) return 'app';
@@ -1258,6 +1289,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('system-audio-stop', (event) => {
     if (!isTrustedMainFrame(event)) return;
     screenShareAudioArmed = false;
+    activeDisplayMediaSession = null;
     systemAudio.stop();
   });
   ipcMain.handle('win-process-audio-available', (event) => {
@@ -1265,8 +1297,21 @@ function registerIpcHandlers(): void {
     return winProcessAudio.isAvailable();
   });
   ipcMain.handle('win-process-audio-start', async (event, opts?: { sourceId?: string | null; excludeSelf?: boolean; channels?: 2 | 6 | 8 }) => {
-    if (!isTrustedMainFrame(event) || !screenShareAudioArmed) return { ok: false, reason: 'unauthorized' };
-    const sourceId = typeof opts?.sourceId === 'string' ? opts.sourceId.slice(0, 128) : null;
+    // Security (HIGH-W1): require an active display-media session armed by
+    // setDisplayMediaRequestHandler and bind capture to the approved sourceId.
+    if (!isTrustedMainFrame(event) || !screenShareAudioArmed || !activeDisplayMediaSession) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    const requestedSourceId = typeof opts?.sourceId === 'string' && opts.sourceId.trim()
+      ? opts.sourceId.trim().slice(0, 128)
+      : null;
+    if (requestedSourceId && requestedSourceId !== activeDisplayMediaSession.sourceId) {
+      return { ok: false, reason: 'source_mismatch' };
+    }
+    if (!requestedSourceId && !activeDisplayMediaSession.isFullScreen) {
+      return { ok: false, reason: 'source_mismatch' };
+    }
+    const sourceId = activeDisplayMediaSession.isFullScreen ? null : activeDisplayMediaSession.sourceId;
     const excludeSelf = opts?.excludeSelf !== false;
     const channels = opts?.channels === 8 ? 8 : opts?.channels === 6 ? 6 : 2;
     return winProcessAudio.startAsync({ sourceId, excludeSelf, channels }, (chunk) => {
@@ -1278,6 +1323,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('win-process-audio-stop', (event) => {
     if (!isTrustedMainFrame(event)) return;
     screenShareAudioArmed = false;
+    activeDisplayMediaSession = null;
     winProcessAudio.stop();
     stopAllNativeStreamEngine();
   });
@@ -1291,7 +1337,16 @@ function registerIpcHandlers(): void {
     if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) {
       return { ok: false, error: 'Unauthorized' };
     }
+    // Security (CRIT-5): validate target strictly BEFORE displaying it in the OS dialog,
+    // and require an active full-screen share approved by setDisplayMediaRequestHandler
+    // so a window-only share never leaks the entire physical monitor.
     const targetStr = typeof opts?.target === 'string' ? opts.target.trim() : '';
+    if (!isAllowedLanUdpTarget(targetStr)) {
+      return { ok: false, error: 'Invalid UDP target (only private RFC1918/loopback IPv4:port in 1024-65535 is allowed)' };
+    }
+    if (!activeDisplayMediaSession || !activeDisplayMediaSession.isFullScreen) {
+      return { ok: false, error: 'Native GPU host requires an active full-screen share session' };
+    }
     const confirm = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
       buttons: ['Permitir Transmissão LAN', 'Cancelar'],
@@ -1300,16 +1355,32 @@ function registerIpcHandlers(): void {
       noLink: true,
       title: 'Confirmar Transmissão GPU Direta (UDP)',
       message: `Permitir captura direta da tela via GPU para ${targetStr}?`,
-      detail: 'Isso captura toda a tela do monitor selecionado e envia diretamente por UDP na rede local.',
+      detail: 'Isso captura toda a tela do monitor selecionado e envia por UDP sem criptografia apenas na rede local.',
     });
     if (confirm.response !== 0) {
       return { ok: false, error: 'User cancelled native stream host' };
     }
-    return startNativeStreamHost(opts);
+    return startNativeStreamHost({ ...opts, target: targetStr });
   });
-  ipcMain.handle('stream-engine:start-viewer', (event, opts: { listenPort: number; title?: string }) => {
-    if (!isTrustedMainFrame(event)) return { ok: false, error: 'Unauthorized' };
-    return startNativeStreamViewer(opts);
+  ipcMain.handle('stream-engine:start-viewer', async (event, opts: { listenPort: number; title?: string }) => {
+    if (!isTrustedMainFrame(event) || !mainWindow || mainWindow.isDestroyed()) {
+      return { ok: false, error: 'Unauthorized' };
+    }
+    const port = Math.max(1024, Math.min(65535, Math.round(Number(opts?.listenPort) || 47998)));
+    const confirm = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Abrir Receptor LAN', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Confirmar Receptor de Transmissão GPU (UDP)',
+      message: `Abrir porta UDP ${port} para receber transmissão GPU direta na rede local?`,
+      detail: 'O vídeo será recebido sem criptografia pela porta UDP local especificada.',
+    });
+    if (confirm.response !== 0) {
+      return { ok: false, error: 'User cancelled native stream viewer' };
+    }
+    return startNativeStreamViewer({ ...opts, listenPort: port });
   });
   ipcMain.handle('stream-engine:stop', (event, role?: 'host' | 'viewer' | 'all') => {
     if (!isTrustedMainFrame(event)) return;
@@ -1351,76 +1422,105 @@ function registerIpcHandlers(): void {
     if (!isTrustedMainFrame(event)) return;
     await shell.openExternal(VIGEMBUS_RELEASE_PAGE_URL);
   });
-  ipcMain.on('remote-input:arm', (event, armed: boolean, displayId?: string | null, sourceId?: string | null) => {
-    if (!isTrustedMainFrame(event)) return;
-    const enable = armed === true;
-    if (!enable) {
-      remoteInputSessionApproved = false;
-      remoteInputInjector.setArmed(false);
-      try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
-      return;
-    }
+  ipcMain.on(
+    'remote-input:arm',
+    (
+      event,
+      armed: boolean,
+      displayId?: string | null,
+      sourceId?: string | null,
+      caps?: { mouse?: boolean; keyboard?: boolean; gamepad?: boolean } | null,
+    ) => {
+      if (!isTrustedMainFrame(event)) return;
+      const enable = armed === true;
+      if (!enable) {
+        remoteInputApproved = { mouse: false, keyboard: false, gamepad: false };
+        remoteInputInjector.setArmed(false);
+        try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+        return;
+      }
 
-    const activateArmedState = () => {
-      remoteInputInjector.setArmed(true, displayId, sourceId);
-      try {
-        globalShortcut.register('CommandOrControl+Alt+Escape', () => {
-          remoteInputSessionApproved = false;
+      // Security (HIGH-W2): split consent per capability (mouse / keyboard / gamepad)
+      // so approving gamepad input never silently unlocks OS mouse/keyboard injection.
+      const requested = {
+        mouse: caps ? caps.mouse === true : true,
+        keyboard: caps ? caps.keyboard === true : true,
+        gamepad: caps ? caps.gamepad === true : true,
+      };
+      if (!requested.mouse && !requested.keyboard && !requested.gamepad) return;
+
+      const activateArmedState = () => {
+        remoteInputInjector.setArmed(true, displayId, sourceId);
+        try {
+          globalShortcut.register('CommandOrControl+Alt+Escape', () => {
+            remoteInputApproved = { mouse: false, keyboard: false, gamepad: false };
+            remoteInputInjector.setArmed(false);
+            try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('keybind-action', { actionId: 'remoteControlKillSwitch', pressed: true });
+            }
+          });
+        } catch {
+          // Shortcut may already be registered by OS
+        }
+      };
+
+      const needsMouse = requested.mouse && !remoteInputApproved.mouse;
+      const needsKeyboard = requested.keyboard && !remoteInputApproved.keyboard;
+      const needsGamepad = requested.gamepad && !remoteInputApproved.gamepad;
+
+      if (!needsMouse && !needsKeyboard && !needsGamepad) {
+        activateArmedState();
+        return;
+      }
+      if (remoteInputPromptInFlight || !mainWindow || mainWindow.isDestroyed()) return;
+      remoteInputPromptInFlight = true;
+      const labels: string[] = [];
+      if (needsMouse) labels.push('Mouse');
+      if (needsKeyboard) labels.push('Teclado');
+      if (needsGamepad) labels.push('Controles virtuais 1–4');
+      void dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        buttons: ['Permitir', 'Recusar'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: 'Controle Remoto do Sistema',
+        message: `Permitir controle remoto (${labels.join(', ')}) nesta sessão de transmissão?`,
+        detail: 'Pressione Ctrl+Alt+Esc a qualquer momento para desativar imediatamente o controle remoto.',
+      }).then((res) => {
+        remoteInputPromptInFlight = false;
+        if (res.response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          if (needsMouse) remoteInputApproved.mouse = true;
+          if (needsKeyboard) remoteInputApproved.keyboard = true;
+          if (needsGamepad) remoteInputApproved.gamepad = true;
+          activateArmedState();
+        } else if (!remoteInputApproved.mouse && !remoteInputApproved.keyboard && !remoteInputApproved.gamepad) {
           remoteInputInjector.setArmed(false);
-          try { globalShortcut.unregister('CommandOrControl+Alt+Escape'); } catch { /* ignore */ }
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('keybind-action', { actionId: 'remoteControlKillSwitch', pressed: true });
           }
-        });
-      } catch {
-        // Shortcut may already be registered by OS
-      }
-    };
-
-    if (remoteInputSessionApproved) {
-      activateArmedState();
-      return;
-    }
-    if (remoteInputPromptInFlight || !mainWindow || mainWindow.isDestroyed()) return;
-    remoteInputPromptInFlight = true;
-    void dialog.showMessageBox(mainWindow, {
-      type: 'warning',
-      buttons: ['Permitir Controle Remoto', 'Recusar'],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-      title: 'Controle Remoto do Sistema',
-      message: 'Permitir controle remoto (mouse, teclado ou controles virtuais 1–4) nesta sessão de transmissão?',
-      detail: 'Pressione Ctrl+Alt+Esc a qualquer momento para desativar imediatamente o controle remoto.',
-    }).then((res) => {
-      remoteInputPromptInFlight = false;
-      if (res.response === 0 && mainWindow && !mainWindow.isDestroyed()) {
-        remoteInputSessionApproved = true;
-        activateArmedState();
-      } else {
-        remoteInputSessionApproved = false;
-        remoteInputInjector.setArmed(false);
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('keybind-action', { actionId: 'remoteControlKillSwitch', pressed: true });
         }
-      }
-    }).catch(() => {
-      remoteInputPromptInFlight = false;
-      remoteInputInjector.setArmed(false);
-    });
-  });
+      }).catch(() => {
+        remoteInputPromptInFlight = false;
+        if (!remoteInputApproved.mouse && !remoteInputApproved.keyboard && !remoteInputApproved.gamepad) {
+          remoteInputInjector.setArmed(false);
+        }
+      });
+    },
+  );
   ipcMain.on('remote-input:mouse', (event, payload: RemoteMouseInputEvent) => {
-    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    if (!isTrustedMainFrame(event) || !remoteInputApproved.mouse) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectMouse(payload);
   });
   ipcMain.on('remote-input:key', (event, payload: RemoteKeyInputEvent) => {
-    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    if (!isTrustedMainFrame(event) || !remoteInputApproved.keyboard) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectKey(payload);
   });
   ipcMain.on('remote-input:gamepad', (event, payload: RemoteGamepadInputEvent) => {
-    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    if (!isTrustedMainFrame(event) || !remoteInputApproved.gamepad) return;
     if (!payload || typeof payload !== 'object') return;
     remoteInputInjector.injectGamepad(payload);
   });
@@ -1433,7 +1533,12 @@ function registerIpcHandlers(): void {
     remoteInputInjector.releaseAllKeys(Array.isArray(codes) ? codes : undefined);
   });
   ipcMain.on('remote-input:heartbeat', (event) => {
-    if (!isTrustedMainFrame(event) || !remoteInputSessionApproved) return;
+    if (
+      !isTrustedMainFrame(event)
+      || (!remoteInputApproved.mouse && !remoteInputApproved.keyboard && !remoteInputApproved.gamepad)
+    ) {
+      return;
+    }
     remoteInputInjector.heartbeat();
   });
   ipcMain.handle('remote-input:list-local-gamepads', (event): Promise<LocalGamepadDevice[]> => {
@@ -1472,15 +1577,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle('screen-share-preselect', (event, sourceId: string, shareAudio?: boolean) => {
     if (!isTrustedMainFrame(event)) return;
     if (typeof sourceId !== 'string' || !sourceId) return;
+    // Security (HIGH-W1): do NOT arm screenShareAudioArmed here; it is armed
+    // exclusively by setDisplayMediaRequestHandler when getDisplayMedia() runs.
     pendingScreenSelection = { sourceId, shareAudio: shareAudio === true, at: Date.now() };
-    screenShareAudioArmed = shareAudio === true;
   });
   // System-picker sessions have no tile to preselect; the renderer only tells
   // us whether loopback audio should ride along with whatever the portal returns.
   ipcMain.on('screen-share-audio-preference', (event, shareAudio?: boolean) => {
     if (!isTrustedMainFrame(event)) return;
     lastSystemPickerShareAudio = shareAudio === true;
-    screenShareAudioArmed = shareAudio === true;
   });
 
   // Auto-launch settings
@@ -1525,7 +1630,7 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle('set-auto-launch-settings', (event, settings: { openAtLogin?: boolean; startMinimized?: boolean }) => {
+  ipcMain.handle('set-auto-launch-settings', async (event, settings: { openAtLogin?: boolean; startMinimized?: boolean }) => {
     if (!isTrustedMainFrame(event)) {
       return { openAtLogin: false, startMinimized: false };
     }
@@ -1559,6 +1664,23 @@ function registerIpcHandlers(): void {
 
     const newOpenAtLogin = settings.openAtLogin ?? currentOpenAtLogin;
     const newStartMinimized = settings.startMinimized ?? currentStartMinimized;
+
+    // Security (MED-13): require explicit user confirmation before enabling OS
+    // startup persistence so a compromised renderer cannot silently install a login item.
+    if (newOpenAtLogin && !currentOpenAtLogin && mainWindow && !mainWindow.isDestroyed()) {
+      const confirm = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        buttons: ['Permitir', 'Cancelar'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: 'Iniciar com o Sistema',
+        message: 'Permitir que o Balacopapo inicie automaticamente ao entrar no sistema?',
+      });
+      if (confirm.response !== 0) {
+        return { openAtLogin: currentOpenAtLogin, startMinimized: currentStartMinimized };
+      }
+    }
 
     applyLoginItemSettings(newOpenAtLogin, newStartMinimized);
 
@@ -1594,12 +1716,14 @@ function registerIpcHandlers(): void {
     return keybindManager.checkAccessibility();
   });
 
-  // Recovery / boot-stall protocol
-  ipcMain.on('renderer-ready', () => {
+  // Recovery / boot-stall protocol (MED-13: trusted main frame only)
+  ipcMain.on('renderer-ready', (event) => {
+    if (!isTrustedMainFrame(event)) return;
     handleRendererReady();
   });
 
-  ipcMain.on('recovery-action', (_e, action: unknown) => {
+  ipcMain.on('recovery-action', (event, action: unknown) => {
+    if (!isTrustedMainFrame(event)) return;
     if (!isValidRecoveryAction(action)) {
       console.warn('[recovery] ignored unknown action:', action);
       return;
@@ -1607,7 +1731,10 @@ function registerIpcHandlers(): void {
     handleRecoveryAction(action);
   });
 
-  ipcMain.handle('get-recovery-state', () => recoveryStore.get());
+  ipcMain.handle('get-recovery-state', (event) => {
+    if (!isTrustedMainFrame(event)) return null;
+    return recoveryStore.get();
+  });
 }
 
 // ─── Auto-Update ────────────────────────────────────────────────────────────
@@ -2275,6 +2402,13 @@ if (!gotTheLock) {
           }
           const includeLoopbackAudio = pending.shareAudio && request.audioRequested !== false;
           console.log('[Main:ScreenShare] Using preselected source:', pending.sourceId, 'audio:', includeLoopbackAudio);
+          activeDisplayMediaSession = {
+            sourceId: selected.id,
+            isFullScreen: selected.id.startsWith('screen:'),
+            shareAudio: includeLoopbackAudio,
+            startedAt: Date.now(),
+          };
+          screenShareAudioArmed = includeLoopbackAudio;
           overlayManager.setTargetDisplayId(selected.display_id || null);
           remoteInputInjector.setTargetCaptureSource(selected.display_id || null, selected.id);
           callback({ video: selected, ...(includeLoopbackAudio ? { audio: 'loopback' } : {}) });
@@ -2300,6 +2434,13 @@ if (!gotTheLock) {
           // captured against the setting it thinks is in force.
           const shareAudio = lastSystemPickerShareAudio ?? false;
           console.log('[Main:ScreenShare] System picker returned one source:', sources[0]!.id, 'audio:', shareAudio);
+          activeDisplayMediaSession = {
+            sourceId: sources[0]!.id,
+            isFullScreen: sources[0]!.id.startsWith('screen:'),
+            shareAudio,
+            startedAt: Date.now(),
+          };
+          screenShareAudioArmed = shareAudio;
           overlayManager.setTargetDisplayId(sources[0]!.display_id || null);
           remoteInputInjector.setTargetCaptureSource(sources[0]!.display_id || null, sources[0]!.id);
           callback({ video: sources[0]!, ...(shareAudio ? { audio: 'loopback' } : {}) });
@@ -2310,9 +2451,12 @@ if (!gotTheLock) {
         mainWindow?.webContents.send('screen-share-sources', serializeScreenSources(sources));
 
         const { sourceId, shareAudio } = await new Promise<{ sourceId: string | null; shareAudio: boolean }>((resolve) => {
-          ipcMain.once('screen-share-selected', (_event, id: string | null, wantAudio?: boolean) => {
+          const onSelect = (ev: Electron.IpcMainEvent, id: string | null, wantAudio?: boolean) => {
+            if (!isTrustedMainFrame(ev)) return;
+            ipcMain.removeListener('screen-share-selected', onSelect);
             resolve({ sourceId: id, shareAudio: wantAudio ?? true });
-          });
+          };
+          ipcMain.on('screen-share-selected', onSelect);
         });
         console.log('[Main:ScreenShare] User selected:', sourceId, 'audio:', shareAudio);
 
@@ -2329,19 +2473,13 @@ if (!gotTheLock) {
           return;
         }
 
-        // Provide the selected source — Electron creates the MediaStream.
-        // System audio loopback support varies:
-        //   - Windows: WASAPI loopback. Backspace's own
-        //     playback is left out only on Windows 11, where Chromium honours
-        //     the renderer's restrictOwnAudio (see systemAudioCapability.ts);
-        //     on Windows 10 the whole mix, this call included, is captured.
-        //   - macOS 13+: ScreenCaptureKit, or CoreAudio Tap from 14.2, which
-        //     also leaves Backspace out; requires NSAudioCaptureUsageDescription
-        //     in Info.plist (electron-builder injects it via mac.extendInfo).
-        //   - Linux: PulseAudio loopback, gated behind the
-        //     `PulseaudioLoopbackForScreenShare` feature flag we enable above.
-        //     Fails on PipeWire-only systems without pulse compat — the
-        //     renderer catches that and toasts the user.
+        activeDisplayMediaSession = {
+          sourceId: selected.id,
+          isFullScreen: selected.id.startsWith('screen:'),
+          shareAudio,
+          startedAt: Date.now(),
+        };
+        screenShareAudioArmed = shareAudio;
         overlayManager.setTargetDisplayId(selected.display_id || null);
         remoteInputInjector.setTargetCaptureSource(selected.display_id || null, selected.id);
         callback({ video: selected, ...(shareAudio ? { audio: 'loopback' } : {}) });
@@ -2467,7 +2605,8 @@ if (!gotTheLock) {
     // The renderer owns the language choice (settings → Language). Remember
     // it so the tray is right from the first paint next launch, and relabel
     // everything main draws right now.
-    ipcMain.on('set-language', (_event, language: unknown) => {
+    ipcMain.on('set-language', (event, language: unknown) => {
+      if (!isTrustedMainFrame(event)) return;
       if (!isDesktopLanguage(language)) return;
       try {
         saveStoredLanguage(language);

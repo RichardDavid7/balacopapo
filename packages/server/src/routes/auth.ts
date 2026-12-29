@@ -12,6 +12,9 @@ import { sanitizeUser } from '../utils/sanitize.js';
 import { extractDomain } from './federation.js';
 import { fetchPeerEpoch } from '../utils/federationEpoch.js';
 import { stripTrailingSlashes } from '../utils/federationAuth.js';
+import { verifyAttachProofWithPeer } from '../utils/federationAttach.js';
+import { federationFetch } from '../utils/federationFetch.js';
+import { validateExternalUrl, safeFetch } from '../utils/ssrf.js';
 import { getInviteByToken, inviteStatus, redeemInvite, InviteUnavailableError } from '../utils/inviteService.js';
 import { sendError, errorText } from '../utils/httpErrors.js';
 import { autoBanEvadingAccount, isUserSourceOfActiveIpBan } from '../utils/ipBans.js';
@@ -65,7 +68,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     },
   }, async (request, reply) => {
-    const { username, password, displayName, avatarColor: requestedAvatarColor, homeInstance, homeUserId } = request.body;
+    const { username, password, displayName, avatarColor: requestedAvatarColor, homeInstance, homeUserId, attachProof } = request.body;
 
     if (!homeInstance && config.oidc.disablePasswordLogin && isOidcConfigured()) {
       return reply.code(403).send({ error: 'password_login_disabled' });
@@ -206,6 +209,44 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     // local-open path never touch the invite_links table.
     const consumesInvite = !homeInstance && !registrationOpen && !!inviteToken;
 
+    // Security (CRIT-4): NEVER persist an unverified `homeUserId` from the public
+    // registration body — doing so lets an attacker pre-register another person's
+    // federated identity and intercept their DMs/relay attribution. Only bind
+    // `homeUserId` when proven via an S2S-verified `attachProof` token from an
+    // active peer for `homeInstance`.
+    let verifiedHomeUserId: string | null = null;
+    if (homeInstance && typeof attachProof === 'string' && attachProof.trim().length > 0) {
+      if (!/^[0-9a-f]{64}$/i.test(attachProof.trim())) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      const homeDomain = extractDomain(homeInstance).toLowerCase();
+      const activePeer = db.select().from(schema.federationPeers).all()
+        .find((p) => extractDomain(p.origin).toLowerCase() === homeDomain && p.status === 'active');
+      if (!activePeer) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      const verified = await verifyAttachProofWithPeer(activePeer, attachProof.trim());
+      if (!verified.valid) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      if (homeUserId && typeof homeUserId === 'string' && verified.homeUserId !== homeUserId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      verifiedHomeUserId = verified.homeUserId;
+    }
+
+    if (homeInstance && verifiedHomeUserId) {
+      const normalizedHome = homeInstance.toLowerCase();
+      const collision = db.select({ id: schema.users.id, homeInstance: schema.users.homeInstance })
+        .from(schema.users)
+        .where(eq(schema.users.homeUserId, verifiedHomeUserId))
+        .all()
+        .find((u) => u.homeInstance?.toLowerCase() === normalizedHome);
+      if (collision) {
+        return sendError(reply, 409, 'username_taken');
+      }
+    }
+
     const buildUserRow = (isFirstUser: boolean) => ({
       id: userId,
       username: trimmedUsername,
@@ -213,7 +254,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       passwordHash,
       isAdmin: isFirstUser ? 1 : 0,
       homeInstance: homeInstance || null,
-      homeUserId: (homeInstance && homeUserId && typeof homeUserId === 'string') ? homeUserId : null,
+      homeUserId: verifiedHomeUserId,
       avatarColor,
       createdAt: now,
     });
@@ -392,25 +433,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         }
         try {
           const parsedHome = new URL(`https://${user.homeInstance}`);
-          const homeHost = parsedHome.hostname.toLowerCase();
-          if (
-            parsedHome.username
-            || parsedHome.password
-            || parsedHome.pathname !== '/'
-            || homeHost === 'localhost'
-            || homeHost === '0.0.0.0'
-            || homeHost === '::1'
-            || homeHost === '[::1]'
-            || homeHost.startsWith('127.')
-            || homeHost.startsWith('10.')
-            || homeHost.startsWith('169.254.')
-            || homeHost.startsWith('192.168.')
-            || /^172\.(1[6-9]|2\d|3[0-1])\./.test(homeHost)
-            || homeHost.endsWith('.local')
-            || homeHost.endsWith('.internal')
-          ) {
+          if (parsedHome.username || parsedHome.password || parsedHome.pathname !== '/') {
             return sendError(reply, 401, 'invalid_credentials');
           }
+
+          const homeDomain = extractDomain(user.homeInstance).toLowerCase();
+          const peer = db.select().from(schema.federationPeers)
+            .where(or(
+              eq(schema.federationPeers.origin, homeDomain),
+              eq(schema.federationPeers.origin, `https://${homeDomain}`),
+              eq(schema.federationPeers.origin, `http://${homeDomain}`),
+            ))
+            .get();
 
           const homeUsername = user.username.includes('@')
             ? user.username.split('@')[0]!
@@ -419,49 +453,33 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 10_000);
 
-          const homeResponse = await fetch(`${parsedHome.origin}/api/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: homeUsername, password }),
-            signal: controller.signal,
-            redirect: 'error',
-          });
-
-          clearTimeout(timeout);
+          // Security (MED-5): validate via federationFetch (for active/approved peers)
+          // or DNS-checked safeFetch (for unpeered external origins) instead of bare fetch.
+          let homeResponse: Response;
+          try {
+            const loginInit: RequestInit = {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: homeUsername, password }),
+              signal: controller.signal,
+            };
+            if (peer) {
+              homeResponse = await federationFetch(peer.origin, '/api/auth/login', loginInit, 'approved');
+            } else {
+              await validateExternalUrl(`${parsedHome.origin}/api/auth/login`);
+              homeResponse = await safeFetch(`${parsedHome.origin}/api/auth/login`, loginInit);
+            }
+          } finally {
+            clearTimeout(timeout);
+          }
 
           if (homeResponse.ok) {
-            // A 200 says only that SOME account on the home has that name and
-            // password. The name sent is the local part of this row's name,
-            // which older re-attaches suffixed (`kai_1`), so it can be another
-            // person's handle there. The rehash is for this row only when the
-            // account the home signed in is this row's home identity: the
-            // identity a native account presents (`homeUserId ?? id`, as
-            // registration and `/users/by-home-id` read it).
             const homeAccount = await homeResponse.json().catch(() => null) as
               { user?: { id?: unknown; homeUserId?: unknown } } | null;
             if (!isSameHomeAccount(homeAccount?.user, user.homeUserId)) {
               app.log.warn(`Refused self-heal for ${user.username}: the home signed in a different account`);
               return sendError(reply, 401, 'invalid_credentials');
             }
-
-            // §6.3a epoch guard: self-heal (re-hashing the local password because
-            // the home accepted it) must fire ONLY when the home instance is the
-            // SAME incarnation we established trust with. A reset home (new
-            // incarnation on the same domain) accepting a NEW same-name user's
-            // credentials would otherwise silently hand that stranger this
-            // established account. We gate on the trusted baseline epoch.
-            //
-            // Reuse the authenticated fetchPeerEpoch (HMAC-signed both ways) rather
-            // than an unauthenticated login-response body — the latter is
-            // TLS-MITM-bypassable and would re-open the exact hijack this closes.
-            const homeDomain = extractDomain(user.homeInstance);
-            const peer = db.select().from(schema.federationPeers)
-              .where(or(
-                eq(schema.federationPeers.origin, homeDomain),
-                eq(schema.federationPeers.origin, `https://${homeDomain}`),
-                eq(schema.federationPeers.origin, `http://${homeDomain}`),
-              ))
-              .get();
 
             if (peer && peer.peerInstanceId) {
               // Baseline on record → enforce. currentEpoch === null means "cannot

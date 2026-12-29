@@ -497,7 +497,8 @@ export type InboundHandshakeDecision =
   | { kind: 'refuse_exists' }
   | { kind: 'refuse_revoked' }
   | { kind: 'refuse_denied' }
-  | { kind: 'refuse_in_progress' };
+  | { kind: 'refuse_in_progress' }
+  | { kind: 'refuse_unverified' };
 
 /**
  * The rejected reasons that record the remote refusing us (or holding an older
@@ -519,6 +520,12 @@ export interface InboundHandshakeInput {
   ownHandshakeInFlight: boolean;
   ourOrigin: string;
   sourceOrigin: string;
+  /**
+   * Whether the caller proved control of `sourceOrigin` (e.g. via a signed
+   * outbound `/api/federation/epoch` callback). When explicitly `false`,
+   * `decideInboundHandshake` refuses to create or activate a peer (CRIT-2).
+   */
+  originVerified?: boolean;
 }
 
 /**
@@ -528,7 +535,13 @@ export interface InboundHandshakeInput {
  */
 export function decideInboundHandshake(input: InboundHandshakeInput): InboundHandshakeDecision {
   const { row, autoAccept } = input;
-  if (!row) return autoAccept ? { kind: 'create' } : { kind: 'queue' };
+  const requireOriginVerified = (decision: InboundHandshakeDecision): InboundHandshakeDecision => {
+    if (input.originVerified === false && (decision.kind === 'create' || decision.kind === 'activate')) {
+      return { kind: 'refuse_unverified' };
+    }
+    return decision;
+  };
+  if (!row) return requireOriginVerified(autoAccept ? { kind: 'create' } : { kind: 'queue' });
 
   const status = peerStatusOf(row);
   // With auto-accept off, only a local admin's decision lets a handshake in.
@@ -540,7 +553,7 @@ export function decideInboundHandshake(input: InboundHandshakeInput): InboundHan
   const acceptUncompleted = (from: FederationPeerStatus, cause: PeerActivationReason): InboundHandshakeDecision => {
     if (!locallyAuthorized) return { kind: 'queue' };
     if (input.ownHandshakeInFlight && input.ourOrigin < input.sourceOrigin) return { kind: 'refuse_in_progress' };
-    return { kind: 'activate', from, cause };
+    return requireOriginVerified({ kind: 'activate', from, cause });
   };
 
   switch (status) {
@@ -558,8 +571,8 @@ export function decideInboundHandshake(input: InboundHandshakeInput): InboundHan
         typeof row.approvalToken === 'string' &&
         row.approvalToken.length > 0 &&
         row.approvalToken === input.inboundToken;
-      if (tokenValid) return { kind: 'activate', from: 'awaiting_approval', cause: 'accept_awaiting_approval' };
-      if (autoAccept) return { kind: 'activate', from: 'awaiting_approval', cause: 'accept_awaiting_approval_fallback' };
+      if (tokenValid) return requireOriginVerified({ kind: 'activate', from: 'awaiting_approval', cause: 'accept_awaiting_approval' });
+      if (autoAccept) return requireOriginVerified({ kind: 'activate', from: 'awaiting_approval', cause: 'accept_awaiting_approval_fallback' });
       return { kind: 'queue' };
     }
     case 'rejected': {
@@ -573,7 +586,9 @@ export function decideInboundHandshake(input: InboundHandshakeInput): InboundHan
       // No reason (a row from before the reason was recorded), or one that is
       // not a rejected reason: which side refused is unknown, so the row keeps
       // the behaviour it had.
-      return autoAccept ? { kind: 'activate', from: 'rejected', cause: 'accept_rejected_override' } : { kind: 'refuse_denied' };
+      return autoAccept
+        ? requireOriginVerified({ kind: 'activate', from: 'rejected', cause: 'accept_rejected_override' })
+        : { kind: 'refuse_denied' };
     }
   }
 }

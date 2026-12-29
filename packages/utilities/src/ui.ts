@@ -611,8 +611,14 @@ pre.logs{background:var(--bg);border:1px solid var(--border);border-radius:8px;p
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), r = s % 60; return m + ':' + String(r).padStart(2, '0'); };
-const api = async (p, o) => {
-  const r = await fetch(p, o);
+const authHeaders = (extra = {}) => {
+  const h = Object.assign({}, extra);
+  if (window.__BP_UI_TOKEN__) h['X-BP-Auth'] = window.__BP_UI_TOKEN__;
+  return h;
+};
+const api = async (p, o = {}) => {
+  const opts = Object.assign({}, o, { headers: authHeaders(o && o.headers ? o.headers : {}) });
+  const r = await fetch(p, opts);
   const j = await r.json();
   if (!r.ok) {
     const err = new Error(j.error || ('HTTP ' + r.status));
@@ -895,7 +901,7 @@ class WebVoiceEngine {
     try {
       const r = await fetch('/api/channels/' + encodeURIComponent(this.channelId) + '/ended', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ gen, failed: Boolean(failed) }),
       });
       if (r.ok) {
@@ -1036,7 +1042,7 @@ class WebVoiceEngine {
       this.playingGen = p.generation;
       this.startSec = p.startSec || 0;
       if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
-      this.audio.src = '/api/channels/' + encodeURIComponent(this.channelId) + '/stream?gen=' + p.generation;
+      this.audio.src = '/api/channels/' + encodeURIComponent(this.channelId) + '/stream?gen=' + p.generation + (window.__BP_UI_TOKEN__ ? '&token=' + encodeURIComponent(window.__BP_UI_TOKEN__) : '');
       this.audio.load();
       if (p.status === 'playing') void this.audio.play().catch(() => {});
       if (this.posTimer) clearInterval(this.posTimer);
@@ -1335,7 +1341,7 @@ class BridgeVoiceEngine {
       this.zeroGain = zeroGain;
 
       const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-      const ws = new WebSocket(wsProto + location.host + '/ws/bridge');
+      const ws = new WebSocket(wsProto + location.host + '/ws/bridge' + (window.__BP_UI_TOKEN__ ? '?token=' + encodeURIComponent(window.__BP_UI_TOKEN__) : ''));
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
 
@@ -2178,7 +2184,7 @@ $('fileInput').onchange = async e => {
     for (const file of files) {
       const r = await fetch('/api/channels/' + encodeURIComponent(ch.id) + '/upload', {
         method: 'POST',
-        headers: { 'X-File-Name': encodeURIComponent(file.name) },
+        headers: authHeaders({ 'X-File-Name': encodeURIComponent(file.name) }),
         body: file,
       });
       if (!r.ok) {

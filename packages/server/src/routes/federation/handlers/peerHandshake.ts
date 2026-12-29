@@ -39,6 +39,10 @@ function peerEnsureTarget(reason: PeerEnsureReason, remoteOrigin: string): strin
   }
 }
 
+const HMAC_SECRET_HEX_RE = /^[0-9a-f]{64,128}$/i;
+const PEER_RESET_PROBE_DEBOUNCE_MS = 60_000;
+const lastResetProbeByOrigin = new Map<string, number>();
+
 /** The full peer row, for the API's sanitized view. */
 function readPeerRow(peerId: string): typeof schema.federationPeers.$inferSelect | null {
   return getDb().select().from(schema.federationPeers).where(eq(schema.federationPeers.id, peerId)).get() ?? null;
@@ -160,8 +164,11 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
       if (!rawOrigin || typeof rawOrigin !== 'string') {
         return reply.code(400).send({ error: 'sourceOrigin is required', statusCode: 400 });
       }
-      if (!hmacSecret || typeof hmacSecret !== 'string' || !hmacSecret.trim() || hmacSecret.length > 512) {
-        return reply.code(400).send({ error: 'hmacSecret is required', statusCode: 400 });
+      if (!hmacSecret || typeof hmacSecret !== 'string' || !HMAC_SECRET_HEX_RE.test(hmacSecret)) {
+        return reply.code(400).send({
+          error: 'hmacSecret must be a 64-128 character hex string (256+ bits of entropy)',
+          statusCode: 400,
+        });
       }
       if (reqInstanceId !== undefined && (typeof reqInstanceId !== 'string' || reqInstanceId.length > 128)) {
         return reply.code(400).send({ error: 'instanceId is invalid', statusCode: 400 });
@@ -188,7 +195,8 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
 
       const ourInstanceName = settings?.instanceName ?? null;
       const ourInstanceId = getInstanceId();
-      const autoAccept = (settings?.autoAcceptPeering ?? 1) === 1;
+      // Security (CRIT-2): fail closed to manual approval when setting is absent.
+      const autoAccept = (settings?.autoAcceptPeering ?? 0) === 1;
 
       const existing = db
         .select()
@@ -196,7 +204,7 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
         .where(eq(schema.federationPeers.origin, sourceOrigin))
         .get() ?? null;
 
-      const decision = decideInboundHandshake({
+      const preliminary = decideInboundHandshake({
         row: existing,
         autoAccept,
         inboundToken,
@@ -205,11 +213,40 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
         sourceOrigin,
       });
 
+      // Security (CRIT-2): before creating or activating a peer from an unauthenticated
+      // `/peer/accept` call, prove the caller actually controls `sourceOrigin` by calling
+      // back `POST ${sourceOrigin}/api/federation/epoch` signed with `hmacSecret`.
+      // A legitimate initiator already holds `hmacSecret` on its pending row and returns
+      // an HMAC-signed `{ instanceId }`; a spoofer claiming someone else's origin cannot.
+      let verifiedEpochInstanceId: string | null = null;
+      let originVerified: boolean | undefined;
+      if (preliminary.kind === 'create' || preliminary.kind === 'activate') {
+        const probeTrust = existing?.initiatedBy === 'admin' ? 'approved' : 'asserted';
+        const originProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret }, probeTrust);
+        if (originProbe.kind === 'verified') {
+          originVerified = true;
+          verifiedEpochInstanceId = originProbe.instanceId;
+        } else {
+          originVerified = false;
+        }
+      }
+
+      const decision = decideInboundHandshake({
+        row: existing,
+        autoAccept,
+        inboundToken,
+        ownHandshakeInFlight: isHandshakeInFlight(sourceOrigin),
+        ourOrigin: resolveLocalOrigin(),
+        sourceOrigin,
+        originVerified,
+      });
+
       const accepted = { accepted: true, instanceName: ourInstanceName, instanceId: ourInstanceId };
+      const trustedPeerInstanceId = verifiedEpochInstanceId ?? reqInstanceId ?? null;
       const theirs = {
         hmacSecret,
         instanceName: reqInstanceName ?? null,
-        peerInstanceId: reqInstanceId ?? null,
+        peerInstanceId: trustedPeerInstanceId,
         lastSeenAt: Date.now(),
         approvalToken: null,
       };
@@ -220,7 +257,7 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
             origin: sourceOrigin,
             hmacSecret,
             instanceName: reqInstanceName ?? null,
-            peerInstanceId: reqInstanceId ?? null,
+            peerInstanceId: trustedPeerInstanceId,
             lastSeenAt: Date.now(),
             initiatedBy: 'remote',
             status: 'active',
@@ -253,6 +290,14 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
           return reply.code(200).send(accepted);
         }
 
+        case 'refuse_unverified':
+          return reply.code(403).send({
+            accepted: false,
+            code: 'PEER_ORIGIN_VERIFICATION_FAILED',
+            error: 'Could not verify sourceOrigin ownership via signed epoch callback',
+            statusCode: 403,
+          });
+
         case 'queue':
           return queueApprovalRequest(db, reply, sourceOrigin, hmacSecret, reqInstanceName ?? null);
 
@@ -263,13 +308,28 @@ export function registerPeerHandshakeRoutes(app: FastifyInstance): void {
           // activates on a secret we did not take.
           // Security (HIGH-S7): before letting an unauthenticated mismatched
           // `reqInstanceId` mark an active peer as reset (`needs_attention`),
-          // probe the real peer with our existing secret. If the real peer still
-          // verifies with its baseline epoch, this request is a spoofed kill-switch
-          // attempt and must NOT disrupt the active peering.
+          // probe the real peer with our existing secret (debounced per origin).
+          // Fail CLOSED on `unknown` (timeouts, 5xx, brief restarts) — only mark
+          // reset when the real peer definitively reports secret_mismatch,
+          // not_peered, or a verified different epoch.
           if (existing && reqInstanceId && existing.peerInstanceId && reqInstanceId !== existing.peerInstanceId) {
-            const liveProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret: existing.hmacSecret });
-            if (!(liveProbe.kind === 'verified' && liveProbe.instanceId === existing.peerInstanceId)) {
-              markPeerReset(existing.id, sourceOrigin, existing.peerInstanceId, reqInstanceId);
+            const now = Date.now();
+            const lastProbeAt = lastResetProbeByOrigin.get(sourceOrigin) ?? 0;
+            if (now - lastProbeAt >= PEER_RESET_PROBE_DEBOUNCE_MS) {
+              lastResetProbeByOrigin.set(sourceOrigin, now);
+              if (lastResetProbeByOrigin.size > 1000) {
+                for (const [k, ts] of lastResetProbeByOrigin) {
+                  if (now - ts >= PEER_RESET_PROBE_DEBOUNCE_MS) lastResetProbeByOrigin.delete(k);
+                }
+              }
+              const liveProbe = await probeEpoch({ origin: sourceOrigin, hmacSecret: existing.hmacSecret });
+              const definitivelyReset =
+                liveProbe.kind === 'secret_mismatch'
+                || liveProbe.kind === 'not_peered'
+                || (liveProbe.kind === 'verified' && liveProbe.instanceId !== existing.peerInstanceId);
+              if (definitivelyReset) {
+                markPeerReset(existing.id, sourceOrigin, existing.peerInstanceId, reqInstanceId);
+              }
             }
           }
           return reply.code(409).send({

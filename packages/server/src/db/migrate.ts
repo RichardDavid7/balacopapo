@@ -16,7 +16,24 @@ export function ensureDefaults(db: Database.Database): void {
          allowed_resolutions, allowed_framerates, max_resolution, max_framerate, updated_at)
        VALUES (1, 20000, 500, 500, ?, ?, 1080, 60, ?)`
     ).run('540,720,1080', '30,45,60', Date.now());
+    try {
+      db.prepare('UPDATE instance_settings SET auto_accept_peering = 0 WHERE id = 1').run();
+    } catch {
+      // Minimal legacy test schemas without auto_accept_peering column
+    }
     console.log('[defaults] Inserted default instance_settings row');
+  }
+
+  // 1b. Security (CRIT-4): enforce unique live federated identity (lower(home_instance), home_user_id)
+  // so no second account can shadow or hijack an existing federated identity.
+  try {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_home_identity_unique
+      ON users (lower(home_instance), home_user_id)
+      WHERE is_deleted = 0 AND home_user_id IS NOT NULL AND home_instance IS NOT NULL
+    `);
+  } catch (err) {
+    console.warn('[defaults] Could not create idx_users_home_identity_unique (duplicate live rows may exist):', (err as Error).message);
   }
 
   // 2. Ensure a unique Snowflake worker ID is persisted (0-1023)

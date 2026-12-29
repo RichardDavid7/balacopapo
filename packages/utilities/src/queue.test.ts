@@ -159,14 +159,14 @@ describe('ChannelPlayer queue commands', () => {
 
     expect(player.queue.current?.id).toBe('a');
     expect(player.queue.queue.map((x) => x.id)).toEqual(['c', 'b']);
-    expect(prefetchSpy).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }));
+    expect(prefetchSpy).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }), { trustedLocal: true });
 
     // queue_play_next moves 'b' to index 0 and prefetches 'b'
     prefetchSpy.mockClear();
     await player.handleCommand(cmd('queue_play_next', { trackId: 'b' }));
     expect(player.queue.queue.map((x) => x.id)).toEqual(['b', 'c']);
     expect(prefetchSpy).toHaveBeenCalledTimes(1);
-    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }), { trustedLocal: true });
 
     // queue_play_next on track already at index 0 does not re-prefetch
     prefetchSpy.mockClear();
@@ -178,19 +178,19 @@ describe('ChannelPlayer queue commands', () => {
     prefetchSpy.mockClear();
     await player.handleCommand(cmd('queue_move', { trackId: 'd', toIndex: 0 }));
     expect(player.queue.queue.map((x) => x.id)).toEqual(['d', 'b', 'c']);
-    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'd' }));
+    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'd' }), { trustedLocal: true });
 
     // queue_shuffle with orderIds reorders deterministically and prefetches new head
     prefetchSpy.mockClear();
     await player.handleCommand(cmd('queue_shuffle', { orderIds: ['c', 42, 'd'] }));
     expect(player.queue.queue.map((x) => x.id)).toEqual(['c', 'd', 'b']);
-    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'c' }));
+    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: 'c' }), { trustedLocal: true });
 
     // queue_shuffle without orderIds shuffles locally and prefetches head
     prefetchSpy.mockClear();
     await player.handleCommand(cmd('queue_shuffle', {}));
     expect(player.queue.queue.map((x) => x.id).sort()).toEqual(['b', 'c', 'd']);
-    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: player.queue.queue[0]?.id }));
+    expect(prefetchSpy).toHaveBeenCalledWith(expect.objectContaining({ id: player.queue.queue[0]?.id }), { trustedLocal: true });
 
     // queue_jump jumps directly to requested track
     await player.handleCommand(cmd('queue_jump', { trackId: 'd', nextTrackId: 'd' }));

@@ -54,9 +54,10 @@ let nextFeedRead = 0;
 
 function feedUrl(params: Record<string, string> = {}): string {
   nextFeedRead += 1;
-  const url = new URL(`${HUB}/v1/spaces`);
+  // Use a unique per-test origin host so Cloudflare's canonical edge cache
+  // (which ignores junk query params like ?t=..., MED-28) stays isolated across tests.
+  const url = new URL(`https://explore-${nextFeedRead}.test/v1/spaces`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  url.searchParams.set('t', String(nextFeedRead));
   return url.href;
 }
 
@@ -584,17 +585,17 @@ describe('GET /v1/spaces', () => {
     expect(body.spaces.map((s) => s.id)).toEqual(['a']);
   });
 
-  it('is served from caches.default for a minute', async () => {
+  it('is served from caches.default for a minute and ignores cache-busting junk params', async () => {
     const spy = answering(() => jsonResponse(document()));
     const url = feedUrl();
     const first = (await readJson(await call(spy, get(url)))) as { spaces: unknown[] };
     expect(first.spaces).toHaveLength(0);
     await seed(ORIGIN, [validSpace()], Date.now());
-    // Same URL, so the cached answer is served and the new row is not seen yet.
-    const second = (await readJson(await call(spy, get(url)))) as { spaces: unknown[] };
+    // Same URL (and even with an unrecognized cache-busting query param) hits the canonical cache.
+    const second = (await readJson(await call(spy, get(`${url}?junk=123`)))) as { spaces: unknown[] };
     expect(second.spaces).toHaveLength(0);
-    // A different URL misses the cache and sees the row.
-    const third = (await readJson(await call(spy, get(feedUrl())))) as { spaces: unknown[] };
+    // A distinct canonical query misses the cache and sees the row.
+    const third = (await readJson(await call(spy, get(`${url}?limit=10`)))) as { spaces: unknown[] };
     expect(third.spaces).toHaveLength(1);
   });
 

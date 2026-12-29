@@ -38,6 +38,7 @@ export class ChannelPlayer {
   private decodedDurationSec: number | null = null;
   occupiedBy: string | null = null;
   lastError: string | null = null;
+  private readonly trustedLocalTrackIds = new Set<string>();
 
   constructor(
     readonly channelId: string,
@@ -90,12 +91,19 @@ export class ChannelPlayer {
 
   // ─── Comandos vindos do servidor ou da UI ────────────────────────────────
 
-  async handleCommand(cmd: MusicBotCommand): Promise<void> {
+  async handleCommand(cmd: MusicBotCommand, opts?: { trustedLocal?: boolean }): Promise<void> {
+    const trustedLocal = opts?.trustedLocal ?? true;
     const p = cmd.payload ?? {};
     switch (cmd.type) {
       case 'play': {
         const track = p.track as MusicTrack | undefined;
         if (!track?.url) return;
+        // Security (MED-18): only tracks enqueued locally by the authenticated
+        // Utilidades operator may resolve navidrome://, dlna://, cache files, or
+        // LAN allowedOrigins; remote space commands stay strictly public-internet.
+        if (trustedLocal && track.id) {
+          this.trustedLocalTrackIds.add(track.id);
+        }
         if (this.queue.add(track, Boolean(p.playNext))) this.startCurrent(0);
         else this.prefetchNext();
         break;
@@ -376,13 +384,16 @@ export class ChannelPlayer {
 
   private prefetchNext(): void {
     const next = this.queue.queue[0];
-    if (next) this.resolver.prefetch(next);
+    if (next) {
+      this.resolver.prefetch(next, { trustedLocal: this.trustedLocalTrackIds.has(next.id) });
+    }
   }
 
   private async prepareTrack(gen: number, track: MusicTrack, signal: AbortSignal): Promise<void> {
     try {
+      const trustedLocal = this.trustedLocalTrackIds.has(track.id);
       this.log(`[${this.channelId}] resolvendo faixa (${track.source}): ${track.url}`);
-      const resolved = await this.resolver.resolve(track, signal);
+      const resolved = await this.resolver.resolve(track, signal, { trustedLocal });
       if (gen !== this.generation) return;
       if (resolved.meta && this.queue.current?.id === track.id) {
         Object.assign(this.queue.current, {

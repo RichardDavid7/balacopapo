@@ -32,6 +32,7 @@ export function LoginPage() {
   }, []);
 
   const [oidcBrowserPending, setOidcBrowserPending] = useState(false);
+  const [oidcUserCode, setOidcUserCode] = useState<string | null>(null);
   const [oidcHandoffError, setOidcHandoffError] = useState('');
   const handoffTimerRef = useRef<number | null>(null);
   const handoffActiveRef = useRef(false);
@@ -43,6 +44,7 @@ export function LoginPage() {
       handoffTimerRef.current = null;
     }
     setOidcBrowserPending(false);
+    setOidcUserCode(null);
   };
 
   useEffect(() => () => {
@@ -79,11 +81,12 @@ export function LoginPage() {
     handoffActiveRef.current = true;
 
     try {
-      const { handoffId, pollToken, expiresInMs } = await api.auth.createOidcHandoff();
+      const { handoffId, pollToken, userCode, expiresInMs } = await api.auth.createOidcHandoff();
       if (!handoffActiveRef.current) {
         popup?.close();
         return;
       }
+      setOidcUserCode(userCode ?? null);
 
       const params = new URLSearchParams();
       params.set('client', 'desktop');
@@ -226,15 +229,25 @@ export function LoginPage() {
               {t('auth:oidc.openInBrowser')}
             </button>
             {oidcBrowserPending && (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded bg-surface-base border border-border-soft text-xs text-txt-tertiary">
-                <span>{t('auth:oidc.waitingBrowser')}</span>
-                <button
-                  type="button"
-                  onClick={stopOidcHandoff}
-                  className="text-txt-secondary hover:text-txt-primary underline flex-shrink-0"
-                >
-                  {t('common:actions.cancel')}
-                </button>
+              <div className="flex flex-col gap-1.5 px-3 py-2 rounded bg-surface-base border border-border-soft text-xs text-txt-tertiary">
+                <div className="flex items-center justify-between gap-2">
+                  <span>{t('auth:oidc.waitingBrowser')}</span>
+                  <button
+                    type="button"
+                    onClick={stopOidcHandoff}
+                    className="text-txt-secondary hover:text-txt-primary underline flex-shrink-0"
+                  >
+                    {t('common:actions.cancel')}
+                  </button>
+                </div>
+                {oidcUserCode && (
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-border-soft/60">
+                    <span className="text-[11px] text-txt-secondary">{t('auth:oidc.verifyCode')}</span>
+                    <code className="font-mono text-sm font-bold tracking-widest text-txt-primary select-all">
+                      {oidcUserCode}
+                    </code>
+                  </div>
+                )}
               </div>
             )}
             {!instanceInfo.oidc.passwordLoginDisabled && (

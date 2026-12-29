@@ -17,6 +17,11 @@ const REASONS: SnapshotReason[] = ['pre-migration', 'scheduled', 'manual'];
 
 function ensureDir(): string {
   fs.mkdirSync(config.backup.dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(config.backup.dir, 0o700);
+  } catch {
+    // Non-POSIX filesystems (e.g. Windows) may ignore chmod
+  }
   return config.backup.dir;
 }
 

@@ -155,6 +155,17 @@ async function authorizeBotForSpace(
       sendError(reply, 403, 'forbidden');
       return null;
     }
+    if (
+      channelId
+      && resolved.createdBy
+      && (
+        !hasPermission(resolved.createdBy, channelSpaceId, PermissionBits.VIEW_CHANNEL, channelId)
+        || !hasPermission(resolved.createdBy, channelSpaceId, PermissionBits.CONNECT, channelId)
+      )
+    ) {
+      sendError(reply, 403, 'forbidden');
+      return null;
+    }
     return {
       ownerId: `key:${resolved.id}`,
       keyId: resolved.id,
@@ -447,9 +458,13 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       if (!channel || channel.type !== 'voice') {
         return sendError(reply, 404, 'channel_not_found');
       }
+      const canViewChannel = hasPermission(request.userId, channel.spaceId, PermissionBits.VIEW_CHANNEL, channel.id);
       const canManageMusic =
-        hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
-        || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE);
+        canViewChannel
+        && (
+          hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_MUSIC, channel.id)
+          || hasPermission(request.userId, channel.spaceId, PermissionBits.MANAGE_SPACE)
+        );
       if (!canManageMusic) {
         return sendError(reply, 403, 'missing_permission', { permission: 'MANAGE_MUSIC' });
       }
@@ -587,8 +602,9 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
         }),
         ttl: '6h',
       });
+      const lkRoom = `space-${channelId}`;
       token.addGrant({
-        room: channelId,
+        room: lkRoom,
         roomJoin: true,
         canPublish: true,
         canSubscribe: false,
@@ -599,7 +615,7 @@ export async function musicRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send({
         token: await token.toJwt(),
         url: config.livekit.url,
-        room: channelId,
+        room: lkRoom,
         maxBitrateBps: maxBitrateKbps * 1000,
         stereo,
       });

@@ -4,6 +4,7 @@ import { eq, and, inArray } from 'drizzle-orm';
 import { generateSnowflake } from './snowflake.js';
 import type { FederationRelayEvent, FederationRelayParticipant, FederationRelayAttachment, DmMessageWithUser, FederationRelayRequest, DmCallUndeliverableReason, FederationMessageRef, FederationMessageTarget } from '@backspace/shared';
 import { getOurOrigin, buildFederationHeaders } from './federationAuth.js';
+import { signedUploadPath } from './uploadAccess.js';
 import { extractDomain, relayActorOfUser } from '../routes/federation.js';
 import { racePeering, ensurePeered, createAutoPlaceholderPeer } from './federationPeering.js';
 import { relayMentionsOf } from './federationMentions.js';
@@ -421,7 +422,7 @@ export function queueDmRelay(
     duration: a.duration ?? undefined,
     playable: a.playable ?? null,
     thumbnailFilename: a.thumbnailFilename ?? undefined,
-    sourceUrl: `${domainOrigin}/api/uploads/${a.filename}`,
+    sourceUrl: `${domainOrigin}${signedUploadPath(a.filename)}`,
   }));
 
   const participants = getDmParticipants(dmChannelId);

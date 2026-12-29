@@ -123,7 +123,11 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const scopes = sanitizeRequestedScopes(request.body?.scopes);
-      if (scopes.includes('voice_bridge')) {
+      // Security (HIGH-S9): both `music` and `voice_bridge` keys can join voice
+      // channels and publish audio (or bridge audio); require ADMINISTRATOR or
+      // instance admin so a MANAGE_SPACE moderator cannot mint a bot key to
+      // enumerate or access private channels outside their own permissions.
+      if (scopes.includes('voice_bridge') || scopes.includes('music')) {
         const actor = db.select({ isAdmin: schema.users.isAdmin }).from(schema.users).where(eq(schema.users.id, request.userId)).get();
         const isSpaceAdmin =
           actor?.isAdmin === 1
@@ -217,7 +221,11 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       .select({ id: schema.channels.id, name: schema.channels.name })
       .from(schema.channels)
       .where(and(eq(schema.channels.spaceId, resolved.spaceId), eq(schema.channels.type, 'voice')))
-      .all();
+      .all()
+      .filter((ch) =>
+        !resolved.createdBy
+        || hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.VIEW_CHANNEL, ch.id),
+      );
 
     const mappedChannels = voiceChannels.map((ch) => {
       const lock = getChannelActiveBotLock(ch.id, {
@@ -265,6 +273,15 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 404, 'channel_not_found');
       }
       if (channel.spaceId !== resolved.spaceId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      if (
+        resolved.createdBy
+        && (
+          !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+          || !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.CONNECT, channelId)
+        )
+      ) {
         return sendError(reply, 403, 'forbidden');
       }
 
@@ -322,8 +339,9 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         }),
         ttl: '6h',
       });
+      const lkRoom = `space-${channelId}`;
       token.addGrant({
-        room: channelId,
+        room: lkRoom,
         roomJoin: true,
         canPublish: true,
         canSubscribe: canBridge,
@@ -334,7 +352,7 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(200).send({
         token: await token.toJwt(),
         url: config.livekit.url,
-        room: channelId,
+        room: lkRoom,
         scopes: resolved.scopes,
         maxBitrateBps: maxBitrateKbps * 1000,
         stereo,
@@ -370,6 +388,15 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 404, 'channel_not_found');
       }
       if (channel.spaceId !== resolved.spaceId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      if (
+        resolved.createdBy
+        && (
+          !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+          || !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.CONNECT, channelId)
+        )
+      ) {
         return sendError(reply, 403, 'forbidden');
       }
 
@@ -422,6 +449,15 @@ export async function spaceApiKeyRoutes(app: FastifyInstance): Promise<void> {
         return sendError(reply, 404, 'channel_not_found');
       }
       if (channel.spaceId !== resolved.spaceId) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      if (
+        resolved.createdBy
+        && (
+          !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.VIEW_CHANNEL, channelId)
+          || !hasPermission(resolved.createdBy, resolved.spaceId, PermissionBits.CONNECT, channelId)
+        )
+      ) {
         return sendError(reply, 403, 'forbidden');
       }
 

@@ -356,7 +356,14 @@ function buildLinkMenuItems(sourceUrl?: string | null): ContextMenuItem[] {
         </svg>
       ),
       onClick: () => {
-        window.open(sourceUrl, '_blank', 'noopener');
+        try {
+          const parsed = new URL(sourceUrl);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+          }
+        } catch {
+          // Refuse malformed or non-http(s) URLs (HIGH-W3)
+        }
       },
     });
     items.push({ key: 'link-sep', type: 'separator' });

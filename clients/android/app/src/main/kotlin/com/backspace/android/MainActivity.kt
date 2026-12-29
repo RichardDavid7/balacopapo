@@ -268,9 +268,15 @@ private fun BackspaceRootApp(
             }
             "auth" -> {
                 val ticket = uri.getQueryParameter("oidc_ticket")?.trim()
-                // Security (HIGH-A1): Only accept OIDC callback tickets when not already signed in
-                // and matching expected base64url ticket shape to prevent Login CSRF session overwrite.
-                if (session == null && !ticket.isNullOrBlank() && Regex("^[A-Za-z0-9_-]{16,128}$").matches(ticket)) {
+                // Security (HIGH-A1): Only accept deep-linked OIDC callback tickets when
+                // the user explicitly initiated an OIDC login flow in this app session
+                // (client-side nonce/state active) AND is not already signed in.
+                if (
+                    session == null
+                    && !ticket.isNullOrBlank()
+                    && Regex("^[A-Za-z0-9_-]{16,128}$").matches(ticket)
+                    && com.backspace.feature.auth.OidcPendingFlowRegistry.consumePendingIfActive()
+                ) {
                     pendingOidcTicket = ticket
                 }
                 onConsumeDeepLink()
@@ -279,18 +285,19 @@ private fun BackspaceRootApp(
                 val segments = uri.pathSegments
                 val kind = segments.getOrNull(0)
                 val targetId = segments.getOrNull(1)?.let { Uri.decode(it) }?.trim().orEmpty()
-                val rawTitle = segments.getOrNull(2)?.let { Uri.decode(it) }.orEmpty()
-                val safeTitle = rawTitle.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim().take(80)
+                // Security (HIGH-A2): Never trust attacker-supplied Intent title strings
+                // from an exported Activity; use fixed neutral labels and let the screen
+                // resolve the real name from authenticated API/state.
                 onConsumeDeepLink()
                 if (session != null) {
                     when (kind) {
                         "dm" -> if (safeIdRegex.matches(targetId)) {
                             homeTab = 2
-                            navController.navigate("dm/$targetId/${Uri.encode(safeTitle.ifBlank { "DM" })}")
+                            navController.navigate("dm/$targetId/${Uri.encode("DM")}")
                         }
                         "channel" -> if (safeIdRegex.matches(targetId)) {
                             homeTab = 1
-                            navController.navigate("chat/$targetId/${Uri.encode(safeTitle.ifBlank { "canal" })}")
+                            navController.navigate("chat/$targetId/${Uri.encode("canal")}")
                         }
                         "voice" -> {
                             navController.navigate("voice") {

@@ -18,7 +18,9 @@ data class MessageAttachment(
     val originalName: String = "",
     val mimetype: String = "",
     val size: Long = 0L,
+    val url: String? = null,
     val thumbnailFilename: String? = null,
+    val thumbnailUrl: String? = null,
     val width: Int? = null,
     val height: Int? = null,
     val duration: Double? = null,
@@ -48,10 +50,10 @@ data class MessageAttachment(
             }
 
     fun resolvedFileUrl(instanceUrl: String): String =
-        UploadUrlResolver.resolve(instanceUrl, filename).orEmpty()
+        UploadUrlResolver.resolve(instanceUrl, url?.takeIf { it.isNotBlank() } ?: filename).orEmpty()
 
     fun resolvedThumbnailUrl(instanceUrl: String): String =
-        UploadUrlResolver.resolve(instanceUrl, thumbnailFilename) ?: resolvedFileUrl(instanceUrl)
+        UploadUrlResolver.resolve(instanceUrl, thumbnailUrl?.takeIf { it.isNotBlank() } ?: thumbnailFilename) ?: resolvedFileUrl(instanceUrl)
 
     fun downloadPath(): String = "/api/uploads/$filename"
 }

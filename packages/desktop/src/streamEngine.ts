@@ -44,12 +44,45 @@ export function isAllowedLanUdpTarget(target: string): boolean {
   const port = Number(m[5]);
   if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255) return false;
   if (port < 1024 || port > 65535) return false;
+  // Security (CRIT-5): allow only loopback and RFC1918 private LAN addresses
+  // (exclude shared ISP CGNAT 100.64.0.0/10 for unencrypted UDP MPEG-TS).
   if (o1 === 127) return true; // loopback
   if (o1 === 10) return true; // 10.0.0.0/8
   if (o1 === 172 && o2 >= 16 && o2 <= 31) return true; // 172.16.0.0/12
   if (o1 === 192 && o2 === 168) return true; // 192.168.0.0/16
-  if (o1 === 100 && o2 >= 64 && o2 <= 127) return true; // 100.64.0.0/10 (Tailscale/CGNAT)
   return false;
+}
+
+/**
+ * Security (MED-16): Resolve an absolute executable path from trusted system
+ * directories instead of invoking bare binary names through PATH/CWD.
+ */
+function resolveSystemBinary(name: 'ffmpeg' | 'ffplay'): string | null {
+  const exe = process.platform === 'win32' ? `${name}.exe` : name;
+  const searchDirs: string[] = [];
+  if (process.resourcesPath) {
+    searchDirs.push(join(process.resourcesPath, 'bin'));
+  }
+  if (process.platform === 'win32') {
+    const programFiles = process.env.ProgramFiles;
+    const localAppData = process.env.LOCALAPPDATA;
+    if (programFiles) searchDirs.push(join(programFiles, 'ffmpeg', 'bin'));
+    if (localAppData) searchDirs.push(join(localAppData, 'Microsoft', 'WinGet', 'Links'));
+    const pathEntries = (process.env.PATH ?? '').split(';').filter((p) => p && !p.startsWith('.') && p !== '.');
+    searchDirs.push(...pathEntries);
+  } else {
+    searchDirs.push('/usr/bin', '/usr/local/bin', '/opt/homebrew/bin', '/snap/bin');
+  }
+  for (const dir of searchDirs) {
+    if (!dir) continue;
+    const candidate = join(dir, exe);
+    try {
+      if (existsSync(candidate)) return candidate;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }
 
 let activeHostProc: ChildProcess | null = null;
@@ -122,10 +155,12 @@ export async function probeNativeStreamEngine(): Promise<NativeStreamEngineProbe
     }
   }
 
+  const ffmpegBin = resolveSystemBinary('ffmpeg');
+  const ffplayBin = resolveSystemBinary('ffplay');
   const [encodersOut, filtersOut, ffplayOut] = await Promise.all([
-    execStdout('ffmpeg', ['-hide_banner', '-encoders']),
-    execStdout('ffmpeg', ['-hide_banner', '-filters']),
-    execStdout('ffplay', ['-version']),
+    ffmpegBin ? execStdout(ffmpegBin, ['-hide_banner', '-encoders']) : Promise.resolve(null),
+    ffmpegBin ? execStdout(ffmpegBin, ['-hide_banner', '-filters']) : Promise.resolve(null),
+    ffplayBin ? execStdout(ffplayBin, ['-version']) : Promise.resolve(null),
   ]);
 
   const ffmpegFound = encodersOut !== null;
@@ -227,8 +262,13 @@ export async function startNativeStreamHost(
 
   args.push('-f', 'mpegts', `udp://${opts.target}?pkt_size=1316&buffer_size=4194304`);
 
+  const ffmpegBin = resolveSystemBinary('ffmpeg');
+  if (!ffmpegBin) {
+    return { ok: false, error: 'ffmpeg not found' };
+  }
+
   try {
-    activeHostProc = spawn('ffmpeg', args, { stdio: 'ignore', windowsHide: true });
+    activeHostProc = spawn(ffmpegBin, args, { stdio: 'ignore', windowsHide: true });
     activeHostProc.on('exit', () => { activeHostProc = null; });
     return { ok: true, encoder };
   } catch (err) {
@@ -259,14 +299,15 @@ export async function startNativeStreamViewer(
     }
   }
 
-  const ffplayOk = (await execStdout('ffplay', ['-version'])) !== null;
-  if (!ffplayOk) {
-    return { ok: false, error: 'ffplay not found in PATH' };
+  const ffplayBin = resolveSystemBinary('ffplay');
+  const ffplayOk = ffplayBin !== null && (await execStdout(ffplayBin, ['-version'])) !== null;
+  if (!ffplayOk || !ffplayBin) {
+    return { ok: false, error: 'ffplay not found' };
   }
 
   try {
     activeViewerProc = spawn(
-      'ffplay',
+      ffplayBin,
       [
         '-hide_banner',
         '-loglevel', 'warning',

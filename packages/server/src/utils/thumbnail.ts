@@ -10,6 +10,7 @@ const FFMPEG_TIMEOUT = 10_000; // 10 seconds
 const JXL_FFMPEG_TIMEOUT = 15_000;
 const JXL_HEAD_READ_BYTES = 4096;
 const SHARP_LIMIT_INPUT_PIXELS = 50_000_000; // 50 MP cap against decompression bombs
+const SHARP_MAX_ANIMATED_PAGES = 150; // Cap animated frames decoded by sharp (MED-9)
 
 let ffmpegAvailable: boolean | null = null;
 
@@ -112,21 +113,22 @@ export async function resizeProfileImage(
     if (!width || !frameHeight) return;
 
     const pages = metadata.pages ?? 1;
+    const boundedPages = Math.min(pages, SHARP_MAX_ANIMATED_PAGES);
 
     if (pages > 1) {
       let pipeline;
       if (type === 'avatar' || type === 'icon') {
-        if (width <= maxDim && frameHeight <= maxDim && width === frameHeight) return;
+        if (width <= maxDim && frameHeight <= maxDim && width === frameHeight && pages <= SHARP_MAX_ANIMATED_PAGES) return;
         const target = Math.min(maxDim, Math.min(width, frameHeight));
-        pipeline = sharp(inputBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
+        pipeline = sharp(inputBuf, { animated: true, pages: boundedPages, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
           width: target,
           height: target,
           fit: 'cover',
           withoutEnlargement: true,
         });
       } else {
-        if (width <= maxDim) return;
-        pipeline = sharp(inputBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
+        if (width <= maxDim && pages <= SHARP_MAX_ANIMATED_PAGES) return;
+        pipeline = sharp(inputBuf, { animated: true, pages: boundedPages, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS }).resize({
           width: maxDim,
           withoutEnlargement: true,
         });
@@ -298,7 +300,7 @@ export async function finalizeProfileImage(
 
           if (isMultiPage) {
             const resizedBuf = await fs.promises.readFile(srcPath);
-            await sharp(resizedBuf, { animated: true, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
+            await sharp(resizedBuf, { animated: true, pages: SHARP_MAX_ANIMATED_PAGES, limitInputPixels: SHARP_LIMIT_INPUT_PIXELS })
               .webp({ quality: 92, effort: 4, loop: 0 })
               .toFile(tmpCompatPath);
           } else if (codecs.hasLibWebpAnim) {

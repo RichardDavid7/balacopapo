@@ -117,6 +117,12 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
 }
 
 async function handleExport(request: Request, env: Env): Promise<Response> {
+  // Security (MED-29): rate-limit `/v1/export` BEFORE token check to thwart brute-force and D1 floods.
+  if (env.RATE_LIMITER) {
+    const key = `export:${request.headers.get('cf-connecting-ip') ?? 'unknown'}`;
+    const { success } = await env.RATE_LIMITER.limit({ key });
+    if (!success) return new Response(null, { status: 429 });
+  }
   if (!(await bearerMatches(request.headers.get('authorization'), env.EXPORT_TOKEN))) {
     return new Response(null, { status: 401 });
   }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { config } from '../config.js';
 import { deleteUploadFile } from './fileCleanup.js';
+import { validateExternalUrl } from './ssrf.js';
 
 export interface OidcDiscoveryDoc {
   issuer: string;
@@ -41,6 +42,7 @@ interface PendingAuthState {
 
 interface PendingOidcHandoff {
   pollToken: string;
+  userCode: string;
   status: 'pending' | 'ready' | 'error';
   ticket?: string;
   redirect?: string;
@@ -63,8 +65,26 @@ interface PendingHandoffConfirmation {
   userId: string;
   username: string;
   redirect: string;
-  csrfToken: string;
+  expectedUserCode: string;
+  failedAttempts: number;
   expiresAt: number;
+}
+
+const USER_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MAX_HANDOFF_CODE_ATTEMPTS = 5;
+const SHARP_AVATAR_LIMIT_INPUT_PIXELS = 50_000_000;
+
+function generateHandoffUserCode(): string {
+  const bytes = crypto.randomBytes(8);
+  let raw = '';
+  for (let i = 0; i < 8; i++) {
+    raw += USER_CODE_ALPHABET[bytes[i]! % USER_CODE_ALPHABET.length]!;
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+function normalizeUserCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 interface CachedDiscovery {
@@ -157,13 +177,23 @@ export function createOidcAuthState(opts: {
   const nonce = crypto.randomBytes(24).toString('base64url');
   const codeVerifier = crypto.randomBytes(32).toString('base64url');
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-  const safeRedirect =
-    opts.redirect
-    && opts.redirect.startsWith('/')
-    && !opts.redirect.startsWith('//')
-    && !opts.redirect.includes('\\')
-    ? opts.redirect
-    : '/channels/@me';
+  const safeRedirect = (() => {
+    if (
+      !opts.redirect
+      || !opts.redirect.startsWith('/')
+      || opts.redirect.startsWith('//')
+      || opts.redirect.includes('\\')
+      || /[\x00-\x1f\x7f]/.test(opts.redirect)
+    ) {
+      return '/channels/@me';
+    }
+    try {
+      const parsed = new URL(opts.redirect, 'https://example.invalid');
+      return parsed.origin === 'https://example.invalid' ? `${parsed.pathname}${parsed.search}${parsed.hash}` : '/channels/@me';
+    } catch {
+      return '/channels/@me';
+    }
+  })();
 
   pendingStates.set(state, {
     codeVerifier,
@@ -221,40 +251,68 @@ export function createOidcHandoffConfirmation(opts: {
   userId: string;
   username: string;
   redirect: string;
-}): { confirmToken: string; csrfToken: string } {
+}): { confirmToken: string } | null {
   sweepExpired();
+  const handoff = pendingHandoffs.get(opts.handoffId);
+  if (!handoff || handoff.status !== 'pending' || handoff.expiresAt <= Date.now()) {
+    return null;
+  }
   evictOldestIfFull(pendingHandoffConfirmations, MAX_PENDING_HANDOFFS);
-  const confirmToken = crypto.randomBytes(24).toString('base64url');
-  const csrfToken = crypto.randomBytes(24).toString('base64url');
+  const confirmToken = crypto.randomBytes(32).toString('base64url');
   pendingHandoffConfirmations.set(confirmToken, {
     handoffId: opts.handoffId,
     userId: opts.userId,
     username: opts.username,
     redirect: opts.redirect,
-    csrfToken,
+    expectedUserCode: normalizeUserCode(handoff.userCode),
+    failedAttempts: 0,
     expiresAt: Date.now() + HANDOFF_CONFIRM_TTL_MS,
   });
-  return { confirmToken, csrfToken };
+  return { confirmToken };
 }
+
+export type ConsumeOidcHandoffConfirmationResult =
+  | { ok: true; handoffId: string; userId: string; username: string; redirect: string }
+  | { ok: false; reason: 'expired' | 'invalid_code'; remainingAttempts?: number; username?: string };
 
 export function consumeOidcHandoffConfirmation(
   confirmToken: string,
-  csrfCookie: string | null | undefined,
-): { handoffId: string; userId: string; username: string; redirect: string } | null {
+  submittedUserCode: string | null | undefined,
+  action: 'approve' | 'cancel' = 'approve',
+): ConsumeOidcHandoffConfirmationResult {
   sweepExpired();
-  if (!confirmToken || !csrfCookie) return null;
+  if (!confirmToken) return { ok: false, reason: 'expired' };
   const entry = pendingHandoffConfirmations.get(confirmToken);
   if (!entry || entry.expiresAt <= Date.now()) {
     pendingHandoffConfirmations.delete(confirmToken);
-    return null;
+    return { ok: false, reason: 'expired' };
   }
-  const expected = Buffer.from(entry.csrfToken, 'utf8');
-  const actual = Buffer.from(csrfCookie, 'utf8');
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-    return null;
+  if (action === 'cancel') {
+    pendingHandoffConfirmations.delete(confirmToken);
+    return {
+      ok: true,
+      handoffId: entry.handoffId,
+      userId: entry.userId,
+      username: entry.username,
+      redirect: entry.redirect,
+    };
+  }
+  const normalizedSubmitted = normalizeUserCode(String(submittedUserCode ?? ''));
+  const expected = Buffer.from(entry.expectedUserCode, 'utf8');
+  const actual = Buffer.from(normalizedSubmitted, 'utf8');
+  const matched = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  if (!matched) {
+    entry.failedAttempts += 1;
+    const remainingAttempts = MAX_HANDOFF_CODE_ATTEMPTS - entry.failedAttempts;
+    if (remainingAttempts <= 0) {
+      pendingHandoffConfirmations.delete(confirmToken);
+      return { ok: false, reason: 'expired' };
+    }
+    return { ok: false, reason: 'invalid_code', remainingAttempts, username: entry.username };
   }
   pendingHandoffConfirmations.delete(confirmToken);
   return {
+    ok: true,
     handoffId: entry.handoffId,
     userId: entry.userId,
     username: entry.username,
@@ -271,7 +329,7 @@ export function consumeOidcLoginTicket(ticket: string): string | null {
   return entry.userId;
 }
 
-export function createOidcHandoff(): { handoffId: string; pollToken: string; expiresInMs: number } {
+export function createOidcHandoff(): { handoffId: string; pollToken: string; userCode: string; expiresInMs: number } {
   sweepExpired();
   // Cap map size against abuse by evicting the oldest entry if full.
   if (pendingHandoffs.size >= MAX_PENDING_HANDOFFS) {
@@ -280,12 +338,14 @@ export function createOidcHandoff(): { handoffId: string; pollToken: string; exp
   }
   const handoffId = crypto.randomBytes(24).toString('base64url');
   const pollToken = crypto.randomBytes(24).toString('base64url');
+  const userCode = generateHandoffUserCode();
   pendingHandoffs.set(handoffId, {
     pollToken,
+    userCode,
     status: 'pending',
     expiresAt: Date.now() + HANDOFF_TTL_MS,
   });
-  return { handoffId, pollToken, expiresInMs: HANDOFF_TTL_MS };
+  return { handoffId, pollToken, userCode, expiresInMs: HANDOFF_TTL_MS };
 }
 
 export function hasActiveOidcHandoff(handoffId: string): boolean {
@@ -648,32 +708,19 @@ export async function syncOidcAvatar(opts: {
         }
       }
 
-      const isAllowedAvatarTarget = (target: URL): boolean => {
+      const isAllowedAvatarTarget = async (target: URL): Promise<boolean> => {
         if (target.protocol !== 'https:' && target.protocol !== 'http:') return false;
+        if (target.username || target.password) return false;
         if (issuerOrigin && target.origin === issuerOrigin) return true;
-        const host = target.hostname.toLowerCase();
-        if (
-          host === 'localhost'
-          || host === '0.0.0.0'
-          || host === '::1'
-          || host === '[::1]'
-          || host.startsWith('127.')
-          || host.startsWith('10.')
-          || host.startsWith('169.254.')
-          || host.startsWith('192.168.')
-          || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-          || host.startsWith('fc')
-          || host.startsWith('fd')
-          || host.startsWith('fe80:')
-          || host.endsWith('.local')
-          || host.endsWith('.internal')
-        ) {
+        try {
+          await validateExternalUrl(target.toString());
+          return true;
+        } catch {
           return false;
         }
-        return true;
       };
 
-      if (!isAllowedAvatarTarget(parsedUrl)) {
+      if (!(await isAllowedAvatarTarget(parsedUrl))) {
         return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false };
       }
 
@@ -683,7 +730,7 @@ export async function syncOidcAvatar(opts: {
       ): Promise<Response | null> => {
         let current = initialUrl;
         for (let hop = 0; hop < 4; hop++) {
-          if (!isAllowedAvatarTarget(current)) return null;
+          if (!(await isAllowedAvatarTarget(current))) return null;
           const response = await fetch(current.toString(), {
             headers,
             signal: AbortSignal.timeout(8000),
@@ -749,11 +796,37 @@ export async function syncOidcAvatar(opts: {
         return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
       }
 
-      const arrayBuf = await res.arrayBuffer();
-      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_AVATAR_BYTES) {
-        return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
+      // Stream response with a hard byte ceiling (MED-5) instead of unbounded arrayBuffer().
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_AVATAR_BYTES) {
+              await reader.cancel().catch(() => {});
+              return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
+            }
+            chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (totalBytes === 0) {
+          return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
+        }
+        rawBytes = Buffer.concat(chunks, totalBytes);
+      } else {
+        const arrayBuf = await res.arrayBuffer();
+        if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_AVATAR_BYTES) {
+          return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
+        }
+        rawBytes = Buffer.from(arrayBuf);
       }
-      rawBytes = Buffer.from(arrayBuf);
     } catch (err) {
       console.warn('[OIDC] Avatar download failed (continuing login):', err);
       return { avatar: currentAvatar, lastAvatarSourceUrl: lastSourceUrl, updated: false, reason: 'fetch_failed' };
@@ -761,7 +834,7 @@ export async function syncOidcAvatar(opts: {
   }
 
   try {
-    const webpBuffer = await sharp(rawBytes)
+    const webpBuffer = await sharp(rawBytes, { limitInputPixels: SHARP_AVATAR_LIMIT_INPUT_PIXELS })
       .resize(512, 512, { fit: 'cover', withoutEnlargement: true })
       .webp({ quality: 90 })
       .toBuffer();

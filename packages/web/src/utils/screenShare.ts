@@ -843,7 +843,7 @@ export async function publishScreenShare(
     const voiceState = useVoiceStore.getState();
     const activeChannelId = voiceState.currentVoiceChannelId ?? voiceState.activeDmCall?.dmChannelId ?? null;
     if (activeChannelId) {
-      P2PScreenShareManager.getInstance().startHosting(activeChannelId, videoTrack, audioToPublish);
+      P2PScreenShareManager.getInstance().startHosting(activeChannelId, videoTrack, audioToPublish, shareSourceId);
     }
     return true;
   } catch (err) {

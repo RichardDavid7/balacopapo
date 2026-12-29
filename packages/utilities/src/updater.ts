@@ -512,16 +512,33 @@ async function extractArchive(archivePath: string, targetDir: string): Promise<v
     if (process.platform === 'win32' && archivePath.toLowerCase().endsWith('.zip')) {
       await fs.rm(targetDir, { recursive: true, force: true });
       await fs.mkdir(targetDir, { recursive: true });
-      const escapedArchive = archivePath.replace(/'/g, "''");
-      const escapedTarget = targetDir.replace(/'/g, "''");
-      await runExtractorProcess('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedTarget}' -Force`,
-      ]);
+      const psExe = path.join(
+        process.env.SystemRoot || process.env.windir || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      );
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          psExe,
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            'Expand-Archive -LiteralPath $env:BP_ARCHIVE -DestinationPath $env:BP_TARGET -Force',
+          ],
+          {
+            stdio: 'ignore',
+            windowsHide: true,
+            env: { ...process.env, BP_ARCHIVE: archivePath, BP_TARGET: targetDir },
+          },
+        );
+        child.on('error', reject);
+        child.on('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`Expand-Archive saiu com código ${code}`)),
+        );
+      });
       return;
     }
     throw tarErr;

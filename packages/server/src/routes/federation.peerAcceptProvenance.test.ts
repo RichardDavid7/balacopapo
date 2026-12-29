@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
 import { setWorkerId } from '../utils/snowflake.js';
+import { buildFederationHeaders, verifySignature } from '../utils/federationAuth.js';
 
 setWorkerId(1);
 
@@ -16,6 +17,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 type TestDb = ReturnType<typeof drizzle<typeof schema>>;
 let sqlite: Database.Database;
 let testDb: TestDb;
+
+vi.mock('dns', () => ({
+  default: { promises: { lookup: async () => [{ address: '93.184.216.34', family: 4 }] } },
+}));
 
 vi.mock('../db/index.js', () => ({
   getDb: () => testDb,
@@ -78,7 +83,7 @@ function seedPeer(
   testDb.insert(schema.federationPeers).values({
     id: 'peer-row',
     origin: REMOTE,
-    hmacSecret: 'old-secret',
+    hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
     status,
     initiatedBy,
     approvalToken,
@@ -106,6 +111,13 @@ async function buildApp(): Promise<FastifyInstance> {
  * (the outbox placeholder, auto-peering) are not that proof, so they must not
  * open the gate. `initiated_by` is what separates the two.
  */
+const KNOWN_TEST_SECRETS = [
+  'a'.repeat(64),
+  'b'.repeat(64),
+  'c'.repeat(64),
+  '61747461636b65722d7365637265740000000000000000000000000000000000',
+];
+
 describe('POST /api/federation/peer/accept — peer-row provenance gates manual approval', () => {
   let app: FastifyInstance;
 
@@ -113,6 +125,30 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
     sqlite = new Database(':memory:');
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
+    vi.stubGlobal('fetch', (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith('/api/federation/epoch')) {
+        const h = (init?.headers ?? {}) as Record<string, string>;
+        const sig = String(h['X-Federation-Signature'] ?? h['x-federation-signature'] ?? '').replace(/^sha256=/, '');
+        const ts = Number(h['X-Federation-Timestamp'] ?? h['x-federation-timestamp']);
+        const nonce = h['X-Federation-Nonce'] ?? h['x-federation-nonce'] ?? null;
+        const bodyStr = String(init?.body ?? '{}');
+        const matched = KNOWN_TEST_SECRETS.find((s) => verifySignature(bodyStr, sig, s, ts, nonce));
+        if (matched) {
+          const respBody = JSON.stringify({ instanceId: 'remote-epoch' });
+          return new Response(respBody, {
+            status: 200,
+            headers: buildFederationHeaders(respBody, matched, new URL(u).origin),
+          });
+        }
+        return new Response(JSON.stringify({ error: 'Invalid signature' }), { status: 401 });
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    }) as typeof globalThis.fetch);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   async function start(autoAccept: 0 | 1): Promise<void> {
@@ -126,7 +162,7 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: REMOTE,
-        hmacSecret: 'attacker-secret',
+        hmacSecret: '61747461636b65722d7365637265740000000000000000000000000000000000',
         instanceName: 'Remote',
         ...(approvalToken ? { approvalToken } : {}),
       },
@@ -142,7 +178,7 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
     expect(response.statusCode).toBe(202);
     const peer = peerRow();
     expect(peer?.status).toBe('pending');
-    expect(peer?.hmacSecret).toBe('old-secret');
+    expect(peer?.hmacSecret).toBe('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');
     const queued = testDb.select().from(schema.peerApprovalRequests)
       .where(eq(schema.peerApprovalRequests.origin, REMOTE)).get();
     expect(queued).toBeTruthy();
@@ -160,7 +196,7 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
     expect(response.statusCode).toBe(200);
     const peer = peerRow();
     expect(peer?.status).toBe('active');
-    expect(peer?.hmacSecret).toBe('attacker-secret');
+    expect(peer?.hmacSecret).toBe('61747461636b65722d7365637265740000000000000000000000000000000000');
   });
 
   it('does not promote a non-admin awaiting_approval row even with a matching token (autoAccept=0)', async () => {
@@ -173,7 +209,7 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
     expect(response.statusCode).toBe(202);
     const peer = peerRow();
     expect(peer?.status).toBe('awaiting_approval');
-    expect(peer?.hmacSecret).toBe('old-secret');
+    expect(peer?.hmacSecret).toBe('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc');
   });
 
   it('promotes an admin-initiated awaiting_approval row with a matching token (autoAccept=0)', async () => {
@@ -187,7 +223,7 @@ describe('POST /api/federation/peer/accept — peer-row provenance gates manual 
     expect(response.statusCode).toBe(200);
     const peer = peerRow();
     expect(peer?.status).toBe('active');
-    expect(peer?.hmacSecret).toBe('attacker-secret');
+    expect(peer?.hmacSecret).toBe('61747461636b65722d7365637265740000000000000000000000000000000000');
   });
 
   it('still activates a non-admin pending row when autoAccept=1 (default config unchanged)', async () => {

@@ -62,7 +62,16 @@ export async function reportRoutes(app: FastifyInstance): Promise<void> {
   // ─── Submit a report (any authenticated user) ──────────────────────────────
   app.post<{ Body: CreateReportRequest }>(
     '/api/reports',
-    { preHandler: authenticate },
+    {
+      preHandler: authenticate,
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: '15 minutes',
+          keyGenerator: (request) => request.userId || request.ip,
+        },
+      },
+    },
     async (request, reply) => {
       const body = request.body;
       if (!body || (body.targetType !== 'message' && body.targetType !== 'user')) {

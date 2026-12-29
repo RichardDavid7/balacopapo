@@ -17,7 +17,7 @@ import { getDb, schema } from '../db/index.js';
 import { config } from '../config.js';
 import { authenticate } from '../utils/auth.js';
 import { sendError } from '../utils/httpErrors.js';
-import { hasPermission, PermissionBits } from '../utils/permissions.js';
+import { getMember, hasPermission, PermissionBits } from '../utils/permissions.js';
 import { generateSnowflake } from '../utils/snowflake.js';
 import { checkFfmpeg, probeMediaMeta } from '../utils/thumbnail.js';
 
@@ -1033,7 +1033,8 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
     const scopeType = existing.scopeType as SoundboardScopeType;
     const isOwner = existing.uploadedBy === request.userId;
-    if (!isOwner && !canManageScope(request.userId, scopeType, existing.scopeId)) {
+    const isActiveSpaceMember = scopeType !== 'space' || Boolean(getMember(existing.scopeId, request.userId));
+    if (!(isOwner && isActiveSpaceMember) && !canManageScope(request.userId, scopeType, existing.scopeId)) {
       return sendError(reply, 403, 'forbidden');
     }
 
@@ -1387,7 +1388,8 @@ export async function soundboardRoutes(app: FastifyInstance): Promise<void> {
 
     const scopeType = existing.scopeType as SoundboardScopeType;
     const isOwner = existing.uploadedBy === request.userId;
-    if (!isOwner && !canManageScope(request.userId, scopeType, existing.scopeId)) {
+    const isActiveSpaceMember = scopeType !== 'space' || Boolean(getMember(existing.scopeId, request.userId));
+    if (!(isOwner && isActiveSpaceMember) && !canManageScope(request.userId, scopeType, existing.scopeId)) {
       return sendError(reply, 403, 'forbidden');
     }
 

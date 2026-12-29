@@ -1,7 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { getDb, schema } from '../db/index.js';
 import { buildFederationHeaders, verifySignature, getOurOrigin } from './federationAuth.js';
-import { federationFetch } from './federationFetch.js';
+import { federationFetch, type OriginTrust } from './federationFetch.js';
 
 let cached: string | null = null;
 
@@ -60,7 +60,7 @@ export type EpochProbe =
  * live peer (design §9), so the epoch we newly trust is signed, not TLS-only.
  * No exception escapes this function.
  */
-export async function probeEpoch(peer: PeerForEpoch): Promise<EpochProbe> {
+export async function probeEpoch(peer: PeerForEpoch, trust: OriginTrust = 'approved'): Promise<EpochProbe> {
   const body = JSON.stringify({});
   const headers = buildFederationHeaders(body, peer.hmacSecret, getOurOrigin());
 
@@ -71,7 +71,7 @@ export async function probeEpoch(peer: PeerForEpoch): Promise<EpochProbe> {
       headers,
       body,
       signal: AbortSignal.timeout(10000),
-    }, 'approved');
+    }, trust);
   } catch {
     return { kind: 'unknown' };
   }

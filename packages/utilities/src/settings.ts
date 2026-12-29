@@ -730,6 +730,54 @@ export function parseImportedSettingsBackup(raw: unknown, password?: string): Se
   return normalizeRawStore(rec);
 }
 
+const AT_REST_ENC_PREFIX = 'enc:v1:';
+
+function secretKeyFile(home: string): string {
+  return path.join(path.dirname(settingsFile(home)), '.secret-key');
+}
+
+async function loadOrCreateSecretKey(home: string): Promise<Buffer> {
+  const keyPath = secretKeyFile(home);
+  try {
+    const raw = (await fs.readFile(keyPath, 'utf8')).trim();
+    const buf = Buffer.from(raw, 'hex');
+    if (buf.length === 32) return buf;
+  } catch {
+    // Key file not created yet
+  }
+  const key = crypto.randomBytes(32);
+  await fs.mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
+  await fs.writeFile(keyPath, key.toString('hex'), { mode: 0o600 });
+  return key;
+}
+
+function encryptSecretAtRest(plaintext: string, key: Buffer): string {
+  if (!plaintext) return '';
+  if (plaintext.startsWith(AT_REST_ENC_PREFIX)) return plaintext;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${AT_REST_ENC_PREFIX}${iv.toString('base64url')}.${tag.toString('base64url')}.${ct.toString('base64url')}`;
+}
+
+function decryptSecretAtRest(value: string, key: Buffer | null): string {
+  if (!value || !value.startsWith(AT_REST_ENC_PREFIX)) return value;
+  if (!key) return '';
+  const parts = value.slice(AT_REST_ENC_PREFIX.length).split('.');
+  if (parts.length !== 3) return '';
+  try {
+    const iv = Buffer.from(parts[0]!, 'base64url');
+    const tag = Buffer.from(parts[1]!, 'base64url');
+    const ct = Buffer.from(parts[2]!, 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
 export async function loadSettingsStore(
   home = appDataDir(),
   env: NodeJS.ProcessEnv = process.env,
@@ -741,12 +789,44 @@ export async function loadSettingsStore(
     /* sem arquivo ainda */
   }
   const store = normalizeRawStore(raw);
-  return applyEnvFallbacksToStore(store, env);
+  let key: Buffer | null = null;
+  try {
+    const keyRaw = (await fs.readFile(secretKeyFile(home), 'utf8')).trim();
+    const keyBuf = Buffer.from(keyRaw, 'hex');
+    if (keyBuf.length === 32) key = keyBuf;
+  } catch {
+    key = null;
+  }
+  // Security (MED-19): transparently decrypt secrets encrypted at rest while
+  // still reading legacy plaintext settings.json files seamlessly.
+  const decrypted: SettingsStore = {
+    ...store,
+    navidromePassword: decryptSecretAtRest(store.navidromePassword, key),
+    profiles: store.profiles.map((p) => ({
+      ...p,
+      apiKey: decryptSecretAtRest(p.apiKey, key),
+      discordBotToken: decryptSecretAtRest(p.discordBotToken, key),
+    })),
+  };
+  return applyEnvFallbacksToStore(decrypted, env);
 }
 
 export async function saveSettingsStore(store: SettingsStore, home = appDataDir()): Promise<void> {
-  await fs.mkdir(path.dirname(settingsFile(home)), { recursive: true });
-  await fs.writeFile(settingsFile(home), JSON.stringify(store, null, 2), { mode: 0o600 });
+  const dir = path.dirname(settingsFile(home));
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const key = await loadOrCreateSecretKey(home);
+  // Security (MED-19): never persist apiKey, discordBotToken, or navidromePassword
+  // in plaintext on disk — encrypt them with AES-256-GCM using the 0o600 local key.
+  const protectedStore: SettingsStore = {
+    ...store,
+    navidromePassword: encryptSecretAtRest(store.navidromePassword, key),
+    profiles: store.profiles.map((p) => ({
+      ...p,
+      apiKey: encryptSecretAtRest(p.apiKey, key),
+      discordBotToken: encryptSecretAtRest(p.discordBotToken, key),
+    })),
+  };
+  await fs.writeFile(settingsFile(home), JSON.stringify(protectedStore, null, 2), { mode: 0o600 });
 }
 
 export async function loadSettings(home = appDataDir(), env: NodeJS.ProcessEnv = process.env): Promise<Settings> {

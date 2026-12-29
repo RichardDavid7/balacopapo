@@ -70,6 +70,29 @@ export function processFileRejectedEvent(
     return;
   }
 
+  // Security (MED-7): verify `sourceInstance` is actually a peer participating
+  // in `localMsg.dmChannelId` (has at least one member homed at `sourceInstance`),
+  // and restrict `affectedUsers` strictly to actual members of that DM channel.
+  const dmMembers = db
+    .select({
+      userId: schema.dmMembers.userId,
+      homeInstance: schema.users.homeInstance,
+    })
+    .from(schema.dmMembers)
+    .innerJoin(schema.users, eq(schema.users.id, schema.dmMembers.userId))
+    .where(eq(schema.dmMembers.dmChannelId, localMsg.dmChannelId))
+    .all();
+
+  const sourceDomain = extractDomain(sourceInstance).toLowerCase();
+  const isPeerOfDm = dmMembers.some(
+    (m) => m.homeInstance && extractDomain(m.homeInstance).toLowerCase() === sourceDomain,
+  );
+  if (!isPeerOfDm) {
+    rejected.push({ messageId: event.messageId, reason: 'unauthorized_source' });
+    return;
+  }
+  const dmMemberIds = new Set(dmMembers.map((m) => m.userId));
+
   // Find the attachment — try by sourceUrl matching, then by checking all attachments on the message
   const messageAttachments = db.select()
     .from(schema.attachments)
@@ -92,11 +115,13 @@ export function processFileRejectedEvent(
     return;
   }
 
-  const affectedUsers = resolveFileRejectedUsers(event, sourceInstance, db).map(user => ({
-    userId: user.id,
-    username: user.displayName || user.username,
-    limit: event.rejectionLimit ?? 0,
-  }));
+  const affectedUsers = resolveFileRejectedUsers(event, sourceInstance, db)
+    .filter((user) => dmMemberIds.has(user.id))
+    .map(user => ({
+      userId: user.id,
+      username: user.displayName || user.username,
+      limit: event.rejectionLimit ?? 0,
+    }));
 
   if (affectedUsers.length === 0) {
     // Fallback: if we can't resolve usernames, still accept the event

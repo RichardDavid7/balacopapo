@@ -194,13 +194,13 @@ describe('GET /v1/export', () => {
   });
 
   it('accepts a range of exactly 31 days', async () => {
-    const h = { headers: { authorization: 'Bearer test-export-token' } };
+    const h = { headers: { authorization: 'Bearer test-export-token', 'cf-connecting-ip': '203.0.113.101' } };
     expect((await call(new Request('https://hello.test/v1/export?from=2026-01-01&to=2026-01-31', h))).status).toBe(200);
     expect((await call(new Request('https://hello.test/v1/export?from=2026-01-01&to=2026-02-01', h))).status).toBe(400);
   });
 
   it('rejects a range whose ends are not real calendar days', async () => {
-    const h = { headers: { authorization: 'Bearer test-export-token' } };
+    const h = { headers: { authorization: 'Bearer test-export-token', 'cf-connecting-ip': '203.0.113.102' } };
     // `Date.parse` rolls 2026-02-30 into March, so the shape check passed and
     // the 31-day span was measured from a day that does not exist, widening
     // the window by up to three days.
@@ -232,7 +232,7 @@ describe('GET /v1/export', () => {
     );
 
     const res = await call(new Request('https://hello.test/v1/export?from=2026-01-01&to=2026-01-31', {
-      headers: { authorization: 'Bearer test-export-token' },
+      headers: { authorization: 'Bearer test-export-token', 'cf-connecting-ip': '203.0.113.103' },
     }));
 
     expect(res.status).toBe(200);
@@ -249,7 +249,7 @@ describe('GET /v1/export', () => {
     await call(post(ping()));
     const d = today();
     const res = await call(new Request(`https://hello.test/v1/export?from=${d}&to=${d}`, {
-      headers: { authorization: 'Bearer test-export-token' },
+      headers: { authorization: 'Bearer test-export-token', 'cf-connecting-ip': '203.0.113.104' },
     }));
     expect(res.headers.get('x-export-truncated')).toBeNull();
   });

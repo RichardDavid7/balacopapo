@@ -166,12 +166,12 @@ describe('parseDocument', () => {
     expect(parseDocument(document({}, [space({ banner: `blob:${ORIGIN}/6f6a1e2c-0f4b-4a0e-9b6b-0a2d1e2f3a4b` })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
   });
 
-  it('requires memberCount to be an integer between 0 and 10^9', () => {
+  it('requires memberCount to be an integer between 0 and 10^6', () => {
     expect(parseDocument(document({}, [space({ memberCount: 0 })]), ORIGIN).ok).toBe(true);
-    expect(parseDocument(document({}, [space({ memberCount: 10 ** 9 })]), ORIGIN).ok).toBe(true);
+    expect(parseDocument(document({}, [space({ memberCount: 1_000_000 })]), ORIGIN).ok).toBe(true);
     expect(parseDocument(document({}, [space({ memberCount: -1 })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
     expect(parseDocument(document({}, [space({ memberCount: 1.5 })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
-    expect(parseDocument(document({}, [space({ memberCount: 10 ** 9 + 1 })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
+    expect(parseDocument(document({}, [space({ memberCount: 1_000_001 })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
     expect(parseDocument(document({}, [space({ memberCount: '12' })]), ORIGIN)).toEqual({ ok: false, reason: 'invalid' });
   });
 

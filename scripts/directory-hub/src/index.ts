@@ -297,21 +297,30 @@ async function handleFeed(request: Request, env: Env, ctx: ExecutionContext): Pr
   const limited = await limitByAddress(request, env);
   if (limited !== null) return limited;
 
-  const cache = caches.default;
-  const cached = await cache.match(request);
-  if (cached !== undefined) return cached;
-
-  const { searchParams } = new URL(request.url);
+  const parsedReqUrl = new URL(request.url);
+  const { searchParams } = parsedReqUrl;
   const q = (searchParams.get('q') ?? '').trim().slice(0, FEED_QUERY_MAX_CHARS);
   const limit = clampInteger(searchParams.get('limit'), FEED_LIMIT_DEFAULT, FEED_LIMIT_MIN, FEED_LIMIT_MAX);
   const offset = clampInteger(searchParams.get('offset'), FEED_OFFSET_MIN, FEED_OFFSET_MIN, FEED_OFFSET_MAX);
+
+  // Security (MED-28): canonicalise cache key to only the 3 supported parameters
+  // so arbitrary junk query params cannot bust Cloudflare's edge cache.
+  const canonicalUrl = new URL(parsedReqUrl.pathname, parsedReqUrl.origin);
+  if (q) canonicalUrl.searchParams.set('q', q);
+  canonicalUrl.searchParams.set('limit', String(limit));
+  canonicalUrl.searchParams.set('offset', String(offset));
+  const cacheKey = new Request(canonicalUrl.toString(), { method: 'GET' });
+
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey);
+  if (cached !== undefined) return cached;
 
   const rows = await feed(env.DB, { q, limit, offset, since: Date.now() - FEED_CUTOFF_MS });
   const response = json(200, { schema: 1, spaces: rows.map(toEntry) }, {
     'cache-control': `public, max-age=${FEED_CACHE_SECONDS}`,
     'x-content-type-options': 'nosniff',
   });
-  ctx.waitUntil(cache.put(request, response.clone()));
+  ctx.waitUntil(cache.put(cacheKey, response.clone()));
   return response;
 }
 

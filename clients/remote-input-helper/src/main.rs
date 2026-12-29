@@ -52,8 +52,8 @@ mod win_input {
         MOUSEEVENTF_WHEEL, MOUSEINPUT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, GetWindowRect, IsWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowRect, IsWindow, GA_ROOTOWNER,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
 
     pub mod vigem {
@@ -1887,6 +1887,18 @@ mod win_input {
             return false;
         }
         let hwnd = hwnd_val as HWND;
+        // Security (HIGH-W2): only inject targeted-window mouse events while that
+        // window (or one of its owned dialogs) is the active foreground window, so
+        // remote clicks cannot land on an unrelated elevated/sensitive window.
+        let fg = unsafe { GetForegroundWindow() };
+        if fg == 0 {
+            return false;
+        }
+        let fg_root = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
+        let target_root = unsafe { GetAncestor(hwnd, GA_ROOTOWNER) };
+        if fg != hwnd && (fg_root == 0 || fg_root != target_root) {
+            return false;
+        }
         let Some(rect) = query_window_frame_rect(hwnd) else {
             return false;
         };
@@ -1965,8 +1977,33 @@ mod win_input {
         )
     }
 
+    fn is_blocked_os_shortcut_vk(vk: u16) -> bool {
+        let down = |k: i32| unsafe { (GetAsyncKeyState(k) as u16 & 0x8000) != 0 };
+        let has_win = down(0x5B) || down(0x5C);
+        let has_alt = down(0x12) || down(0xA4) || down(0xA5);
+        let has_ctrl = down(0x11) || down(0xA2) || down(0xA3);
+        let has_shift = down(0x10) || down(0xA0) || down(0xA1);
+        // Security (HIGH-W2): block OS-escape shortcuts in the native helper.
+        if has_win && matches!(vk, 0x52 | 0x58 | 0x4C) {
+            return true; // Win+R, Win+X, Win+L
+        }
+        if has_alt && matches!(vk, 0x09 | 0x73 | 0x1B) {
+            return true; // Alt+Tab, Alt+F4, Alt+Esc
+        }
+        if has_ctrl && has_shift && vk == 0x1B {
+            return true; // Ctrl+Shift+Esc
+        }
+        if has_ctrl && has_alt && matches!(vk, 0x2E | 0x1B) {
+            return true; // Ctrl+Alt+Del, Ctrl+Alt+Esc
+        }
+        false
+    }
+
     fn send_key(vk: u16, down: bool, backoff: &mut InputBackoff) {
         if vk == 0 {
+            return;
+        }
+        if down && is_blocked_os_shortcut_vk(vk) {
             return;
         }
         let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) as u16 };
@@ -2099,7 +2136,7 @@ mod win_input {
         true
     }
 
-    const MAX_WATCHED_VKS: usize = 128;
+    const MAX_WATCHED_VKS: usize = 16;
 
     enum KeywatchCommand {
         Update(Vec<u16>),

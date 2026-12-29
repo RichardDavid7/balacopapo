@@ -16,6 +16,18 @@ import { downloadProfileAsset, processProfileUpdateEvent } from '../profile.js';
 import { dmChannelMembers, mayRelayInto, memberWithIdentity } from '../dmChannels.js';
 import { dmSystemContent, dmSystemName } from '../../../utils/dmSystemMessages.js';
 
+const VALID_FEDERATED_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function isValidFederatedId(raw: unknown): raw is string {
+  return (
+    typeof raw === 'string'
+    && VALID_FEDERATED_ID_RE.test(raw)
+    && !raw.startsWith('fed-dm-')
+    && !raw.startsWith('dm-')
+    && !raw.startsWith('space-')
+  );
+}
+
 export async function processMemberAddEvent(
   event: FederationRelayEvent,
   sourceInstance: string,
@@ -25,6 +37,12 @@ export async function processMemberAddEvent(
 ): Promise<void> {
   if (!event.federatedId || !event.membership?.user) {
     rejected.push({ messageId: event.messageId, reason: 'missing_membership_payload' });
+    return;
+  }
+  // Security (HIGH-S8): enforce safe federatedId format without reserved
+  // LiveKit room prefixes (`fed-dm-`, `dm-`, `space-`).
+  if (!isValidFederatedId(event.federatedId)) {
+    rejected.push({ messageId: event.messageId, reason: 'invalid_federated_id' });
     return;
   }
 
@@ -406,8 +424,16 @@ export function processMemberRemoveEvent(
   // in `docs/systems/dm-system.md`. Always compare through
   // `normalizeOriginForCompare`, matching the established pattern for federation
   // authority checks.
-  if (event.membership.reason !== 'leave' && channel.ownerHomeInstance &&
-      normalizeOriginForCompare(sourceInstance) !== normalizeOriginForCompare(channel.ownerHomeInstance)) {
+  // Security (MED-7): fail CLOSED when `channel.ownerHomeInstance` is null —
+  // never let an arbitrary peer kick a member from a group DM whose owner home
+  // is unknown.
+  if (
+    event.membership.reason !== 'leave'
+    && (
+      !channel.ownerHomeInstance
+      || normalizeOriginForCompare(sourceInstance) !== normalizeOriginForCompare(channel.ownerHomeInstance)
+    )
+  ) {
     rejected.push({ messageId: event.messageId, reason: 'unauthorized_source' });
     return;
   }
@@ -577,8 +603,12 @@ export function processOwnershipTransferEvent(
   // always a full URL but `channel.ownerHomeInstance` can be bare or full.
   // Normalize both sides through `normalizeOriginForCompare` so we don't reject
   // legitimate back-and-forth transfers that wrote a bare host into the column.
-  if (channel.ownerHomeInstance &&
-      normalizeOriginForCompare(sourceInstance) !== normalizeOriginForCompare(channel.ownerHomeInstance)) {
+  // Security (MED-7): fail CLOSED when `channel.ownerHomeInstance` is null —
+  // only the verified current owner's instance may transfer ownership.
+  if (
+    !channel.ownerHomeInstance
+    || normalizeOriginForCompare(sourceInstance) !== normalizeOriginForCompare(channel.ownerHomeInstance)
+  ) {
     rejected.push({ messageId: event.messageId, reason: 'unauthorized_source' });
     return;
   }

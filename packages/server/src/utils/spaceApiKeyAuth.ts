@@ -82,6 +82,7 @@ export interface ResolvedSpaceApiKey {
   spaceId: string;
   name: string;
   scopes: SpaceApiKeyScope[];
+  createdBy: string | null;
 }
 
 export function resolveSpaceApiKey(
@@ -123,5 +124,6 @@ export function resolveSpaceApiKey(
     spaceId: row.spaceId,
     name: row.name,
     scopes,
+    createdBy: row.createdBy ?? null,
   };
 }

@@ -693,7 +693,7 @@ export class Controller {
           const cmds = await api.fetchCommands(player.channelId);
           occupiedRetryAt.delete(player.channelId);
           player.clearOccupied();
-          for (const cmd of cmds) await player.handleCommand(cmd);
+          for (const cmd of cmds) await player.handleCommand(cmd, { trustedLocal: false });
           if (player.lastError?.includes('429')) player.lastError = null;
         } catch (err) {
           if (err instanceof RateLimitError) {

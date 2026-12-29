@@ -1,5 +1,6 @@
 name = "backspace-telemetry-receiver"
 main = "src/index.ts"
+workers_dev = false
 # The newest date the workerd bundled with @cloudflare/vitest-pool-workers 0.22.0
 # supports. A later date makes the test runtime refuse to start.
 compatibility_date = "2026-08-22"

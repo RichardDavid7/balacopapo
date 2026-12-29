@@ -90,7 +90,7 @@ deploy() {
 
   # Ensure remote directory exists
   echo "  [1/3] Preparing remote directory..."
-  ssh "$PI_USER@$host" "mkdir -p $path"
+  ssh "$PI_USER@$host" "mkdir -p $(printf '%q' "$path")"
 
   # Sync files
   echo "  [2/3] Syncing files..."
@@ -101,7 +101,7 @@ deploy() {
   # Rebuild
   echo "  [3/4] Building and restarting..."
   # Clean up stale renamed containers left by failed recreates (e.g. "d420a6c00439_backspace")
-  ssh "$PI_USER@$host" "cd $path && docker rm -f \$(docker ps -aq --filter 'name=_backspace' 2>/dev/null) 2>/dev/null; BACKSPACE_COMMIT='$BUILD_COMMIT' BACKSPACE_VERSION='$BUILD_VERSION' docker compose up -d --build"
+  ssh "$PI_USER@$host" "cd $(printf '%q' "$path") && (docker rm -f \$(docker ps -aq --filter 'name=_backspace' 2>/dev/null) 2>/dev/null || true) && BACKSPACE_COMMIT=$(printf '%q' "$BUILD_COMMIT") BACKSPACE_VERSION=$(printf '%q' "$BUILD_VERSION") docker compose up -d --build"
 
   # Prune old images; keep build cache capped at 2GB for fast rebuilds
   echo "  [4/4] Pruning stale Docker data..."

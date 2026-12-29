@@ -23,6 +23,9 @@ services:
         BACKSPACE_VERSION: ${BACKSPACE_VERSION:-}
     container_name: backspace
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     volumes:
       - ./data:/app/data
     env_file:
@@ -72,6 +75,9 @@ services:
     image: caddy:2.11.1-alpine
     container_name: caddy
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     ports:
       - "80:80"
       - "443:443"
@@ -98,6 +104,9 @@ services:
     image: livekit/livekit-server:v1.9.11
     container_name: livekit
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
     network_mode: host
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro

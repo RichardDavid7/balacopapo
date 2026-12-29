@@ -364,6 +364,8 @@ describe('file_rejected', () => {
     seedUser({ id: 'carol-home', username: 'carol@home.test', homeInstance: 'home.test', homeUserId: 'carol' });
     seedUser({ id: 'carol-other', username: 'carol@other.test', homeInstance: 'other.test', homeUserId: 'carol' });
     seedUser({ id: 'dave-home', username: 'dave@home.test', homeInstance: 'home.test', homeUserId: 'dave' });
+    db.insert(schema.dmMembers).values({ dmChannelId: CHANNEL, userId: 'carol-home', closed: 0, closedChangedAt: 1 }).run();
+    db.insert(schema.dmMembers).values({ dmChannelId: CHANNEL, userId: 'dave-home', closed: 0, closedChangedAt: 1 }).run();
     db.insert(schema.dmMessages).values({
       id: 'own-1', dmChannelId: CHANNEL, userId: 'bob', content: 'big file', createdAt: 1_000,
     }).run();

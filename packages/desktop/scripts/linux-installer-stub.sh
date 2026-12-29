@@ -142,10 +142,29 @@ ui_confirm() {
   esac
 }
 
+stop_installed_processes() {
+  # Security (MED-30): never pass unescaped paths to `pkill -f` regex matching.
+  # Inspect /proc/<pid>/cmdline directly for exact prefix matches owned by us.
+  local my_uid
+  my_uid="$(id -u)"
+  local pid_dir pid cmd
+  for pid_dir in /proc/[0-9]*; do
+    [ -d "$pid_dir" ] || continue
+    pid="${pid_dir#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    [ "$(stat -c '%u' "$pid_dir" 2>/dev/null || echo -1)" = "$my_uid" ] || continue
+    cmd="$(tr '\0' ' ' < "$pid_dir/cmdline" 2>/dev/null || true)"
+    case "$cmd" in
+      "${APPIMAGE_DEST}"*|"${INSTALL_DIR}/"*)
+        kill -TERM "$pid" 2>/dev/null || true
+        ;;
+    esac
+  done
+}
+
 do_uninstall() {
   echo "[${APP_NAME}] Removendo instalacao em ${INSTALL_DIR}..."
-  pkill -TERM -f "${APPIMAGE_DEST}" >/dev/null 2>&1 || true
-  pkill -TERM -f "${INSTALL_DIR}/" >/dev/null 2>&1 || true
+  stop_installed_processes
   rm -rf "$INSTALL_DIR"
   rm -f "${BIN_DIR}/balacopapo" "$DESKTOP_FILE" "$ICON_DEST"
   rm -f "${ICON_BASE}/512x512/apps/balacopapo.png" "${ICON_BASE}/128x128/apps/balacopapo.png"
@@ -213,8 +232,7 @@ chmod 0755 "$TMP_APPIMAGE"
 
 # Gracefully close a running installed instance before replacing the binary
 if [ -f "$APPIMAGE_DEST" ]; then
-  pkill -TERM -f "${APPIMAGE_DEST}" >/dev/null 2>&1 || true
-  pkill -TERM -f "${INSTALL_DIR}/" >/dev/null 2>&1 || true
+  stop_installed_processes
   sleep 0.5
 fi
 

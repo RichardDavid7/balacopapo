@@ -184,10 +184,11 @@ function defaultTransportSender(targetUserId: string | null, msg: P2PScreenContr
   const targetIdentity = targetUserId
     ? useVoiceStore.getState().participants.find((p) => p.userId === targetUserId)?.identity
     : undefined;
+  // Security (HIGH-W2): NEVER fall back to un-targeted room broadcast for a
+  // directed control message (such as `input:grant` carrying `sessionToken`)
+  // when the target participant's LiveKit identity cannot be resolved.
+  if (targetUserId && !targetIdentity) return;
   const payload = encodeLiveKitRemoteControl(msg, targetUserId ?? undefined, targetIdentity);
-  // Security (HIGH-W2): Unicast directed control messages (especially `input:grant`
-  // carrying `sessionToken`) via `destinationIdentities` so other call participants
-  // cannot eavesdrop on the session token over LiveKit DataChannel.
   const publishOpts = targetIdentity
     ? { reliable: true, destinationIdentities: [targetIdentity] }
     : { reliable: true };

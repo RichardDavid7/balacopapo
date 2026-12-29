@@ -1476,7 +1476,7 @@ class ConnectionManager implements ReplicaSessionHost {
         retainFiles: row.retainFiles === 1,
         createdAt: row.createdAt,
       };
-      this.sendToSpace(spaceId, { type: 'channel_updated', spaceId, channel });
+      this.sendToChannel(spaceId, channelId, { type: 'channel_updated', spaceId, channel });
     } catch {
       // Best-effort (e.g. unit tests running without an initialized SQLite DB)
     }

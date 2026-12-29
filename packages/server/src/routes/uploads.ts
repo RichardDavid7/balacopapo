@@ -1,9 +1,13 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config.js';
 import { sendError } from '../utils/httpErrors.js';
 import { getDb, schema } from '../db/index.js';
-import { thumbFilename, finalizeProfileImage } from '../utils/thumbnail.js';
-import { eq } from 'drizzle-orm';
+import { thumbFilename } from '../utils/thumbnail.js';
+import { verifyJwt } from '../utils/auth.js';
+import { hasPermission, getChannelSpaceId, isDmMember, PermissionBits } from '../utils/permissions.js';
+import { verifyUploadAccessQuery } from '../utils/uploadAccess.js';
+import { parseFederationHeaders, verifyPeerSignature } from '../utils/federationAuth.js';
+import { eq, or } from 'drizzle-orm';
 import fs from 'fs';
 import path from 'path';
 
@@ -17,6 +21,96 @@ const EXT_MIMETYPES: Record<string, string> = {
   '.flac': 'audio/flac', '.aac': 'audio/aac', '.opus': 'audio/opus', '.m4a': 'audio/mp4',
   '.pdf': 'application/pdf',
 };
+
+function authorizePrivateAttachment(
+  request: FastifyRequest,
+  safeName: string,
+  attachment: typeof schema.attachments.$inferSelect,
+): 'allowed' | 'unauthorized' | 'forbidden' {
+  const db = getDb();
+
+  // 1. Check Bearer JWT authorization against channel VIEW_CHANNEL / DM membership.
+  const authHeader = request.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7);
+    const payload = verifyJwt(token);
+    if (!payload) return 'unauthorized';
+
+    const user = db
+      .select({
+        id: schema.users.id,
+        isAdmin: schema.users.isAdmin,
+        isDeleted: schema.users.isDeleted,
+        passwordChangedAt: schema.users.passwordChangedAt,
+      })
+      .from(schema.users)
+      .where(eq(schema.users.id, payload.userId))
+      .get();
+    if (!user || user.isDeleted) return 'unauthorized';
+    if (user.passwordChangedAt && payload.iat && payload.iat * 1000 < user.passwordChangedAt) {
+      return 'unauthorized';
+    }
+    if (user.isAdmin === 1) return 'allowed';
+
+    if (attachment.messageId) {
+      const msg = db
+        .select({ channelId: schema.messages.channelId })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, attachment.messageId))
+        .get();
+      if (!msg) return 'forbidden';
+      const spaceId = getChannelSpaceId(msg.channelId);
+      if (!spaceId) return 'forbidden';
+      return hasPermission(user.id, spaceId, PermissionBits.VIEW_CHANNEL, msg.channelId)
+        ? 'allowed'
+        : 'forbidden';
+    }
+
+    if (attachment.dmMessageId) {
+      const dmMsg = db
+        .select({ dmChannelId: schema.dmMessages.dmChannelId })
+        .from(schema.dmMessages)
+        .where(eq(schema.dmMessages.id, attachment.dmMessageId))
+        .get();
+      if (!dmMsg) return 'forbidden';
+      return isDmMember(dmMsg.dmChannelId, user.id) ? 'allowed' : 'forbidden';
+    }
+
+    // Unattached/staged upload: only accessible by its uploader (or admin above).
+    if (attachment.uploaderId && attachment.uploaderId === user.id) {
+      return 'allowed';
+    }
+    return 'forbidden';
+  }
+
+  // 2. Check signed S2S federation headers from an active peer.
+  const fedHeaders = parseFederationHeaders(
+    request.headers as Record<string, string | string[] | undefined>,
+  );
+  if (fedHeaders) {
+    const peer = db
+      .select()
+      .from(schema.federationPeers)
+      .where(eq(schema.federationPeers.origin, fedHeaders.origin))
+      .get();
+    if (
+      peer
+      && peer.status === 'active'
+      && verifyPeerSignature('', fedHeaders.signature, fedHeaders.timestamp, fedHeaders.nonce, peer)
+    ) {
+      return 'allowed';
+    }
+  }
+
+  // 3. Check time-limited HMAC signed query token (`?exp=...&sig=...`) minted
+  // for authorized viewers when messages/DMs were serialized.
+  const query = (request.query ?? {}) as Record<string, unknown>;
+  if (verifyUploadAccessQuery(safeName, query.exp, query.sig)) {
+    return 'allowed';
+  }
+
+  return 'unauthorized';
+}
 
 export async function uploadRoutes(app: FastifyInstance): Promise<void> {
   // Ensure upload directory exists
@@ -36,13 +130,35 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 404, 'file_not_found');
     }
 
-    // Get mimetype from DB, falling back to extension-based lookup for thumbnails/orphans
+    // Look up private attachment record (matching either the main file or its thumbnail)
     const db = getDb();
-    const attachment = db.select().from(schema.attachments).where(eq(schema.attachments.filename, safeName)).get();
-    const originalName = attachment?.originalName ?? safeName;
+    const attachment = db
+      .select()
+      .from(schema.attachments)
+      .where(or(
+        eq(schema.attachments.filename, safeName),
+        eq(schema.attachments.thumbnailFilename, safeName),
+      ))
+      .get();
+
+    // Security (HIGH-S1): gate private channel/DM/staged attachments behind
+    // VIEW_CHANNEL / isDmMember / signed time-limited access token.
+    if (attachment) {
+      const verdict = authorizePrivateAttachment(request, safeName, attachment);
+      if (verdict === 'unauthorized') {
+        return sendError(reply, 401, 'unauthorized');
+      }
+      if (verdict === 'forbidden') {
+        return sendError(reply, 403, 'forbidden');
+      }
+    }
+
+    const originalName = (attachment && attachment.filename === safeName) ? attachment.originalName : safeName;
     const extMime = EXT_MIMETYPES[path.extname(safeName).toLowerCase()];
     const mimetype = (
-      attachment?.mimetype
+      attachment
+      && attachment.filename === safeName
+      && attachment.mimetype
       && !(attachment.mimetype === 'application/octet-stream' && extMime === 'image/jxl')
     )
       ? attachment.mimetype
@@ -66,10 +182,10 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
           || accept.includes('image/png')
         )
       ) {
+        // Security (MED-9): NEVER invoke ffmpeg on-demand inside a GET handler.
+        // Pre-generated `_thumb.webp` companions are created at upload time; if
+        // absent, fall back directly to serving the original JXL file.
         const compatPath = path.join(config.uploadDir, thumbFilename(safeName));
-        if (!fs.existsSync(compatPath)) {
-          await finalizeProfileImage(safeName, 'banner', config.uploadDir).catch(() => { /* non-fatal */ });
-        }
         if (fs.existsSync(compatPath)) {
           servePath = compatPath;
           serveMimetype = 'image/webp';
@@ -77,8 +193,11 @@ export async function uploadRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    // Set caching and security headers
-    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    // Set caching and security headers (private cache for gated attachments)
+    reply.header(
+      'Cache-Control',
+      attachment ? 'private, max-age=3600' : 'public, max-age=31536000, immutable',
+    );
     reply.header('Content-Type', serveMimetype);
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'");

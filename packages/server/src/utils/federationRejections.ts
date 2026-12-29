@@ -46,6 +46,7 @@ const REFUSED_REASONS = new Set<string>([
   'invalid_status',
   'missing_participants',
   'missing_federated_id',
+  'invalid_federated_id',
   'missing_message_payload',
   'missing_reaction_payload',
   'missing_membership_payload',

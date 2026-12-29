@@ -286,7 +286,7 @@ export class BackspaceApiClient {
     checkInvite: (token: string) => Promise<CheckInviteResponse>;
     attachProof: (targetDomain: string) => Promise<AttachProofResponse>;
     exchangeOidcTicket: (ticket: string) => Promise<AuthResponse>;
-    createOidcHandoff: () => Promise<{ handoffId: string; pollToken: string; expiresInMs: number }>;
+    createOidcHandoff: () => Promise<{ handoffId: string; pollToken: string; userCode?: string; expiresInMs: number }>;
     pollOidcHandoff: (handoffId: string, token: string) => Promise<
       | { status: 'pending' }
       | { status: 'ready'; ticket: string; redirect: string }
@@ -798,7 +798,7 @@ export class BackspaceApiClient {
       exchangeOidcTicket: (ticket: string) =>
         request<AuthResponse>('POST', '/auth/oidc/exchange', { ticket }, false),
       createOidcHandoff: () =>
-        request<{ handoffId: string; pollToken: string; expiresInMs: number }>('POST', '/auth/oidc/handoff', {}, false),
+        request<{ handoffId: string; pollToken: string; userCode?: string; expiresInMs: number }>('POST', '/auth/oidc/handoff', {}, false),
       pollOidcHandoff: (handoffId: string, token: string) =>
         request<
           | { status: 'pending' }

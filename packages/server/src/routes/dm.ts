@@ -28,6 +28,7 @@ import { sanitizeUser } from '../utils/sanitize.js';
 import { loadDmChannelWire, loadOpenDmChannels } from '../utils/dmChannelWire.js';
 import { findOrCreateOneOnOne, mintGroupKey, type OneOnOneResult } from '../utils/dmConversation.js';
 import { sendError } from '../utils/httpErrors.js';
+import { withSignedAttachmentUrls } from '../utils/uploadAccess.js';
 import { parseHistoryPage, selectHistoryPage, markHistoryPageHonoured } from '../utils/messagePaging.js';
 
 /** Members a group DM can hold, the owner included. */
@@ -186,7 +187,7 @@ export function buildDmMessageWithUser(
     sourceMessageId: message.sourceMessageId ?? null,
     sourceInstance: message.sourceInstance ?? null,
     user: sanitizeUser(user),
-    attachments: attachmentRows.map(a => ({
+    attachments: attachmentRows.map(a => withSignedAttachmentUrls({
       id: a.id,
       messageId: a.dmMessageId ?? message.id,
       filename: a.filename,

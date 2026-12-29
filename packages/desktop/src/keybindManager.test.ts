@@ -268,7 +268,7 @@ describe('KeybindManager Windows hook-free keywatch', () => {
 
     expect(mocks.uiohook.start).not.toHaveBeenCalled();
     expect(spawnFn).toHaveBeenCalledWith(
-      'powershell.exe',
+      expect.stringMatching(/System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/i),
       expect.arrayContaining(['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand']),
       expect.objectContaining({ windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
     );
@@ -303,6 +303,21 @@ describe('KeybindManager Windows hook-free keywatch', () => {
     expect(watchedVks).toContain(5);
     expect(watchedVks).toContain(6);
     expect(watchedVks).toContain(DOM_CODE_TO_WIN32_VK.ShiftLeft);
+
+    // CRIT-6: bare digits, Enter, Backspace, and bare letters on non-PTT actions are blocked
+    mgr.updateKeybinds([
+      { actionId: 'pushToTalk', keys: [djb2('Digit1')] },
+      { actionId: 'toggleMute', keys: [djb2('KeyM')] },
+      { actionId: 'toggleDeafen', keys: [djb2('Enter')] },
+      { actionId: 'toggleCamera', keys: [djb2('Backspace')] },
+    ]);
+    expect(mgr.isHookRunning()).toBe(false);
+
+    // Restore mouse button binds for the assertions below
+    mgr.updateKeybinds([
+      { actionId: 'pushToTalk', keys: [], mouseButton: 4 }, // VK_XBUTTON1 = 5
+      { actionId: 'toggleDeafen', keys: [djb2('ShiftLeft')], mouseButton: 5 }, // Shift + VK_XBUTTON2 = 6
+    ]);
 
     // Side button 1 (mouseButton 4 -> VK 5) press & release
     fake.stdout.write('KD 5\n');

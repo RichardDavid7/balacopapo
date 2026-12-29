@@ -8,7 +8,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
 import { setWorkerId } from './snowflake.js';
-import { buildFederationHeaders } from './federationAuth.js';
+import { buildFederationHeaders, verifySignature } from './federationAuth.js';
+
+vi.mock('dns', () => ({
+  default: { promises: { lookup: async () => [{ address: '93.184.216.34', family: 4 }] } },
+}));
 
 setWorkerId(1);
 
@@ -81,6 +85,32 @@ async function buildApp(): Promise<FastifyInstance> {
   return app;
 }
 
+const EPOCH_TEST_SECRETS = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)];
+let nextStubEpoch = 'remote-epoch';
+
+function stubAcceptEpochProof(): void {
+  vi.stubGlobal('fetch', (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith('/api/federation/epoch')) {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      const sig = String(h['X-Federation-Signature'] ?? h['x-federation-signature'] ?? '').replace(/^sha256=/, '');
+      const ts = Number(h['X-Federation-Timestamp'] ?? h['x-federation-timestamp']);
+      const nonce = h['X-Federation-Nonce'] ?? h['x-federation-nonce'] ?? null;
+      const bodyStr = String(init?.body ?? '{}');
+      const matched = EPOCH_TEST_SECRETS.find((s) => verifySignature(bodyStr, sig, s, ts, nonce));
+      if (matched) {
+        const respBody = JSON.stringify({ instanceId: nextStubEpoch });
+        return new Response(respBody, {
+          status: 200,
+          headers: buildFederationHeaders(respBody, matched, new URL(u).origin),
+        });
+      }
+      return new Response(JSON.stringify({ error: 'Invalid signature' }), { status: 401 });
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  }) as typeof globalThis.fetch);
+}
+
 describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persistence', () => {
   let app: FastifyInstance;
 
@@ -89,21 +119,25 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
     seedInstanceSettings();
+    nextStubEpoch = 'remote-epoch';
+    stubAcceptEpochProof();
     const { __resetInstanceIdCacheForTest } = await import('./federationEpoch.js');
     __resetInstanceIdCacheForTest();
     app = await buildApp();
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     sqlite.close();
   });
 
   it('writes peer_instance_id when activating an existing pending peer', async () => {
+    nextStubEpoch = 'epoch-A';
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'pending',
       createdAt: Date.now(),
     }).run();
@@ -113,7 +147,7 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceName: 'Remote Backspace',
         instanceId: 'epoch-A',
       },
@@ -127,12 +161,13 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
   });
 
   it('writes peer_instance_id when creating a brand-new peer', async () => {
+    nextStubEpoch = 'epoch-B';
     const response = await app.inject({
       method: 'POST',
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote Backspace',
         instanceId: 'epoch-B',
       },
@@ -146,10 +181,11 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
   });
 
   it('writes peer_instance_id when overriding rejected → active', async () => {
+    nextStubEpoch = 'epoch-C';
     testDb.insert(schema.federationPeers).values({
       id: 'peer-rejected',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'rejected',
       createdAt: Date.now(),
     }).run();
@@ -159,7 +195,7 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceId: 'epoch-C',
       },
     });
@@ -172,10 +208,11 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
   });
 
   it('writes peer_instance_id on the awaiting_approval autoAccept fallback path', async () => {
+    nextStubEpoch = 'epoch-D';
     testDb.insert(schema.federationPeers).values({
       id: 'peer-await',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       createdAt: Date.now(),
     }).run();
@@ -185,7 +222,7 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceId: 'epoch-D',
       },
     });
@@ -197,13 +234,14 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
     expect(row?.peerInstanceId).toBe('epoch-D');
   });
 
-  it('writes null peer_instance_id when body omits instanceId (legacy peer)', async () => {
+  it('persists verified epoch from signed callback even when body omits instanceId', async () => {
+    nextStubEpoch = 'verified-callback-epoch';
     const response = await app.inject({
       method: 'POST',
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote Backspace',
       },
     });
@@ -212,7 +250,7 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.origin, 'https://remote.example')).get();
     expect(row?.status).toBe('active');
-    expect(row?.peerInstanceId).toBeNull();
+    expect(row?.peerInstanceId).toBe('verified-callback-epoch');
   });
 
   it('returns our own instanceId in the response body', async () => {
@@ -221,7 +259,7 @@ describe('POST /api/federation/peer/accept — peer_instance_id (epoch) persiste
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceId: 'epoch-E',
       },
     });

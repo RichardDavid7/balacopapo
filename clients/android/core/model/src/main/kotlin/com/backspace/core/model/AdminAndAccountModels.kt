@@ -279,6 +279,7 @@ data class AdminTelemetryStatus(
 data class OidcHandoffStartResponse(
     val handoffId: String = "",
     val pollToken: String = "",
+    val userCode: String = "",
     val expiresInMs: Long = 300_000L,
 )
 

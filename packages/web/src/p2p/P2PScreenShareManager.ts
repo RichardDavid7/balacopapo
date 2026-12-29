@@ -209,6 +209,7 @@ export class P2PScreenShareManager {
 
   private hostingVideoTrack: MediaStreamTrack | null = null;
   private hostingAudioTrack: MediaStreamTrack | null = null;
+  private hostingSourceId: string | null = null;
   private outboundSessions = new Map<string, OutboundScreenSession>();
   private inboundSessions = new Map<string, InboundScreenSession>();
   private unsupportedViewers = new Set<string>();
@@ -309,6 +310,7 @@ export class P2PScreenShareManager {
     channelId: string | null,
     videoTrack: MediaStreamTrack,
     audioTrack: MediaStreamTrack | null,
+    sourceId: string | null = null,
   ): void {
     if (!this.canUseP2PInChannel(channelId)) return;
     if (!videoTrack || videoTrack.readyState !== 'live') return;
@@ -326,11 +328,14 @@ export class P2PScreenShareManager {
     // stopping the track when sharing ends.
     this.hostingVideoTrack = videoTrack;
     this.hostingAudioTrack = audioTrack && audioTrack.readyState === 'live' ? audioTrack : null;
+    this.hostingSourceId = sourceId;
 
     useP2PScreenShareStore.getState().setIsHosting(true);
 
     const engineMode = useP2PScreenShareStore.getState().streamEngineMode;
-    if (engineMode === 'native_gpu') {
+    // Security (CRIT-5): native_gpu captures an entire physical monitor; never
+    // announce or start native_gpu when sharing a single window (`window:*`).
+    if (engineMode === 'native_gpu' && (!sourceId || sourceId.startsWith('screen:'))) {
       // Automatically announce Native GPU Engine availability to room peers;
       // peers running Desktop + Native GPU reply with their local UDP endpoint
       // and others seamlessly stay on the LiveKit server fallback.
@@ -378,6 +383,7 @@ export class P2PScreenShareManager {
     // references owned by `screenShare.ts` / LiveKit.
     this.hostingVideoTrack = null;
     this.hostingAudioTrack = null;
+    this.hostingSourceId = null;
     useP2PScreenShareStore.getState().clearOutboundPeers();
   }
 
@@ -491,6 +497,9 @@ export class P2PScreenShareManager {
     if (env.role === 'native_viewer' && signal.kind === 'offer' && env.ip && env.port) {
       if (useP2PScreenShareStore.getState().streamEngineMode !== 'native_gpu') return;
       if (!this.hostingVideoTrack || !useVoiceStore.getState().isScreenSharing) return;
+      // Security (CRIT-5): native GPU capture grabs an entire physical monitor;
+      // never engage it when the user chose a single-window share (`window:*`).
+      if (this.hostingSourceId && !this.hostingSourceId.startsWith('screen:')) return;
       if (!this.roomPeerUserIds.has(signal.fromUserId)) return;
       if (!window.backspace?.startNativeStreamHost) return;
       const store = useP2PScreenShareStore.getState();

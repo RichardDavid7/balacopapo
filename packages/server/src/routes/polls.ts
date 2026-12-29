@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { CreatePollRequest, PollSummary, PollVoterSummary } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
-import { hasPermission, PermissionBits } from '../utils/permissions.js';
+import { getMember, hasPermission, isDmMember, PermissionBits } from '../utils/permissions.js';
 import { sendError } from '../utils/httpErrors.js';
 import { connectionManager } from '../ws/handler.js';
 
@@ -454,11 +454,15 @@ export async function pollRoutes(app: FastifyInstance): Promise<void> {
         .from(schema.users)
         .where(eq(schema.users.id, userId))
         .get()?.isAdmin === 1;
+      const canAccessPoll = isAdmin
+        || (poll.spaceId
+          ? Boolean(getMember(poll.spaceId, userId)) && hasPermission(userId, poll.spaceId, PermissionBits.VIEW_CHANNEL, poll.channelId)
+          : isDmMember(poll.channelId, userId));
       const isSpaceMod = poll.spaceId
         ? hasPermission(userId, poll.spaceId, PermissionBits.MANAGE_MESSAGES, poll.channelId)
         : false;
 
-      if (!isCreator && !isAdmin && !isSpaceMod) {
+      if (!isAdmin && (!canAccessPoll || (!isCreator && !isSpaceMod))) {
         return sendError(reply, 403, 'forbidden');
       }
 

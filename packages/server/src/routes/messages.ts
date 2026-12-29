@@ -3,7 +3,8 @@ import { eq, and, inArray } from 'drizzle-orm';
 import { getDb, schema } from '../db/index.js';
 import { authenticate } from '../utils/auth.js';
 import { generateSnowflake } from '../utils/snowflake.js';
-import { hasPermission, getChannelSpaceId, PermissionBits } from '../utils/permissions.js';
+import { hasPermission, getChannelSpaceId, getMember, PermissionBits } from '../utils/permissions.js';
+import { withSignedAttachmentUrls } from '../utils/uploadAccess.js';
 import { checkChannelSlowmode } from '../utils/slowmode.js';
 import { connectionManager } from '../ws/handler.js';
 import {
@@ -214,7 +215,7 @@ export function buildMessageWithUser(
     createdAt: message.createdAt,
     ...storedMassMentionFields(message),
     user: sanitizeUser(user),
-    attachments: attachmentRows.map(a => ({
+    attachments: attachmentRows.map(a => withSignedAttachmentUrls({
       id: a.id,
       messageId: a.messageId ?? message.id,
       filename: a.filename,
@@ -503,6 +504,17 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, 403, 'message_edit_not_author');
     }
 
+    // Security (MED-2): former/kicked/banned members and members who lost
+    // VIEW_CHANNEL access cannot edit old messages in that channel.
+    const editSpaceId = getChannelSpaceId(message.channelId);
+    if (
+      !editSpaceId
+      || !getMember(editSpaceId, request.userId)
+      || !hasPermission(request.userId, editSpaceId, PermissionBits.VIEW_CHANNEL, message.channelId)
+    ) {
+      return sendError(reply, 403, 'forbidden');
+    }
+
     // An edit that adds a mass mention needs the same permission as sending
     // one. Keeping the ones the message already has does not.
     const mentionSpaceId = getChannelSpaceId(message.channelId);
@@ -789,9 +801,16 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const isAuthor = message.userId === request.userId;
-    const canManageMessages = hasPermission(request.userId, spaceId, PermissionBits.MANAGE_MESSAGES, message.channelId);
+    const canViewChannel = hasPermission(request.userId, spaceId, PermissionBits.VIEW_CHANNEL, message.channelId);
+    const isActiveMember = Boolean(getMember(spaceId, request.userId));
+    const canManageMessages =
+      canViewChannel
+      && hasPermission(request.userId, spaceId, PermissionBits.MANAGE_MESSAGES, message.channelId);
 
-    if (!isAuthor && !canManageMessages) {
+    // Security (HIGH-S4, MED-2): moderators require VIEW_CHANNEL + MANAGE_MESSAGES;
+    // authors must still be active space members with VIEW_CHANNEL (or an instance admin
+    // via hasPermission ADMINISTRATOR).
+    if (!((isAuthor && isActiveMember && canViewChannel) || canManageMessages)) {
       return sendError(reply, 403, 'message_delete_forbidden');
     }
 

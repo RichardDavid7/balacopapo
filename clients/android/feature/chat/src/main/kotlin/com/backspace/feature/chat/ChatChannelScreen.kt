@@ -806,7 +806,13 @@ fun ChatChannelScreen(
                     }
                     IconButton(
                         onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(imgUrl))) }
+                            runCatching {
+                                val parsed = Uri.parse(imgUrl)
+                                val scheme = parsed.scheme?.lowercase()
+                                if (scheme == "https" || scheme == "http") {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                                }
+                            }
                         },
                         modifier = Modifier
                             .clip(CircleShape)
@@ -1423,7 +1429,11 @@ fun ChatChannelScreen(
                                 .clickable(enabled = !openUrl.isNullOrBlank()) {
                                     openUrl?.let { url ->
                                         runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            val parsed = Uri.parse(url)
+                                            val scheme = parsed.scheme?.lowercase()
+                                            if (scheme == "https" || scheme == "http") {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                                            }
                                         }
                                     }
                                 },
@@ -3174,9 +3184,13 @@ fun ChatChannelScreen(
                                                                             .fillMaxWidth()
                                                                             .clickable(enabled = fullUrl.isNotBlank()) {
                                                                                 runCatching {
-                                                                                    context.startActivity(
-                                                                                        Intent(Intent.ACTION_VIEW, Uri.parse(fullUrl)),
-                                                                                    )
+                                                                                    val parsed = Uri.parse(fullUrl)
+                                                                                    val scheme = parsed.scheme?.lowercase()
+                                                                                    if (scheme == "https" || scheme == "http") {
+                                                                                        context.startActivity(
+                                                                                            Intent(Intent.ACTION_VIEW, parsed),
+                                                                                        )
+                                                                                    }
                                                                                 }
                                                                             },
                                                                     ) {

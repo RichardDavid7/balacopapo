@@ -144,13 +144,13 @@ describe('dependency and workflow monotonic version floors', () => {
     const npmInstallLines = utilitiesWorkflow
       .split(/\r?\n/)
       .filter((line) => /\bnpm install\b/.test(line) && !line.trim().startsWith('#'));
-    expect(npmInstallLines.length).toBeGreaterThan(0);
-    for (const line of npmInstallLines) {
-      expect(
-        line,
-        'utilities-release.yml npm install must pass --legacy-peer-deps to avoid prism-media/opusscript ERESOLVE',
-      ).toContain('--legacy-peer-deps');
-    }
+    expect(
+      npmInstallLines,
+      'utilities-release.yml must not run unpinned npm install; use lockfile-pinned pnpm deploy --ignore-scripts',
+    ).toEqual([]);
+    expect(utilitiesWorkflow).toContain(
+      'pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts deploy',
+    );
   });
 
   it('enforces monotonic minimum version floors for critical JS dependencies and overrides', () => {

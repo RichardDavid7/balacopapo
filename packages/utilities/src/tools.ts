@@ -143,13 +143,56 @@ function run(cmd: string, args: string[]): Promise<void> {
   });
 }
 
-async function findFile(dir: string, name: string): Promise<string | null> {
+async function fetchExpectedFfmpegSha256(assetName: string): Promise<string | null> {
+  try {
+    const res = await fetchTrustedToolUrl('https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256', 20_000);
+    if (!res.ok) return null;
+    const text = await res.text();
+    for (const line of text.split(/\r?\n/)) {
+      const m = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+      if (m && path.basename(m[2]!.trim()) === assetName) {
+        return m[1]!.toLowerCase();
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function assertSafeTarMembers(archivePath: string): Promise<void> {
+  const listOut = await getCommandStdout('tar', ['-tf', archivePath]);
+  if (!listOut) {
+    throw new Error('Falha ao inspecionar membros do arquivo tar antes da extração');
+  }
+  for (const rawLine of listOut.split(/\r?\n/)) {
+    const member = rawLine.trim();
+    if (!member) continue;
+    const normalized = member.replace(/\\/g, '/');
+    if (
+      normalized.startsWith('/')
+      || /^[a-zA-Z]:/.test(normalized)
+      || normalized.split('/').some((seg) => seg === '..')
+    ) {
+      throw new Error(`Arquivo de pacote contém caminho inseguro: ${member}`);
+    }
+  }
+}
+
+async function findFile(dir: string, name: string, rootRealDir?: string): Promise<string | null> {
+  const realRoot = rootRealDir ?? (await fs.realpath(dir));
   for (const e of await fs.readdir(dir, { withFileTypes: true })) {
+    if (e.isSymbolicLink()) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      const hit = await findFile(full, name);
+      const hit = await findFile(full, name, realRoot);
       if (hit) return hit;
-    } else if (e.name === name) return full;
+    } else if (e.name === name) {
+      const realFull = await fs.realpath(full);
+      if (realFull === realRoot || realFull.startsWith(`${realRoot}${path.sep}`)) {
+        return realFull;
+      }
+    }
   }
   return null;
 }
@@ -344,9 +387,19 @@ export async function ensureTools(
     if (!(await works(ffmpegPath, ['-version']))) {
       log('Baixando ffmpeg (pode levar um tempo)...');
       const url = ffmpegAsset();
-      const archive = path.join(dir, path.basename(url));
+      const assetFile = path.basename(url);
+      const expectedSha256 = await fetchExpectedFfmpegSha256(assetFile);
+      if (!expectedSha256) {
+        throw new Error(`Checksum SHA-256 oficial do ffmpeg (${assetFile}) indisponível — abortando download`);
+      }
+      const archive = path.join(dir, assetFile);
       const tmp = path.join(dir, 'ffmpeg-extract');
-      await download(url, archive);
+      const actualSha256 = await download(url, archive);
+      if (actualSha256 !== expectedSha256) {
+        await fs.rm(archive, { force: true }).catch(() => undefined);
+        throw new Error(`Falha na verificação SHA-256 do ffmpeg (${assetFile})`);
+      }
+      await assertSafeTarMembers(archive);
       await fs.rm(tmp, { recursive: true, force: true });
       await fs.mkdir(tmp, { recursive: true });
       await run('tar', ['-xf', archive, '-C', tmp]);

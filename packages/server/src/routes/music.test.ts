@@ -25,6 +25,10 @@ let testDb: TestDb;
 let currentUserId = 'member';
 let mockRoomListenerCount = 4;
 
+vi.mock('dns', () => ({
+  default: { promises: { lookup: async () => [{ address: '93.184.216.34', family: 4 }] } },
+}));
+
 vi.mock('../db/index.js', () => ({
   getDb: () => testDb,
   getRawDb: () => sqlite,

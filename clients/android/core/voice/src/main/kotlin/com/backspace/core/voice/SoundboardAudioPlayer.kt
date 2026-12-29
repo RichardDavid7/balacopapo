@@ -43,12 +43,12 @@ class SoundboardAudioPlayer(
 
         if (cacheDir != null && (fullUrl.startsWith("https://") || fullUrl.startsWith("http://"))) {
             ioExecutor.execute {
-                val downloaded = downloadToCache(fullUrl, cachedFile)
-                val source = downloaded?.absolutePath ?: fullUrl
-                startPlayer(dataSource = source, volume = clampedVol)
+                // Security (MED-23): fail CLOSED if downloadToCache rejects a redirect
+                // or oversized (>5 MiB) payload — never fall back to passing `fullUrl`
+                // directly to MediaPlayer.setDataSource().
+                val downloaded = downloadToCache(fullUrl, cachedFile) ?: return@execute
+                startPlayer(dataSource = downloaded.absolutePath, volume = clampedVol)
             }
-        } else {
-            startPlayer(dataSource = fullUrl, volume = clampedVol)
         }
     }
 

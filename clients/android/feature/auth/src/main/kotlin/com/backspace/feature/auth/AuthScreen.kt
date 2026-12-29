@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,32 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/**
+ * Security (HIGH-A1): Tracks an active user-initiated OIDC sign-in flow in memory
+ * (5-minute TTL) so unsolicited deep-links (`balacopapo://auth/callback?oidc_ticket=...`)
+ * cannot hijack a logged-out Android app via Login CSRF.
+ */
+object OidcPendingFlowRegistry {
+    private const val FLOW_TTL_MS = 5L * 60L * 1000L
+
+    @Volatile
+    private var expiresAtMs: Long = 0L
+
+    fun markInitiated() {
+        expiresAtMs = System.currentTimeMillis() + FLOW_TTL_MS
+    }
+
+    fun clear() {
+        expiresAtMs = 0L
+    }
+
+    fun consumePendingIfActive(): Boolean {
+        val exp = expiresAtMs
+        expiresAtMs = 0L
+        return exp > System.currentTimeMillis()
+    }
+}
 
 @Composable
 fun AuthScreen(
@@ -85,12 +113,14 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var oidcHandoffActive by remember { mutableStateOf(false) }
+    var oidcUserCode by remember { mutableStateOf("") }
     var oidcHandoffJob by remember { mutableStateOf<Job?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
             oidcHandoffJob?.cancel()
             oidcHandoffJob = null
+            OidcPendingFlowRegistry.clear()
         }
     }
 
@@ -122,6 +152,8 @@ fun AuthScreen(
         oidcHandoffJob?.cancel()
         oidcHandoffJob = null
         oidcHandoffActive = false
+        oidcUserCode = ""
+        OidcPendingFlowRegistry.clear()
 
         isLoading = true
         errorMessage = null
@@ -224,11 +256,33 @@ fun AuthScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
+                            if (oidcUserCode.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Digite este código no navegador para confirmar:",
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                    Text(
+                                        text = oidcUserCode,
+                                        color = colors.textPrimary,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
                             OutlinedButton(
                                 onClick = {
                                     oidcHandoffJob?.cancel()
                                     oidcHandoffJob = null
                                     oidcHandoffActive = false
+                                    oidcUserCode = ""
+                                    OidcPendingFlowRegistry.clear()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -267,10 +321,14 @@ fun AuthScreen(
                                 val authUri = Uri.parse(
                                     "$normalized/api/auth/oidc/start?client=mobile&handoff=$encodedHandoff",
                                 )
+                                OidcPendingFlowRegistry.markInitiated()
+                                oidcUserCode = handoff.userCode.trim()
                                 val opened = runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, authUri))
                                 }
                                 if (opened.isFailure) {
+                                    OidcPendingFlowRegistry.clear()
+                                    oidcUserCode = ""
                                     errorMessage = opened.exceptionOrNull()?.message
                                         ?: "Não foi possível abrir o navegador"
                                     return@launch

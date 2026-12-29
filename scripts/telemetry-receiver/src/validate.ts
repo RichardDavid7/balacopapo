@@ -131,5 +131,26 @@ export function parsePing(text: string, receiverToday: string): ParseResult {
     g[field] = roundTwoSignificant(v);
   }
 
-  return { ok: true, ping: { instance: instance.toLowerCase(), day, schema, body: JSON.stringify(parsed) } };
+  // Security (MED-29): strip unknown top-level fields instead of persisting
+  // arbitrary attacker-supplied payloads verbatim into D1/exports.
+  const ALLOWED_TOP_LEVEL_KEYS = new Set([
+    'schema',
+    'instance',
+    'day',
+    'build',
+    'users',
+    'clients',
+    'content',
+    'features',
+    'runtime',
+    'installedAt',
+  ]);
+  const sanitized: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (ALLOWED_TOP_LEVEL_KEYS.has(k)) {
+      sanitized[k] = v;
+    }
+  }
+
+  return { ok: true, ping: { instance: instance.toLowerCase(), day, schema, body: JSON.stringify(sanitized) } };
 }

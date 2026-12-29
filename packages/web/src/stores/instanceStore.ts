@@ -769,8 +769,15 @@ export const useInstanceStore = create<InstanceState>((set, get) => ({
         credentialOrigin = credential.origin;
         finalUsername = `${bareUsername}@${trueHomeHost}`;
 
-        // 2a: Attempt registration with namespaced username
+        // 2a: Attempt registration with namespaced username (+ S2S attachProof when home peer supports it)
         let refusal: RemoteLoginReason | null = null;
+        let attachProofToken: string | undefined;
+        try {
+          const minted = await homeApi.auth.attachProof(targetHost);
+          if (minted?.token) attachProofToken = minted.token;
+        } catch {
+          // Best-effort: target may not be peered yet; server falls back to unbound registration.
+        }
         try {
           response = await tempClient.auth.register({
             username: finalUsername,
@@ -778,6 +785,7 @@ export const useInstanceStore = create<InstanceState>((set, get) => ({
             displayName: displayName || currentUser.displayName || undefined,
             homeInstance: trueHomeHost,
             homeUserId: trueHomeUserId,
+            ...(attachProofToken ? { attachProof: attachProofToken } : {}),
           });
         } catch (err) {
           // Already registered, or registration closed: fall through to login,

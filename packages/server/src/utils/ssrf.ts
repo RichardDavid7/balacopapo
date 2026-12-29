@@ -81,18 +81,36 @@ function materializeVerifiedUrl(validatedUrl: string): string {
  * time would close it but requires a custom dispatcher; the redirect re-check
  * here closes the practical, attacker-controlled bypass.
  */
+function stripSensitiveHeadersForCrossOrigin(headers: RequestInit['headers']): Headers | undefined {
+  if (!headers) return undefined;
+  const copy = new Headers(headers);
+  copy.delete('authorization');
+  copy.delete('proxy-authorization');
+  copy.delete('cookie');
+  return copy;
+}
+
 export async function safeFetch(url: string, init: RequestInit = {}): Promise<Response> {
   let currentUrl = url;
+  let currentInit: RequestInit = init;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await validateExternalUrl(currentUrl);
     const verifiedTarget = materializeVerifiedUrl(currentUrl);
-    const response = await fetch(verifiedTarget, { ...init, redirect: 'manual' });
+    const response = await fetch(verifiedTarget, { ...currentInit, redirect: 'manual' });
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (!location) return response; // 3xx without a target — hand back as-is
       // Resolve relative redirects against the current URL, then loop to re-validate.
-      currentUrl = new URL(location, verifiedTarget).toString();
+      const prevOrigin = new URL(verifiedTarget).origin;
+      const nextUrlObj = new URL(location, verifiedTarget);
+      if (nextUrlObj.origin !== prevOrigin && currentInit.headers) {
+        currentInit = {
+          ...currentInit,
+          headers: stripSensitiveHeadersForCrossOrigin(currentInit.headers),
+        };
+      }
+      currentUrl = nextUrlObj.toString();
       continue;
     }
 

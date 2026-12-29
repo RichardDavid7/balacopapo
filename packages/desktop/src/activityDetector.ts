@@ -264,6 +264,11 @@ function parseWinTasklistInfos(out: string): ProcessInfo[] {
  *   async `Get-Process -Id <pid>` fallback for newly launched/IPC processes.
  * - On POSIX: reads `/proc/<pid>/exe`.
  */
+function getAbsolutePowerShellExe(): string {
+  const sysRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  return path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 export async function resolveWinExeByPid(pid: number): Promise<string | null> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   if (process.platform !== 'win32') {
@@ -279,7 +284,7 @@ export async function resolveWinExeByPid(pid: number): Promise<string | null> {
 
   return new Promise((resolve) => {
     execFile(
-      'powershell.exe',
+      getAbsolutePowerShellExe(),
       [
         '-NoProfile',
         '-NonInteractive',
@@ -319,7 +324,7 @@ function triggerAsyncWinPathRefresh(): void {
   winPathRefreshInFlight = true;
   winLastPathRefreshMs = now;
   execFile(
-    'powershell.exe',
+    getAbsolutePowerShellExe(),
     [
       '-NoProfile',
       '-NonInteractive',

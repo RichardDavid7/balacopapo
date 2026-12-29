@@ -6,7 +6,22 @@ import { config } from '../config.js';
 import { hasPermission, computePermissions, isDmMember, PermissionBits } from '../utils/permissions.js';
 import type { LiveKitTokenRequest, LiveKitTokenResponse } from '@backspace/shared';
 import { getDb, schema } from '../db/index.js';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+
+const VALID_FEDERATED_ROOM_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function assertSafeFederatedRoomId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (
+    !VALID_FEDERATED_ROOM_ID_RE.test(trimmed)
+    || trimmed.startsWith('fed-dm-')
+    || trimmed.startsWith('dm-')
+    || trimmed.startsWith('space-')
+  ) {
+    throw new Error('Invalid federated room identifier');
+  }
+  return `fed-dm-${trimmed}`;
+}
 
 /**
  * Generate a LiveKit token for a federated call participant.
@@ -18,9 +33,10 @@ export async function generateFederatedCallToken(
   homeUserId: string,
   displayName: string,
 ): Promise<string> {
-  // Namespace federated DM rooms with `fed-dm-` so a malicious federatedId
-  // can never collide with a numeric space voice channelId on LiveKit.
-  const namespacedRoom = roomName.startsWith('fed-dm-') ? roomName : `fed-dm-${roomName}`;
+  // Security (HIGH-S8): always namespace federated DM rooms with `fed-dm-` and
+  // reject pre-prefixed or malformed IDs so a peer cannot collide with another
+  // federated DM or a space voice channel (`space-*`).
+  const namespacedRoom = assertSafeFederatedRoomId(roomName);
   const token = new AccessToken(config.livekit.apiKey!, config.livekit.apiSecret!, {
     identity: `${homeUserId}:${displayName}`,
     ttl: '5m',
@@ -64,6 +80,8 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
     let canSpeak = true;
     let canStream = true;
     let canSoundboard = true;
+    let canSubscribe = true;
+    let isSpaceMuted = false;
 
     if (dmChannelId && typeof dmChannelId === 'string') {
       // DM call token
@@ -79,7 +97,7 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
         .where(eq(schema.dmChannels.id, dmChannelId))
         .get();
 
-      roomName = channel?.federatedId ? `fed-dm-${channel.federatedId}` : `dm-${dmChannelId}`;
+      roomName = channel?.federatedId ? assertSafeFederatedRoomId(channel.federatedId) : `dm-${dmChannelId}`;
     } else if (channelId && typeof channelId === 'string') {
       // Space voice channel token
       const db = getDb();
@@ -103,7 +121,30 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       canSpeak = (perms & PermissionBits.SPEAK) !== 0n || (perms & PermissionBits.ADMINISTRATOR) !== 0n;
       canStream = (perms & PermissionBits.STREAM) !== 0n || (perms & PermissionBits.ADMINISTRATOR) !== 0n;
       canSoundboard = (perms & PermissionBits.USE_SOUNDBOARD) !== 0n || (perms & PermissionBits.ADMINISTRATOR) !== 0n;
-      roomName = channelId;
+
+      // Security (MED-4): enforce server-side voice restrictions (space mute/deafen)
+      // directly in the LiveKit token grants so a modified client cannot bypass them.
+      const restrictions = db
+        .select({ restrictionType: schema.voiceRestrictions.restrictionType })
+        .from(schema.voiceRestrictions)
+        .where(and(
+          eq(schema.voiceRestrictions.spaceId, spaceId),
+          eq(schema.voiceRestrictions.userId, request.userId),
+        ))
+        .all();
+      for (const r of restrictions) {
+        if (r.restrictionType === 'mute') {
+          isSpaceMuted = true;
+          canSpeak = false;
+        } else if (r.restrictionType === 'deafen') {
+          isSpaceMuted = true;
+          canSpeak = false;
+          canSubscribe = false;
+        }
+      }
+
+      // Security (HIGH-S8): namespace space voice rooms with `space-`
+      roomName = `space-${channelId}`;
     } else {
       return sendError(reply, 400, 'validation_failed');
     }
@@ -121,7 +162,7 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       ttl: '1h',
       // Server-signed, so peers can trust it: receivers drop soundboard clips
       // from participants whose token says `sb=0` (missing USE_SOUNDBOARD).
-      attributes: { sb: canSoundboard ? '1' : '0' },
+      attributes: { sb: canSoundboard && !isSpaceMuted ? '1' : '0' },
     });
 
     // Build canPublishSources based on permissions
@@ -139,7 +180,7 @@ export async function livekitRoutes(app: FastifyInstance): Promise<void> {
       roomJoin: true,
       canPublish: canSpeak || canStream,
       canPublishSources,
-      canSubscribe: true,
+      canSubscribe,
       canPublishData: true,
     });
 

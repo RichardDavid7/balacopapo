@@ -176,13 +176,13 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
     setImageDecodeFailed(false);
   }, [attachment.filename]);
 
-  const attUrl = attUrlOf(attachment.filename);
+  const attUrl = attachment.url ? attUrlOf(attachment.url) : attUrlOf(attachment.filename);
 
-  const thumbUrl = attachment.thumbnailFilename
-    ? attachment.thumbnailFilename.startsWith('http') || attachment.thumbnailFilename.startsWith('/')
-      ? attachment.thumbnailFilename
-      : `/api/uploads/${attachment.thumbnailFilename}`
-    : null;
+  const thumbUrl = attachment.thumbnailUrl
+    ? attUrlOf(attachment.thumbnailUrl)
+    : attachment.thumbnailFilename
+      ? attUrlOf(attachment.thumbnailFilename)
+      : null;
 
   const { mimetype, originalName, size } = attachment;
   const isJxl = mimetype === 'image/jxl' || originalName.toLowerCase().endsWith('.jxl');

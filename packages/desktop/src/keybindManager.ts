@@ -121,7 +121,7 @@ public static class BpKeywatch {
     if (parts.Length == 0 || parts[0] != "WATCH") return null;
     var seen = new bool[256];
     var list = new List<int>();
-    for (int i = 1; i < parts.Length && list.Count < 128; i++) {
+    for (int i = 1; i < parts.Length && list.Count < 16; i++) {
       int vk;
       var tok = parts[i];
       bool ok = tok.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -221,7 +221,30 @@ const ALLOWED_KEYBIND_ACTIONS = new Set([
 const SOUNDBOARD_ACTION_RE = /^soundboard:[A-Za-z0-9_-]{1,64}$/;
 const MAX_SOUNDBOARD_KEYBINDS = 8;
 const MAX_KEYS_PER_COMBO = 4;
-const MAX_WATCHED_NON_PANIC_VKS = 16;
+const MAX_WATCHED_NON_PANIC_VKS = 8;
+
+// Security (CRIT-6): never allow bare single-key digits/Enter/Backspace/Tab on
+// any action (prevents PIN/password-submit capture), and block bare letters on
+// every action except a single deduplicated `pushToTalk` key so normal PTT keys
+// (e.g. V/B) still work without allowing alphabet keylogging.
+const NEVER_SINGLE_KEY_HASHES = new Set<number>([
+  ...[
+    'Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9',
+    'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Numpad4', 'Numpad5', 'Numpad6', 'Numpad7', 'Numpad8', 'Numpad9',
+    'Enter', 'NumpadEnter', 'Backspace', 'Tab',
+  ].map((code) => djb2(code)),
+]);
+const SINGLE_LETTER_KEY_HASHES = new Set<number>([
+  ...[
+    'KeyA', 'KeyB', 'KeyC', 'KeyD', 'KeyE', 'KeyF', 'KeyG', 'KeyH', 'KeyI', 'KeyJ', 'KeyK', 'KeyL', 'KeyM',
+    'KeyN', 'KeyO', 'KeyP', 'KeyQ', 'KeyR', 'KeyS', 'KeyT', 'KeyU', 'KeyV', 'KeyW', 'KeyX', 'KeyY', 'KeyZ',
+  ].map((code) => djb2(code)),
+]);
+
+function getAbsolutePowerShellExe(): string {
+  const sysRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  return join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
 
 function sanitizeKeybinds(raw: unknown): KeybindConfig[] {
   if (!Array.isArray(raw)) return [];
@@ -250,6 +273,12 @@ function sanitizeKeybinds(raw: unknown): KeybindConfig[] {
         ? kb.mouseButton
         : undefined;
     if (keys.length === 0 && mouseButton === undefined) continue;
+    // Security (CRIT-6): reject single-key bindings on digits, Enter, Backspace,
+    // or Tab everywhere, and reject bare letters on non-PTT actions.
+    if (keys.length === 1 && mouseButton === undefined) {
+      if (NEVER_SINGLE_KEY_HASHES.has(keys[0]!)) continue;
+      if (kb.actionId !== 'pushToTalk' && SINGLE_LETTER_KEY_HASHES.has(keys[0]!)) continue;
+    }
 
     seen.add(kb.actionId);
     out.push({ actionId: kb.actionId, keys, ...(mouseButton !== undefined ? { mouseButton } : {}) });
@@ -404,7 +433,7 @@ export class KeybindManager {
       } else {
         const encoded = Buffer.from(WIN32_KEYWATCH_PS_SCRIPT, 'utf16le').toString('base64');
         child = this.spawnFn(
-          'powershell.exe',
+          getAbsolutePowerShellExe(),
           ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
           { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
         );
@@ -608,9 +637,27 @@ export class KeybindManager {
     return systemPreferences.isTrustedAccessibilityClient(false);
   }
 
+  private computeWatchedKeyHashes(): Set<number> {
+    const allowed = new Set<number>([...PANIC_CTRL_HASHES, ...PANIC_ALT_HASHES, PANIC_ESCAPE_HASH]);
+    let nonPanicCount = 0;
+    for (const kb of this.keybinds) {
+      for (const h of kb.keys) {
+        if (!allowed.has(h)) {
+          if (nonPanicCount >= MAX_WATCHED_NON_PANIC_VKS) break;
+          allowed.add(h);
+          nonPanicCount += 1;
+        }
+      }
+    }
+    return allowed;
+  }
+
   private onKeyDown(e: UiohookKeyboardEvent): void {
     const hash = UIOHOOK_TO_HASH.get(e.keycode);
     if (hash === undefined) return; // unmapped key — ignore
+    // Security (CRIT-6): enforce the exact same watched-key cap on Linux X11 / macOS
+    // as on Windows so uiohook-napi never acts as an unbounded OS keylogger.
+    if (!this.computeWatchedKeyHashes().has(hash)) return;
     this.pressedKeys.add(hash);
     this.evaluateKeybinds();
   }
@@ -618,6 +665,7 @@ export class KeybindManager {
   private onKeyUp(e: UiohookKeyboardEvent): void {
     const hash = UIOHOOK_TO_HASH.get(e.keycode);
     if (hash === undefined) return;
+    if (!this.pressedKeys.has(hash)) return;
     this.pressedKeys.delete(hash);
     this.checkReleases();
   }

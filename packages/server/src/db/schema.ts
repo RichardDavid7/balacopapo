@@ -462,7 +462,7 @@ export const instanceSettings = sqliteTable('instance_settings', {
   federationRelayEnabled: integer('federation_relay_enabled').notNull().default(1),
   federationRelayTtlDays: integer('federation_relay_ttl_days').notNull().default(30),
   defaultAutoRotateIntervalDays: integer('default_auto_rotate_interval_days').notNull().default(90),
-  autoAcceptPeering: integer('auto_accept_peering').notNull().default(1),
+  autoAcceptPeering: integer('auto_accept_peering').notNull().default(0),
   /** null = never asked, 0 = off, 1 = on. */
   telemetryEnabled: integer('telemetry_enabled'),
   /** Random UUID, minted on the first off-to-on transition and kept through off. Never the federation instance_id. */

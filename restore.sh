@@ -24,9 +24,9 @@ if [[ $# -eq 0 ]]; then
     exit 0
   fi
   echo "Available snapshots (newest first):"
-  for f in $(ls -1t "$BACKUP_DIR"/*.db); do
+  while IFS= read -r -d '' f; do
     printf "  %s  (%s)\n" "$(basename "$f")" "$(du -h "$f" | cut -f1)"
-  done
+  done < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.db' -printf '%T@ %p\0' | sort -z -rn | sed -z 's/^[^ ]* //')
   echo ""
   echo "Restore with: ./restore.sh <snapshot-filename>"
   exit 0
@@ -53,13 +53,16 @@ docker compose stop backspace
 # (youruser is in the docker group on both boxes — no sudo prompt.)
 TS="$(date -u +%Y%m%dT%H%M%S)"
 echo "[2/3] Swapping DB inside a root container (pre-restore copy + WAL clear + install)..."
-docker run --rm -v "$(pwd)/data:/data" alpine sh -c '
+docker run --rm -v "$(pwd)/data:/data" alpine:3.21 sh -c '
   set -e
+  umask 077
   if [ -f /data/backspace.db ]; then
     cp /data/backspace.db "/data/backups/backspace-$1-pre-restore.db"
+    chmod 600 "/data/backups/backspace-$1-pre-restore.db"
   fi
   rm -f /data/backspace.db-wal /data/backspace.db-shm
   cp "/data/backups/$2" /data/backspace.db
+  chmod 600 /data/backspace.db
 ' sh "$TS" "$SNAP_NAME"
 
 echo "[3/3] Starting backspace container..."

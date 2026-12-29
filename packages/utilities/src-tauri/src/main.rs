@@ -390,8 +390,52 @@ fn rollback_all(swapped: &[SwappedDir]) {
     }
 }
 
+fn dir_contains_symlink(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return true;
+        };
+        if meta.file_type().is_symlink() {
+            return true;
+        }
+        if meta.is_dir() && dir_contains_symlink(&path) {
+            return true;
+        }
+    }
+    false
+}
+
 fn verify_update_manifest(raw: &str, default_exe_name: Option<&str>) -> Option<(PathBuf, PathBuf)> {
-    let extracted_dir = PathBuf::from(extract_json_string_field(raw, "extractedDir")?);
+    let raw_extracted = PathBuf::from(extract_json_string_field(raw, "extractedDir")?);
+    let canonical_extracted = fs::canonicalize(&raw_extracted).ok()?;
+
+    // Security (MED-20): enforce canonical containment of `extractedDir` inside
+    // `<app_data_dir>/updates` (or `<exe_dir>/updates`) so a tampered manifest
+    // cannot point at arbitrary filesystem directories.
+    let mut allowed_roots: Vec<PathBuf> = Vec::new();
+    if let Some(data_dir) = app_data_dir() {
+        if let Ok(canon) = fs::canonicalize(data_dir.join("updates")) {
+            allowed_roots.push(canon);
+        }
+    }
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(exe_dir) = cur_exe.parent() {
+            if let Ok(canon) = fs::canonicalize(exe_dir.join("updates")) {
+                allowed_roots.push(canon);
+            }
+        }
+    }
+    if !allowed_roots.is_empty()
+        && !allowed_roots
+            .iter()
+            .any(|root| canonical_extracted.starts_with(root) && canonical_extracted != *root)
+    {
+        return None;
+    }
 
     let exe_name = match extract_json_string_field(raw, "exeName") {
         Some(name) if is_safe_single_filename(&name) => name,
@@ -408,13 +452,35 @@ fn verify_update_manifest(raw: &str, default_exe_name: Option<&str>) -> Option<(
         return None;
     }
 
-    let staged_exe = extracted_dir.join(&exe_name);
-    let staged_bytes = fs::read(&staged_exe).ok()?;
+    let staged_exe = canonical_extracted.join(&exe_name);
+    let exe_meta = fs::symlink_metadata(&staged_exe).ok()?;
+    if exe_meta.file_type().is_symlink() || !exe_meta.is_file() {
+        return None;
+    }
+    let canonical_exe = fs::canonicalize(&staged_exe).ok()?;
+    if !canonical_exe.starts_with(&canonical_extracted) {
+        return None;
+    }
+    let staged_bytes = fs::read(&canonical_exe).ok()?;
     if !has_valid_executable_magic(&staged_bytes) || sha256_hex(&staged_bytes) != expected_lower {
         return None;
     }
 
-    Some((extracted_dir, staged_exe))
+    // Reject symlinks inside staged `app/` and `runtime/` trees before swapping,
+    // and verify `app/dist/index.js` exists as a regular file inside `app/`.
+    let staged_app = canonical_extracted.join("app");
+    if staged_app.exists() {
+        let app_entry = staged_app.join("dist").join("index.js");
+        if dir_contains_symlink(&staged_app) || !app_entry.is_file() {
+            return None;
+        }
+    }
+    let staged_runtime = canonical_extracted.join("runtime");
+    if staged_runtime.exists() && dir_contains_symlink(&staged_runtime) {
+        return None;
+    }
+
+    Some((canonical_extracted, canonical_exe))
 }
 
 fn app_data_dir() -> Option<PathBuf> {

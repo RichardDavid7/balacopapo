@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { FederationMessageTarget, FederationRelayAttachment, FederationRelayEvent, FederationSyncResponse } from '@backspace/shared';
 import { getDb, getRawDb, schema } from '../../../db/index.js';
 import { getOurOrigin, normalizeOriginForCompare } from '../../../utils/federationAuth.js';
+import { signedUploadPath } from '../../../utils/uploadAccess.js';
 import { buildRelayPayload, dmMessageFederationRef, dmMessageMutationTarget, dmReplyRefForRelay, getDmParticipants } from '../../../utils/federationOutbox.js';
 
 /**
@@ -550,7 +551,7 @@ function serializeMessageRow(row: MutationLogRow, type: 'create' | 'update'): Fe
       duration: a.duration ?? undefined,
       playable: a.playable ?? null,
       thumbnailFilename: a.thumbnailFilename ?? undefined,
-      sourceUrl: `${localOrigin}/api/uploads/${a.filename}`,
+      sourceUrl: `${localOrigin}${signedUploadPath(a.filename)}`,
     }));
 
   // A group carries its federatedId so the peer finds the conversation by it

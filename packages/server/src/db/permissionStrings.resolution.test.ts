@@ -178,7 +178,8 @@ describe('normalizeStoredPermissions and permission resolution', () => {
     expect(p['negative/space']).toBe(permissionsToString(ALL_PERMISSIONS));
     expect(p['outsider/general']).toBe('0');
     expect(p['plain/general']).toBe(permissionsToString(VIEW | SEND | CONNECT));
-    expect(p['plain/staff']).toBe(permissionsToString(SEND | CONNECT));
+    // Security (HIGH-S4): denying VIEW_CHANNEL zeroes channel-dependent bits (SEND, CONNECT).
+    expect(p['plain/staff']).toBe('0');
     expect(p['mod/staff']).toBe(permissionsToString(VIEW | CONNECT | MANAGE | SPEAK));
     expect(p['legacy/staff']).toBe(permissionsToString(VIEW | SEND | CONNECT | REACT));
     expect(p['legacy/general']).toBe(permissionsToString(VIEW | SEND | CONNECT | MANAGE));

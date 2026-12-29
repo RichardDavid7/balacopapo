@@ -56,14 +56,17 @@ export async function assertPeerOriginAllowed(origin: string, trust: OriginTrust
   // not accept them.
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
 
-  let address: string;
+  let addresses: string[];
   try {
-    address = (await dns.promises.lookup(hostname)).address;
+    const raw = await dns.promises.lookup(hostname, { all: true }) as
+      | Array<{ address: string }>
+      | { address: string };
+    addresses = Array.isArray(raw) ? raw.map((r) => r.address) : [raw.address];
   } catch {
     throw new Error(`Peer origin did not resolve: ${parsed.origin}`);
   }
 
-  if (classifyAddress(address) !== 'public') {
+  if (addresses.length === 0 || addresses.some((address) => classifyAddress(address) !== 'public')) {
     throw new Error(`Peer origin is not reachable on the public internet: ${parsed.origin}`);
   }
 }

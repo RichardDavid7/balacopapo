@@ -626,7 +626,9 @@ export interface Attachment {
   originalName: string;
   mimetype: string;
   size: number;
+  url?: string | null;
   thumbnailFilename?: string | null;
+  thumbnailUrl?: string | null;
   width?: number | null;
   height?: number | null;
   duration?: number | null;
@@ -1015,6 +1017,7 @@ export interface RegisterRequest {
   avatarColor?: string;
   homeInstance?: string;
   homeUserId?: string;
+  attachProof?: string;
   inviteToken?: string;
 }
 

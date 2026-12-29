@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from '../db/schema.js';
 import { setWorkerId } from '../utils/snowflake.js';
-import { buildFederationHeaders } from '../utils/federationAuth.js';
+import { buildFederationHeaders, verifySignature } from '../utils/federationAuth.js';
 import { remotePeerStub, jsonResponse } from '../testing/remotePeerStub.js';
 
 setWorkerId(1);
@@ -45,7 +45,7 @@ let testDb: TestDb;
 // about peering state, not address policy (see federationFetch.test.ts for
 // that), so the resolver answers with a public address.
 vi.mock('dns', () => ({
-  default: { promises: { lookup: async () => ({ address: '93.184.216.34', family: 4 }) } },
+  default: { promises: { lookup: async () => [{ address: '93.184.216.34', family: 4 }] } },
 }));
 
 vi.mock('../db/index.js', () => ({
@@ -108,6 +108,54 @@ async function buildApp(): Promise<FastifyInstance> {
   return app;
 }
 
+const KNOWN_TEST_SECRETS = [
+  'a'.repeat(64),
+  'b'.repeat(64),
+  'c'.repeat(64),
+  'd'.repeat(64),
+  '1'.repeat(64),
+  '2'.repeat(64),
+  'e'.repeat(64),
+  'f'.repeat(64),
+  '9'.repeat(64),
+  '8'.repeat(64),
+  '3'.repeat(64),
+  '4'.repeat(64),
+  '5'.repeat(64),
+  '6'.repeat(64),
+  '7'.repeat(64),
+  '61747461636b65722d7365637265740000000000000000000000000000000000',
+  '5331000000000000000000000000000000000000000000000000000000000000',
+  '5330000000000000000000000000000000000000000000000000000000000000',
+  '53312d6f74686572000000000000000000000000000000000000000000000000',
+  '74686569722d6f6c642d73656372657400000000000000000000000000000000',
+  '53312d646966666572656e740000000000000000000000000000000000000000',
+  '6578697374696e672d7365637265740000000000000000000000000000000000',
+];
+
+function stubInboundEpochProof(instanceId = 'remote-epoch'): void {
+  vi.stubGlobal('fetch', (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith('/api/federation/epoch')) {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      const sig = String(h['X-Federation-Signature'] ?? h['x-federation-signature'] ?? '').replace(/^sha256=/, '');
+      const ts = Number(h['X-Federation-Timestamp'] ?? h['x-federation-timestamp']);
+      const nonce = h['X-Federation-Nonce'] ?? h['x-federation-nonce'] ?? null;
+      const bodyStr = String(init?.body ?? '{}');
+      const matched = KNOWN_TEST_SECRETS.find((s) => verifySignature(bodyStr, sig, s, ts, nonce));
+      if (matched) {
+        const respBody = JSON.stringify({ instanceId });
+        return new Response(respBody, {
+          status: 200,
+          headers: buildFederationHeaders(respBody, matched, new URL(u).origin),
+        });
+      }
+      return new Response(JSON.stringify({ error: 'Invalid signature' }), { status: 401 });
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  }) as typeof globalThis.fetch);
+}
+
 describe('POST /api/federation/peer/accept — instance_name persistence', () => {
   let app: FastifyInstance;
 
@@ -116,7 +164,12 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
     seedInstanceSettings('Local Backspace');
+    stubInboundEpochProof();
     app = await buildApp();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('writes instance_name when creating a new peer (autoAccept=1, no existing row)', async () => {
@@ -125,7 +178,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote Backspace',
       },
     });
@@ -142,7 +195,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     testDb.insert(schema.federationPeers).values({
       id: 'peer-pending',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'pending',
       createdAt: Date.now(),
     }).run();
@@ -152,7 +205,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceName: 'Remote Backspace',
       },
     });
@@ -168,7 +221,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     testDb.insert(schema.federationPeers).values({
       id: 'peer-await',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'awaiting_approval',
       createdAt: Date.now(),
     }).run();
@@ -178,7 +231,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceName: 'Remote Backspace',
       },
     });
@@ -194,7 +247,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     testDb.insert(schema.federationPeers).values({
       id: 'peer-rejected',
       origin: 'https://remote.example',
-      hmacSecret: 'old-secret',
+      hmacSecret: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
       status: 'rejected',
       createdAt: Date.now(),
     }).run();
@@ -204,7 +257,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'new-secret',
+        hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         instanceName: 'Remote Backspace',
       },
     });
@@ -220,7 +273,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active',
       origin: 'https://remote.example',
-      hmacSecret: 'existing-secret',
+      hmacSecret: '6578697374696e672d7365637265740000000000000000000000000000000000',
       status: 'active',
       instanceName: 'Original Name',
       createdAt: Date.now(),
@@ -231,7 +284,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'attacker-secret',
+        hmacSecret: '61747461636b65722d7365637265740000000000000000000000000000000000',
         instanceName: 'Attacker Name',
       },
     });
@@ -242,7 +295,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.id, 'peer-active')).get();
     expect(row?.instanceName).toBe('Original Name');
-    expect(row?.hmacSecret).toBe('existing-secret');
+    expect(row?.hmacSecret).toBe('6578697374696e672d7365637265740000000000000000000000000000000000');
   });
 
   it('writes null instance_name when body omits the field', async () => {
@@ -251,7 +304,7 @@ describe('POST /api/federation/peer/accept — instance_name persistence', () =>
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       },
     });
 
@@ -270,7 +323,12 @@ describe('POST /api/federation/peer/accept — response body carries instanceNam
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
     seedInstanceSettings('Local Backspace');
+    stubInboundEpochProof();
     app = await buildApp();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('returns our own instanceName in the response body on new-peer accept', async () => {
@@ -279,7 +337,7 @@ describe('POST /api/federation/peer/accept — response body carries instanceNam
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote Backspace',
       },
     });
@@ -294,7 +352,7 @@ describe('POST /api/federation/peer/accept — response body carries instanceNam
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active',
       origin: 'https://remote.example',
-      hmacSecret: 'existing-secret',
+      hmacSecret: '6578697374696e672d7365637265740000000000000000000000000000000000',
       status: 'active',
       instanceName: 'Original Name',
       createdAt: Date.now(),
@@ -305,7 +363,7 @@ describe('POST /api/federation/peer/accept — response body carries instanceNam
       url: '/api/federation/peer/accept',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         instanceName: 'Remote Backspace',
       },
     });
@@ -317,15 +375,38 @@ describe('POST /api/federation/peer/accept — response body carries instanceNam
     expect(body.instanceName).toBe('Local Backspace');
   });
 
-  it('returns instanceName: null when instanceSettings table is empty', async () => {
+  it('returns instanceName: null when instanceSettings table is empty (and fails closed to 202 unless admin-initiated)', async () => {
     testDb.delete(schema.instanceSettings).run();
+
+    // CRIT-2: absent instanceSettings fails closed to manual approval (202) for unapproved origins
+    const unapproved = await app.inject({
+      method: 'POST',
+      url: '/api/federation/peer/accept',
+      remoteAddress: '10.0.9.1',
+      payload: {
+        sourceOrigin: 'https://unapproved-empty.example',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+    });
+    expect(unapproved.statusCode).toBe(202);
+
+    // An admin-initiated pending peer still accepts and returns instanceName: null
+    testDb.insert(schema.federationPeers).values({
+      id: 'peer-empty-settings',
+      origin: 'https://remote.example',
+      hmacSecret: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      status: 'pending',
+      initiatedBy: 'admin',
+      createdAt: Date.now(),
+    }).run();
 
     const response = await app.inject({
       method: 'POST',
       url: '/api/federation/peer/accept',
+      remoteAddress: '10.0.9.2',
       payload: {
         sourceOrigin: 'https://remote.example',
-        hmacSecret: 'remote-secret',
+        hmacSecret: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       },
     });
 
@@ -343,14 +424,20 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
     seedInstanceSettings('Local Backspace');
+    // HIGH-S7: probeEpoch must confirm a definitive reset (here returning a signed new epoch)
+    stubInboundEpochProof('epoch-B-new-incarnation');
     app = await buildApp();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('returns 409 PEER_EXISTS_RESET_REQUIRED and keeps S0 when an active peer receives a different secret (matching epoch)', async () => {
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active',
       origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'active',
       peerInstanceId: 'epoch-A',
       instanceName: 'Caller',
@@ -363,7 +450,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       remoteAddress: '10.0.1.1', // isolate rate-limit bucket (endpoint is IP-keyed)
       payload: {
         sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-different',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
         instanceId: 'epoch-A', // same epoch → no reset, pure idempotent refusal
       },
     });
@@ -385,7 +472,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     // Anti-hijack: stored secret unchanged, status unchanged (same epoch).
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.id, 'peer-active')).get();
-    expect(row?.hmacSecret).toBe('S0');
+    expect(row?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
     expect(row?.status).toBe('active');
   });
 
@@ -393,7 +480,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active',
       origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'active',
       peerInstanceId: 'epoch-A',
       createdAt: Date.now(),
@@ -405,7 +492,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       remoteAddress: '10.0.1.2', // isolate rate-limit bucket (endpoint is IP-keyed)
       payload: {
         sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-different',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
         // no instanceId → epoch-mismatch guard cannot fire
       },
     });
@@ -416,7 +503,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
 
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.id, 'peer-active')).get();
-    expect(row?.hmacSecret).toBe('S0');
+    expect(row?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
     expect(row?.status).toBe('active');
   });
 
@@ -424,7 +511,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active',
       origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'active',
       peerInstanceId: 'epoch-A',
       createdAt: Date.now(),
@@ -436,7 +523,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       remoteAddress: '10.0.1.3', // isolate rate-limit bucket (endpoint is IP-keyed)
       payload: {
         sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-different',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
         instanceId: 'epoch-B-new-incarnation', // differs from stored epoch-A
       },
     });
@@ -453,14 +540,14 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     expect(row?.statusReason).toBe('peer_reset_detected');
     expect(row?.observedPeerInstanceId).toBe('epoch-B-new-incarnation');
     expect(row?.peerInstanceId).toBe('epoch-A');
-    expect(row?.hmacSecret).toBe('S0');
+    expect(row?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
   });
 
   it('existing unreachable peer: same 409 refusal, secret unchanged (an established peering is not re-keyed unauthenticated)', async () => {
     testDb.insert(schema.federationPeers).values({
       id: 'peer-unreachable',
       origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'unreachable',
       peerInstanceId: 'epoch-A',
       createdAt: Date.now(),
@@ -472,7 +559,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       remoteAddress: '10.0.1.5',
       payload: {
         sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-other',
+        hmacSecret: '53312d6f74686572000000000000000000000000000000000000000000000000',
         instanceId: 'epoch-A',
       },
     });
@@ -480,7 +567,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     expect(response.statusCode).toBe(409);
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.id, 'peer-unreachable')).get();
-    expect(row?.hmacSecret).toBe('S0');
+    expect(row?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
     expect(row?.status).toBe('unreachable');
   });
 
@@ -488,8 +575,8 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     testDb.update(schema.instanceSettings).set({ autoAcceptPeering: 0 }).run();
     testDb.insert(schema.federationPeers).values({
       id: 'peer-active-gated',
-      origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      origin: 'https://caller-gated.example',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'active',
       peerInstanceId: 'epoch-A',
       createdAt: Date.now(),
@@ -500,8 +587,8 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       url: '/api/federation/peer/accept',
       remoteAddress: '10.0.1.6',
       payload: {
-        sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-different',
+        sourceOrigin: 'https://caller-gated.example',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
         instanceId: 'epoch-B-new-incarnation',
       },
     });
@@ -515,11 +602,40 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
     expect(queued).toHaveLength(0);
   });
 
+  it('HIGH-S7: unauthenticated mismatch does NOT mark active peer reset when live epoch probe fails (unknown)', async () => {
+    vi.stubGlobal('fetch', (async () => new Response('upstream error', { status: 503 })) as typeof globalThis.fetch);
+    testDb.insert(schema.federationPeers).values({
+      id: 'peer-active-transient',
+      origin: 'https://caller-transient.example',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
+      status: 'active',
+      peerInstanceId: 'epoch-A',
+      createdAt: Date.now(),
+    }).run();
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/federation/peer/accept',
+      remoteAddress: '10.0.1.9',
+      payload: {
+        sourceOrigin: 'https://caller-transient.example',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
+        instanceId: 'epoch-spoofed',
+      },
+    });
+
+    expect(response.statusCode).toBe(409);
+    const row = testDb.select().from(schema.federationPeers)
+      .where(eq(schema.federationPeers.id, 'peer-active-transient')).get();
+    expect(row?.status).toBe('active');
+    expect(row?.statusReason).toBeNull();
+  });
+
   it('existing needs_attention peer: same 409 refusal, secret unchanged', async () => {
     testDb.insert(schema.federationPeers).values({
       id: 'peer-na',
       origin: 'https://caller.example',
-      hmacSecret: 'S0',
+      hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000',
       status: 'needs_attention',
       statusReason: 'peer_reset_detected',
       peerInstanceId: 'epoch-A',
@@ -532,7 +648,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
       remoteAddress: '10.0.1.4', // isolate rate-limit bucket (endpoint is IP-keyed)
       payload: {
         sourceOrigin: 'https://caller.example',
-        hmacSecret: 'S1-different',
+        hmacSecret: '53312d646966666572656e740000000000000000000000000000000000000000',
         instanceId: 'epoch-A',
       },
     });
@@ -543,7 +659,7 @@ describe('POST /api/federation/peer/accept — BUG-1a: honest 409 refusal for ex
 
     const row = testDb.select().from(schema.federationPeers)
       .where(eq(schema.federationPeers.id, 'peer-na')).get();
-    expect(row?.hmacSecret).toBe('S0');
+    expect(row?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
     expect(row?.status).toBe('needs_attention');
   });
 });
@@ -617,7 +733,7 @@ describe('POST /api/federation/approval-requests/:id/approve — persists remote
       id,
       origin: 'https://remote.example',
       instanceName: 'Stale Name',
-      hmacSecret: 'their-old-secret',
+      hmacSecret: '74686569722d6f6c642d73656372657400000000000000000000000000000000',
       requestedAt: Date.now(),
       expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
     }).run();
@@ -667,13 +783,18 @@ describe('POST /api/federation/peer/accept: the answer follows the row state (#3
     sqlite = new Database(':memory:');
     testDb = drizzle(sqlite, { schema });
     applyMigrations(sqlite);
+    stubInboundEpochProof();
     seedInstanceSettings('Local Backspace');
     app = await buildApp();
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   function seedRow(values: Partial<typeof schema.federationPeers.$inferInsert>): void {
     testDb.insert(schema.federationPeers).values({
-      id: 'row', origin: 'https://caller.example', hmacSecret: 'S0', status: 'pending', createdAt: Date.now(), ...values,
+      id: 'row', origin: 'https://caller.example', hmacSecret: '5330000000000000000000000000000000000000000000000000000000000000', status: 'pending', createdAt: Date.now(), ...values,
     }).run();
   }
 
@@ -686,7 +807,7 @@ describe('POST /api/federation/peer/accept: the answer follows the row state (#3
       method: 'POST',
       url: '/api/federation/peer/accept',
       remoteAddress,
-      payload: { sourceOrigin: origin, hmacSecret: 'S1', instanceId: 'epoch-caller' },
+      payload: { sourceOrigin: origin, hmacSecret: '5331000000000000000000000000000000000000000000000000000000000000', instanceId: 'epoch-caller' },
     });
     return { status: response.statusCode, body: response.json() as Record<string, unknown> };
   }
@@ -725,7 +846,7 @@ describe('POST /api/federation/peer/accept: the answer follows the row state (#3
     const { status } = await handshake('10.0.2.4');
     expect(status).toBe(200);
     expect(row()?.status).toBe('active');
-    expect(row()?.hmacSecret).toBe('S1');
+    expect(row()?.hmacSecret).toBe('5331000000000000000000000000000000000000000000000000000000000000');
     expect(row()?.statusReason).toBeNull();
   });
 
@@ -752,9 +873,33 @@ describe('POST /api/federation/peer/accept: the answer follows the row state (#3
       const { status, body } = await handshake('10.0.2.7', 'https://zzz-caller.example');
       expect(status).toBe(409);
       expect(body.code).toBe('PEER_HANDSHAKE_IN_PROGRESS');
-      expect(row()?.hmacSecret).toBe('S0');
+      expect(row()?.hmacSecret).toBe('5330000000000000000000000000000000000000000000000000000000000000');
     } finally {
       releaseAdminHandshake('https://zzz-caller.example');
     }
+  });
+
+  it('CRIT-2: rejects short/non-hex hmacSecret (400) and refuses unverified spoofed sourceOrigin (403)', async () => {
+    const shortRes = await app.inject({
+      method: 'POST',
+      url: '/api/federation/peer/accept',
+      remoteAddress: '10.0.2.8',
+      payload: { sourceOrigin: 'https://spoof.example', hmacSecret: 'short-secret' },
+    });
+    expect(shortRes.statusCode).toBe(400);
+
+    // Unrecognized secret: real sourceOrigin fails the signed /epoch callback
+    vi.stubGlobal('fetch', (async () => new Response('unauthorized', { status: 401 })) as typeof globalThis.fetch);
+    const spoofRes = await app.inject({
+      method: 'POST',
+      url: '/api/federation/peer/accept',
+      remoteAddress: '10.0.2.9',
+      payload: { sourceOrigin: 'https://spoof.example', hmacSecret: 'f'.repeat(64) },
+    });
+    expect(spoofRes.statusCode).toBe(403);
+    expect((spoofRes.json() as { code?: string }).code).toBe('PEER_ORIGIN_VERIFICATION_FAILED');
+    const created = testDb.select().from(schema.federationPeers)
+      .where(eq(schema.federationPeers.origin, 'https://spoof.example')).get();
+    expect(created).toBeUndefined();
   });
 });

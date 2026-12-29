@@ -1210,7 +1210,7 @@ async function soapContentDirectoryRequest(
     SOAP_TIMEOUT_MS,
   );
 
-  const responseXml = await response.text();
+  const responseXml = await readBoundedResponseText(response);
   if (!response.ok) {
     const errDesc = extractTagContent(responseXml, 'errorDescription')
       ?? extractTagContent(responseXml, 'faultstring');

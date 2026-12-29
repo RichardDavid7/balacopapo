@@ -754,11 +754,29 @@ export class RemoteInputInjector {
     return false;
   }
 
+  private isBlockedOsShortcutDown(code: string): boolean {
+    const hasMeta = this.heldKeys.has('MetaLeft') || this.heldKeys.has('MetaRight');
+    const hasAlt = this.heldKeys.has('AltLeft') || this.heldKeys.has('AltRight');
+    const hasCtrl = this.heldKeys.has('ControlLeft') || this.heldKeys.has('ControlRight');
+    const hasShift = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
+
+    // Security (HIGH-W2): block OS-escape / privilege-elevation shortcuts
+    // (Win+R, Win+X, Win+L, Alt+Tab, Alt+F4, Ctrl+Shift+Esc, Ctrl+Alt+Del).
+    if (hasMeta && (code === 'KeyR' || code === 'KeyX' || code === 'KeyL')) return true;
+    if (hasAlt && (code === 'Tab' || code === 'F4' || code === 'Escape')) return true;
+    if (hasCtrl && hasShift && code === 'Escape') return true;
+    if (hasCtrl && hasAlt && (code === 'Delete' || code === 'Escape')) return true;
+    return false;
+  }
+
   injectKey(event: RemoteKeyInputEvent): boolean {
     if (!this.armed) return false;
     if (!event.code || event.code.length > 64) return false;
 
     const isDown = event.action === 'down';
+    if (isDown && this.isBlockedOsShortcutDown(event.code)) {
+      return false;
+    }
     if (isDown) this.heldKeys.add(event.code);
     else this.heldKeys.delete(event.code);
 
@@ -1039,8 +1057,15 @@ export class RemoteInputInjector {
       }
 
       const encoded = Buffer.from(WIN32_HELPER_SCRIPT, 'utf16le').toString('base64');
-      const child = this.spawnFn(
+      const psExe = path.join(
+        process.env.SystemRoot || process.env.windir || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
         'powershell.exe',
+      );
+      const child = this.spawnFn(
+        psExe,
         ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
         { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] },
       );
