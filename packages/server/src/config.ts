@@ -259,8 +259,8 @@ export const config = {
     installChannel: envOptional('BACKSPACE_INSTALL_CHANNEL'),
   },
   telemetry: {
-    /** Receiver base URL for the opt-in daily ping. Tests and a future move override it. */
-    endpoint: envOptional('TELEMETRY_ENDPOINT') ?? 'https://hello.backspacechat.com',
+    /** Receiver base URL for opt-in telemetry. Disabled (empty) by default in Balacopapo. */
+    endpoint: envOptional('TELEMETRY_ENDPOINT') ?? '',
   },
   directory: {
     /**

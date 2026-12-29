@@ -4,7 +4,6 @@ import { useSettingsStore } from '../../../stores/settingsStore';
 import { useSettingsSections } from '../../../hooks/useSettingsSections';
 import { useInstanceUpdateBadge } from '../../../hooks/useInstanceUpdateBadge';
 import type { SettingsSection } from '../SettingsSectionsContext';
-import { HiButton } from '../../telemetry/answers/HiButton';
 import { GeneralPanel } from '../instanceSettingsPanels/GeneralPanel';
 import { RegistrationPanel } from '../instanceSettingsPanels/RegistrationPanel';
 import { FederationPanel } from '../instanceSettingsPanels/FederationPanel';
@@ -12,7 +11,6 @@ import { StreamingPanel } from '../instanceSettingsPanels/StreamingPanel';
 import { StoragePanel } from '../instanceSettingsPanels/StoragePanel';
 import { UsersPanel } from '../instanceSettingsPanels/UsersPanel';
 import { UpdatesPanel } from '../instanceSettingsPanels/UpdatesPanel';
-import { TelemetryPanel } from '../instanceSettingsPanels/TelemetryPanel';
 import { AudioPanel } from '../instanceSettingsPanels/AudioPanel';
 import { OidcPanel } from '../instanceSettingsPanels/OidcPanel';
 import { IpBansPanel } from '../instanceSettingsPanels/IpBansPanel';
@@ -20,16 +18,11 @@ import { LastFmPanel } from '../instanceSettingsPanels/LastFmPanel';
 import { ReportsPanel } from '../instanceSettingsPanels/ReportsPanel';
 import { api } from '../../../api/client';
 
-type SubTab = 'general' | 'registration' | 'oidc' | 'ipBans' | 'reports' | 'lastfm' | 'federation' | 'streaming' | 'audio' | 'storage' | 'users' | 'updates' | 'telemetry';
+type SubTab = 'general' | 'registration' | 'oidc' | 'ipBans' | 'reports' | 'lastfm' | 'federation' | 'streaming' | 'audio' | 'storage' | 'users' | 'updates';
 
 export function InstancePanel() {
   const { t } = useTranslation(['settings']);
   const fetchInstanceSettings = useSettingsStore((s) => s.fetchInstanceSettings);
-  const fetchTelemetry = useSettingsStore((s) => s.fetchTelemetry);
-  // Read here rather than in the telemetry panel alone: the invitation has to
-  // be decided before that tab is ever opened, because it is what invites the
-  // admin to open it.
-  const telemetry = useSettingsStore((s) => s.telemetry);
 
   const [subTab, setSubTab] = useState<SubTab>('general');
   const [pendingSubTab, setPendingSubTab] = useState<SubTab | null>(null);
@@ -51,15 +44,7 @@ export function InstancePanel() {
     { id: 'storage', label: t('settings:instance.tabs.storage') },
     { id: 'users', label: t('settings:instance.tabs.users') },
     { id: 'updates', label: t('settings:instance.tabs.updates'), badgeDot: updateBadge },
-    {
-      id: 'telemetry',
-      label: t('settings:instance.tabs.telemetry'),
-      // Whenever the hello is not being sent, whether that is because nobody
-      // has answered yet or because someone said no. `telemetry` is null while
-      // the status is still loading, and an unknown state invites nothing.
-      invite: telemetry !== null && telemetry.enabled !== true,
-    },
-  ], [approvalCount, openReportCount, updateBadge, telemetry, t]);
+  ], [approvalCount, openReportCount, updateBadge, t]);
 
   const selectSubTab = useCallback((next: SubTab) => {
     setPendingSubTab(next);
@@ -79,13 +64,8 @@ export function InstancePanel() {
 
   useEffect(() => {
     fetchInstanceSettings();
-    // The streaming limits are not fetched here: `StreamingPanel` is the only
-    // reader of that document in this tree and loads it itself, which is also
-    // how it can say when the load failed.
-    // Failure leaves `telemetry` null, which shows the plain entry.
-    void fetchTelemetry().catch(() => undefined);
     void api.admin.reports.list('open').then((res) => setOpenReportCount(res.openCount)).catch(() => undefined);
-  }, [fetchInstanceSettings, fetchTelemetry]);
+  }, [fetchInstanceSettings]);
 
   return (
     <div className="flex flex-col desktop:flex-row gap-5 desktop:gap-8 items-start">
@@ -107,12 +87,7 @@ export function InstancePanel() {
 
       {/* Desktop vertical navigation column — replaces overcrowded top tabs */}
       <nav className="hidden desktop:flex flex-col gap-1 w-48 shrink-0 sticky top-0 pr-5 border-r border-white/[0.06]">
-        {sections.map((s) =>
-          s.invite === true ? (
-            <div key={s.id} className="pt-2">
-              <HiButton onClick={() => selectSubTab(s.id as SubTab)}>{s.label}</HiButton>
-            </div>
-          ) : (
+        {sections.map((s) => (
             <button
               key={s.id}
               type="button"
@@ -133,8 +108,7 @@ export function InstancePanel() {
                 <span className="w-1.5 h-1.5 rounded-full bg-accent-amber shrink-0" />
               )}
             </button>
-          ),
-        )}
+        ))}
       </nav>
 
       {/* Active section content */}
@@ -151,7 +125,6 @@ export function InstancePanel() {
         {subTab === 'storage' && <StoragePanel />}
         {subTab === 'users' && <UsersPanel />}
         {subTab === 'updates' && <UpdatesPanel />}
-        {subTab === 'telemetry' && <TelemetryPanel />}
       </div>
     </div>
   );

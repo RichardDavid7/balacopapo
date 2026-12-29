@@ -7,7 +7,6 @@ import { AppLayout } from './components/layout/AppLayout';
 import { JoinPage } from './components/JoinPage';
 import { SwAutoUpdate } from './components/ui/SwUpdatePrompt';
 import { TitleBarUpdateButton } from './components/ui/TitleBarUpdateButton';
-import { TelemetryAsk } from './components/telemetry/TelemetryAsk';
 import { ScreenShareSetup } from './components/voice/ScreenShareSetup';
 import { useAuthStore } from './stores/authStore';
 import { useSpaceStore } from './stores/spaceStore';
@@ -376,7 +375,6 @@ export function App() {
       )}
       <div className={showTitleBar ? 'flex-1 min-h-0' : 'contents'}>
         <SwAutoUpdate />
-        <TelemetryAsk />
         <ScreenShareSetup />
         <Routes>
           <Route

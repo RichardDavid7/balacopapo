@@ -138,6 +138,7 @@ function productionDeps(): ReporterDeps {
  */
 export function startTelemetryReporter(): void {
   if (timer) return;
+  if (!config.telemetry.endpoint) return;
   const run = () => {
     reporterTick(productionDeps()).catch((err) => {
       console.error('[telemetry] reporter tick failed:', err);
