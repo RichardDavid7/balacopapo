@@ -98,9 +98,9 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 # Runtime deps only: ffmpeg (media processing) + gosu (drop to non-root in the
 # entrypoint). Apply Debian security upgrades so base OS CVEs (zlib, glibc,
 # util-linux, shadow, zstd, pam) are patched in the final runtime image.
-RUN apt-get update && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends ffmpeg gosu && \
+RUN apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 update && \
+    apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 upgrade -y && \
+    apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg gosu && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
