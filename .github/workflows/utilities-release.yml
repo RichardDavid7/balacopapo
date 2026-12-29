@@ -92,7 +92,9 @@ jobs:
           mkdir -p dist/pkg/runtime
           # Security (HIGH-C3): assemble production dependencies from the frozen
           # pnpm-lock.yaml with scripts disabled instead of an unpinned `npm install`.
-          pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts deploy dist/pkg/app
+          # Use hoisted node-linker so Windows portable archives (7z / Inno Setup)
+          # contain zero NTFS junctions/symlinks that break after moving dist/pkg.
+          npm_config_node_linker=hoisted pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts --config.allow-unused-patches=true deploy dist/pkg/app
           cp -r packages/utilities/dist dist/pkg/app/dist
           node -e "
             const fs = require('fs');

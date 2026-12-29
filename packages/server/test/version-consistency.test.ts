@@ -149,8 +149,9 @@ describe('dependency and workflow monotonic version floors', () => {
       'utilities-release.yml must not run unpinned npm install; use lockfile-pinned pnpm deploy --ignore-scripts',
     ).toEqual([]);
     expect(utilitiesWorkflow).toContain(
-      'pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts deploy',
+      'pnpm --filter @backspace/utilities --prod --legacy --ignore-scripts',
     );
+    expect(utilitiesWorkflow).toContain('deploy dist/pkg/app');
   });
 
   it('enforces monotonic minimum version floors for critical JS dependencies and overrides', () => {
