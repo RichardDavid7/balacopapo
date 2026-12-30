@@ -188,6 +188,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
       : null;
 
   const { mimetype, originalName, size } = attachment;
+  const displayOriginalName = isSpoiler ? originalName.slice('SPOILER_'.length) || originalName : originalName;
   const isJxl = mimetype === 'image/jxl' || originalName.toLowerCase().endsWith('.jxl');
 
   // Federation status — build tooltip text
@@ -312,7 +313,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
   }
 
   if (mimetype.startsWith('audio/')) {
-    return (
+    return wrapSpoiler(
       <div className="relative mt-1 flex flex-col p-3 bg-surface-channel/50 rounded-lg border border-border-hard max-w-[420px]">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-surface-base rounded text-txt-tertiary flex-shrink-0">
@@ -326,7 +327,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
             </svg>
           </div>
           <div className="min-w-0">
-            <p className="text-txt-primary text-[14px] font-medium truncate">{originalName}</p>
+            <p className="text-txt-primary text-[14px] font-medium truncate">{displayOriginalName}</p>
             <div className="flex items-center gap-2">
               <p className="text-[12px] text-txt-tertiary">{formatBytes(size)}</p>
               {federationInlineBadge}
@@ -351,12 +352,12 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
   // text block; without `min-w-0` the long-filename child would refuse to
   // shrink (flex children's min-content size defaults to their intrinsic
   // content) and would push the entire chip past the parent's right edge.
-  return (
+  return wrapSpoiler(
     <button
       type="button"
       onClick={() => {
         void startDownload(attUrl, {
-          filename: originalName,
+          filename: displayOriginalName,
           size,
           mimetype,
           tray: true,
@@ -375,7 +376,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
         </svg>
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-txt-link text-[15px] font-medium truncate hover:underline">{originalName}</p>
+        <p className="text-txt-link text-[15px] font-medium truncate hover:underline">{displayOriginalName}</p>
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-[12px] text-txt-tertiary font-medium">{formatBytes(size)}</p>
           {federationInlineBadge}

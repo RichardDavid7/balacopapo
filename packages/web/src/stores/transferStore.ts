@@ -34,6 +34,7 @@ export interface Transfer {
   attachmentId?: string;
   attachmentFilename?: string;
   uploaderUserId?: string;
+  spoiler?: boolean;
 
   // Download-specific
   sourceUrl?: string;
@@ -70,6 +71,7 @@ interface TransferStoreActions {
   setError: (id: string, error: TransferError) => void;
   setTusUrl: (id: string, url: string, expiresAt: number) => void;
   setAttachmentRef: (id: string, attachmentId: string, filename: string) => void;
+  toggleSpoiler: (id: string) => void;
   remove: (id: string) => void;
 
   startUpload: (file: Blob, opts: { channelId?: string; tray?: boolean; origin?: string; fileHandleId?: string; chunkSize?: number }) => Promise<string>;
@@ -91,6 +93,28 @@ type TransferStore = TransferStoreState & TransferStoreActions;
 
 function uuid(): string {
   return crypto.randomUUID();
+}
+
+async function patchAttachmentSpoiler(
+  origin: string | undefined,
+  attachmentId: string,
+  spoiler: boolean,
+): Promise<void> {
+  const token = origin ? getTokenForOrigin(origin) : useAuthStore.getState().token;
+  if (!token) return;
+  const base = origin ? origin.replace(/\/+$/, '') : '';
+  try {
+    await fetch(`${base}/api/attachments/${encodeURIComponent(attachmentId)}/spoiler`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ spoiler }),
+    });
+  } catch {
+    // Best-effort spoiler toggle sync
+  }
 }
 
 // Live tus Upload instances — keyed by transferId. Not serializable, never persisted.
@@ -221,6 +245,22 @@ export const useTransferStore = create<TransferStore>()(
         return { transfers: next };
       }),
 
+      toggleSpoiler: (id) => {
+        const current = get().transfers.get(id);
+        if (!current || current.type !== 'upload') return;
+        const nextSpoiler = !current.spoiler;
+        set((s) => {
+          const t = s.transfers.get(id);
+          if (!t) return s;
+          const next = new Map(s.transfers);
+          next.set(id, { ...t, spoiler: nextSpoiler });
+          return { transfers: next };
+        });
+        if (current.attachmentId) {
+          void patchAttachmentSpoiler(current.origin, current.attachmentId, nextSpoiler);
+        }
+      },
+
       remove: (id) => {
         liveUploadFiles.delete(id);
         liveUploadChunkSizes.delete(id);
@@ -282,6 +322,9 @@ export const useTransferStore = create<TransferStore>()(
               const body = payload.lastResponse?.getBody?.() ?? '';
               const att = JSON.parse(body) as Attachment;
               get().setAttachmentRef(id, att.id, att.filename);
+              if (get().get(id)?.spoiler) {
+                void patchAttachmentSpoiler(opts.origin, att.id, true);
+              }
               get().setState_(id, 'completed');
               get().updateProgress(id, fileLike.size);
             } catch (e) {
@@ -450,6 +493,9 @@ export const useTransferStore = create<TransferStore>()(
               const body = payload.lastResponse?.getBody?.() ?? '';
               const att = JSON.parse(body) as Attachment;
               get().setAttachmentRef(id, att.id, att.filename);
+              if (get().get(id)?.spoiler) {
+                void patchAttachmentSpoiler(t.origin, att.id, true);
+              }
               get().setState_(id, 'completed');
               get().updateProgress(id, blob!.size);
             } catch (e) {

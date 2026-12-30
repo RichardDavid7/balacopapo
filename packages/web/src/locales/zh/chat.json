@@ -88,6 +88,7 @@
     "failedCount_other": "{{count}} 个失败",
     "failedHint": "移除或重试失败的附件后即可发送",
     "spoiler": "标记为剧透 (||文本||)",
+    "toggleAttachmentSpoiler": "将附件标记为剧透",
     "gif": "GIF 动图",
     "gifPicker": "选择 GIF 动图",
     "emoji": "表情",

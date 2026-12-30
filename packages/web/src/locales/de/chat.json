@@ -90,6 +90,7 @@
     "failedCount_other": "{{count}} fehlgeschlagen",
     "failedHint": "Entferne den fehlgeschlagenen Anhang oder versuche es erneut, um zu senden",
     "spoiler": "Als Spoiler markieren (||Text||)",
+    "toggleAttachmentSpoiler": "Anhang als Spoiler markieren",
     "gif": "GIFs",
     "gifPicker": "GIF-Auswahl",
     "emoji": "Emojis",

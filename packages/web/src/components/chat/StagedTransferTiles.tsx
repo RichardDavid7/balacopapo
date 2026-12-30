@@ -14,6 +14,7 @@ export function StagedTransferTiles({ stagedTransfers, previewUrls, onRemove }: 
   const { t } = useTranslation('chat');
   const pauseUpload = useTransferStore((s) => s.pauseUpload);
   const resumeUpload = useTransferStore((s) => s.resumeUpload);
+  const toggleSpoiler = useTransferStore((s) => s.toggleSpoiler);
 
   if (stagedTransfers.length === 0) return null;
 
@@ -24,28 +25,36 @@ export function StagedTransferTiles({ stagedTransfers, previewUrls, onRemove }: 
         const isFinal = transfer.state === 'completed';
         const showOverlay = transfer.state !== 'completed';
         const previewUrl = previewUrls.get(transfer.id);
+        const isSpoiler = Boolean(transfer.spoiler);
         return (
           <div
             key={transfer.id}
             className="relative group bg-surface-channel rounded-lg p-2 max-w-[200px] shadow-elevation-low border border-border-hard"
           >
             {isImage ? (
-              <div className="w-[150px] h-[150px] bg-surface-input/40 rounded flex items-center justify-center text-txt-tertiary overflow-hidden">
+              <div className="relative w-[150px] h-[150px] bg-surface-input/40 rounded flex items-center justify-center text-txt-tertiary overflow-hidden">
                 {previewUrl ? (
                   <img
                     src={previewUrl}
                     alt={transfer.file.name}
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover transition-all ${isSpoiler ? 'blur-md scale-105' : ''}`}
                   />
                 ) : (
                   <svg className="w-10 h-10 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                   </svg>
                 )}
+                {isSpoiler && (
+                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center pointer-events-none">
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-elevated/95 border border-border-hard text-[10px] font-bold uppercase tracking-wider text-txt-primary shadow">
+                      {t('message.spoiler.badge')}
+                    </span>
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="flex items-center gap-2 text-sm text-txt-secondary py-4 px-2">
-                <svg className="w-8 h-8 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <div className="relative flex items-center gap-2 text-sm text-txt-secondary py-4 px-2">
+                <svg className="w-8 h-8 opacity-60 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -53,11 +62,18 @@ export function StagedTransferTiles({ stagedTransfers, previewUrls, onRemove }: 
                     d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
                   />
                 </svg>
-                <span className="truncate max-w-[120px] font-medium">{transfer.file.name}</span>
+                <div className="min-w-0">
+                  <span className="block truncate max-w-[120px] font-medium">{transfer.file.name}</span>
+                  {isSpoiler && (
+                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-accent-primary/20 text-accent-primary text-[10px] font-bold uppercase">
+                      {t('message.spoiler.badge')}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
-            {/* Clip the overlay, not the remove chip that extends beyond the tile. */}
+            {/* Clip the overlay, not the action chips that extend beyond the tile. */}
             {showOverlay && (
               <div className="absolute inset-0 rounded-lg overflow-hidden">
                 <AttachmentProgress
@@ -73,17 +89,39 @@ export function StagedTransferTiles({ stagedTransfers, previewUrls, onRemove }: 
               </div>
             )}
 
-            {/* Remove chip, shown once the upload has completed. */}
+            {/* Action chips (Spoiler toggle + Remove), shown once the upload has completed. */}
             {isFinal && (
-              <button
-                onClick={() => onRemove(transfer.id)}
-                className="absolute -top-2 -right-2 w-7 h-7 bg-accent-rose hover:bg-accent-rose/80 shadow-elevation-high rounded-lg flex items-center justify-center text-white transition-colors z-10"
-                aria-label={t('composer.removeAttachment')}
-              >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                  <path d="M5 2a1 1 0 011-1h4a1 1 0 011 1v1h3a1 1 0 110 2h-.08L13 14a2 2 0 01-2 2H5a2 2 0 01-2-2L2.08 5H2a1 1 0 110-2h3V2zm2 0v1h2V2H7z" />
-                </svg>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => toggleSpoiler(transfer.id)}
+                  className={`absolute -top-2 right-6 w-7 h-7 shadow-elevation-high rounded-lg flex items-center justify-center transition-colors z-10 ${
+                    isSpoiler
+                      ? 'bg-accent-primary hover:bg-accent-primary-hover text-white'
+                      : 'bg-surface-elevated hover:bg-interactive-hover text-txt-secondary hover:text-txt-primary border border-border-hard'
+                  }`}
+                  title={t('composer.toggleAttachmentSpoiler')}
+                  aria-label={t('composer.toggleAttachmentSpoiler')}
+                  aria-pressed={isSpoiler}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRemove(transfer.id)}
+                  className="absolute -top-2 -right-2 w-7 h-7 bg-accent-rose hover:bg-accent-rose/80 shadow-elevation-high rounded-lg flex items-center justify-center text-white transition-colors z-10"
+                  aria-label={t('composer.removeAttachment')}
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                    <path d="M5 2a1 1 0 011-1h4a1 1 0 011 1v1h3a1 1 0 110 2h-.08L13 14a2 2 0 01-2 2H5a2 2 0 01-2-2L2.08 5H2a1 1 0 110-2h3V2zm2 0v1h2V2H7z" />
+                  </svg>
+                </button>
+              </>
             )}
           </div>
         );

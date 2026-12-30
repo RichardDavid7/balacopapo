@@ -6,7 +6,8 @@ import { config } from '../config.js';
 import { withSignedAttachmentUrls } from '../utils/uploadAccess.js';
 import { getDb, schema } from '../db/index.js';
 import { generateSnowflake } from '../utils/snowflake.js';
-import { verifyJwtAndUser, AuthError } from '../utils/auth.js';
+import { authenticate, verifyJwtAndUser, AuthError } from '../utils/auth.js';
+import { sendError } from '../utils/httpErrors.js';
 import {
   parseUploadMetadata,
   extractExtension,
@@ -428,6 +429,38 @@ export async function filesRoutes(app: FastifyInstance): Promise<void> {
   app.addContentTypeParser(
     'application/offset+octet-stream',
     (_request, _payload, done) => done(null),
+  );
+
+  // PATCH /api/attachments/:id/spoiler - Toggle SPOILER_ prefix on an unattached staged upload
+  app.patch<{ Params: { id: string }; Body: { spoiler?: boolean } }>(
+    '/api/attachments/:id/spoiler',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const { id } = request.params;
+      const spoiler = Boolean(request.body?.spoiler);
+      const db = getDb();
+      const att = db
+        .select()
+        .from(schema.attachments)
+        .where(eq(schema.attachments.id, id))
+        .get();
+      if (!att) {
+        return sendError(reply, 404, 'file_not_found');
+      }
+      if (att.uploaderId !== request.userId || att.messageId !== null || att.dmMessageId !== null) {
+        return sendError(reply, 403, 'forbidden');
+      }
+      const nextName = spoiler
+        ? (att.originalName.startsWith('SPOILER_') ? att.originalName : `SPOILER_${att.originalName}`)
+        : (att.originalName.startsWith('SPOILER_') ? att.originalName.slice('SPOILER_'.length) : att.originalName);
+      if (nextName !== att.originalName) {
+        db.update(schema.attachments)
+          .set({ originalName: nextName })
+          .where(eq(schema.attachments.id, id))
+          .run();
+      }
+      return { id, originalName: nextName, spoiler };
+    },
   );
 
   // Delegate all /api/files and /api/files/* requests to tus.

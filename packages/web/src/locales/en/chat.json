@@ -90,6 +90,7 @@
     "failedCount_other": "{{count}} failed",
     "failedHint": "Remove or retry the failed attachment to send",
     "spoiler": "Mark as spoiler (||text||)",
+    "toggleAttachmentSpoiler": "Mark attachment as spoiler",
     "gif": "GIF",
     "gifPicker": "GIF picker",
     "emoji": "Emoji",

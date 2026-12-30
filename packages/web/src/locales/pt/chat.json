@@ -92,6 +92,7 @@
     "failedCount_other": "{{count}} falharam",
     "failedHint": "Remova o anexo que falhou ou tente enviá-lo de novo para poder enviar a mensagem",
     "spoiler": "Marcar como spoiler (||texto||)",
+    "toggleAttachmentSpoiler": "Marcar anexo como spoiler",
     "gif": "GIF",
     "gifPicker": "Seletor de GIF",
     "emoji": "Emoji",
