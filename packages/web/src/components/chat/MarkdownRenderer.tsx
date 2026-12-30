@@ -73,7 +73,7 @@ function preprocessSpoilers(raw: string): string {
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
       return segment.replace(/\|\|([^|\n](?:[^|\n]*?[^|\n])?)\|\|/g, (_m, inner: string) => {
-        const escaped = inner.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+        const escaped = inner.replace(/[\\[\]]/g, '\\$&');
         return `[${escaped}](spoiler://inline)`;
       });
     })
