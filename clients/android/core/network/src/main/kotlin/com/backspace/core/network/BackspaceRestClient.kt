@@ -107,13 +107,17 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -230,8 +234,83 @@ class BackspaceApiException(
     override val message: String,
 ) : IOException(message)
 
+/**
+ * Throttles concurrent background GET traffic so critical login/chat/voice
+ * reads always get priority, and performs bounded Retry-After backoff on
+ * idempotent GET/HEAD 429 responses so transient bursts don't break the UI.
+ */
+private class RateLimitAndPriorityInterceptor : Interceptor {
+    private val backgroundGetSlots = Semaphore(3, true)
+
+    private fun isLowPriorityGet(path: String): Boolean {
+        return path.startsWith("/api/settings/") ||
+            path.startsWith("/api/gif") ||
+            path.startsWith("/api/admin/update-status") ||
+            path.startsWith("/api/notification-settings") ||
+            path.startsWith("/api/soundboard") ||
+            path.startsWith("/api/stickers") ||
+            path.startsWith("/api/social/") ||
+            path.startsWith("/api/activities") ||
+            path.startsWith("/api/games") ||
+            path.startsWith("/api/explore") ||
+            path.startsWith("/api/directory") ||
+            path.startsWith("/api/instance/info") ||
+            path.startsWith("/api/audit-logs")
+    }
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val isIdempotentRead = request.method.equals("GET", ignoreCase = true) ||
+            request.method.equals("HEAD", ignoreCase = true)
+        val throttleBackground = isIdempotentRead && isLowPriorityGet(request.url.encodedPath)
+
+        if (throttleBackground) {
+            try {
+                backgroundGetSlots.acquire()
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted while waiting for network slot", e)
+            }
+        }
+
+        try {
+            var attempt = 0
+            while (true) {
+                val response = chain.proceed(request)
+                if (response.code != 429 || !isIdempotentRead || attempt >= 2) {
+                    return response
+                }
+                val retryAfterSec = response.header("Retry-After")
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.coerceIn(1L, 8L)
+                    ?: (2L * (attempt + 1))
+                response.close()
+                attempt += 1
+                try {
+                    Thread.sleep(retryAfterSec * 1_000L)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted during 429 retry backoff", e)
+                }
+            }
+        } finally {
+            if (throttleBackground) {
+                backgroundGetSlots.release()
+            }
+        }
+    }
+}
+
 class BackspaceRestClient(
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 6
+            },
+        )
+        .addInterceptor(RateLimitAndPriorityInterceptor())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)

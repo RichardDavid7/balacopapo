@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -528,6 +529,19 @@ fun ChatChannelScreen(
     var pendingJumpHighlightId by remember(channelId) { mutableStateOf<String?>(null) }
     var pendingOlderAnchorId by remember(channelId) { mutableStateOf<String?>(null) }
     var isLoadingOlder by remember(channelId) { mutableStateOf(false) }
+    var lastOlderLoadAtMs by remember(channelId) { mutableStateOf(0L) }
+    var rateLimitedUntilMs by remember(channelId) { mutableStateOf(0L) }
+    var rateLimitActive by remember(channelId) { mutableStateOf(false) }
+    LaunchedEffect(rateLimitedUntilMs) {
+        val remaining = rateLimitedUntilMs - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            rateLimitActive = false
+        } else {
+            rateLimitActive = true
+            delay(remaining)
+            rateLimitActive = false
+        }
+    }
     var isViewingHistoricalWindow by remember(channelId) { mutableStateOf(false) }
     var suppressAutoAck by remember(channelId) { mutableStateOf(false) }
     var isUploadingAttachments by remember { mutableStateOf(false) }
@@ -2610,8 +2624,12 @@ fun ChatChannelScreen(
                     if (hasLoadOlderItem) {
                         item(key = "load_older") {
                             TextButton(
-                                enabled = !isLoadingOlder,
+                                enabled = !isLoadingOlder && !rateLimitActive,
                                 onClick = {
+                                    val nowMs = System.currentTimeMillis()
+                                    if (nowMs - lastOlderLoadAtMs < 500L || nowMs < rateLimitedUntilMs) {
+                                        return@TextButton
+                                    }
                                     val anchorId = messages.firstOrNull()?.id
                                         ?: allMessages.minByOrNull { it.createdAt }?.id
                                         ?: return@TextButton
@@ -2639,16 +2657,24 @@ fun ChatChannelScreen(
                                             } else {
                                                 wsClient.mergeChannelHistory(channelId, older)
                                             }
-                                        }.onFailure {
+                                        }.onFailure { err ->
                                             pendingOlderAnchorId = null
+                                            if (err is BackspaceApiException && err.statusCode == 429) {
+                                                rateLimitedUntilMs = System.currentTimeMillis() + 5_000L
+                                            }
                                         }
+                                        lastOlderLoadAtMs = System.currentTimeMillis()
                                         isLoadingOlder = false
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = if (isLoadingOlder) "Carregando..." else "Carregar mensagens anteriores",
+                                    text = when {
+                                        rateLimitActive -> "Muitas solicitações — aguarde um instante..."
+                                        isLoadingOlder -> "Aguarde, carregando mensagens..."
+                                        else -> "Carregar mensagens anteriores"
+                                    },
                                     color = colors.accentSky,
                                 )
                             }
@@ -3382,6 +3408,39 @@ fun ChatChannelScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (isLoadingOlder || rateLimitActive) {
+                    Surface(
+                        color = colors.bgElevated,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.borderSoft),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accentPrimary,
+                            )
+                            Text(
+                                text = if (rateLimitActive) {
+                                    "Muitas solicitações — aguarde um instante..."
+                                } else {
+                                    "Aguarde, carregando mensagens..."
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textPrimary,
+                            )
                         }
                     }
                 }
