@@ -840,6 +840,10 @@
       "blackjack": {
         "name": "21 (Blackjack de Cassino)",
         "description": "Jogue contra a Banca (Bot) sozinho ou com até 6 pessoas na mesma mesa."
+      },
+      "whiteboard": {
+        "name": "Quadro Branco",
+        "description": "Quadro quase infinito para desenhar junto ao vivo com pressão de caneta e zoom."
       }
     },
     "botLabel": "Robô",
@@ -948,6 +952,34 @@
     "watchMatch": "Assistir",
     "spectatingBadge": "Assistindo",
     "openCasinoTable": "Entrar na Mesa (até {{n}}P)",
+    "openWhiteboard": "Abrir Quadro (até {{n}}P)",
+    "whiteboard": {
+      "tools": {
+        "pen": "Caneta",
+        "highlighter": "Marca-texto",
+        "eraser": "Borracha",
+        "line": "Linha",
+        "arrow": "Seta",
+        "rect": "Retângulo",
+        "ellipse": "Círculo",
+        "note": "Post-it",
+        "pan": "Mover"
+      },
+      "size": "Traço",
+      "undo": "Desfazer (Ctrl+Z)",
+      "redo": "Refazer (Ctrl+Y)",
+      "toggleTheme": "Alternar fundo (Claro / Escuro / Grade)",
+      "exportPng": "Salvar imagem PNG",
+      "clearBoard": "Limpar",
+      "zoomIn": "Aumentar zoom",
+      "zoomOut": "Diminuir zoom",
+      "resetZoom": "Resetar zoom para 100%",
+      "centerOrigin": "Início",
+      "notePlaceholder": "Escreva um recado...",
+      "deleteNote": "Excluir post-it",
+      "penPressureActive": "Pressão de caneta ativa",
+      "hintControls": "Scroll: zoom · Espaço/Botão direito: mover"
+    },
     "blackjack": {
       "dealer": "Banca (Cassino)",
       "dealerWaiting": "Escolha suas fichas e dê as cartas!",

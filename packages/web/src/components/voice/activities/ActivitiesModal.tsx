@@ -12,6 +12,7 @@ import { UnoGame } from './UnoGame';
 import { BlackjackGame } from './BlackjackGame';
 import { GarticGame } from './GarticGame';
 import { GarticPhoneGame } from './GarticPhoneGame';
+import { WhiteboardGame } from './WhiteboardGame';
 import { TetrisGame } from './TetrisGame';
 import { SnakeGame } from './SnakeGame';
 import { Plane1943Game } from './Plane1943Game';
@@ -22,12 +23,15 @@ interface GameMeta {
   id: ActivityGameId;
   category: 'multiplayer' | 'arcade';
   onlineMode: '1v1' | 'coop' | 'arena';
-  /** Games like Casino 21 work identically solo or with friends at the same table */
+  /** Games like Casino 21 & Whiteboard work identically solo or with friends in the same room */
   unifiedTable?: boolean;
+  /** Optional custom i18n key for unifiedTable open button */
+  unifiedOpenKey?: 'voice:activities.openWhiteboard' | 'voice:activities.openCasinoTable';
   icon: string;
 }
 
 const GAMES: readonly GameMeta[] = [
+  { id: 'whiteboard', category: 'multiplayer', onlineMode: 'coop', unifiedTable: true, unifiedOpenKey: 'voice:activities.openWhiteboard', icon: '🖌️' },
   { id: 'blackjack', category: 'multiplayer', onlineMode: '1v1', unifiedTable: true, icon: '🃏' },
   { id: 'domino', category: 'multiplayer', onlineMode: '1v1', icon: '🁣' },
   { id: 'uno', category: 'multiplayer', onlineMode: '1v1', icon: '🎴' },
@@ -102,6 +106,7 @@ export function ActivitiesModal() {
       case 'uno': return <UnoGame />;
       case 'gartic': return <GarticGame />;
       case 'garticphone': return <GarticPhoneGame />;
+      case 'whiteboard': return <WhiteboardGame />;
       case 'tictactoe': return <TicTacToeGame />;
       case 'battleship': return <BattleshipGame />;
       case 'checkers': return <CheckersGame />;
@@ -127,6 +132,8 @@ export function ActivitiesModal() {
         className={`w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
           expanded
             ? 'max-w-[97%] h-[95%]'
+            : showingGame && activeGameId === 'whiteboard'
+              ? 'max-w-[96%] h-[94%]'
             : showingGame && (activeGameId === 'gartic' || activeGameId === 'garticphone')
               ? 'max-w-[95%] max-h-[95%]'
               : showingGame
@@ -211,7 +218,7 @@ export function ActivitiesModal() {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className={`flex-1 ${showingGame && activeGameId === 'whiteboard' ? 'overflow-hidden p-2.5 flex flex-col min-h-0' : 'overflow-y-auto p-5 space-y-5'}`}>
           {!showingGame ? (
             <>
               {/* Resume banner if user returned to lobby while a game is still running */}
@@ -381,7 +388,7 @@ export function ActivitiesModal() {
                             className="flex-1 px-2.5 py-1.5 rounded-lg bg-accent-primary hover:bg-accent-primary-hover text-white text-xs font-medium transition-colors"
                           >
                             {game.unifiedTable
-                              ? t('voice:activities.openCasinoTable', { n: maxP })
+                              ? t(game.unifiedOpenKey ?? 'voice:activities.openCasinoTable', { n: maxP })
                               : maxP > 2
                                 ? t('voice:activities.createRoom', { n: maxP })
                                 : t('voice:activities.createTable1v1')}

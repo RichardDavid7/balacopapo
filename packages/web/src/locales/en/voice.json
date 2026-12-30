@@ -838,6 +838,10 @@
       "blackjack": {
         "name": "21 (Casino Blackjack)",
         "description": "Play against the Bot Dealer solo or with up to 6 friends at the table."
+      },
+      "whiteboard": {
+        "name": "Whiteboard",
+        "description": "Near-infinite collaborative canvas with live multi-user drawing, pen pressure, and zoom."
       }
     },
     "botLabel": "Bot",
@@ -946,6 +950,34 @@
     "watchMatch": "Watch",
     "spectatingBadge": "Spectating",
     "openCasinoTable": "Join Table (up to {{n}}P)",
+    "openWhiteboard": "Open Board (up to {{n}}P)",
+    "whiteboard": {
+      "tools": {
+        "pen": "Pen",
+        "highlighter": "Highlighter",
+        "eraser": "Eraser",
+        "line": "Line",
+        "arrow": "Arrow",
+        "rect": "Rectangle",
+        "ellipse": "Circle",
+        "note": "Sticky Note",
+        "pan": "Pan"
+      },
+      "size": "Size",
+      "undo": "Undo (Ctrl+Z)",
+      "redo": "Redo (Ctrl+Y)",
+      "toggleTheme": "Switch background (Light / Dark / Grid)",
+      "exportPng": "Save PNG image",
+      "clearBoard": "Clear",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "resetZoom": "Reset zoom to 100%",
+      "centerOrigin": "Origin",
+      "notePlaceholder": "Write a note...",
+      "deleteNote": "Delete sticky note",
+      "penPressureActive": "Pen pressure active",
+      "hintControls": "Scroll: zoom · Space/Right-drag: pan"
+    },
     "blackjack": {
       "dealer": "Casino Dealer",
       "dealerWaiting": "Pick your chips and deal the cards!",

@@ -836,6 +836,10 @@
       "blackjack": {
         "name": "21点（赌场黑杰克）",
         "description": "单人或最多6位好友同桌对抗自动机器人庄家。"
+      },
+      "whiteboard": {
+        "name": "协作白板",
+        "description": "近乎无限的多人实时绘图画布，支持压感笔、便签与自由缩放。"
       }
     },
     "botLabel": "机器人",
@@ -944,6 +948,34 @@
     "watchMatch": "观战",
     "spectatingBadge": "观战中",
     "openCasinoTable": "加入牌桌（最多 {{n}} 人）",
+    "openWhiteboard": "打开白板（最多 {{n}} 人）",
+    "whiteboard": {
+      "tools": {
+        "pen": "画笔",
+        "highlighter": "荧光笔",
+        "eraser": "橡皮擦",
+        "line": "直线",
+        "arrow": "箭头",
+        "rect": "矩形",
+        "ellipse": "圆形",
+        "note": "便签",
+        "pan": "抓手"
+      },
+      "size": "粗细",
+      "undo": "撤销 (Ctrl+Z)",
+      "redo": "重做 (Ctrl+Y)",
+      "toggleTheme": "切换背景（浅色 / 深色 / 网格）",
+      "exportPng": "保存 PNG 图片",
+      "clearBoard": "清空",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "resetZoom": "重置缩放为 100%",
+      "centerOrigin": "回到原点",
+      "notePlaceholder": "输入便签内容...",
+      "deleteNote": "删除便签",
+      "penPressureActive": "压感笔已启用",
+      "hintControls": "滚轮：缩放 · 空格/右键拖拽：平移"
+    },
     "blackjack": {
       "dealer": "赌场庄家",
       "dealerWaiting": "选择筹码开始发牌！",

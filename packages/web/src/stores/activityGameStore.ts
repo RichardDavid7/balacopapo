@@ -58,6 +58,7 @@ export const GAME_MAX_PLAYERS: Record<ActivityGameId, number> = {
   blackjack: 6,
   gartic: 8,
   garticphone: 8,
+  whiteboard: 16,
   snake: 8,
   plane1943: 4,
   tank1990: 4,

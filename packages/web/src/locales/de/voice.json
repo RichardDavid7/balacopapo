@@ -838,6 +838,10 @@
       "blackjack": {
         "name": "21 (Kasino-Blackjack)",
         "description": "Spiele allein oder mit bis zu 6 Freunden gegen die Bank (Bot)."
+      },
+      "whiteboard": {
+        "name": "Digitales Whiteboard",
+        "description": "Nahezu unendliche Zeichenfläche für gemeinsames Zeichnen mit Stiftdruck und Zoom."
       }
     },
     "botLabel": "KI-Gegner",
@@ -946,6 +950,34 @@
     "watchMatch": "Zuschauen",
     "spectatingBadge": "Zuschauer",
     "openCasinoTable": "Tisch betreten (bis {{n}})",
+    "openWhiteboard": "Board öffnen (bis {{n}})",
+    "whiteboard": {
+      "tools": {
+        "pen": "Stift",
+        "highlighter": "Textmarker",
+        "eraser": "Radierer",
+        "line": "Linie",
+        "arrow": "Pfeil",
+        "rect": "Rechteck",
+        "ellipse": "Kreis",
+        "note": "Notiz",
+        "pan": "Verschieben"
+      },
+      "size": "Stärke",
+      "undo": "Rückgängig (Strg+Z)",
+      "redo": "Wiederholen (Strg+Y)",
+      "toggleTheme": "Hintergrund wechseln (Hell / Dunkel / Raster)",
+      "exportPng": "Als PNG speichern",
+      "clearBoard": "Leeren",
+      "zoomIn": "Vergrößern",
+      "zoomOut": "Verkleinern",
+      "resetZoom": "Zoom auf 100 % zurücksetzen",
+      "centerOrigin": "Anfang",
+      "notePlaceholder": "Notiz schreiben...",
+      "deleteNote": "Notiz löschen",
+      "penPressureActive": "Stiftdruck aktiv",
+      "hintControls": "Mausrad: Zoom · Leertaste/Rechtsklick: Verschieben"
+    },
     "blackjack": {
       "dealer": "Kasino-Bank",
       "dealerWaiting": "Wähle Chips und gib die Karten!",

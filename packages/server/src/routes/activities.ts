@@ -27,6 +27,7 @@ const GAME_SCORE_LIMITS: ReadonlyMap<string, ScoreLimit> = new Map<string, Score
   ['blackjack', { maxPerSecond: 200, grace: 3_000, maxScore: 1_000_000, minDurationSec: 1 }],
   ['gartic', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
   ['garticphone', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
+  ['whiteboard', { maxPerSecond: 30, grace: 100, maxScore: 10_000, minDurationSec: 1 }],
 ]);
 
 const MAX_ACTIVE_RUNS = 5000;
