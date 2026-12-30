@@ -171,9 +171,12 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
   const openImagePreview = useUIStore((s) => s.openImagePreview);
   const startDownload = useTransferStore((s) => s.startDownload);
   const [imageDecodeFailed, setImageDecodeFailed] = useState(false);
+  const isSpoiler = attachment.originalName.startsWith('SPOILER_');
+  const [spoilerRevealed, setSpoilerRevealed] = useState(false);
 
   useEffect(() => {
     setImageDecodeFailed(false);
+    setSpoilerRevealed(false);
   }, [attachment.filename]);
 
   const attUrl = attachment.url ? attUrlOf(attachment.url) : attUrlOf(attachment.filename);
@@ -241,9 +244,28 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
     </Tooltip>
   ) : null;
 
+  const wrapSpoiler = (node: React.ReactNode) => {
+    if (!isSpoiler || spoilerRevealed) return node;
+    return (
+      <div className="relative inline-block max-w-full overflow-hidden rounded-lg">
+        <div className="blur-2xl scale-105 pointer-events-none select-none">{node}</div>
+        <button
+          type="button"
+          onClick={() => setSpoilerRevealed(true)}
+          aria-label={t('chat:message.spoiler.reveal')}
+          className="absolute inset-0 flex items-center justify-center bg-black/50 hover:bg-black/40 transition-colors cursor-pointer"
+        >
+          <span className="px-3 py-1 rounded-full bg-surface-elevated/95 border border-border-hard text-xs font-bold uppercase tracking-wider text-txt-primary shadow-lg">
+            {t('chat:message.spoiler.badge')}
+          </span>
+        </button>
+      </div>
+    );
+  };
+
   if ((mimetype.startsWith('image/') || isJxl) && !imageDecodeFailed) {
     const { width, height } = attachment;
-    return (
+    return wrapSpoiler(
       <div className="mt-1 max-w-fit">
         <div
           className="relative rounded-lg overflow-hidden border border-white/[0.06]"
@@ -279,7 +301,7 @@ export function AttachmentRenderer({ attachment }: AttachmentRendererProps) {
   }
 
   if (mimetype.startsWith('video/')) {
-    return (
+    return wrapSpoiler(
       <VideoAttachment
         attachment={attachment}
         attUrl={attUrl}

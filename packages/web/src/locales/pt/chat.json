@@ -20,6 +20,10 @@
       "unknownUser": "Usuário desconhecido",
       "unknownRole": "Cargo desconhecido"
     },
+    "spoiler": {
+      "badge": "Spoiler oculto",
+      "reveal": "Clique para revelar o spoiler"
+    },
     "reactions": {
       "you": "Você",
       "others_one": "{{count}} outra pessoa",
@@ -87,6 +91,7 @@
     "failedCount_many": "{{count}} falharam",
     "failedCount_other": "{{count}} falharam",
     "failedHint": "Remova o anexo que falhou ou tente enviá-lo de novo para poder enviar a mensagem",
+    "spoiler": "Marcar como spoiler (||texto||)",
     "gif": "GIF",
     "gifPicker": "Seletor de GIF",
     "emoji": "Emoji",

@@ -20,6 +20,10 @@
       "unknownUser": "Unknown User",
       "unknownRole": "Unknown Role"
     },
+    "spoiler": {
+      "badge": "Spoiler",
+      "reveal": "Click to reveal spoiler"
+    },
     "reactions": {
       "you": "You",
       "others_one": "{{count}} other",
@@ -85,6 +89,7 @@
     "failedCount_one": "{{count}} failed",
     "failedCount_other": "{{count}} failed",
     "failedHint": "Remove or retry the failed attachment to send",
+    "spoiler": "Mark as spoiler (||text||)",
     "gif": "GIF",
     "gifPicker": "GIF picker",
     "emoji": "Emoji",

@@ -143,8 +143,9 @@ function getLegalChessMoves(board: ChessPiece[], side: ChessSide): ChessMove[] {
   return generatePseudoMoves(board, side).filter((m) => !isKingInCheck(applyChessMove(board, m), side));
 }
 
-function pickBotChessMove(board: ChessPiece[]): ChessMove | null {
-  const moves = getLegalChessMoves(board, 'b');
+function pickBotChessMove(board: ChessPiece[], botSide: ChessSide): ChessMove | null {
+  const oppSide: ChessSide = botSide === 'w' ? 'b' : 'w';
+  const moves = getLegalChessMoves(board, botSide);
   if (moves.length === 0) return null;
   let bestScore = -9999;
   let bestMoves: ChessMove[] = [];
@@ -155,7 +156,7 @@ function pickBotChessMove(board: ChessPiece[]): ChessMove | null {
     const toCol = m.to % 8;
     if (toRow >= 2 && toRow <= 5 && toCol >= 2 && toCol <= 5) score += 1;
     const after = applyChessMove(board, m);
-    if (isKingInCheck(after, 'w')) score += 3;
+    if (isKingInCheck(after, oppSide)) score += 3;
     if (score > bestScore) {
       bestScore = score;
       bestMoves = [m];
@@ -176,13 +177,26 @@ export function ChessGame() {
   const myDisplayName = user?.displayName || user?.username || 'You';
 
   const isSolo = !session || session.role === 'solo';
-  const mySide: ChessSide = session?.role === 'guest' ? 'b' : 'w';
+  const [roundOffset, setRoundOffset] = useState(0);
+  const hostPlaysWhite = roundOffset % 2 === 0;
+  const mySide: ChessSide = isSolo
+    ? (hostPlaysWhite ? 'w' : 'b')
+    : (session?.role === 'guest' ? (hostPlaysWhite ? 'b' : 'w') : (hostPlaysWhite ? 'w' : 'b'));
+  const botSide: ChessSide = mySide === 'w' ? 'b' : 'w';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
 
-  const whiteName = isSolo ? myDisplayName : (session?.hostName ?? myDisplayName);
+  const whiteUserId = isSolo
+    ? (hostPlaysWhite ? userId : null)
+    : (hostPlaysWhite ? session?.hostId : session?.guestId);
+  const blackUserId = isSolo
+    ? (hostPlaysWhite ? null : userId)
+    : (hostPlaysWhite ? session?.guestId : session?.hostId);
+  const whiteName = isSolo
+    ? (hostPlaysWhite ? myDisplayName : t('activities.botLabel'))
+    : (hostPlaysWhite ? (session?.hostName ?? myDisplayName) : (session?.guestName ?? t('activities.waitingShort')));
   const blackName = isSolo
-    ? t('activities.botLabel')
-    : (session?.guestName ?? t('activities.waitingShort'));
+    ? (hostPlaysWhite ? t('activities.botLabel') : myDisplayName)
+    : (hostPlaysWhite ? (session?.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? myDisplayName));
 
   const [board, setBoard] = useState<ChessPiece[]>(() => initialChessBoard());
   const [turn, setTurn] = useState<ChessSide>('w');
@@ -200,7 +214,7 @@ export function ChessGame() {
   const gameResult: 'w' | 'b' | 'draw' | null =
     legalMoves.length === 0 ? (inCheck ? (turn === 'w' ? 'b' : 'w') : 'draw') : null;
 
-  const isMyTurn = !gameResult && !waitingForOpponent && (isSolo ? turn === 'w' : turn === mySide);
+  const isMyTurn = !gameResult && !waitingForOpponent && turn === mySide;
   const selectedMoves = useMemo(
     () => (selected !== null ? legalMoves.filter((m) => m.from === selected) : []),
     [legalMoves, selected],
@@ -221,6 +235,7 @@ export function ChessGame() {
   }, []);
 
   const resetGame = useCallback((broadcast: boolean) => {
+    setRoundOffset((v) => 1 - v);
     setBoard(initialChessBoard());
     setTurn('w');
     setSelected(null);
@@ -243,6 +258,7 @@ export function ChessGame() {
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'chess') return;
+      setRoundOffset((v) => 1 - v);
       setBoard(initialChessBoard());
       setTurn('w');
       setSelected(null);
@@ -257,14 +273,14 @@ export function ChessGame() {
   }, [commitMove]);
 
   useEffect(() => {
-    if (!isSolo || gameResult || turn !== 'b') return;
+    if (!isSolo || gameResult || turn !== botSide) return;
     const timer = window.setTimeout(() => {
-      const move = pickBotChessMove(board);
+      const move = pickBotChessMove(board, botSide);
       if (!move) return;
-      commitMove(move, 'b');
+      commitMove(move, botSide);
     }, 380);
     return () => window.clearTimeout(timer);
-  }, [board, commitMove, gameResult, isSolo, turn]);
+  }, [board, botSide, commitMove, gameResult, isSolo, turn]);
 
   const handleSquareClick = (idx: number) => {
     if (!isMyTurn) return;
@@ -296,7 +312,8 @@ export function ChessGame() {
       {/* Player cards with avatar + name + captured pieces */}
       <div className="grid grid-cols-2 gap-2 w-full">
         <PlayerAvatarCard
-          userId={isSolo ? userId : session?.hostId}
+          userId={whiteUserId}
+          isBot={isSolo && !hostPlaysWhite}
           name={whiteName}
           active={!gameResult && turn === 'w'}
           accentClass="bg-accent-primary/15 border-accent-primary/60"
@@ -313,8 +330,8 @@ export function ChessGame() {
         />
 
         <PlayerAvatarCard
-          userId={isSolo ? null : session?.guestId}
-          isBot={isSolo}
+          userId={blackUserId}
+          isBot={isSolo && hostPlaysWhite}
           name={blackName}
           active={!gameResult && turn === 'b'}
           accentClass="bg-accent-amber/15 border-accent-amber/60"

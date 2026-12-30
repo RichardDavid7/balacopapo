@@ -547,6 +547,49 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
     }
   };
 
+  const handleToggleSpoiler = useCallback(() => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? 0;
+    const end = el?.selectionEnd ?? 0;
+
+    if (end > start) {
+      const selected = draftText.slice(start, end);
+      const isWrapped = selected.startsWith('||') && selected.endsWith('||') && selected.length >= 4;
+      const replacement = isWrapped ? selected.slice(2, -2) : `||${selected}||`;
+      const next = draftText.slice(0, start) + replacement + draftText.slice(end);
+      setDraft(channelId, next);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+          textareaRef.current.setSelectionRange(start, start + replacement.length);
+        }
+      });
+      return;
+    }
+
+    const trimmed = draftText.trim();
+    if (trimmed.length > 0) {
+      const isAllWrapped = trimmed.startsWith('||') && trimmed.endsWith('||') && trimmed.length >= 4;
+      const next = isAllWrapped ? trimmed.slice(2, -2) : `||${draftText}||`;
+      setDraft(channelId, next);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+          textareaRef.current.setSelectionRange(next.length, next.length);
+        }
+      });
+      return;
+    }
+
+    setDraft(channelId, '||||');
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(2, 2);
+      }
+    });
+  }, [channelId, draftText, setDraft]);
+
   const handlePaste = (e: React.ClipboardEvent): void => {
     const items = e.clipboardData.items;
     for (let i = 0; i < items.length; i++) {
@@ -1117,6 +1160,26 @@ export function MessageInput({ channelId, channelName, placeholder }: MessageInp
               {remaining}
             </span>
           )}
+
+          {/* Spoiler toggle button */}
+          <button
+            type="button"
+            onClick={handleToggleSpoiler}
+            className={`w-10 h-10 desktop:w-[34px] desktop:h-[34px] flex items-center justify-center rounded-[6px] transition-colors flex-shrink-0 ${
+              draftText.trim().startsWith('||') && draftText.trim().endsWith('||') && draftText.trim().length >= 4
+                ? 'text-accent-primary'
+                : 'text-txt-tertiary hover:text-txt-secondary'
+            }`}
+            title={t('chat:composer.spoiler')}
+            aria-label={t('chat:composer.spoiler')}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+              <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+              <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+              <line x1="1" y1="1" x2="23" y2="23" />
+            </svg>
+          </button>
 
           {/* GIF button */}
           {gifEnabled && (

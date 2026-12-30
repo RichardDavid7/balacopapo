@@ -304,6 +304,16 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  // Prevent transient overnight async rejections or background socket/timer
+  // errors from terminating the Node 24 container process. Log with full
+  // stack traces so operators can still diagnose root causes in container logs.
+  process.on('unhandledRejection', (reason) => {
+    console.error('[server] Unhandled promise rejection (kept alive):', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[server] Uncaught exception (kept alive):', err);
+  });
+
   // Log ffmpeg availability at startup (so admins see the warning immediately)
   checkFfmpeg();
 

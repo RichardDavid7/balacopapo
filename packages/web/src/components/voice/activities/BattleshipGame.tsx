@@ -257,6 +257,7 @@ export function BattleshipGame() {
   const [enemyShipsSolo, setEnemyShipsSolo] = useState<PlacedShip[]>(() => (isSolo ? generateFleet() : []));
   const [enemyShots, setEnemyShots] = useState<CellShot[]>(() => Array<CellShot>(SIZE * SIZE).fill(0));
   const [sunkEnemyShips, setSunkEnemyShips] = useState<PlacedShip[]>([]);
+  const [roundOffset, setRoundOffset] = useState(0);
   const [myTurn, setMyTurn] = useState<boolean>(() => session?.role !== 'guest');
   const [winner, setWinner] = useState<'me' | 'opponent' | null>(null);
 
@@ -308,12 +309,15 @@ export function BattleshipGame() {
 
   const resetGame = useCallback(
     (broadcast: boolean) => {
+      const nextOffset = 1 - roundOffset;
+      const hostStarts = nextOffset % 2 === 0;
+      setRoundOffset(nextOffset);
       setMyShips(generateFleet());
       setMyReceivedShots(Array<CellShot>(SIZE * SIZE).fill(0));
       setEnemyShipsSolo(isSolo ? generateFleet() : []);
       setEnemyShots(Array<CellShot>(SIZE * SIZE).fill(0));
       setSunkEnemyShips([]);
-      setMyTurn(session?.role !== 'guest');
+      setMyTurn(isSolo ? hostStarts : (session?.role === 'guest' ? !hostStarts : hostStarts));
       setWinner(null);
       setPhase('setup');
       setMyReady(false);
@@ -321,7 +325,7 @@ export function BattleshipGame() {
       setSelectedShipId(FLEET_DEFS[0]?.id ?? null);
       if (broadcast && !isSolo) sendReset(userId);
     },
-    [isSolo, sendReset, session?.role, userId],
+    [isSolo, roundOffset, sendReset, session?.role, userId],
   );
 
   // Transition to battle when both ready in 1v1

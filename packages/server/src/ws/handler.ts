@@ -3009,17 +3009,25 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
   const HEARTBEAT_INTERVAL_MS = 15_000;
 
   heartbeatInterval = setInterval(() => {
-    for (const [, userConnections] of connectionManager.getAllConnections()) {
-      for (const ws of userConnections) {
-        if (wsIsAlive.get(ws) === false) {
-          ws.terminate(); // Emits 'close' → removeConnection → scheduleDisconnect → finalizeDisconnect
-          continue;
+    try {
+      for (const [, userConnections] of connectionManager.getAllConnections()) {
+        for (const ws of userConnections) {
+          try {
+            if (wsIsAlive.get(ws) === false) {
+              ws.terminate(); // Emits 'close' → removeConnection → scheduleDisconnect → finalizeDisconnect
+              continue;
+            }
+            wsIsAlive.set(ws, false);
+            if (ws.readyState === 1) ws.ping();
+          } catch {
+            // Socket closed or errored mid-sweep; ignore so other connections stay healthy
+          }
         }
-        wsIsAlive.set(ws, false);
-        if (ws.readyState === 1) ws.ping();
       }
+      connectionManager.sweepStaleNotificationPriorities();
+    } catch (err) {
+      console.error('[ws] heartbeat sweep error:', err);
     }
-    connectionManager.sweepStaleNotificationPriorities();
   }, HEARTBEAT_INTERVAL_MS);
 
   app.addHook('onClose', async () => {

@@ -20,6 +20,10 @@
       "unknownUser": "Unbekannter Nutzer",
       "unknownRole": "Unbekannte Rolle"
     },
+    "spoiler": {
+      "badge": "Verdeckter Spoiler",
+      "reveal": "Klicken, um Spoiler anzuzeigen"
+    },
     "reactions": {
       "you": "Du",
       "others_one": "{{count}} weitere Person",
@@ -85,6 +89,7 @@
     "failedCount_one": "{{count}} fehlgeschlagen",
     "failedCount_other": "{{count}} fehlgeschlagen",
     "failedHint": "Entferne den fehlgeschlagenen Anhang oder versuche es erneut, um zu senden",
+    "spoiler": "Als Spoiler markieren (||Text||)",
     "gif": "GIFs",
     "gifPicker": "GIF-Auswahl",
     "emoji": "Emojis",

@@ -96,13 +96,26 @@ export function CheckersGame() {
   const myDisplayName = user?.displayName || user?.username || 'You';
 
   const isSolo = !session || session.role === 'solo';
-  const mySide: Side = session?.role === 'guest' ? 'b' : 'r';
+  const [roundOffset, setRoundOffset] = useState(0);
+  const hostPlaysRed = roundOffset % 2 === 0;
+  const mySide: Side = isSolo
+    ? (hostPlaysRed ? 'r' : 'b')
+    : (session?.role === 'guest' ? (hostPlaysRed ? 'b' : 'r') : (hostPlaysRed ? 'r' : 'b'));
+  const botSide: Side = mySide === 'r' ? 'b' : 'r';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
 
-  const redName = isSolo ? myDisplayName : (session?.hostName ?? myDisplayName);
+  const redUserId = isSolo
+    ? (hostPlaysRed ? userId : null)
+    : (hostPlaysRed ? session?.hostId : session?.guestId);
+  const blackUserId = isSolo
+    ? (hostPlaysRed ? null : userId)
+    : (hostPlaysRed ? session?.guestId : session?.hostId);
+  const redName = isSolo
+    ? (hostPlaysRed ? myDisplayName : t('activities.botLabel'))
+    : (hostPlaysRed ? (session?.hostName ?? myDisplayName) : (session?.guestName ?? t('activities.waitingShort')));
   const blackName = isSolo
-    ? t('activities.botLabel')
-    : (session?.guestName ?? t('activities.waitingShort'));
+    ? (hostPlaysRed ? t('activities.botLabel') : myDisplayName)
+    : (hostPlaysRed ? (session?.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? myDisplayName));
 
   const [board, setBoard] = useState<Piece[]>(() => initialBoard());
   const [turn, setTurn] = useState<Side>('r');
@@ -111,7 +124,7 @@ export function CheckersGame() {
 
   const legalMoves = useMemo(() => getLegalMoves(board, turn), [board, turn]);
   const winner: Side | null = legalMoves.length === 0 ? (turn === 'r' ? 'b' : 'r') : null;
-  const isMyTurn = !winner && !waitingForOpponent && (isSolo ? turn === 'r' : turn === mySide);
+  const isMyTurn = !winner && !waitingForOpponent && turn === mySide;
 
   const redCount = useMemo(() => board.filter((p) => pieceSide(p) === 'r').length, [board]);
   const blackCount = useMemo(() => board.filter((p) => pieceSide(p) === 'b').length, [board]);
@@ -122,6 +135,7 @@ export function CheckersGame() {
   );
 
   const resetGame = useCallback((broadcast: boolean) => {
+    setRoundOffset((v) => 1 - v);
     setBoard(initialBoard());
     setTurn('r');
     setSelected(null);
@@ -143,6 +157,7 @@ export function CheckersGame() {
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'checkers') return;
+      setRoundOffset((v) => 1 - v);
       setBoard(initialBoard());
       setTurn('r');
       setLastMove(null);
@@ -155,17 +170,17 @@ export function CheckersGame() {
   }, []);
 
   useEffect(() => {
-    if (!isSolo || winner || turn !== 'b') return;
+    if (!isSolo || winner || turn !== botSide) return;
     const timer = window.setTimeout(() => {
-      const moves = getLegalMoves(board, 'b');
+      const moves = getLegalMoves(board, botSide);
       const choice = moves[Math.floor(Math.random() * moves.length)];
       if (!choice) return;
       setBoard((prev) => applyMove(prev, choice));
       setLastMove({ from: choice.from, to: choice.to });
-      setTurn('r');
+      setTurn(mySide);
     }, 360);
     return () => window.clearTimeout(timer);
-  }, [board, isSolo, turn, winner]);
+  }, [board, botSide, isSolo, mySide, turn, winner]);
 
   const handleSquareClick = (idx: number) => {
     if (!isMyTurn) return;
@@ -207,7 +222,8 @@ export function CheckersGame() {
       {/* Player cards with avatar + name */}
       <div className="grid grid-cols-2 gap-2 w-full">
         <PlayerAvatarCard
-          userId={isSolo ? userId : session?.hostId}
+          userId={redUserId}
+          isBot={isSolo && !hostPlaysRed}
           name={redName}
           active={!winner && turn === 'r'}
           accentClass="bg-accent-rose/15 border-accent-rose/60"
@@ -217,8 +233,8 @@ export function CheckersGame() {
           trailing={<span className="text-xs font-bold text-txt-secondary tabular-nums">{redCount}</span>}
         />
         <PlayerAvatarCard
-          userId={isSolo ? null : session?.guestId}
-          isBot={isSolo}
+          userId={blackUserId}
+          isBot={isSolo && hostPlaysRed}
           name={blackName}
           active={!winner && turn === 'b'}
           accentClass="bg-accent-amber/15 border-accent-amber/60"
@@ -242,7 +258,7 @@ export function CheckersGame() {
         </button>
       </div>
 
-      <div className="grid grid-cols-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl">
+      <div className="grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl">
         {board.map((piece, i) => {
           const r = Math.floor(i / 8);
           const c = i % 8;
@@ -256,7 +272,7 @@ export function CheckersGame() {
               key={i}
               type="button"
               onClick={() => handleSquareClick(i)}
-              className={`relative flex items-center justify-center transition-colors ${
+              className={`relative aspect-square min-w-0 min-h-0 overflow-hidden flex items-center justify-center transition-colors ${
                 dark ? 'bg-slate-800' : 'bg-slate-500/45'
               } ${isLast ? 'bg-accent-amber/20' : ''} ${
                 isSelected ? 'ring-2 ring-inset ring-accent-primary bg-accent-primary/30' : ''
@@ -264,7 +280,7 @@ export function CheckersGame() {
             >
               {piece && (
                 <span
-                  className={`w-[78%] h-[78%] rounded-full flex items-center justify-center text-sm font-bold shadow-lg border-2 ${
+                  className={`w-[78%] h-[78%] rounded-full flex items-center justify-center text-xs leading-none select-none font-bold shadow-lg border-2 ${
                     pieceSide(piece) === 'r'
                       ? 'bg-gradient-to-br from-rose-400 to-rose-600 border-rose-200 text-white'
                       : 'bg-gradient-to-br from-zinc-700 to-zinc-950 border-zinc-400 text-amber-300'

@@ -20,6 +20,10 @@
       "unknownUser": "未知用户",
       "unknownRole": "未知身份组"
     },
+    "spoiler": {
+      "badge": "剧透内容",
+      "reveal": "点击显示剧透内容"
+    },
     "reactions": {
       "you": "您",
       "others_other": "另外 {{count}} 人",
@@ -83,6 +87,7 @@
     "uploadingLabel": "正在上传",
     "failedCount_other": "{{count}} 个失败",
     "failedHint": "移除或重试失败的附件后即可发送",
+    "spoiler": "标记为剧透 (||文本||)",
     "gif": "GIF 动图",
     "gifPicker": "选择 GIF 动图",
     "emoji": "表情",

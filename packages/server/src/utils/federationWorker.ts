@@ -1356,8 +1356,13 @@ let federatedCallSentinelTimer: ReturnType<typeof setInterval> | null = null;
 
 function scheduleJanitorTick(): void {
   janitorTimer = setTimeout(() => {
-    runFederationJanitor();
-    scheduleJanitorTick();
+    try {
+      runFederationJanitor();
+    } catch (err) {
+      console.error('[federation-worker] Janitor tick error:', err);
+    } finally {
+      scheduleJanitorTick();
+    }
   }, JANITOR_INTERVAL_MS);
 }
 

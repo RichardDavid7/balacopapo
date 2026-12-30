@@ -26,20 +26,21 @@ function checkWinner(board: Cell[]): { winner: 'X' | 'O' | 'draw' | null; line: 
   return { winner: null, line: null };
 }
 
-function bestBotMove(board: Cell[]): number {
+function bestBotMove(board: Cell[], botMark: 'X' | 'O'): number {
+  const oppMark: 'X' | 'O' = botMark === 'X' ? 'O' : 'X';
   const empty: number[] = [];
   for (let i = 0; i < 9; i++) if (!board[i]) empty.push(i);
   if (empty.length === 0) return -1;
 
   for (const idx of empty) {
     const next = [...board];
-    next[idx] = 'O';
-    if (checkWinner(next).winner === 'O') return idx;
+    next[idx] = botMark;
+    if (checkWinner(next).winner === botMark) return idx;
   }
   for (const idx of empty) {
     const next = [...board];
-    next[idx] = 'X';
-    if (checkWinner(next).winner === 'X') return idx;
+    next[idx] = oppMark;
+    if (checkWinner(next).winner === oppMark) return idx;
   }
   if (board[4] === null) return 4;
   const corners = [0, 2, 6, 8].filter((i) => board[i] === null);
@@ -74,20 +75,27 @@ export function TicTacToeGame() {
 
   const [board, setBoard] = useState<Cell[]>(() => Array<Cell>(9).fill(null));
   const [turn, setTurn] = useState<'X' | 'O'>('X');
+  const [roundOffset, setRoundOffset] = useState(0);
   const [scores, setScores] = useState({ X: 0, O: 0, draw: 0 });
   const [scoredThisRound, setScoredThisRound] = useState(false);
 
   const isSolo = !session || session.role === 'solo';
-  const myMark: 'X' | 'O' = session?.role === 'guest' ? 'O' : 'X';
+  const hostPlaysX = roundOffset % 2 === 0;
+  const myMark: 'X' | 'O' = isSolo
+    ? (hostPlaysX ? 'X' : 'O')
+    : (session?.role === 'guest' ? (hostPlaysX ? 'O' : 'X') : (hostPlaysX ? 'X' : 'O'));
+  const botMark: 'X' | 'O' = myMark === 'X' ? 'O' : 'X';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
 
-  const playerXName = isSolo ? myDisplayName : (session?.hostName ?? myDisplayName);
+  const playerXName = isSolo
+    ? (hostPlaysX ? myDisplayName : t('activities.botLabel'))
+    : (hostPlaysX ? (session?.hostName ?? myDisplayName) : (session?.guestName ?? t('activities.waitingShort')));
   const playerOName = isSolo
-    ? t('activities.botLabel')
-    : (session?.guestName ?? t('activities.waitingShort'));
+    ? (hostPlaysX ? t('activities.botLabel') : myDisplayName)
+    : (hostPlaysX ? (session?.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? myDisplayName));
 
   const { winner, line } = checkWinner(board);
-  const isMyTurn = !winner && !waitingForOpponent && (isSolo ? turn === 'X' : turn === myMark);
+  const isMyTurn = !winner && !waitingForOpponent && turn === myMark;
 
   useEffect(() => {
     if (winner && !scoredThisRound) {
@@ -100,6 +108,7 @@ export function TicTacToeGame() {
   }, [winner, scoredThisRound]);
 
   const resetBoard = useCallback((broadcast: boolean) => {
+    setRoundOffset((v) => 1 - v);
     setBoard(Array<Cell>(9).fill(null));
     setTurn('X');
     setScoredThisRound(false);
@@ -122,6 +131,7 @@ export function TicTacToeGame() {
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'tictactoe') return;
+      setRoundOffset((v) => 1 - v);
       setBoard(Array<Cell>(9).fill(null));
       setTurn('X');
       setScoredThisRound(false);
@@ -133,19 +143,19 @@ export function TicTacToeGame() {
   }, []);
 
   useEffect(() => {
-    if (!isSolo || winner || turn !== 'O') return;
+    if (!isSolo || winner || turn !== botMark) return;
     const timer = window.setTimeout(() => {
       setBoard((prev) => {
-        const move = bestBotMove(prev);
+        const move = bestBotMove(prev, botMark);
         if (move < 0) return prev;
         const next = [...prev];
-        next[move] = 'O';
+        next[move] = botMark;
         return next;
       });
-      setTurn('X');
+      setTurn(myMark);
     }, 320);
     return () => window.clearTimeout(timer);
-  }, [isSolo, winner, turn]);
+  }, [botMark, isSolo, myMark, turn, winner]);
 
   const handleCellClick = (idx: number) => {
     if (!isMyTurn || board[idx] !== null) return;
@@ -173,7 +183,8 @@ export function TicTacToeGame() {
       {/* Player cards showing avatar + name + X vs O + score */}
       <div className="grid grid-cols-2 gap-2.5 w-full">
         <PlayerAvatarCard
-          userId={isSolo ? userId : session?.hostId}
+          userId={isSolo ? (hostPlaysX ? userId : null) : (hostPlaysX ? session?.hostId : session?.guestId)}
+          isBot={isSolo && !hostPlaysX}
           name={playerXName}
           active={!winner && turn === 'X'}
           accentClass="bg-accent-primary/15 border-accent-primary/60 shadow-sm"
@@ -187,8 +198,8 @@ export function TicTacToeGame() {
         />
 
         <PlayerAvatarCard
-          userId={isSolo ? null : session?.guestId}
-          isBot={isSolo}
+          userId={isSolo ? (hostPlaysX ? null : userId) : (hostPlaysX ? session?.guestId : session?.hostId)}
+          isBot={isSolo && hostPlaysX}
           name={playerOName}
           active={!winner && turn === 'O'}
           accentClass="bg-accent-amber/15 border-accent-amber/60 shadow-sm"

@@ -1,4 +1,5 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Highlight, themes } from 'prism-react-renderer';
@@ -59,12 +60,32 @@ function preprocessMentions(raw: string): string {
   }).join('');
 }
 
-// ─── URL Transform: Allow mention:// Scheme ─────────────────────────────────
+/**
+ * Convert `||spoiler text||` outside fenced code blocks and inline code spans
+ * into an internal `spoiler://inline` markdown link rendered by `SpoilerSpan`.
+ */
+function preprocessSpoilers(raw: string): string {
+  if (!raw.includes('||')) return raw;
+  // Preserve fenced code blocks and inline code spans untouched
+  const codeSegmentRe = /(```[\s\S]*?```|`[^`\n]+`)/g;
+  return raw
+    .split(codeSegmentRe)
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment.replace(/\|\|([^|\n](?:[^|\n]*?[^|\n])?)\|\|/g, (_m, inner: string) => {
+        const escaped = inner.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+        return `[${escaped}](spoiler://inline)`;
+      });
+    })
+    .join('');
+}
+
+// ─── URL Transform: Allow mention:// & spoiler:// Schemes ───────────────────
 // react-markdown's defaultUrlTransform strips URLs with unknown protocols.
-// Internal mention schemes reach the badge renderer; neither opens an external URL.
+// Internal mention and spoiler schemes reach their custom renderers; none opens an external URL.
 
 function urlTransform(url: string): string {
-  if (url.startsWith('mention://') || url.startsWith('mass-mention://')) return url;
+  if (url.startsWith('mention://') || url.startsWith('mass-mention://') || url.startsWith('spoiler://')) return url;
   return defaultUrlTransform(url);
 }
 
@@ -139,15 +160,55 @@ function ChannelMentionBadge({ userId }: { userId: string }) {
   return <MentionBadge userId={userId} channelId={channelId} />;
 }
 
+function SpoilerSpan({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation('chat');
+  const [revealed, setRevealed] = useState(false);
+
+  const toggle = () => setRevealed((v) => !v);
+
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-expanded={revealed}
+      aria-label={revealed ? undefined : t('message.spoiler.reveal')}
+      title={revealed ? undefined : t('message.spoiler.reveal')}
+      onClick={(e) => {
+        e.stopPropagation();
+        toggle();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          toggle();
+        }
+      }}
+      className={`inline rounded px-1 py-px transition-colors cursor-pointer ${
+        revealed
+          ? 'bg-surface-elevated/60 text-txt-primary'
+          : 'bg-surface-elevated text-transparent hover:bg-interactive-hover select-none'
+      }`}
+    >
+      <span className={revealed ? 'opacity-100' : 'opacity-0 pointer-events-none'}>
+        {children}
+      </span>
+    </span>
+  );
+}
+
 function buildComponents(): Components {
   return {
     // Paragraphs → spans to avoid block nesting issues in chat messages
     p: ({ children }) => <span className="block">{children}</span>,
 
-    // Links & Mentions
+    // Links, Mentions & Spoilers
     // remark-parse autolinks <@userId> into mailto:@userId before plugins run,
     // so we intercept that pattern here instead of using a remark plugin.
     a: ({ href, children }) => {
+      if (href === 'spoiler://inline') {
+        return <SpoilerSpan>{children}</SpoilerSpan>;
+      }
       if (href?.startsWith('mass-mention://')) {
         return <ChannelMassMentionBadge target={href.slice('mass-mention://'.length)} />;
       }
@@ -264,7 +325,7 @@ export const MarkdownRenderer = React.memo(function MarkdownRenderer({ content, 
   return (
     <MentionChannelContext.Provider value={channelId}>
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS} urlTransform={urlTransform}>
-        {preprocessMentions(content)}
+        {preprocessSpoilers(preprocessMentions(content))}
       </ReactMarkdown>
     </MentionChannelContext.Provider>
   );
