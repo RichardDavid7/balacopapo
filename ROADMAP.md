@@ -1,135 +1,94 @@
 # Roadmap — Balacopapo
 
-> **Origem:** Fork/evolução própria em cima do Backspace (`TheZwiss/backspace` v1.11.0 / `2885a7d3`), mantendo compatibilidade para puxar correções de segurança do upstream quando houver.
-> **Atualizado em:** 06/12/2026
+> **Origem:** Evolução própria baseada no [Backspace](https://github.com/TheZwiss/backspace), mantendo compatibilidade para acompanhar correções de segurança do upstream.  
+> **Última atualização:** 31/12/2026
 
 ---
 
-## 1. Já Feito (Base pronta em `custom/all-fixes` e branches individuais)
+## Resumo de Fases
 
-Todas estas entregas já estão implementadas e validadas na base atual (`4441bfe`):
-
-- [x] **Suspensão de áudio em inatividade** (`fix/audio-idle-suspend` · PR #494 / Issue #473) — libera o DAC/driver de áudio quando ocioso e trata estado `interrupted` no iOS.
-- [x] **Layout de voz em tela cheia** (`fix/voice-fullscreen-layout` · PR #496) — vídeo edge-to-edge fundo preto, auto-hide sincronizado de overlays, faixa de membros sem sobreposição, blur automático e remoção de tooltip nativo.
-- [x] **Ocultar participantes sem vídeo** (`feat/hide-non-video-participants` · PR #497 / Discussion #488) — toggle desktop e mobile com i18n completo.
-- [x] **Áudio Opus configurável em hierarquia completa** (`feat/opus-audio-settings` · Issue #495) — política determinística *Instância → Espaço → Categoria → Canal → Usuário*, modo Voz vs. Música, Estéreo, telemetria ao vivo (`ConnectionInfoPopover`) e sincronização no `ready` payload.
-- [x] **Soundboard completo** (`feat/soundboard` · Design Proposal) — pastas, busca, permissão `USE_SOUNDBOARD`, limites por instância/espaço, editor WAV no navegador com recorte + normalização Active-RMS + soft limiter, barramento de ganho ao vivo com curva quadrática e botão no rodapé mobile.
-- [x] **Seletor rápido de status + fix da caixa de perfil** (`feat/status-picker` · Feature Request) — popover acessível a 1 clique no rodapé com opções Online/Ausente/Não Perturbe e timer de reversão automática.
-
----
-
-## 2. Já Mapeado / Pendente (Backlog imediato)
-
-Itens já identificados durante os testes e uso real:
-
-- [x] **Recuperação de áudio pós-suspensão do PC (sleep/wake)** — monitor de gap de relógio + `visibilitychange` em `AudioManager.ts` que retoma `AudioContext` suspenso/interrompido, re-aplica `setSinkId` e reabre o microfone se a faixa encerrar.
-- [x] **Zoom & Pan na stream focada** — scroll 1x–6x ancorado no ponteiro + arrastar para ler texto pequeno em compartilhamento de tela + pílula de reset (`StreamTile.tsx`).
-- [ ] **Acompanhar upstream (`TheZwiss/backspace`)** — acompanhar PRs #494, #496, #497, Issue #495 e novas Issues/Proposals para reduzir manutenção no fork.
+| Fase | Status | Destaques |
+|---|---|---|
+| **Fase 0** | ✅ Concluída | Monorepo próprio, identidade visual Balacopapo, Deep Links `balacopapo://`, terminologia (*Grupo* / *Grupo Direto*) e troca de `@username` |
+| **Fase 1** | ✅ Concluída | Buffer anti-jitter/A-V, orçamento dinâmico de upload, fim das quedas 320p, Zoom & Pan, recuperação pós-sleep e teste de microfone (RNNoise/AEC) |
+| **Fase 2** | ✅ Concluída | Malha P2P para arquivos na DM, Mapa de Latência e Voz P2P Híbrida com Modo Sobrevivência e failover duplo |
+| **Fase 3** | ✅ Concluída | OIDC (SSO), Ban por IP + feed OPNsense/Nginx e retenção de arquivos em 4 níveis + retenção individual por anexo |
+| **Fase 4** | ✅ Concluída | Mira na stream, Last.fm, Conexões Sociais, Webcam 1080p60 + controle UVC nativo (`balacopapo-camera-uvc`), Rich Presence + Auto-Ausente e Modo Leigo no Android |
+| **Fase 5** | ✅ Concluída | Overlay in-game completo, áudio isolado por janela (WASAPI/PipeWire), atalhos globais, canal Estável/Alpha e instalador NSIS com Modo Manutenção |
+| **Fase 6** | ✅ Concluída | App companheiro **Balacopapo Utilidades** (Tauri v2 + auto-update SHA-256) e Ponte de Voz bidirecional com Discord (DAVE E2EE + 48 kHz) |
+| **Fase 7** | ✅ Concluída | API por Grupo (`bp_...`), Bot de Música com fila/votações (`play_next`, Vote-Skip %, embaralhar CSPRNG), YouTube com cache, Navidrome e DLNA/UPnP |
+| **Fase 8** | ✅ Concluída | Screen Share P2P de alta nitidez, Controle Remoto estilo Parsec (Mouse, Teclado, Gamepads 1–4, Modo Admin UAC e `Ctrl+Alt+Esc`), Temas Personalizados Claro/Escuro e Preferências Regionais |
+| **Fase 9** | ✅ Concluída | **14 Atividades na Call** (Quadro Branco infinito persistente 7 dias, Gartic com 750+ palavras, 21 Cassino, UNO, Dominó, Xadrez, Damas, Batalha Naval etc.), painel inline + tela cheia, **Spoilers** em mensagens e anexos, **Pop-out** de chamadas/streams, Presets de voz/áudio, Multiconexão sofisticada e Hardening completo de segurança |
+| **Fase 10** | 🚧 Em andamento | Idioma Espanhol (`es`) + revisão final de traduções (`de`/`ru`/`zh`), paridade completa no cliente nativo Rust/Iced, E2EE opcional para DMs e novos jogos cooperativos |
 
 ---
 
-## 3. Roadmap do Balacopapo (O que falta fazer)
+## Fases Concluídas
 
 ### Fase 0 — Identidade, Terminologia e Personalização
-- [x] **Repositório e imagem Docker próprios (`balacopapo`)** — monorepo unificado (`packages/` + `clients/desktop` + `clients/android`), imagem `ghcr.io/richarddavid7/balacopapo`, releases multiplataforma (`release.yml`) e `TheZwiss/backspace` como `remote upstream` para puxar correções de segurança.
-- [x] **Rebrand para Balacopapo** (nome, títulos, metadados PWA/Desktop/Android, locales nos 5 idiomas e README do monorepo; ícones personalizados podem ser substituídos depois).
-- [x] **Suporte a Deep Links / "Abrir com Balacopapo"** — esquema customizado `balacopapo://` (Tauri `deep-link`, PWA `protocol_handlers` `web+balacopapo`, Android `AndroidManifest.xml` intent-filter + parser compartilhado `deepLink.ts`):
-  - Botão **"Abrir com Balacopapo"** na página de convite (`/join/:inviteCode`) nos 5 idiomas.
-  - Rota de callback segura `/auth/callback` pronta para o **OIDC** (`balacopapo://auth/callback`).
-- [x] **Ajuste de terminologia:** trocar *Espaço* → **Grupo** e *Grupo* (DM em grupo) → **Grupo Direto** (aplicado nos locales `pt` do Web e `values-pt-rBR` do Android).
-- [x] **Trocar nome de usuário** (baseado em `users.id` imutável para preservar menções `@`, histórico e futuro vínculo OIDC; validação de formato/unicidade em `PATCH /api/users/@me`, broadcast `user_updated` em tempo real e campo editável nas Configurações da Conta nos 5 idiomas).
+- [x] **Repositório e imagem Docker próprios (`balacopapo`)** — monorepo unificado (`packages/` + `clients/`), imagem `ghcr.io/richarddavid7/balacopapo` (`amd64`/`arm64`) e releases multiplataforma.
+- [x] **Identidade visual Balacopapo** — logo, ícones, títulos, metadados PWA/Desktop/Android e terminologia abrasileirada (*Grupo* / *Grupo Direto*).
+- [x] **Deep Links `balacopapo://`** — abrir convites e callbacks OIDC direto no app (Desktop, PWA e Android).
+- [x] **Troca de `@username`** — preservando histórico, menções e vínculo OIDC via `users.id` imutável.
 
-### Fase 1 — Estabilidade de Voz, Vídeo e Rede (Prioridade Alta) *(Concluída)*
-- [x] **Buffer contra perda de pacote / jitter** — `jitterBufferTarget` + `playoutDelayHint` aplicados nos `RTCRtpReceiver` de áudio (`jitterBufferMs` configurável ao vivo no `VoicePanel`: Auto / 40 / 80 / 120 ms) + Opus RED/FEC.
-- [x] **Bitrate dinâmico inteligente (orçamento de banda) & fim das quedas para 320p:**
-  - `degradationPreference: 'maintain-resolution'` + `scaleResolutionDownBy = 1.0` no `screenShare.ts` para impedir quedas bruscas para 320p em picos de congestão.
-  - Campo configurável **Orçamento total de upload (Mbps)** nas Configurações da Instância (`0038_stream_bandwidth_budget.sql` + `StreamingPanel`) ajustando o teto dinamicamente via `RTCRtpSender.setParameters()` conforme entram/saem espectadores e streams (com piso de 1,5 Mbps).
-- [x] **Melhorar consistência geral** — após reconexão LiveKit (`ConnectionState.Connected`), re-sincroniza automaticamente `broadcastVoiceStatus()`, `AudioManager.recoverFromWake()` (`AudioContext` + `setSinkId`) e `jitterBufferMs` em todos os receivers de áudio.
-- [x] **Teste de microfone (loopback local)** — botão nas configurações de voz (`AudioInputSection` + `AudioManager.startMicLoopback`) para ouvir a própria voz já passando por RNNoise, ganho e AEC.
+### Fase 1 — Estabilidade de Voz, Vídeo e Rede
+- [x] **Suspensão de áudio em inatividade** e **recuperação automática pós-sleep** (`AudioContext` + `setSinkId` + microfone).
+- [x] **Buffer anti-jitter configurável** (`Auto / 40 / 80 / 120 ms`) + Opus RED/FEC.
+- [x] **Áudio Opus hierárquico** (*Instância → Grupo → Categoria → Canal → Usuário*), modo Voz vs. Música (até `320 kbps` estéreo) e **Presets de Voz e Áudio** (trocando entrada, saída e processamento em 1 clique).
+- [x] **Orçamento dinâmico de upload** e `maintain-resolution` para acabar com quedas bruscas para 320p + **negociação automática de codec por aceleração de hardware** entre os participantes da call.
+- [x] **Teste de microfone local** (loopback passando por RNNoise, ganho e AEC) e proteção contra troca involuntária de microfone.
 
-### Fase 2 — Malha P2P Híbrida (com Failover na Instância) *(Concluída)*
-- [x] **2A · P2P para arquivos + Indicador P2P** — sinalização WebSocket autenticada (`p2p_signal`), motor `P2PMeshManager` (WebRTC DataChannel com chunks de 16 KB + backpressure), **consentimento obrigatório do destinatário (Aceitar / Recusar antes de transferir qualquer byte)** e envio direto na **Conversa Direta (DM)** com bandeja flutuante `P2PTransferTray`.
-- [x] **2B · Mapa da malha P2P com latência** — modal `P2PMeshModal` com grafo visual SVG mostrando o RTT direto (ping/pong a cada 3s) entre você e cada participante, tipo de rota (`LAN`/`NAT`/`Relay`) e latência até a instância.
-- [x] **2C · P2P híbrido para chamadas de voz (com failover duplo):**
-  1. Conecta normalmente via instância (sinalização + SFU).
-  2. Anexa a track de áudio do microfone no `RTCPeerConnection` direto (`P2PMeshManager.ts`) e troca o RTT até o servidor via DataChannel (`srvRtt`) para calcular o caminho completo `meuRttServidor + rttServidorDoPar`.
-  3. Prioriza o áudio P2P direto (`GlobalAudioRenderer.tsx`) com histerese (`-10 ms` para entrar, `+15 ms` para voltar), eliminando áudio duplicado.
-  4. **Failover duplo (Sobrevivência):** se o servidor/LiveKit cair, ativa o **Modo Sobrevivência P2P** mantendo as conexões diretas já estabelecidas falando sem interrupção; se a rota P2P degradar enquanto o servidor está online, volta automaticamente para o LiveKit.
+### Fase 2 — Malha P2P Híbrida e Failover
+- [x] **Transferência P2P de arquivos na DM** via WebRTC DataChannel com consentimento obrigatório do destinatário.
+- [x] **Mapa Visual da Malha P2P** exibindo RTT direto, tipo de rota (`LAN` / `NAT` / `Relay`) e latência até a instância.
+- [x] **Voz P2P Híbrida com Modo Sobrevivência** — mede RTT direto vs. servidor com histerese e mantém a chamada viva em malha direta caso o servidor reinicie ou caia.
 
-### Fase 3 — Administração, Retenção de Arquivos e Segurança *(Concluída)*
-- [x] **OIDC (SSO)** — login integrado com provedores OpenID Connect (Authentik, Keycloak, Pocket ID, Authelia, etc.) configurado via variáveis de ambiente Docker (fora do banco), migração `0040_oidc_links.sql` (`(issuer, sub) -> users.id`), sync de foto de perfil (`OIDC_SYNC_AVATAR`), grupos de administradores (`OIDC_ADMIN_GROUPS`), painel **OIDC** nas Configurações da Instância para vincular usuários existentes (manualmente por `sub` ou via link de vínculo de 1 clique), e callback web/deep link (`balacopapo://auth/callback`).
-- [x] **Ban por IP + ciclo automático + integração OPNsense/Nginx** — migração `0039_ip_bans.sql`, expiração automática em dias (`durationDays` / `expiresAt`), auto-ban de evasão se uma conta banida tentar entrar de um novo IP, painel **Ban IP** nas Configurações da Instância e feed `GET /api/admin/ip-bans/feed?format=opnsense|nginx` (compatível nativamente com Firewall Alias `URL Table (IPs)` do OPNsense e `deny` do Nginx).
-- [x] **Retenção de arquivos no chat (controlada pela instância):**
-  - Migração `0041_file_retention.sql` (`spaces.allow_file_retention` e `spaces.file_retention_enabled`).
-  - A **instância autoriza ou revoga quais grupos têm permissão** na aba Armazenamento (`StoragePanel` → `GET/PATCH /api/admin/spaces/:spaceId/retention`).
-  - Apenas nos grupos autorizados pela instância, o grupo pode ativar **Retenção de Arquivos no Chat** (`OverviewPanel`), protegendo os anexos do grupo em `cleanupOldMedia()`.
+### Fase 3 — Administração, Armazenamento e Segurança
+- [x] **OIDC / SSO** (Authentik, Keycloak, Pocket ID, Authelia) com sincronização de avatar e grupos de admins.
+- [x] **Ban por IP** com expiração automática, detecção de evasão e feed nativo para **OPNsense** e **Nginx**.
+- [x] **Retenção de arquivos** — limpeza automática por tempo, aprovação individual de arquivos por administradores da instância e painel de gestão de arquivos retidos.
+- [x] **Hardening de segurança completo** — auditoria completa de 44 achados críticos/altos/médios remediados, zero telemetria oculta, `CodeQL` / `OSV-Scanner` / `Trivy` limpos e rate-limit separado por método e mídia (`/api/uploads` dedicado + fila de prioridade no cliente).
 
-### Fase 4 — Interação em Call, Presença e Acessibilidade *(Concluída)*
-- [x] **Clicar e apontar na stream** — marcação visual temporária (coordenadas normalizadas X/Y via LiveKit DataChannel em `streamPointerProtocol.ts` + `streamPointerStore.ts` + `StreamTile.tsx`) com `Shift+clique` (ou modo Apontar) no desktop e **botão de mira arrastável deslocada 64px acima do dedo no mobile** (dispara ao soltar), acompanhando zoom/pan e `object-contain`.
-- [x] **Integração com Last.fm (Ouvindo Agora no perfil)** — migração `0044_lastfm_integration.sql`, API key configurável nas Configurações da Instância (`LastFmPanel` ou `LASTFM_API_KEY` no `.env`), vínculo de usuário + toggle de privacidade em Configurações → Conexões (`LastFmUserSection`), serviço backend isolado com cache de 25s e tratamento gracioso do erro 17 (`services/lastfm.ts` + `routes/lastfm.ts`), e card `LastFmStatus.tsx` no Popout e Modal de perfil.
-- [x] **Prévia de câmera, espelho local, 1080p60 e controle UVC nativo da webcam:**
-  - **Prévia ao clicar no botão da câmera:** `CameraPreviewModal.tsx` com seletor de dispositivo, anticintilação 50/60 Hz e confirmação antes de transmitir.
-  - **Espelho local (self-view):** opção de se enxergar espelhado (`scaleX(-1)`) localmente enquanto os demais veem a imagem normal.
-  - **Controle UVC Nativo + 1080p60 + Trava de FPS no escuro:** helper nativo Rust `balacopapo-camera-uvc` (`clients/camera-uvc-helper` + `packages/desktop/src/cameraUvc.ts`) via DirectShow Kernel Streaming (Windows) e V4L2 (Linux) sem travar o stream, aplicando anticintilação 50/60 Hz em hardware, trava de FPS constante em baixa luminosidade (`lowLightCompensation`) e perfis de câmera até **1080p60** com controle de bitrate em `screenShare.ts` e `VideoSection.tsx`.
-- [x] **Indicar qual jogo está jogando** — status manual (*Jogando / Querendo jogar / Assistindo / Ouvindo*) + filtro de jogos ocultos (`hiddenGameNames` em `manualPresenceStore.ts` e `RichPresenceCard.tsx`).
-- [x] **Modo leigo / acessível no Android (mobile)** — `EasyModeDmCallScreen` (`easyModeEnabled` em Configurações de Voz & Vídeo no Android), com botões grandes, alto contraste e fluxo simplificado pensado para idosos e usuários iniciantes em chamadas diretas.
+### Fase 4 — Interação em Call, Presença e Acessibilidade
+- [x] **Mira ao vivo na stream** (`Shift+clique` no desktop / mira deslocada no mobile via `balacopapo-pointer-overlay`).
+- [x] **Integração com Last.fm** ("Ouvindo agora"), **Conexões Sociais**, **Rich Presence** (detecção de jogos + status manual com timer de reversão) e **Modo AFK** com ícone `zZz` e troca automática para Ausente.
+- [x] **Webcam 1080p60 + Controle UVC nativo** (`balacopapo-camera-uvc` no Windows/Linux) com prévia, espelho local, anticintilação 50/60 Hz e trava de FPS constante no escuro.
+- [x] **Modo Leigo / Acessível no Android** — interface simplificada de alto contraste para chamadas diretas.
 
-### Fase 5 — Desktop Nativo: Sobreposição (Overlay), Updater e Áudio da Janela *(Concluída)*
-- [x] **Sobreposição (Overlay in-game):**
-  - **Ícone quando alguém fala** (indicador flutuante sobre o jogo mostrando quem está falando no momento em `OverlayManager.ts`, com modo compacto e atalho global `Ctrl+Shift+Alt+O`).
-  - **Aviso quando alguém entra/sai ou quando você é movido de call** (notificação discreta no overlay com nome da nova call e participantes).
-  - **Alertas de espectadores na transmissão no Overlay** (notificações em tempo real quando alguém começa ou deixa de assistir à sua transmissão de tela em `OverlayManager.ts` + `App.tsx`).
-- [x] **Canal Estável vs Alpha no Updater** — seletor explícito de canal de atualizações (`updateChannel.ts` + `DesktopPanel.tsx` no Electron, `clients/desktop/src/os/updater.rs` no nativo e `GitHubReleaseUpdater.kt` + `PrivacyAndAppSubScreens.kt` no Android) para escolher entre releases estáveis ou pré-releases Alpha.
-- [x] **Áudio apenas da janela** — seletor **Apenas da janela / Sistema inteiro** (`audioScope`) em `StreamQualityControls` + `windowAudio: 'window'` (Windows 11 WASAPI Process Loopback nativo em `clients/wasapi-audio-helper` e `packages/desktop/native/wasapi-loopback`) + isolamento PipeWire por aplicativo (`buildIncludeNodes` com fallback automático) no Linux (`packages/desktop/src/systemAudio.ts`).
-- [x] **Atalhos globais de teclado no Desktop** — *Mute*, *Deafen*, *Push-to-Talk*, alternar Overlay, silenciar Soundboard e atalhos rápidos individuais para qualquer som do Soundboard (`keybindStore.ts` + `useKeybinds.ts` + `soundboardPlay.ts` + `KeybindsPanel.tsx`) funcionando dentro de jogos sem precisar dar Alt+Tab.
+### Fase 5 — Desktop Nativo, Overlay e Áudio por Janela
+- [x] **Overlay in-game completo** — mostra quem fala, entradas/saídas/movimentações de call, espectadores na stream e efeitos do Soundboard tocando.
+- [x] **Áudio isolado apenas da janela** — WASAPI Process Loopback no Windows 11 (`balacopapo-wasapi-audio`) e isolamento PipeWire no Linux.
+- [x] **Atalhos globais** dentro de jogos (Mute, Deafen, Push-to-Talk, Overlay, Soundboard) e **canal Estável vs. Alpha** no auto-updater.
+- [x] **Instalador NSIS com Modo Manutenção** (*Atualizar / Reparar / Desinstalar*).
 
-### Fase 6 — Balacopapo Utilidades: Ponte de Voz com Discord (Ponto A ↔ Ponto B) *(Concluída)*
-- [x] **App / serviço companheiro "Balacopapo Utilidades"** (`packages/utilities` + wrapper Tauri v2, rodando no Windows/Linux/Docker com chaves `bp_...` por grupo).
-- [x] **Ponte de áudio Balacopapo ↔ Discord** (`packages/utilities/src/discordBridge.ts` — `@discordjs/voice` + `@snazzah/davey` com DAVE E2EE + `opusscript` + ponte PCM estéreo 48 kHz bidirecional via `AudioWorklet` na WebView e `/ws/bridge`, com controles de volume independentes por direção, loop sem eco e seletores Ponto A ↔ Ponto B direto no Balacopapo Utilidades; inclui auto-updater silencioso com verificação SHA-256 nos canais `Estável` vs `Alpha/Edge` e instalador Windows Inno Setup 6 em `balacopapo-utilidades.iss`).
+### Fase 6 & 7 — Balacopapo Utilidades (Ponte Discord + Bot de Música)
+- [x] **App companheiro `Balacopapo Utilidades`** (Tauri v2 + Node embutido + auto-updater SHA-256).
+- [x] **Ponte de Voz Bidirecional com Discord** (Ponto A ↔ Ponto B) em 48 kHz estéreo com criptografia **DAVE (E2EE)** e controle de volume por direção.
+- [x] **Bot de Música completo** — mini-player na call, fila em tempo real, busca/link **YouTube** com cache (`yt-dlp`), **Navidrome / Subsonic** e **DLNA / UPnP**, votação para pular (**Vote-Skip %**) e para tocar como próxima (`play_next`), além de chaves de API isoladas por Grupo (`bp_...`).
 
-### Fase 7 — Balacopapo Utilidades: Bot de Música / Rádio *(Concluída)*
-- [x] **API oficial do Bot de Música & Mini-player no Balacopapo (`packages/server/src/routes/music.ts` + `MusicMiniPlayer.tsx`):**
-  - **Mini-player acoplado acima do status da call (`VoiceControls`)** com faixa atual, play/pause, volume, fila, adição de URLs e **Vote-Skip configurável por porcentagem (`25% / 50% / 60% / 75% / 100%`)** calculado dinamicamente sobre o número de ouvintes na call.
-  - **Broadcast em tempo real** via WebSocket (`music_state_updated`) para todos os usuários do grupo.
-  - **Chaves de API por Grupo (`Configurações do Grupo → API & Apps`):**
-    - Cada grupo pode criar, listar e revogar múltiplas chaves próprias (`bp_...`, salvas com hash SHA-256 em `0043_space_api_keys.sql`) com escopos (`music`, `voice_bridge`), permitindo conectar o **Balacopapo Utilidades** ou qualquer app/bot próprio com isolamento estrito ao grupo.
-  - **Contrato de API para o app companheiro (`Balacopapo Utilidades` ou apps de terceiros):**
-    - Autenticação por header `X-Api-Key: bp_...` (ou `X-Music-Bot-Key` / `Authorization: Bearer bp_...`; mantém fallback opcional para `MUSIC_BOT_API_KEY` global).
-    - `GET /api/spaces/bot/info` — descobre automaticamente o nome/ID do grupo, escopos da chave e lista de canais de voz disponíveis.
-    - `POST /api/spaces/bot/:channelId/livekit-token` — emite token LiveKit para apps do grupo (suporta escopo `music` e `voice_bridge` com `canSubscribe: true`).
-    - `POST /api/music/bot/:channelId/livekit-token` — emite token LiveKit dedicado para o bot de música publicar áudio na sala de voz do canal.
-    - `GET /api/music/bot/:channelId/commands` — consome a fila de comandos emitidos pelos usuários (adicionar faixa, pausar, retomar, pular por vote-skip/forçado, parar, volume, loop, remover/limpar fila).
-    - `POST /api/music/bot/:channelId/state` — reporta o estado real de reprodução (`status`, `currentTrack`, `positionSec`, `queue`, `volume`, `botConnected`) e sincroniza todos os clientes via WebSocket.
-    - Endpoints de usuário (JWT normal): `GET /api/channels/:channelId/music`, `POST .../queue`, `POST .../vote-skip`, `POST .../control`, `PATCH .../settings`.
-- [x] **App companheiro "Balacopapo Utilidades" (Worker de Áudio — YouTube + Cache):**
-  - [x] **Links e busca por nome no YouTube com `yt-dlp` + cache local** (baixa e guarda os áudios em cache para tocar sem engasgos e reaproveitar, com busca por nome via `ytsearch1:` e reordenação da fila via `queue_move` com controles `↑`/`↓`).
-  - [x] **Integração com Navidrome** (`packages/utilities/src/navidrome.ts` — API Subsonic/OpenSubsonic com autenticação salt+MD5, busca, playlists, esquema `navidrome://<songId>` com proteção SSRF e configuração na UI do Balacopapo Utilidades).
-  - [x] **Suporte a DLNA / UPnP** (`packages/utilities/src/dlna.ts` — descoberta SSDP sem dependências externas, XML UPnP, SOAP `Browse`/`Search`, `DIDL-Lite`, esquema `dlna://` com proteção SSRF para LAN privada, enfileiramento de pastas e navegador DLNA na UI).
+### Fase 8 — Transmissão P2P, Controle Remoto Estilo Parsec e Personalização
+- [x] **Screen Share P2P de alta nitidez** + troca de janela/tela sem encerrar a transmissão + Zoom & Pan (1x–6x) + ocultar própria prévia + reordenar tiles na grade.
+- [x] **Controle Remoto opt-in estilo Parsec** — Mouse (incluindo Pointer Lock 3D), Teclado, **Gamepads virtuais (Slots 1–4)** via ViGEm/WinUHID, aprovação granular por dispositivo, atalho global de pânico **`Ctrl+Alt+Esc`** e opção **Executar como Administrador (Windows UAC)** para controlar jogos e programas elevados.
+- [x] **Temas Personalizados Claro/Escuro** + papel de parede com ajuste de blur/escurecimento, modo **Economia de CPU e RAM** e **Preferências Regionais** independentes do idioma.
 
-### Fase 8 — Transmissão P2P de Alta Nitidez, Controle Remoto Opt-in, Personalização e Idiomas *(último)*
-- [x] **Fase A — Enlace P2P de Baixa Latência e Alta Nitidez (`P2PScreenShareManager.ts` + `p2pControlProtocol.ts` + `p2pScreenShareStore.ts`):**
-  - Enlace WebRTC P2P dedicado para transmissão de tela + áudio isolado (`roomKey: screen:<channelId>`, sinalização via sala com `USE_P2P`, STUN + fallback automático para TURN/LiveKit).
-  - Nitidez preservada (`contentHint = 'detail'`, `degradationPreference: 'maintain-resolution'`, bitrate alto configurável sem downscale automático, hints de baixa latência no SDP).
-  - Canal de controle separado (`balacopapo-screen-ctrl`) carregando `pointer:ping` por cima da transmissão P2P e medição real de rota (`LAN / Direto / Relay`), RTT (ms) e bitrate (Mbps) exibidos no `StreamTile`.
-- [x] **Fase B — Segurança e Controles de Permissão (antes de injetar input):** chave explícita "Permitir pedirem controle da tela" (desativada por padrão e não persistida), aprovação explícita por sessão (`input:status` / `input:request` / `input:grant` / `input:revoke` sobre P2P + fallback LiveKit, 1 controlador por vez, expiração em 45s) e atalho/botão de pânico (`Ctrl+Alt+Esc` global + `RemoteControlBanner`) que corta imediatamente e libera teclas presas (`remoteControlStore.ts` + `remoteControlManager.ts`).
-- [x] **Fase C — Controle Remoto Estilo Parsec (Mouse e Teclado):** mapeamento normalizado `(0.0–1.0)` para a área real do vídeo/monitor (`StreamTile.tsx` + `remoteControlManager.ts` com `sessionToken` e throttle 60Hz) e injeção nativa em user-mode (`RemoteInputInjector` com Win32 `SendInput` persistente no Windows / `xdotool` no Linux X11 + gate `armed` independente no processo main do Electron e flush garantido de teclas presas), respeitando limites de jogos com anti-cheat kernel.
-- [x] **Fase D — Estabilidade em Rede Real e Isolamento no Fork:** helper nativo Rust `balacopapo-remote-input` (`SendInput` sub-ms + mapeamento exato de janela `HWND` via `DWMWA_EXTENDED_FRAME_BOUNDS` + modo Mouse 3D `Pointer Lock`), watchdog anti-tecla-presa com keepalive em queda abrupta, badge de segurança no Overlay in-game e manutenção modular isolada.
-- [x] **Temas de interface** — sistema de temas sobre os tokens CSS do Aether Drift + seletor em Configurações → Aparência (`themeStore.ts` + `ThemeSection.tsx`), junto com o modo **Economia de CPU e RAM**.
-- [x] **Preferências regionais independentes do idioma** — controles em Configurações → Aparência (`LanguageSection.tsx` + `regionalStore.ts` + `formatters.ts`) para formato de hora (**Automático / 24h / 12h**), formato de data (**Automático / DD/MM/AAAA / MM/DD/AAAA / AAAA-MM-DD**) e separador numérico (**Automático / 1.234,56 / 1,234.56**) com pré-visualização ao vivo, sem ficar preso ao idioma escolhido.
-- [ ] **Idiomas adicionais & revisão final de traduções** — adicionar **Espanhol (`es`)** e fazer a revisão completa de **Alemão (`de`)**, **Russo (`ru`)** e **Chinês (`zh`)** ao final das entregas (durante o desenvolvimento ativo o foco fica em **Português (`pt`)** e **Inglês (`en`)**).
+### Fase 9 — Atividades na Call, Quadro Branco, Spoilers e Qualidade de Vida
+- [x] **14 Atividades e Minigames integrados na call** (painel embutido no lugar do chat/call + botão para **Tela Cheia**, sistema de salas, fila de espera, modo espectador e placar mensal/geral com anti-cheat no servidor):
+  - **Quadro Branco colaborativo** (estilo Microsoft Whiteboard): quase infinito (`±50.000 px`), zoom 10%–500%, botão **Início**, pressão de caneta, formas, post-its, cursores ao vivo e **persistência de 7 dias por canal**.
+  - **Desenha & Adivinha (Gartic)** com **10 categorias e 750+ palavras**, escolha entre 2 palavras, pressão de caneta e balde de tinta.
+  - **Telefone Sem Fio (Gartic Phone)**, **21 (Blackjack de Cassino)**, **UNO da Galera**, **Dominó**, **Batalha Naval** (com posicionamento tático e navios em SVG), **Xadrez**, **Damas**, **Jogo da Velha**, **Tetris 1v1**, **Cobrinha Neon (Slither)**, **1943: Combate Aéreo (Co-op)** e **Tanquinho 1990 (Co-op)**, com alternância automática de lados nas rodadas.
+- [x] **Spoilers completos no chat** — `||texto spoiler||` com botão rápido no compositor e **botão de 1 clique para marcar fotos, vídeos, áudios e arquivos como spoiler** antes de enviar.
+- [x] **Janelas separadas (Pop-out)** — destacar a chamada inteira ou fixar transmissões/câmeras individuais em popups independentes.
+- [x] **Multiconexão sofisticada** — entrar na mesma call em múltiplos dispositivos da mesma conta com estado por dispositivo e troca inteligente de microfone.
+- [x] **Chat aprimorado** — mensagens fixadas, enquetes, cargos mencionáveis/separáveis, `@everyone`/`@here`, favoritos para GIFs/figurinhas/efeitos sonoros, pastas no Soundboard e aviso **"Aguarde, carregando..."** com cooldown anti-429 no Web e no Android.
+- [x] **App Android nativo atualizado** — notificações agrupadas por conversa, visualização de imagens em alta resolução sem rotação torta, Quadro Branco, 21 (Blackjack), jogos da call, rate-limit suave no OkHttp e Modo Leigo.
 
 ---
 
-## Ordem de Execução
+## Próximos Passos (Fase 10)
 
-```mermaid
-flowchart LR
-    F0["Fase 0: Rebrand + Deep Links + Temas"] --> F1["Fase 1: Buffer + Bitrate Dinâmico + 320p"]
-    F1 --> F2["Fase 2: P2P Arquivos → Mapa → P2P Call"]
-    F2 --> F3["Fase 3: OIDC + Ban IP + Retenção"]
-    F3 --> F4["Fase 4: Apontar + Jogos + Modo Leigo"]
-    F4 --> F5["Fase 5: Overlay + Áudio da Janela"]
-    F5 --> F6["Fase 6: Utilidades — Ponte Discord"]
-    F6 --> F7["Fase 7: Utilidades — Música/Rádio"]
-    F7 --> F8["Fase 8: Controlar Outro PC"]
-```
+- [ ] **Idioma Espanhol (`es`)** e revisão final completa de **Alemão (`de`)**, **Russo (`ru`)** e **Chinês (`zh`)**.
+- [ ] **Paridade expandida no cliente 100% nativo (Rust + Iced)** — trazer Soundboard, Atividades/Quadro Branco e temas personalizados para o cliente leve sem WebView.
+- [ ] **Criptografia de ponta a ponta (E2EE) opcional para DMs** — conversas diretas criptografadas com chaves por dispositivo.
+- [ ] **Novos jogos cooperativos e party games** na call (ex.: Stop/Adedonha, Truco, Quiz em tempo real) + mais opções de exportação/templates no Quadro Branco.
+- [ ] **Sincronização de spoilers e novas ferramentas de desenho no app Android** (spoilers nativos em mensagens/anexos e formas/post-its no Quadro Branco mobile).
+- [ ] **Acompanhar correções de segurança do upstream (`TheZwiss/backspace`)** de forma contínua.
