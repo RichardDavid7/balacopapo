@@ -280,8 +280,12 @@ contextBridge.exposeInMainWorld('backspace', {
     gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
     helperBinaryFound?: boolean;
     platform?: string;
+    isElevated?: boolean;
   }> => {
     return ipcRenderer.invoke('remote-input:capability', opts);
+  },
+  relaunchAsAdmin: (): Promise<{ ok: boolean; alreadyElevated?: boolean; error?: string }> => {
+    return ipcRenderer.invoke('remote-input:relaunch-as-admin');
   },
   installVirtualGamepadDriver: (): Promise<import('./gamepadDriverSetup').GamepadDriverInstallResult> => {
     return ipcRenderer.invoke('remote-input:install-gamepad-driver');

@@ -428,12 +428,19 @@ export function RemoteControlHostPopover({
     checked: boolean;
     available: boolean;
     canInstallDriver: boolean;
+    isWindows: boolean;
+    isElevated: boolean;
+    canRelaunchAsAdmin: boolean;
   }>({
     checked: false,
     available: true,
     canInstallDriver: false,
+    isWindows: false,
+    isElevated: false,
+    canRelaunchAsAdmin: false,
   });
   const [installingDriver, setInstallingDriver] = useState(false);
+  const [relaunchingAdmin, setRelaunchingAdmin] = useState(false);
   const [driverNotice, setDriverNotice] = useState<string | null>(null);
 
   const probeGamepad = (forceRefresh = false) => {
@@ -449,6 +456,9 @@ export function RemoteControlHostPopover({
             checked: true,
             available: cap.gamepadAvailable !== false,
             canInstallDriver: isWindows && typeof window.backspace?.installVirtualGamepadDriver === 'function',
+            isWindows,
+            isElevated: cap.isElevated === true,
+            canRelaunchAsAdmin: isWindows && typeof window.backspace?.relaunchAsAdmin === 'function',
           });
           if (cap.gamepadAvailable !== false) {
             setDriverNotice(null);
@@ -472,6 +482,9 @@ export function RemoteControlHostPopover({
             checked: true,
             available: cap.gamepadAvailable !== false,
             canInstallDriver: isWindows && typeof window.backspace?.installVirtualGamepadDriver === 'function',
+            isWindows,
+            isElevated: cap.isElevated === true,
+            canRelaunchAsAdmin: isWindows && typeof window.backspace?.relaunchAsAdmin === 'function',
           });
         }
       })
@@ -554,6 +567,48 @@ export function RemoteControlHostPopover({
           ariaLabel={t('voice:remoteControl.allowToggle.label')}
         />
       </div>
+
+      {/* Windows Administrator elevation option (required by Windows UIPI to control elevated apps/games) */}
+      {gamepadCap.checked && gamepadCap.canRelaunchAsAdmin && (
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-channel border border-border-soft px-2.5 py-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-semibold text-txt-primary flex items-center gap-1.5">
+              <span aria-hidden="true">🛡️</span>
+              <span>
+                {gamepadCap.isElevated
+                  ? t('voice:remoteControl.adminElevatedBadge')
+                  : t('voice:remoteControl.runAsAdminTitle')}
+              </span>
+            </div>
+            {!gamepadCap.isElevated && (
+              <div className="text-[10px] text-txt-tertiary mt-0.5 leading-snug">
+                {t('voice:remoteControl.runAsAdminHint')}
+              </div>
+            )}
+          </div>
+          {!gamepadCap.isElevated && (
+            <button
+              type="button"
+              disabled={relaunchingAdmin}
+              onClick={() => {
+                const fn = window.backspace?.relaunchAsAdmin;
+                if (!fn) return;
+                setRelaunchingAdmin(true);
+                void fn()
+                  .then((res) => {
+                    if (res?.alreadyElevated) {
+                      setGamepadCap((prev) => ({ ...prev, isElevated: true }));
+                    }
+                  })
+                  .finally(() => setRelaunchingAdmin(false));
+              }}
+              className="px-2.5 py-1 rounded-md text-[10px] font-semibold bg-accent-amber/20 hover:bg-accent-amber/30 text-accent-amber border border-accent-amber/40 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              {t('voice:remoteControl.runAsAdminButton')}
+            </button>
+          )}
+        </div>
+      )}
 
       {gamepadCap.checked && !gamepadCap.available && (
         <div className="text-[10px] text-txt-secondary bg-surface-channel border border-border-soft rounded-lg px-2.5 py-2 leading-snug space-y-1.5">

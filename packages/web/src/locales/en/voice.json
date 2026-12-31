@@ -656,6 +656,10 @@
     "selectAtLeastOne": "Select at least one device.",
     "vigemHint": "For virtual Xbox controllers (1–4) on Windows, install the signed ViGEmBus 1.22.0 driver (Windows 10/11 WHQL compatible; WinUHid is also supported if installed). You can also manage this in Settings → Desktop.",
     "installDriverButton": "Download & install driver",
+    "adminElevatedBadge": "Running as Administrator",
+    "runAsAdminTitle": "Administrator Mode (Windows)",
+    "runAsAdminHint": "Required to control games and apps running as Administrator.",
+    "runAsAdminButton": "Run as Admin",
     "downloadingDriver": "Downloading…",
     "recheckDriverButton": "Check again",
     "driverInstallerLaunched": "Installer opened — finish setup and click Check again.",
@@ -905,7 +909,11 @@
         "objects": "Objects",
         "places": "Places",
         "sports": "Sports",
-        "characters": "Characters"
+        "characters": "Characters",
+        "games": "Games",
+        "movies": "Movies & TV",
+        "professions": "Professions",
+        "nature": "Nature"
       }
     },
     "garticphone": {

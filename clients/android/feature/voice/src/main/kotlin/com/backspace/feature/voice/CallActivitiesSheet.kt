@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +33,10 @@ import com.backspace.core.designsystem.AetherTheme
 import com.backspace.core.voice.BackspaceVoiceEngine
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
+import java.util.UUID
 import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private data class AndroidGameMeta(
@@ -42,6 +48,8 @@ private data class AndroidGameMeta(
 )
 
 private val ANDROID_GAMES = listOf(
+    AndroidGameMeta("whiteboard", "Quadro Branco", "Quadro quase infinito para desenhar junto ao vivo com zoom e pressão.", "🖌️", true),
+    AndroidGameMeta("blackjack", "21 (Blackjack)", "Jogue contra a Banca (Bot) com fichas e apostas.", "🃏", true),
     AndroidGameMeta("tictactoe", "Jogo da Velha", "Duelo rápido clássico 3×3.", "⭕", true),
     AndroidGameMeta("battleship", "Batalha Naval", "Afunde a frota inimiga no radar 8×8.", "🚢", true),
     AndroidGameMeta("checkers", "Damas", "Capturas clássicas e coroação de damas.", "🔴", true),
@@ -424,6 +432,14 @@ fun CallActivitiesOverlay(
                 ) {
                     item {
                         when (activeGameId) {
+                            "whiteboard" -> AndroidWhiteboardGame(
+                                session = session,
+                                incomingMove = lastIncomingMove,
+                                incomingReset = lastIncomingReset,
+                                onSendMove = ::sendMove,
+                                onSendReset = ::sendReset,
+                            )
+                            "blackjack" -> AndroidBlackjackGame()
                             "tictactoe" -> AndroidTicTacToeGame(
                                 session = session,
                                 incomingMove = lastIncomingMove,
@@ -1485,5 +1501,518 @@ private fun AndroidTank1990Game(onScore: (Int) -> Unit) {
                 if (!over) shells = shells + Triple(px + dx[pDir], py + dy[pDir], pDir)
             },
         )
+    }
+}
+
+private data class AndroidWbPoint(val x: Float, val y: Float, val pressure: Float)
+
+private data class AndroidWbStroke(
+    val id: String,
+    val colorHex: String,
+    val size: Float,
+    val pressureSensitive: Boolean,
+    val points: List<AndroidWbPoint>,
+)
+
+private fun parseWbColor(hex: String): Color {
+    return runCatching {
+        val clean = hex.removePrefix("#")
+        val value = clean.toLong(16)
+        Color((0xFF000000L or value).toInt())
+    }.getOrDefault(Color(0xFF111827))
+}
+
+@Composable
+private fun AndroidWhiteboardGame(
+    session: ActiveSessionInfo?,
+    incomingMove: Pair<Long, JsonObject>?,
+    incomingReset: Long,
+    onSendMove: (JsonObject) -> Unit,
+    onSendReset: () -> Unit,
+) {
+    val colors = AetherTheme.colors
+    val palette = listOf("#111827", "#ef4444", "#f97316", "#22c55e", "#3b82f6", "#8b5cf6", "#ec4899", "#ffffff")
+    var selectedColor by remember { mutableStateOf("#111827") }
+    var brushSize by remember { mutableFloatStateOf(4f) }
+    var panMode by remember { mutableStateOf(false) }
+    var darkBoard by remember { mutableStateOf(false) }
+    var camX by remember { mutableFloatStateOf(0f) }
+    var camY by remember { mutableFloatStateOf(0f) }
+    var camZoom by remember { mutableFloatStateOf(1f) }
+    val strokes = remember { mutableStateListOf<AndroidWbStroke>() }
+    var activeStrokeId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(session?.sessionId) {
+        if (session != null && session.role != "host" && session.role != "solo") {
+            delay(250L)
+            onSendMove(buildJsonObject { put("kind", "wb_sync_req") })
+        }
+    }
+
+    LaunchedEffect(incomingReset) {
+        if (incomingReset > 0L) {
+            strokes.clear()
+        }
+    }
+
+    LaunchedEffect(incomingMove) {
+        val payload = incomingMove?.second ?: return@LaunchedEffect
+        when (payload["kind"]?.jsonPrimitive?.contentOrNull) {
+            "wb_chunk" -> {
+                val id = payload["strokeId"]?.jsonPrimitive?.contentOrNull ?: return@LaunchedEffect
+                val colorHex = payload["color"]?.jsonPrimitive?.contentOrNull ?: "#111827"
+                val size = payload["size"]?.jsonPrimitive?.floatOrNull ?: 4f
+                val pressureSensitive = payload["pressureSensitive"]?.jsonPrimitive?.booleanOrNull ?: false
+                val pts = payload["points"]?.jsonArray?.mapNotNull { el ->
+                    val arr = el as? JsonArray ?: return@mapNotNull null
+                    if (arr.size < 3) return@mapNotNull null
+                    val x = arr[0].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                    val y = arr[1].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                    val p = arr[2].jsonPrimitive.floatOrNull ?: 0.5f
+                    AndroidWbPoint(x, y, p)
+                }.orEmpty()
+                if (pts.isEmpty()) return@LaunchedEffect
+                val idx = strokes.indexOfFirst { it.id == id }
+                if (idx >= 0) {
+                    val cur = strokes[idx]
+                    strokes[idx] = cur.copy(points = cur.points + pts)
+                } else {
+                    strokes.add(AndroidWbStroke(id, colorHex, size, pressureSensitive, pts))
+                }
+            }
+            "wb_stroke" -> {
+                val sObj = payload["stroke"]?.jsonObject ?: return@LaunchedEffect
+                val id = sObj["id"]?.jsonPrimitive?.contentOrNull ?: return@LaunchedEffect
+                val colorHex = sObj["color"]?.jsonPrimitive?.contentOrNull ?: "#111827"
+                val size = sObj["size"]?.jsonPrimitive?.floatOrNull ?: 4f
+                val pressureSensitive = sObj["pressureSensitive"]?.jsonPrimitive?.booleanOrNull ?: false
+                val pts = sObj["points"]?.jsonArray?.mapNotNull { el ->
+                    val arr = el as? JsonArray ?: return@mapNotNull null
+                    if (arr.size < 3) return@mapNotNull null
+                    val x = arr[0].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                    val y = arr[1].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                    val p = arr[2].jsonPrimitive.floatOrNull ?: 0.5f
+                    AndroidWbPoint(x, y, p)
+                }.orEmpty()
+                if (pts.isNotEmpty() && strokes.none { it.id == id }) {
+                    strokes.add(AndroidWbStroke(id, colorHex, size, pressureSensitive, pts))
+                }
+            }
+            "wb_erase" -> {
+                val id = payload["strokeId"]?.jsonPrimitive?.contentOrNull ?: return@LaunchedEffect
+                strokes.removeAll { it.id == id }
+            }
+            "wb_sync_res" -> {
+                val arr = payload["strokes"]?.jsonArray ?: return@LaunchedEffect
+                arr.forEach { el ->
+                    val sObj = el as? JsonObject ?: return@forEach
+                    val id = sObj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    if (strokes.any { it.id == id }) return@forEach
+                    val colorHex = sObj["color"]?.jsonPrimitive?.contentOrNull ?: "#111827"
+                    val size = sObj["size"]?.jsonPrimitive?.floatOrNull ?: 4f
+                    val pressureSensitive = sObj["pressureSensitive"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val pts = sObj["points"]?.jsonArray?.mapNotNull { ptEl ->
+                        val pArr = ptEl as? JsonArray ?: return@mapNotNull null
+                        if (pArr.size < 3) return@mapNotNull null
+                        val x = pArr[0].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                        val y = pArr[1].jsonPrimitive.floatOrNull ?: return@mapNotNull null
+                        val p = pArr[2].jsonPrimitive.floatOrNull ?: 0.5f
+                        AndroidWbPoint(x, y, p)
+                    }.orEmpty()
+                    if (pts.isNotEmpty()) {
+                        strokes.add(AndroidWbStroke(id, colorHex, size, pressureSensitive, pts))
+                    }
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Tool controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = !panMode,
+                onClick = { panMode = false },
+                label = { Text("✏️ Caneta", fontSize = 11.sp) },
+            )
+            FilterChip(
+                selected = panMode,
+                onClick = { panMode = true },
+                label = { Text("✋ Mover", fontSize = 11.sp) },
+            )
+            OutlinedButton(
+                onClick = {
+                    darkBoard = !darkBoard
+                    if (darkBoard && selectedColor == "#111827") selectedColor = "#ffffff"
+                    else if (!darkBoard && selectedColor == "#ffffff") selectedColor = "#111827"
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(if (darkBoard) "🌙" else "☀️", fontSize = 12.sp)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = {
+                    val last = strokes.lastOrNull() ?: return@OutlinedButton
+                    strokes.removeAt(strokes.lastIndex)
+                    onSendMove(buildJsonObject {
+                        put("kind", "wb_erase")
+                        put("strokeId", last.id)
+                    })
+                },
+                enabled = strokes.isNotEmpty(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text("↩", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = {
+                    strokes.clear()
+                    onSendReset()
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text("Limpar", fontSize = 11.sp)
+            }
+        }
+
+        // Color swatches + brush size
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            palette.forEach { hex ->
+                val active = selectedColor == hex
+                Box(
+                    modifier = Modifier
+                        .size(if (active) 24.dp else 20.dp)
+                        .clip(CircleShape)
+                        .background(parseWbColor(hex))
+                        .border(
+                            width = if (active) 2.dp else 1.dp,
+                            color = if (active) colors.accentPrimary else colors.borderHard,
+                            shape = CircleShape,
+                        )
+                        .clickable { selectedColor = hex },
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Text("${brushSize.roundToInt()}px", color = colors.textSecondary, fontSize = 11.sp)
+        }
+
+        // Infinite Whiteboard Canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(380.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .border(1.dp, colors.borderHard, RoundedCornerShape(12.dp))
+                .background(if (darkBoard) Color(0xFF18181B) else Color(0xFFF8FAFC)),
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(panMode, selectedColor, brushSize, camZoom) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                if (panMode) return@detectDragGestures
+                                val w = size.width.toFloat()
+                                val h = size.height.toFloat()
+                                val wx = (offset.x - w / 2f) / camZoom + camX
+                                val wy = (offset.y - h / 2f) / camZoom + camY
+                                val id = "and-${UUID.randomUUID().toString().take(8)}"
+                                activeStrokeId = id
+                                strokes.add(
+                                    AndroidWbStroke(
+                                        id = id,
+                                        colorHex = selectedColor,
+                                        size = brushSize,
+                                        pressureSensitive = true,
+                                        points = listOf(AndroidWbPoint(wx, wy, 0.5f)),
+                                    ),
+                                )
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (panMode) {
+                                    camX = (camX - dragAmount.x / camZoom).coerceIn(-50_000f, 50_000f)
+                                    camY = (camY - dragAmount.y / camZoom).coerceIn(-50_000f, 50_000f)
+                                    return@detectDragGestures
+                                }
+                                val id = activeStrokeId ?: return@detectDragGestures
+                                val idx = strokes.indexOfFirst { it.id == id }
+                                if (idx < 0) return@detectDragGestures
+                                val w = size.width.toFloat()
+                                val h = size.height.toFloat()
+                                val pos = change.position
+                                val wx = (pos.x - w / 2f) / camZoom + camX
+                                val wy = (pos.y - h / 2f) / camZoom + camY
+                                val pressure = change.pressure.takeIf { it > 0f }?.coerceIn(0.05f, 1f) ?: 0.5f
+                                val cur = strokes[idx]
+                                strokes[idx] = cur.copy(points = cur.points + AndroidWbPoint(wx, wy, pressure))
+                            },
+                            onDragEnd = {
+                                val id = activeStrokeId ?: return@detectDragGestures
+                                activeStrokeId = null
+                                val finished = strokes.firstOrNull { it.id == id } ?: return@detectDragGestures
+                                onSendMove(
+                                    buildJsonObject {
+                                        put("kind", "wb_stroke")
+                                        put("stroke", buildJsonObject {
+                                            put("id", finished.id)
+                                            put("authorId", "android")
+                                            put("tool", "pen")
+                                            put("color", finished.colorHex)
+                                            put("size", finished.size)
+                                            put("pressureSensitive", finished.pressureSensitive)
+                                            put("points", buildJsonArray {
+                                                finished.points.forEach { pt ->
+                                                    add(buildJsonArray {
+                                                        add(JsonPrimitive((pt.x * 10f).roundToInt() / 10f))
+                                                        add(JsonPrimitive((pt.y * 10f).roundToInt() / 10f))
+                                                        add(JsonPrimitive((pt.pressure * 100f).roundToInt() / 100f))
+                                                    })
+                                                }
+                                            })
+                                        })
+                                    },
+                                )
+                            },
+                            onDragCancel = {
+                                activeStrokeId = null
+                            },
+                        )
+                    },
+            ) {
+                val w = size.width
+                val h = size.height
+                // Origin crosshair
+                val originX = (0f - camX) * camZoom + w / 2f
+                val originY = (0f - camY) * camZoom + h / 2f
+                drawLine(
+                    color = Color(0xFF6366F1).copy(alpha = 0.35f),
+                    start = Offset(originX - 18f, originY),
+                    end = Offset(originX + 18f, originY),
+                    strokeWidth = 2f,
+                )
+                drawLine(
+                    color = Color(0xFF6366F1).copy(alpha = 0.35f),
+                    start = Offset(originX, originY - 18f),
+                    end = Offset(originX, originY + 18f),
+                    strokeWidth = 2f,
+                )
+
+                strokes.forEach { stroke ->
+                    val c = parseWbColor(stroke.colorHex)
+                    val pts = stroke.points
+                    if (pts.size == 1) {
+                        val p = pts[0]
+                        val sx = (p.x - camX) * camZoom + w / 2f
+                        val sy = (p.y - camY) * camZoom + h / 2f
+                        drawCircle(c, radius = (stroke.size * camZoom / 2f).coerceAtLeast(1.5f), center = Offset(sx, sy))
+                    } else {
+                        for (i in 1 until pts.size) {
+                            val a = pts[i - 1]
+                            val b = pts[i]
+                            val avgP = ((a.pressure + b.pressure) / 2f).coerceIn(0.05f, 1f)
+                            val effSize = if (stroke.pressureSensitive) {
+                                stroke.size * (0.2f + avgP.toDouble().pow(1.25).toFloat() * 2.2f)
+                            } else {
+                                stroke.size
+                            }
+                            drawLine(
+                                color = c,
+                                start = Offset((a.x - camX) * camZoom + w / 2f, (a.y - camY) * camZoom + h / 2f),
+                                end = Offset((b.x - camX) * camZoom + w / 2f, (b.y - camY) * camZoom + h / 2f),
+                                strokeWidth = (effSize * camZoom).coerceAtLeast(1.5f),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bottom-right Zoom & Center Origin controls
+            Surface(
+                color = colors.bgElevated.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = { camZoom = (camZoom / 1.25f).coerceIn(0.1f, 5f) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text("−", fontWeight = FontWeight.Bold) }
+                    Text(
+                        text = "${(camZoom * 100f).roundToInt()}%",
+                        color = colors.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    TextButton(
+                        onClick = { camZoom = (camZoom * 1.25f).coerceIn(0.1f, 5f) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text("+", fontWeight = FontWeight.Bold) }
+                    TextButton(
+                        onClick = {
+                            camX = 0f
+                            camY = 0f
+                            camZoom = 1f
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text("⌖ Início", fontSize = 11.sp, color = colors.accentPrimary) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AndroidBlackjackGame() {
+    val colors = AetherTheme.colors
+    val ranks = listOf("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
+    val suits = listOf("♠", "♥", "♦", "♣")
+
+    fun drawCard(): String = "${ranks[Random.nextInt(ranks.size)]}${suits[Random.nextInt(suits.size)]}"
+    fun handTotal(cards: List<String>): Int {
+        var total = 0
+        var aces = 0
+        for (c in cards) {
+            val rank = c.dropLast(1)
+            when (rank) {
+                "A" -> { total += 11; aces += 1 }
+                "K", "Q", "J" -> total += 10
+                else -> total += rank.toIntOrNull() ?: 0
+            }
+        }
+        while (total > 21 && aces > 0) {
+            total -= 10
+            aces -= 1
+        }
+        return total
+    }
+
+    var chips by remember { mutableIntStateOf(500) }
+    var bet by remember { mutableIntStateOf(50) }
+    var playerCards by remember { mutableStateOf<List<String>>(emptyList()) }
+    var dealerCards by remember { mutableStateOf<List<String>>(emptyList()) }
+    var phase by remember { mutableStateOf("bet") } // "bet" | "play" | "done"
+    var resultText by remember { mutableStateOf("Escolha sua aposta e dê as cartas!") }
+
+    fun finishRound(pCards: List<String>, dStart: List<String>, currentBet: Int) {
+        val dHand = dStart.toMutableList()
+        while (handTotal(dHand) < 17) dHand.add(drawCard())
+        dealerCards = dHand
+        val pt = handTotal(pCards)
+        val dt = handTotal(dHand)
+        resultText = when {
+            pt > 21 -> "Estourou ($pt)! A Banca venceu."
+            dt > 21 || pt > dt -> {
+                chips += currentBet * 2
+                "Você venceu! ($pt vs $dt) +$currentBet fichas"
+            }
+            pt == dt -> {
+                chips += currentBet
+                "Empate ($pt vs $dt) — aposta devolvida."
+            }
+            else -> "A Banca venceu ($dt vs $pt)."
+        }
+        phase = "done"
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(color = colors.bgElevated, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("🃏 21 (Cassino)", color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                Text("🪙 $chips fichas", color = colors.accentAmber, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (dealerCards.isNotEmpty()) {
+            Text(
+                text = if (phase == "play") "Banca: ${dealerCards.first()}  🂠" else "Banca (${handTotal(dealerCards)}): ${dealerCards.joinToString("  ")}",
+                color = colors.textSecondary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (playerCards.isNotEmpty()) {
+            Text(
+                text = "Você (${handTotal(playerCards)}): ${playerCards.joinToString("  ")}",
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+            )
+        }
+        Text(resultText, color = colors.accentSky, textAlign = TextAlign.Center, fontSize = 13.sp)
+
+        if (phase != "play") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(25, 50, 100).forEach { amt ->
+                    FilterChip(
+                        selected = bet == amt,
+                        onClick = { bet = amt },
+                        label = { Text("$amt") },
+                    )
+                }
+            }
+            Button(
+                onClick = {
+                    val stake = bet.coerceAtMost(chips.coerceAtLeast(25))
+                    if (chips < stake) chips = 500
+                    chips -= stake
+                    val p = listOf(drawCard(), drawCard())
+                    val d = listOf(drawCard(), drawCard())
+                    playerCards = p
+                    dealerCards = d
+                    if (handTotal(p) == 21) {
+                        chips += (stake * 2.5f).roundToInt()
+                        resultText = "🎉 BLACKJACK! Você venceu 2.5×!"
+                        phase = "done"
+                    } else {
+                        resultText = "Sua vez — Pedir carta ou Parar?"
+                        phase = "play"
+                    }
+                },
+            ) {
+                Text("Dar Cartas ($bet)")
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        val next = playerCards + drawCard()
+                        playerCards = next
+                        if (handTotal(next) >= 21) {
+                            finishRound(next, dealerCards, bet)
+                        }
+                    },
+                ) { Text("Pedir Carta") }
+                OutlinedButton(
+                    onClick = { finishRound(playerCards, dealerCards, bet) },
+                ) { Text("Parar") }
+            }
+        }
     }
 }

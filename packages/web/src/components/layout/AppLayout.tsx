@@ -365,6 +365,7 @@ export function AppLayout() {
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const isMobile = useUIStore((s) => s.isMobile);
   const activitiesModalOpen = useActivityGameStore((s) => s.modalOpen);
+  const activitiesFullscreen = useActivityGameStore((s) => s.fullscreen);
   
   const firstSpaceChannelId = useSpaceStore((s) => {
     if (!spaceId || spaceId === '@me') return null;
@@ -591,7 +592,7 @@ export function AppLayout() {
       <SoundController />
       <GlobalAudioRenderer />
       <CameraPreviewModal />
-      {activitiesModalOpen && (
+      {activitiesModalOpen && (activitiesFullscreen || isMobile) && (
         <Suspense fallback={null}>
           <ActivitiesModal />
         </Suspense>

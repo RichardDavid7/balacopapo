@@ -18,6 +18,7 @@ import {
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { execFile, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'url';
 import {
   startActivityDetection,
@@ -1390,12 +1391,61 @@ function registerIpcHandlers(): void {
   });
 
   // Phase 8C: Native Remote Input Injection (strictly gated by armed flag + mainWindow mainFrame + OS confirmation)
+  let cachedWinElevated: boolean | null = null;
+  const checkIsWindowsElevated = (): boolean => {
+    if (process.platform !== 'win32') return false;
+    if (cachedWinElevated !== null) return cachedWinElevated;
+    try {
+      const res = spawnSync('net', ['session'], { windowsHide: true, timeout: 1500 });
+      cachedWinElevated = res.status === 0;
+    } catch {
+      cachedWinElevated = false;
+    }
+    return cachedWinElevated;
+  };
+
   let gamepadDriverInstallInFlight = false;
-  ipcMain.handle('remote-input:capability', (event, opts?: { forceRefresh?: boolean }) => {
+  ipcMain.handle('remote-input:capability', async (event, opts?: { forceRefresh?: boolean }) => {
     if (!isTrustedMainFrame(event)) {
       return { available: false, backend: 'none', gamepadAvailable: false, gamepadBackend: 'none' };
     }
-    return remoteInputInjector.probeCapabilityAsync(Boolean(opts?.forceRefresh));
+    const cap = await remoteInputInjector.probeCapabilityAsync(Boolean(opts?.forceRefresh));
+    return {
+      ...cap,
+      ...(process.platform === 'win32' ? { isElevated: checkIsWindowsElevated() } : {}),
+    };
+  });
+  ipcMain.handle('remote-input:relaunch-as-admin', async (event) => {
+    if (!isTrustedMainFrame(event)) {
+      return { ok: false, error: 'Untrusted frame' };
+    }
+    if (process.platform !== 'win32') {
+      return { ok: false, error: 'Unsupported platform' };
+    }
+    if (checkIsWindowsElevated()) {
+      return { ok: true, alreadyElevated: true };
+    }
+    return new Promise<{ ok: boolean; alreadyElevated?: boolean; error?: string }>((resolve) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:BP_RELAUNCH_EXE -Verb RunAs'],
+        {
+          windowsHide: true,
+          timeout: 30_000,
+          env: { ...process.env, BP_RELAUNCH_EXE: process.execPath },
+        },
+        (err) => {
+          if (err) {
+            resolve({ ok: false, error: 'cancelled' });
+            return;
+          }
+          resolve({ ok: true });
+          setTimeout(() => {
+            app.quit();
+          }, 250);
+        },
+      );
+    });
   });
   ipcMain.handle('remote-input:install-gamepad-driver', async (event) => {
     if (!isTrustedMainFrame(event)) {

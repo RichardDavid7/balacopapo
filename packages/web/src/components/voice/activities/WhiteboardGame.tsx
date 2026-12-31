@@ -6,6 +6,7 @@ import {
   useActivityGameStore,
 } from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
+import { useVoiceStore } from '../../../stores/voiceStore';
 import { computeEffectiveBrushSize } from './canvasDrawing';
 
 type WhiteboardTool =
@@ -337,6 +338,10 @@ export function WhiteboardGame() {
   const sendMove = useActivityGameStore((s) => s.sendMove);
   const sendReset = useActivityGameStore((s) => s.sendReset);
   const user = useAuthStore((s) => s.user);
+  const authToken = useAuthStore((s) => s.token);
+  const currentVoiceChannelId = useVoiceStore((s) => s.currentVoiceChannelId);
+  const activeDmCallId = useVoiceStore((s) => s.activeDmCall?.dmChannelId ?? null);
+  const boardKey = currentVoiceChannelId || activeDmCallId || 'global';
   const userId = user?.id ?? 'local';
   const userName = user?.displayName || user?.username || 'Player';
   const isSpectator = session?.role === 'spectator';
@@ -379,12 +384,43 @@ export function WhiteboardGame() {
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; midX: number; midY: number; cam: Camera } | null>(null);
   const needsRenderRef = useRef(true);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boardThemeRef = useRef<BoardTheme>(boardTheme);
   boardThemeRef.current = boardTheme;
 
   const scheduleRender = useCallback(() => {
     needsRenderRef.current = true;
   }, []);
+
+  const persistBoardSoon = useCallback(() => {
+    if (isSpectator) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      const strokes = strokeOrderRef.current
+        .map((id) => strokesRef.current.get(id))
+        .filter((s): s is WhiteboardStroke => Boolean(s))
+        .slice(-600);
+      const currentNotes = notesRef.current.slice(-100);
+      try {
+        localStorage.setItem(
+          `balacopapo_wb_${boardKey}`,
+          JSON.stringify({ strokes, notes: currentNotes, updatedAt: Date.now() }),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      if (!authToken) return;
+      void fetch(`/api/activities/whiteboard/${encodeURIComponent(boardKey)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ strokes, notes: currentNotes }),
+      }).catch(() => {});
+    }, 1000);
+  }, [authToken, boardKey, isSpectator]);
 
   const syncUndoFlags = useCallback(() => {
     setCanUndo(myUndoStackRef.current.length > 0);
@@ -840,6 +876,64 @@ export function WhiteboardGame() {
     };
   }, [removeStrokeById, scheduleRender, sendMove, session, syncUndoFlags, upsertStroke, userId]);
 
+  // Load saved board for this channel (local cache + server 7-day persistent board)
+  useEffect(() => {
+    let cancelled = false;
+    const applyLoaded = (rawStrokes: unknown, rawNotes: unknown) => {
+      if (cancelled) return;
+      if (Array.isArray(rawStrokes)) {
+        for (const raw of rawStrokes) {
+          if (isValidStroke(raw) && !strokesRef.current.has(raw.id)) {
+            upsertStroke(raw);
+          }
+        }
+      }
+      if (Array.isArray(rawNotes)) {
+        const validNotes = rawNotes.filter(isValidNote);
+        if (validNotes.length > 0) {
+          setNotes((prev) => {
+            const map = new Map(prev.map((n) => [n.id, n]));
+            for (const n of validNotes) map.set(n.id, n);
+            const next = Array.from(map.values());
+            notesRef.current = next;
+            return next;
+          });
+        }
+      }
+    };
+
+    try {
+      const cachedRaw = localStorage.getItem(`balacopapo_wb_${boardKey}`);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as { strokes?: unknown; notes?: unknown; updatedAt?: number };
+        if (!cached.updatedAt || Date.now() - cached.updatedAt < 7 * 24 * 60 * 60 * 1000) {
+          applyLoaded(cached.strokes, cached.notes);
+        }
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+
+    if (authToken) {
+      void fetch(`/api/activities/whiteboard/${encodeURIComponent(boardKey)}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { strokes?: unknown; notes?: unknown } | null) => {
+          if (data) applyLoaded(data.strokes, data.notes);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [authToken, boardKey, upsertStroke]);
+
   // Ask peers for existing board state when joining an active room
   useEffect(() => {
     if (!session || session.role === 'host' || session.role === 'solo') return;
@@ -891,8 +985,9 @@ export function WhiteboardGame() {
         removeStrokeById(id);
         sendMove({ kind: 'wb_erase', strokeId: id }, userId);
       }
+      if (toRemove.length > 0) persistBoardSoon();
     },
-    [brushSize, removeStrokeById, sendMove, userId],
+    [brushSize, persistBoardSoon, removeStrokeById, sendMove, userId],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1125,6 +1220,7 @@ export function WhiteboardGame() {
       activeStrokeRef.current = null;
       unsentPointsRef.current = [];
       syncUndoFlags();
+      persistBoardSoon();
     }
   };
 
@@ -1146,6 +1242,7 @@ export function WhiteboardGame() {
     removeStrokeById(last.id);
     sendMove({ kind: 'wb_erase', strokeId: last.id }, userId);
     syncUndoFlags();
+    persistBoardSoon();
   };
 
   const handleRedo = () => {
@@ -1155,6 +1252,7 @@ export function WhiteboardGame() {
     upsertStroke(redo);
     sendMove({ kind: 'wb_stroke', stroke: redo }, userId);
     syncUndoFlags();
+    persistBoardSoon();
   };
 
   const handleClearBoard = () => {
@@ -1168,6 +1266,17 @@ export function WhiteboardGame() {
     syncUndoFlags();
     scheduleRender();
     sendReset(userId);
+    try {
+      localStorage.removeItem(`balacopapo_wb_${boardKey}`);
+    } catch {
+      // Ignore
+    }
+    if (authToken) {
+      void fetch(`/api/activities/whiteboard/${encodeURIComponent(boardKey)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
   };
 
   const handleExportPng = () => {
@@ -1186,6 +1295,7 @@ export function WhiteboardGame() {
       const updated = next.find((n) => n.id === noteId);
       if (updated) {
         sendMove({ kind: 'wb_note_upsert', note: updated }, userId);
+        persistBoardSoon();
       }
       return next;
     });
@@ -1199,6 +1309,7 @@ export function WhiteboardGame() {
     });
     if (editingNoteId === noteId) setEditingNoteId(null);
     sendMove({ kind: 'wb_note_delete', noteId }, userId);
+    persistBoardSoon();
   };
 
   const canvasCursorClass =

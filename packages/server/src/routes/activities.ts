@@ -116,6 +116,16 @@ export function ensureActivityScoreTables(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_activity_scores_monthly_rank
       ON activity_scores_monthly (game_id, month_key, best_score DESC, achieved_at ASC);
+
+    CREATE TABLE IF NOT EXISTS activity_whiteboards (
+      board_key TEXT PRIMARY KEY,
+      strokes_json TEXT NOT NULL,
+      notes_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_activity_whiteboards_expires
+      ON activity_whiteboards (expires_at);
   `);
 }
 
@@ -339,6 +349,96 @@ export async function activityRoutes(app: FastifyInstance): Promise<void> {
         monthly: groupByGame(monthlyRows),
         allTime: groupByGame(allTimeRows),
       });
+    },
+  );
+
+  // ─── Collaborative Whiteboard persistence (7-day sliding TTL per channel) ─
+  const WHITEBOARD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const WHITEBOARD_MAX_BYTES = 512 * 1024;
+  const sanitizeBoardKey = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 120 || !/^[a-zA-Z0-9:_-]+$/.test(trimmed)) return null;
+    return trimmed;
+  };
+
+  app.get<{ Params: { boardKey: string } }>(
+    '/api/activities/whiteboard/:boardKey',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const boardKey = sanitizeBoardKey(request.params.boardKey);
+      if (!boardKey) return sendError(reply, 400, 'validation_failed');
+
+      const db = getRawDb();
+      if (!db) return reply.code(200).send({ strokes: [], notes: [], updatedAt: null, expiresAt: null });
+
+      const now = Date.now();
+      db.prepare('DELETE FROM activity_whiteboards WHERE expires_at < ?').run(now);
+      const row = db
+        .prepare('SELECT strokes_json, notes_json, updated_at, expires_at FROM activity_whiteboards WHERE board_key = ?')
+        .get(boardKey) as { strokes_json: string; notes_json: string; updated_at: number; expires_at: number } | undefined;
+
+      if (!row || row.expires_at < now) {
+        return reply.code(200).send({ strokes: [], notes: [], updatedAt: null, expiresAt: null });
+      }
+      try {
+        return reply.code(200).send({
+          strokes: JSON.parse(row.strokes_json),
+          notes: JSON.parse(row.notes_json),
+          updatedAt: row.updated_at,
+          expiresAt: row.expires_at,
+        });
+      } catch {
+        return reply.code(200).send({ strokes: [], notes: [], updatedAt: null, expiresAt: null });
+      }
+    },
+  );
+
+  app.put<{ Params: { boardKey: string }; Body: { strokes?: unknown; notes?: unknown } }>(
+    '/api/activities/whiteboard/:boardKey',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const boardKey = sanitizeBoardKey(request.params.boardKey);
+      if (!boardKey) return sendError(reply, 400, 'validation_failed');
+
+      const strokes = Array.isArray(request.body?.strokes) ? request.body.strokes.slice(-600) : [];
+      const notes = Array.isArray(request.body?.notes) ? request.body.notes.slice(-100) : [];
+      const strokesJson = JSON.stringify(strokes);
+      const notesJson = JSON.stringify(notes);
+      if (Buffer.byteLength(strokesJson, 'utf8') + Buffer.byteLength(notesJson, 'utf8') > WHITEBOARD_MAX_BYTES) {
+        return sendError(reply, 413, 'validation_failed');
+      }
+
+      const db = getRawDb();
+      if (!db) return reply.code(200).send({ ok: true });
+
+      const now = Date.now();
+      const expiresAt = now + WHITEBOARD_TTL_MS;
+      db.prepare(`
+        INSERT INTO activity_whiteboards (board_key, strokes_json, notes_json, updated_at, expires_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(board_key) DO UPDATE SET
+          strokes_json = excluded.strokes_json,
+          notes_json = excluded.notes_json,
+          updated_at = excluded.updated_at,
+          expires_at = excluded.expires_at
+      `).run(boardKey, strokesJson, notesJson, now, expiresAt);
+
+      return reply.code(200).send({ ok: true, updatedAt: now, expiresAt });
+    },
+  );
+
+  app.delete<{ Params: { boardKey: string } }>(
+    '/api/activities/whiteboard/:boardKey',
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const boardKey = sanitizeBoardKey(request.params.boardKey);
+      if (!boardKey) return sendError(reply, 400, 'validation_failed');
+
+      const db = getRawDb();
+      if (db) {
+        db.prepare('DELETE FROM activity_whiteboards WHERE board_key = ?').run(boardKey);
+      }
+      return reply.code(200).send({ ok: true });
     },
   );
 }

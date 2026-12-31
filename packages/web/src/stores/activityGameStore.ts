@@ -187,6 +187,7 @@ export function publishActivityMessage(msg: ActivityMessage): void {
 
 interface ActivityGameState {
   modalOpen: boolean;
+  fullscreen: boolean;
   lobbyView: boolean;
   activeGameId: ActivityGameId | null;
   session: ActivitySession | null;
@@ -199,6 +200,8 @@ interface ActivityGameState {
   leaderboardMonthKey: string | null;
 
   setModalOpen: (open: boolean) => void;
+  setFullscreen: (fullscreen: boolean) => void;
+  toggleFullscreen: () => void;
   setLobbyView: (lobby: boolean) => void;
   toggleModal: () => void;
   fetchPersistentLeaderboards: (gameId?: ActivityGameId) => Promise<void>;
@@ -240,6 +243,7 @@ function upsertScore(
 
 export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   modalOpen: false,
+  fullscreen: false,
   lobbyView: true,
   activeGameId: null,
   session: null,
@@ -251,9 +255,11 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   allTimeLeaderboard: {},
   leaderboardMonthKey: null,
 
-  setModalOpen: (open) => set({ modalOpen: open }),
+  setModalOpen: (open) => set(() => ({ modalOpen: open, ...(open ? {} : { fullscreen: false }) })),
+  setFullscreen: (fullscreen) => set({ fullscreen }),
+  toggleFullscreen: () => set((s) => ({ fullscreen: !s.fullscreen })),
   setLobbyView: (lobby) => set({ lobbyView: lobby }),
-  toggleModal: () => set((s) => ({ modalOpen: !s.modalOpen })),
+  toggleModal: () => set((s) => ({ modalOpen: !s.modalOpen, ...(s.modalOpen ? { fullscreen: false } : {}) })),
 
   fetchPersistentLeaderboards: async (gameId) => {
     try {

@@ -660,6 +660,10 @@
     "selectAtLeastOne": "Выберите хотя бы одно устройство.",
     "vigemHint": "Для виртуальных геймпадов Xbox (1–4) в Windows установите подписанный драйвер ViGEmBus 1.22.0 (совместим с Windows 10/11 WHQL; установленный WinUHid также поддерживается). Также доступно в Настройки → Приложение.",
     "installDriverButton": "Скачать и установить драйвер",
+    "adminElevatedBadge": "Запущено от имени администратора",
+    "runAsAdminTitle": "Режим администратора (Windows)",
+    "runAsAdminHint": "Необходимо для управления играми и программами, запущенными от имени администратора.",
+    "runAsAdminButton": "Запустить от админа",
     "downloadingDriver": "Загрузка…",
     "recheckDriverButton": "Проверить снова",
     "driverInstallerLaunched": "Установщик открыт — завершите установку и нажмите «Проверить снова».",
@@ -909,7 +913,11 @@
         "objects": "Предметы",
         "places": "Места",
         "sports": "Спорт",
-        "characters": "Персонажи"
+        "characters": "Персонажи",
+        "games": "Игры",
+        "movies": "Фильмы и сериалы",
+        "professions": "Профессии",
+        "nature": "Природа"
       }
     },
     "garticphone": {

@@ -288,7 +288,9 @@ interface BackspaceElectronAPI {
     gamepadBackend?: 'win32_winuhid' | 'win32_vigem' | 'win32_winrt_injector' | 'none';
     helperBinaryFound?: boolean;
     platform?: string;
+    isElevated?: boolean;
   }>;
+  relaunchAsAdmin?: () => Promise<{ ok: boolean; alreadyElevated?: boolean; error?: string }>;
   installVirtualGamepadDriver?: () => Promise<{
     ok: boolean;
     launched?: boolean;

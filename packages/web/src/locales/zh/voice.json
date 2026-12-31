@@ -654,6 +654,10 @@
     "selectAtLeastOne": "请至少选择一种设备。",
     "vigemHint": "在 Windows 上使用虚拟 Xbox 手柄（1–4）请安装已签名的 ViGEmBus 1.22.0 驱动（兼容 Windows 10/11 WHQL；若已安装 WinUHid 也会自动支持）。也可在设置 → 桌面端中管理。",
     "installDriverButton": "下载并安装驱动",
+    "adminElevatedBadge": "正以管理员身份运行",
+    "runAsAdminTitle": "管理员模式 (Windows)",
+    "runAsAdminHint": "控制以管理员身份运行的游戏或程序需要启用此模式。",
+    "runAsAdminButton": "以管理员运行",
     "downloadingDriver": "正在下载…",
     "recheckDriverButton": "重新检测",
     "driverInstallerLaunched": "安装程序已打开——完成安装后点击“重新检测”。",
@@ -903,7 +907,11 @@
         "objects": "物品",
         "places": "地点",
         "sports": "运动",
-        "characters": "角色"
+        "characters": "角色",
+        "games": "电子游戏",
+        "movies": "影视动画",
+        "professions": "职业",
+        "nature": "大自然"
       }
     },
     "garticphone": {

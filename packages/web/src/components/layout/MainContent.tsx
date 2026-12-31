@@ -1,6 +1,11 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
+import { useActivityGameStore } from '../../stores/activityGameStore';
+
+const ActivitiesInlinePanel = lazy(() =>
+  import('../voice/activities/ActivitiesModal').then((m) => ({ default: m.ActivitiesModal })),
+);
 import { useSpaceStore } from '../../stores/spaceStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -109,6 +114,8 @@ export const MainContent = React.memo(function MainContent() {
   // 1. ALL HOOKS AT THE TOP
   const { t } = useTranslation(['spaces', 'social', 'common', 'chat']);
   const currentChannelId = useChatStore((s) => s.currentChannelId);
+  const activitiesModalOpen = useActivityGameStore((s) => s.modalOpen);
+  const activitiesFullscreen = useActivityGameStore((s) => s.fullscreen);
   const channel = useSpaceStore((s) => (currentChannelId ? s.channels.find((c) => c.id === currentChannelId) : undefined));
   const currentSpaceId = useSpaceStore((s) => s.currentSpaceId);
   const voiceChatOpen = useUIStore((s) => s.voiceChatOpen);
@@ -266,6 +273,16 @@ export const MainContent = React.memo(function MainContent() {
   }, [voiceFullscreen, getFullscreenElement]);
 
   // 2. LOGIC AND EARLY RETURNS
+  if (activitiesModalOpen && !activitiesFullscreen) {
+    return (
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface-chat overflow-hidden">
+        <Suspense fallback={null}>
+          <ActivitiesInlinePanel embedded />
+        </Suspense>
+      </div>
+    );
+  }
+
   const isVoiceChannel = channel?.type === 'voice';
 
   if (showDms || isExplorePage || isProjectHubPage || !currentSpaceId) {

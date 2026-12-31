@@ -47,9 +47,11 @@ const GAMES: readonly GameMeta[] = [
   { id: 'tank1990', category: 'arcade', onlineMode: 'coop', icon: '🛡️' },
 ] as const;
 
-export function ActivitiesModal() {
+export function ActivitiesModal({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useTranslation(['voice', 'common']);
   const modalOpen = useActivityGameStore((s) => s.modalOpen);
+  const fullscreen = useActivityGameStore((s) => s.fullscreen);
+  const toggleFullscreen = useActivityGameStore((s) => s.toggleFullscreen);
   const lobbyView = useActivityGameStore((s) => s.lobbyView);
   const activeGameId = useActivityGameStore((s) => s.activeGameId);
   const session = useActivityGameStore((s) => s.session);
@@ -72,7 +74,6 @@ export function ActivitiesModal() {
 
   const userId = useAuthStore((s) => s.user?.id ?? 'local');
   const userName = useAuthStore((s) => s.user?.displayName || s.user?.username || 'Player');
-  const [expanded, setExpanded] = useState(false);
   const [lbTab, setLbTab] = useState<'monthly' | 'allTime' | 'call'>('monthly');
 
   useEffect(() => {
@@ -121,26 +122,24 @@ export function ActivitiesModal() {
 
   const showingGame = Boolean(activeGameId && !lobbyView);
 
-  return (
+  const panelCard = (
     <div
-      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 desktop:p-5"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setModalOpen(false);
-      }}
+      className={
+        embedded
+          ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-surface-chat overflow-hidden'
+          : `w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
+              fullscreen
+                ? 'max-w-[97%] h-[95%]'
+                : showingGame && activeGameId === 'whiteboard'
+                  ? 'max-w-[96%] h-[94%]'
+                  : showingGame && (activeGameId === 'gartic' || activeGameId === 'garticphone')
+                    ? 'max-w-[95%] max-h-[95%]'
+                    : showingGame
+                      ? 'max-w-5xl max-h-[94%]'
+                      : 'max-w-4xl max-h-[92%]'
+            }`
+      }
     >
-      <div
-        className={`w-full flex flex-col rounded-2xl bg-surface-channel border border-border-hard shadow-2xl overflow-hidden transition-all ${
-          expanded
-            ? 'max-w-[97%] h-[95%]'
-            : showingGame && activeGameId === 'whiteboard'
-              ? 'max-w-[96%] h-[94%]'
-            : showingGame && (activeGameId === 'gartic' || activeGameId === 'garticphone')
-              ? 'max-w-[95%] max-h-[95%]'
-              : showingGame
-                ? 'max-w-5xl max-h-[94%]'
-                : 'max-w-4xl max-h-[92%]'
-        }`}
-      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-soft bg-surface-base/60 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -191,13 +190,13 @@ export function ActivitiesModal() {
             )}
             <button
               type="button"
-              onClick={() => setExpanded((v) => !v)}
-              aria-label={expanded ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
-              title={expanded ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
+              onClick={toggleFullscreen}
+              aria-label={fullscreen ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
+              title={fullscreen ? t('voice:remoteControl.immersiveExit') : t('voice:remoteControl.immersiveEnter')}
               className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                {expanded ? (
+                {fullscreen ? (
                   <path strokeLinecap="round" strokeLinejoin="round" d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
                 ) : (
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
@@ -558,6 +557,18 @@ export function ActivitiesModal() {
           )}
         </div>
       </div>
+  );
+
+  if (embedded) return panelCard;
+
+  return (
+    <div
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 desktop:p-5"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setModalOpen(false);
+      }}
+    >
+      {panelCard}
     </div>
   );
 }
