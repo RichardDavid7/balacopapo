@@ -33,7 +33,7 @@
 
 ### 🎙️ Voz e Vídeo sem limites artificiais
 - **Transmissão 1080p60 / 4K P2P de alta nitidez** (sem quedas bruscas de resolução), negociação automática de codec por aceleração de hardware, troca de janela ao vivo, **Zoom & Pan (1x–6x)** e **Pop-out** para destacar a chamada ou fixar várias telas/câmeras.
-- **Áudio isolado apenas da janela**, áudio Opus até **320 kbps estéreo**, **Presets de Voz e Áudio**, supressão de ruído RNNoise, buffer anti-jitter e **Webcam 1080p60 com controle UVC em hardware** (anticintilação 50/60 Hz e FPS constante no escuro).
+- **Áudio isolado apenas da janela**, áudio Opus até **512 kbps estéreo em modo Música** (sem interferência de compressão/filtros — som limpo como gravação nativa do sistema), **Presets de Voz e Áudio**, supressão de ruído RNNoise, buffer anti-jitter e **Webcam 1080p60 com controle UVC em hardware** (anticintilação 50/60 Hz e FPS constante no escuro).
 - **Malha P2P Híbrida com Modo Sobrevivência:** prioriza a menor latência direta entre os participantes e mantém a call viva mesmo se o servidor reiniciar.
 
 ### 🎮 Controle Remoto de Baixa Latência + Gamepads (1–4)
@@ -51,10 +51,10 @@
 ### 💬 Chat Completo, Spoilers & Personalização Total
 - **Spoilers em tudo:** `||texto spoiler||` com botão rápido no campo de texto e **botão de 1 clique na prévia de fotos, vídeos, áudios e arquivos**.
 - **Soundboard** com pastas, favoritos, editor WAV no navegador e atalhos globais; enquetes, mensagens fixadas, cargos mencionáveis/separáveis, scrobbling musical ("Ouvindo Agora"), Modo AFK e envio **P2P de arquivos na DM**.
-- **Do seu jeito:** 12 temas nativos + criador de temas **Claro/Escuro** + papel de parede com blur, modo **Economia de CPU/RAM**, 5 idiomas (`pt`, `en`, `de`, `ru`, `zh`) e **Modo Leigo** no celular.
+- **Do seu jeito:** 12 temas nativos + criador de temas **Claro/Escuro** + papel de parede com blur, **Escala da Interface**, modo **Economia de CPU/RAM**, **Renderização por Software** (para liberar VRAM em jogos), 5 idiomas (`pt`, `en`, `de`, `ru`, `zh`) e **Modo Leigo** no celular.
 
 ### 🔒 Privacidade Real & Self-Hosted
-- **Zero telemetria**, autenticação **OIDC / SSO**, **Ban por IP** com feeds para firewalls e proxies reversos, federação entre instâncias e retenção granular de arquivos.
+- **Zero telemetria**, autenticação **OIDC / SSO**, **Ban por IP** com feeds para firewalls e proxies reversos, **cargos temporários**, **modo lento**, **backups automáticos do banco**, federação entre instâncias e retenção granular de arquivos.
 
 ---
 

@@ -12,7 +12,7 @@ Uma comparação direta e honesta entre o **Balacopapo** (self-hosted, código a
 | **Controle dos dados / Hospedagem** | **Self-hosted** (seu próprio servidor, NAS ou VPS) | Nuvem proprietária (sem hospedagem própria) |
 | **Telemetria e rastreamento** | **Zero telemetria** | Coleta de telemetria e análise de comportamento |
 | **Qualidade de Stream (Tela)** | **1080p60 / 4K nativo** + P2P direto de alta nitidez (sem cair para 320p) | Plano grátis limitado a **720p30** (1080p60/4K exige assinatura) |
-| **Áudio de Voz & Música** | Opus até **320 kbps estéreo** + presets de voz/áudio + buffer anti-jitter | Padrão 64 kbps (taxas maiores exigem níveis pagos do servidor) |
+| **Áudio de Voz & Música** | Opus até **512 kbps estéreo** em modo Música (sem compressão/filtros, como gravação nativa do sistema) + presets de voz/áudio + buffer anti-jitter | Padrão 64 kbps (taxas maiores exigem níveis pagos do servidor e ainda ficam abaixo) |
 | **Áudio apenas da janela** | ✅ Nativo | ✅ Nativo |
 | **Controle Remoto da Tela** | ✅ **Embutido** (Mouse 3D, Teclado, **Gamepads 1–4** e Modo Administrador) | ❌ Não possui |
 | **Mira ao vivo na stream** | ✅ Clique para apontar direto sobre a tela/jogo | ❌ Não possui |
@@ -36,7 +36,7 @@ Uma comparação direta e honesta entre o **Balacopapo** (self-hosted, código a
 ---
 
 ## Quando o Balacopapo brilha mais
-- **Grupos de amigos, times e famílias** que querem qualidade máxima de voz/vídeo (**1080p60**, **320 kbps**, arquivos sem limite artificial) **sem pagar assinatura**.
+- **Grupos de amigos, times e famílias** que querem qualidade máxima de voz/vídeo (**1080p60**, **512 kbps estéreo sem compressão**, arquivos sem limite artificial) **sem pagar assinatura**.
 - Quem joga junto e quer **Controle Remoto + Gamepads 1–4**, **Mira na stream**, **Overlay leve** e **Quadro Branco / Minigames** tudo no mesmo app.
 - Quem roda servidor doméstico/NAS/VPS e quer **privacidade total, OIDC/SSO, mídia local (Subsonic/DLNA)** e zero rastreamento.
 - Quem quer migrar aos poucos usando a **Ponte de Voz** sem deixar ninguém de fora.

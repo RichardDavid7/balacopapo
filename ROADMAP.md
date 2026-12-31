@@ -34,7 +34,7 @@
 ### Fase 1 — Estabilidade de Voz, Vídeo e Rede
 - [x] **Suspensão de áudio em inatividade** e **recuperação automática pós-sleep** (`AudioContext` + saída de áudio + microfone).
 - [x] **Buffer anti-jitter configurável** (`Auto / 40 / 80 / 120 ms`) + Opus RED/FEC.
-- [x] **Áudio Opus hierárquico** (*Instância → Grupo → Categoria → Canal → Usuário*), modo Voz vs. Música (até `320 kbps` estéreo) e **Presets de Voz e Áudio** (trocando entrada, saída e processamento em 1 clique).
+- [x] **Áudio Opus hierárquico** (*Instância → Grupo → Categoria → Canal → Usuário*), modo Voz vs. Música até **`512 kbps` estéreo sem interferência de compressão** (como gravação nativa do sistema) e **Presets de Voz e Áudio** (trocando entrada, saída e processamento em 1 clique).
 - [x] **Orçamento dinâmico de upload** e `maintain-resolution` para acabar com quedas bruscas para 320p + **negociação automática de codec por aceleração de hardware** entre os participantes da call.
 - [x] **Teste de microfone local** (loopback passando por RNNoise, ganho e AEC) e proteção contra troca involuntária de microfone.
 
