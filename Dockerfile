@@ -93,13 +93,14 @@ FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e8
 #
 # If a future change needs to install something at image build time, do it in
 # `deps` and copy the result in, the way better-sqlite3 already works.
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # Runtime deps only: ffmpeg (media processing) + gosu (drop to non-root in the
-# entrypoint). Apply Debian security upgrades so base OS CVEs (zlib, glibc,
-# util-linux, shadow, zstd, pam) are patched in the final runtime image.
+# entrypoint). Apply Debian security upgrades (full-upgrade so held-back
+# dependency updates are also applied) so base OS CVEs are patched in the final
+# runtime image.
 RUN apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 update && \
-    apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 upgrade -y && \
+    apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 full-upgrade -y && \
     apt-get -o Acquire::http::Pipeline-Depth=0 -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg gosu && \
     rm -rf /var/lib/apt/lists/*
 

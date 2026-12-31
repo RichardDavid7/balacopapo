@@ -16,26 +16,21 @@
 # packages/utilities/src-tauri/Cargo.lock pending upstream Tauri v2 updates.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2026-0724"
-ignoreUntil = 2027-03-31
-reason = "Transitive zbus 5.19.0 pulled by Tauri v2 tray/notification stack on Linux; waiting for upstream zbus/tauri release."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
-ignoreUntil = 2027-03-31
+effectiveUntil = 2027-03-31
 reason = "Advisory marks chrono 0.4.x unmaintained (informational warning); transitive dependency in src-tauri/Cargo.lock."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"
-ignoreUntil = 2027-03-31
+effectiveUntil = 2027-03-31
 reason = "Advisory marks zvariant 5.15.x unmaintained (informational warning); transitive dependency of zbus in src-tauri/Cargo.lock."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0371"
-ignoreUntil = 2027-03-31
+effectiveUntil = 2027-03-31
 reason = "Advisory marks zbus_names 4.3.x unmaintained (informational warning); transitive dependency of zbus in src-tauri/Cargo.lock."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
-ignoreUntil = 2027-03-31
+effectiveUntil = 2027-03-31
 reason = "Advisory marks zvariant_derive 5.15.x unmaintained (informational warning); transitive dependency of zbus in src-tauri/Cargo.lock."
