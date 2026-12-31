@@ -100,6 +100,7 @@ const LEGACY_DEFAULT_WALLPAPER_SCRIM = {
   chatOpacityPercent: 55,
 } as const;
 const LOW_POWER_STORAGE_KEY = 'balacopapo:low-power';
+const AUTO_LOW_POWER_IN_GAME_STORAGE_KEY = 'balacopapo:auto-low-power-in-game';
 
 const CUSTOM_CSS_VAR_KEYS = [
   '--bg-base',
@@ -322,6 +323,22 @@ function readStoredLowPower(): boolean {
   } catch {
     return false;
   }
+}
+
+function readStoredAutoLowPowerInGame(): boolean {
+  try {
+    return localStorage.getItem(AUTO_LOW_POWER_IN_GAME_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function isEffectiveLowPower(state: {
+  lowPowerMode: boolean;
+  autoLowPowerInGame: boolean;
+  inGameLowPowerActive: boolean;
+}): boolean {
+  return state.lowPowerMode || (state.autoLowPowerInGame && state.inGameLowPowerActive);
 }
 
 function readInitialThemePreferences(customThemes: readonly CustomTheme[]): {
@@ -550,6 +567,8 @@ interface ThemeState {
   preferredLightThemeId: AppThemeId;
   customThemes: CustomTheme[];
   lowPowerMode: boolean;
+  autoLowPowerInGame: boolean;
+  inGameLowPowerActive: boolean;
   wallpaper: WallpaperConfig;
   wallpaperPreviewUrl: string | null;
   setTheme: (theme: AppThemeId) => void;
@@ -559,6 +578,8 @@ interface ThemeState {
   saveCustomTheme: (theme: Omit<CustomTheme, 'id'> & { id?: `custom:${string}` }) => CustomTheme;
   deleteCustomTheme: (themeId: `custom:${string}`) => void;
   setLowPowerMode: (enabled: boolean) => void;
+  setAutoLowPowerInGame: (enabled: boolean) => void;
+  setInGameLowPowerActive: (active: boolean) => void;
   setWallpaper: (patch: Partial<WallpaperConfig>) => void;
   uploadWallpaperFile: (file: Blob) => Promise<void>;
   clearWallpaper: () => Promise<void>;
@@ -568,6 +589,7 @@ interface ThemeState {
 const initialCustomThemes = readStoredCustomThemes();
 const initialPrefs = readInitialThemePreferences(initialCustomThemes);
 const initialLowPower = readStoredLowPower();
+const initialAutoLowPowerInGame = readStoredAutoLowPowerInGame();
 const initialWallpaper = readStoredWallpaper();
 const initialWallpaperPreviewUrl =
   initialWallpaper.sourceType === 'url' && initialWallpaper.imageUrl ? initialWallpaper.imageUrl : null;
@@ -607,6 +629,8 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   preferredLightThemeId: initialPrefs.preferredLightThemeId,
   customThemes: initialCustomThemes,
   lowPowerMode: initialLowPower,
+  autoLowPowerInGame: initialAutoLowPowerInGame,
+  inGameLowPowerActive: false,
   wallpaper: initialWallpaper,
   wallpaperPreviewUrl: initialWallpaperPreviewUrl,
 
@@ -634,7 +658,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     persistThemePreferences(nextState);
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -665,7 +689,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -694,7 +718,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -723,7 +747,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -776,7 +800,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -814,7 +838,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       nextTheme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -834,14 +858,59 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     } catch {
       // ignore storage errors
     }
+    const effective = isEffectiveLowPower({
+      lowPowerMode: enabled,
+      autoLowPowerInGame: state.autoLowPowerInGame,
+      inGameLowPowerActive: state.inGameLowPowerActive,
+    });
     applyAppearanceToDocument(
       state.theme,
-      enabled,
+      effective,
       state.customThemes,
       state.wallpaper,
       getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
     );
     set({ lowPowerMode: enabled });
+  },
+
+  setAutoLowPowerInGame: (enabled) => {
+    const state = get();
+    try {
+      localStorage.setItem(AUTO_LOW_POWER_IN_GAME_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+    const effective = isEffectiveLowPower({
+      lowPowerMode: state.lowPowerMode,
+      autoLowPowerInGame: enabled,
+      inGameLowPowerActive: state.inGameLowPowerActive,
+    });
+    applyAppearanceToDocument(
+      state.theme,
+      effective,
+      state.customThemes,
+      state.wallpaper,
+      getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
+    );
+    set({ autoLowPowerInGame: enabled });
+  },
+
+  setInGameLowPowerActive: (active) => {
+    const state = get();
+    if (state.inGameLowPowerActive === active) return;
+    const effective = isEffectiveLowPower({
+      lowPowerMode: state.lowPowerMode,
+      autoLowPowerInGame: state.autoLowPowerInGame,
+      inGameLowPowerActive: active,
+    });
+    applyAppearanceToDocument(
+      state.theme,
+      effective,
+      state.customThemes,
+      state.wallpaper,
+      getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
+    );
+    set({ inGameLowPowerActive: active });
   },
 
   setWallpaper: (patch) => {
@@ -884,7 +953,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       state.theme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       nextWallpaper,
       getEffectiveWallpaperUrl(nextWallpaper, nextPreview),
@@ -921,7 +990,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     });
     applyAppearanceToDocument(
       state.theme,
-      state.lowPowerMode,
+      isEffectiveLowPower(state),
       state.customThemes,
       nextWallpaper,
       activeWallpaperObjectUrl,
@@ -951,7 +1020,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
       customThemes: state.customThemes,
       wallpaper: nextWallpaper,
     });
-    applyAppearanceToDocument(state.theme, state.lowPowerMode, state.customThemes, nextWallpaper, null);
+    applyAppearanceToDocument(state.theme, isEffectiveLowPower(state), state.customThemes, nextWallpaper, null);
     set({ wallpaper: nextWallpaper, wallpaperPreviewUrl: null });
   },
 
@@ -986,7 +1055,7 @@ export function initAppearancePreferences(): void {
   }
   applyAppearanceToDocument(
     resolved,
-    state.lowPowerMode,
+    isEffectiveLowPower(state),
     state.customThemes,
     state.wallpaper,
     getEffectiveWallpaperUrl(state.wallpaper, state.wallpaperPreviewUrl),
@@ -1007,7 +1076,7 @@ export function initAppearancePreferences(): void {
       useThemeStore.setState({ wallpaperPreviewUrl: objectUrl });
       applyAppearanceToDocument(
         latest.theme,
-        latest.lowPowerMode,
+        isEffectiveLowPower(latest),
         latest.customThemes,
         latest.wallpaper,
         getEffectiveWallpaperUrl(latest.wallpaper, objectUrl),
@@ -1030,7 +1099,7 @@ export function initAppearancePreferences(): void {
         );
         applyAppearanceToDocument(
           nextTheme,
-          latest.lowPowerMode,
+          isEffectiveLowPower(latest),
           latest.customThemes,
           latest.wallpaper,
           getEffectiveWallpaperUrl(latest.wallpaper, latest.wallpaperPreviewUrl),

@@ -65,6 +65,9 @@ export function ThemeAndPerformanceSection() {
   const preferredLightThemeId = useThemeStore((s) => s.preferredLightThemeId);
   const customThemes = useThemeStore((s) => s.customThemes);
   const lowPowerMode = useThemeStore((s) => s.lowPowerMode);
+  const autoLowPowerInGame = useThemeStore((s) => s.autoLowPowerInGame);
+  const inGameLowPowerActive = useThemeStore((s) => s.inGameLowPowerActive);
+  const effectiveLowPower = lowPowerMode || (autoLowPowerInGame && inGameLowPowerActive);
   const wallpaper = useThemeStore((s) => s.wallpaper);
   const wallpaperPreviewUrl = useThemeStore((s) => s.wallpaperPreviewUrl);
 
@@ -74,6 +77,7 @@ export function ThemeAndPerformanceSection() {
   const saveCustomTheme = useThemeStore((s) => s.saveCustomTheme);
   const deleteCustomTheme = useThemeStore((s) => s.deleteCustomTheme);
   const setLowPowerMode = useThemeStore((s) => s.setLowPowerMode);
+  const setAutoLowPowerInGame = useThemeStore((s) => s.setAutoLowPowerInGame);
   const setWallpaper = useThemeStore((s) => s.setWallpaper);
   const uploadWallpaperFile = useThemeStore((s) => s.uploadWallpaperFile);
   const clearWallpaper = useThemeStore((s) => s.clearWallpaper);
@@ -517,7 +521,7 @@ export function ThemeAndPerformanceSection() {
           )}
         </div>
 
-        {lowPowerMode && wallpaper.enabled && (
+        {effectiveLowPower && wallpaper.enabled && (
           <p className="text-xs text-txt-warning">
             {t('settings:appearance.wallpaper.lowPowerPaused')}
           </p>
@@ -888,20 +892,45 @@ export function ThemeAndPerformanceSection() {
         )}
       </div>
 
-      <div className="bg-surface-channel rounded-[10px] p-4 border border-border-soft flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-txt-primary">
-            {t('settings:appearance.lowPower.title')}
-          </h3>
-          <p className="text-xs text-txt-tertiary mt-0.5">
-            {t('settings:appearance.lowPower.description')}
-          </p>
+      <div className="bg-surface-channel rounded-[10px] p-4 border border-border-soft space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-txt-primary">
+              {t('settings:appearance.lowPower.title')}
+            </h3>
+            <p className="text-xs text-txt-tertiary mt-0.5">
+              {t('settings:appearance.lowPower.description')}
+            </p>
+          </div>
+          <Toggle
+            enabled={lowPowerMode}
+            onChange={setLowPowerMode}
+            ariaLabel={t('settings:appearance.lowPower.title')}
+          />
         </div>
-        <Toggle
-          enabled={lowPowerMode}
-          onChange={setLowPowerMode}
-          ariaLabel={t('settings:appearance.lowPower.title')}
-        />
+
+        <div className="flex items-center justify-between gap-4 pt-3 border-t border-border-soft">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-medium text-txt-primary">
+                {t('settings:appearance.lowPower.autoInGameTitle')}
+              </h4>
+              {autoLowPowerInGame && inGameLowPowerActive && !lowPowerMode && (
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-accent-primary/15 text-accent-primary border border-accent-primary/30">
+                  {t('settings:appearance.lowPower.autoInGameActive')}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-txt-tertiary mt-0.5">
+              {t('settings:appearance.lowPower.autoInGameDescription')}
+            </p>
+          </div>
+          <Toggle
+            enabled={autoLowPowerInGame}
+            onChange={setAutoLowPowerInGame}
+            ariaLabel={t('settings:appearance.lowPower.autoInGameTitle')}
+          />
+        </div>
       </div>
     </>
   );

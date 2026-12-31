@@ -132,6 +132,9 @@ function OverlaySettings() {
   const setStreamPointerOverlayEnabled = useVoiceStore((s) => s.setStreamPointerOverlayEnabled);
   const lowPowerMode = useThemeStore((s) => s.lowPowerMode);
   const setLowPowerMode = useThemeStore((s) => s.setLowPowerMode);
+  const autoLowPowerInGame = useThemeStore((s) => s.autoLowPowerInGame);
+  const setAutoLowPowerInGame = useThemeStore((s) => s.setAutoLowPowerInGame);
+  const inGameLowPowerActive = useThemeStore((s) => s.inGameLowPowerActive);
 
   useEffect(() => {
     let active = true;
@@ -318,6 +321,27 @@ function OverlaySettings() {
           enabled={lowPowerMode}
           onChange={setLowPowerMode}
           ariaLabel={t('appearance.lowPower.title')}
+        />
+      </div>
+
+      <div className="flex items-center justify-between py-0.5">
+        <div className="flex-1 mr-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="text-sm text-txt-primary">
+              {t('appearance.lowPower.autoInGameTitle')}
+            </div>
+            {autoLowPowerInGame && inGameLowPowerActive && !lowPowerMode && (
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-accent-primary/15 text-accent-primary border border-accent-primary/30">
+                {t('appearance.lowPower.autoInGameActive')}
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-txt-tertiary mt-0.5">{t('appearance.lowPower.autoInGameDescription')}</div>
+        </div>
+        <Toggle
+          enabled={autoLowPowerInGame}
+          onChange={setAutoLowPowerInGame}
+          ariaLabel={t('appearance.lowPower.autoInGameTitle')}
         />
       </div>
 

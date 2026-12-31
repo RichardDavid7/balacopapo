@@ -307,7 +307,10 @@
     },
     "lowPower": {
       "title": "节省 CPU 和内存",
-      "description": "禁用毛玻璃模糊与持续动画，并启用后台节流以降低资源占用。"
+      "description": "禁用毛玻璃模糊与持续动画，并启用后台节流以降低资源占用。",
+      "autoInGameTitle": "游戏时自动开启",
+      "autoInGameDescription": "检测到游戏运行时自动开启省电与低内存模式，关闭游戏后自动恢复正常外观。",
+      "autoInGameActive": "当前已激活（游戏中）"
     },
     "wallpaper": {
       "title": "背景图片（壁纸）",

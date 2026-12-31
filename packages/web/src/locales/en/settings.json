@@ -307,7 +307,10 @@
     },
     "lowPower": {
       "title": "Save CPU & RAM",
-      "description": "Disables blur/glass effects and continuous animations, and enables background throttling to reduce resource usage."
+      "description": "Disables blur/glass effects and continuous animations, and enables background throttling to reduce resource usage.",
+      "autoInGameTitle": "Enable automatically while in-game",
+      "autoInGameDescription": "Automatically turns on CPU & RAM saver mode whenever a game is detected running and restores your normal look once the game closes.",
+      "autoInGameActive": "Active now (in-game)"
     },
     "wallpaper": {
       "title": "Background photo (Wallpaper)",

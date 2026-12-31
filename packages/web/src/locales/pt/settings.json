@@ -307,7 +307,10 @@
     },
     "lowPower": {
       "title": "Economizar CPU e RAM",
-      "description": "Desativa efeitos de transparência/blur, animações contínuas e ativa throttling em segundo plano para reduzir o uso de recursos."
+      "description": "Desativa efeitos de transparência/blur, animações contínuas e ativa throttling em segundo plano para reduzir o uso de recursos.",
+      "autoInGameTitle": "Ativar automaticamente quando em jogo",
+      "autoInGameDescription": "Liga o modo Economizar CPU e RAM (Modo PC Batata) automaticamente enquanto um jogo estiver aberto e restaura o visual normal ao fechar.",
+      "autoInGameActive": "Ativo agora (em jogo)"
     },
     "wallpaper": {
       "title": "Imagem de fundo (Papel de parede)",

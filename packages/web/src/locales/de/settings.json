@@ -307,7 +307,10 @@
     },
     "lowPower": {
       "title": "CPU & RAM sparen",
-      "description": "Deaktiviert Weichzeichner-Effekte und laufende Animationen und aktiviert Hintergrund-Drosselung."
+      "description": "Deaktiviert Weichzeichner-Effekte und laufende Animationen und aktiviert Hintergrund-Drosselung.",
+      "autoInGameTitle": "Automatisch im Spiel aktivieren",
+      "autoInGameDescription": "Aktiviert den Energiesparmodus automatisch, solange ein Spiel erkannt wird, und stellt das normale Aussehen nach dem Schließen wieder her.",
+      "autoInGameActive": "Jetzt aktiv (im Spiel)"
     },
     "wallpaper": {
       "title": "Hintergrundbild (Wallpaper)",

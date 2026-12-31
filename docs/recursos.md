@@ -94,7 +94,7 @@ Clique em qualquer categoria abaixo para expandir todos os detalhes.
 <details>
 <summary><strong>⚡ 9. "Modo PC Batata", Performance, Temas, Presença & Overlay</strong></summary>
 
-- **Modo Economia ("Modo PC Batata"):** reduz animações, desfoques pesados e consumo de CPU/RAM para rodar liso em computadores mais modestos ou sem pesar durante jogos.
+- **Modo Economia ("Modo PC Batata"):** reduz animações, desfoques pesados e consumo de CPU/RAM para rodar liso em computadores mais modestos ou sem pesar durante jogos — com opção de **ativação automática quando em jogo** (liga sozinho ao abrir um jogo e volta ao normal ao fechar).
 - **Renderização por Software (sem GPU):** opção no Desktop para tirar a interface da placa de vídeo e liberar VRAM para jogos pesados.
 - **Temas & Aparência:** 12 temas nativos + criador de temas **Claro e Escuro independentes**, papel de parede com ajuste de **blur** e escurecimento por área, **Escala da Interface** e **Preferências Regionais** (formato de hora, data e números independentes do idioma — 5 idiomas: `pt`, `en`, `de`, `ru`, `zh`).
 - **Presença, Modo Ausente & AFK:** seletor rápido de status (Online / Ausente / Não Perturbe / Invisível) com **timer de reversão automática**, **Modo AFK** (ícone `zZz` no painel lateral + troca automática para Ausente), detecção de jogos no Desktop, status manual, scrobbling musical ("Ouvindo Agora"), troca de `@username` e **Conexões Sociais**.

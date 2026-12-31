@@ -49,6 +49,7 @@ import { useLiveKit } from '../../hooks/useLiveKit';
 import { useKeybinds } from '../../hooks/useKeybinds';
 import { useClientActivityReporter } from '../../hooks/useClientActivityReporter';
 import { useSoftwareRenderingPowerSave } from '../../hooks/useSoftwareRenderingPowerSave';
+import { useAutoInGameLowPower } from '../../hooks/useAutoInGameLowPower';
 import { useDeepLinkHandler } from '../../platform/deepLink';
 import { initActivityBridge, teardownActivityBridge } from '../../platform/activityBridge';
 import { useSpaceStore } from '../../stores/spaceStore';
@@ -115,6 +116,9 @@ const AppRuntimeControllers = React.memo(function AppRuntimeControllers() {
 
   // Software rendering (no GPU) implies the low-power look
   useSoftwareRenderingPowerSave();
+
+  // Optionally enable low-power ("PC Batata") mode automatically while a game is running
+  useAutoInGameLowPower();
 
   return null;
 });
