@@ -737,6 +737,14 @@
     "flipBoard": "Flip board",
     "timeControlLabel": "Time control",
     "timeUnlimited": "Free",
+    "chess": {
+      "moveHistory": "Move history",
+      "noMovesYet": "No moves yet",
+      "copyPgn": "Copy PGN",
+      "copiedPgn": "PGN copied!",
+      "exportPgn": "Export .pgn",
+      "choosePromotion": "Promote pawn to:"
+    },
     "waitingForOpponent": "Waiting for someone in the call to join...",
     "matchVs": "{{host}} vs {{guest}}",
     "categories": {

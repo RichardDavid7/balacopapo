@@ -388,7 +388,8 @@ export function CheckersGame() {
           const dark = (r + c) % 2 === 1;
           const isSelected = activeSelection === i;
           const isTarget = selectedMoves.some((m) => m.to === i);
-          const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
+          const isLastFrom = lastMove?.from === i;
+          const isLastTo = lastMove?.to === i;
           const isKing = piece === 'R' || piece === 'B';
           const canDrag = isMyTurn && pieceSide(piece) === turn && legalMoves.some((m) => m.from === i);
 
@@ -413,7 +414,13 @@ export function CheckersGame() {
               }}
               className={`relative aspect-square min-w-0 min-h-0 overflow-hidden flex items-center justify-center transition-colors ${
                 dark ? 'bg-slate-800' : 'bg-slate-500/45'
-              } ${isLast ? 'bg-accent-amber/20' : ''} ${
+              } ${
+                isLastTo
+                  ? 'bg-amber-400/45 ring-2 ring-inset ring-amber-300/85'
+                  : isLastFrom
+                    ? 'bg-amber-400/25 ring-1 ring-inset ring-amber-300/50'
+                    : ''
+              } ${
                 isSelected ? 'ring-2 ring-inset ring-accent-primary bg-accent-primary/30' : ''
               } ${isTarget ? 'bg-status-online/35' : ''}`}
             >

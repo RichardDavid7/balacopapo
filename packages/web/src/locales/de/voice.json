@@ -737,6 +737,14 @@
     "flipBoard": "Brett drehen",
     "timeControlLabel": "Zeitmodus",
     "timeUnlimited": "Frei",
+    "chess": {
+      "moveHistory": "Zugverlauf",
+      "noMovesYet": "Noch keine Züge",
+      "copyPgn": "PGN kopieren",
+      "copiedPgn": "PGN kopiert!",
+      "exportPgn": ".pgn exportieren",
+      "choosePromotion": "Bauern umwandeln in:"
+    },
     "waitingForOpponent": "Warte auf Mitspieler im Anruf...",
     "matchVs": "{{host}} gegen {{guest}}",
     "categories": {

@@ -741,6 +741,14 @@
     "flipBoard": "Перевернуть доску",
     "timeControlLabel": "Контроль времени",
     "timeUnlimited": "Без таймера",
+    "chess": {
+      "moveHistory": "История ходов",
+      "noMovesYet": "Ходов пока нет",
+      "copyPgn": "Копировать PGN",
+      "copiedPgn": "PGN скопирован!",
+      "exportPgn": "Экспорт .pgn",
+      "choosePromotion": "Превратить пешку в:"
+    },
     "waitingForOpponent": "Ожидание соперника из звонка...",
     "matchVs": "{{host}} против {{guest}}",
     "categories": {

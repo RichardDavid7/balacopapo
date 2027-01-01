@@ -739,6 +739,14 @@
     "flipBoard": "Girar tabuleiro",
     "timeControlLabel": "Modalidade de tempo",
     "timeUnlimited": "Livre",
+    "chess": {
+      "moveHistory": "Histórico de lances",
+      "noMovesYet": "Nenhum lance ainda",
+      "copyPgn": "Copiar PGN",
+      "copiedPgn": "PGN copiado!",
+      "exportPgn": "Exportar .pgn",
+      "choosePromotion": "Promover peão para:"
+    },
     "waitingForOpponent": "Aguardando alguém da call entrar...",
     "matchVs": "{{host}} x {{guest}}",
     "categories": {

@@ -735,6 +735,14 @@
     "flipBoard": "翻转棋盘",
     "timeControlLabel": "时间模式",
     "timeUnlimited": "不限时",
+    "chess": {
+      "moveHistory": "走法记录",
+      "noMovesYet": "暂无走法",
+      "copyPgn": "复制 PGN",
+      "copiedPgn": "已复制 PGN！",
+      "exportPgn": "导出 .pgn",
+      "choosePromotion": "兵升变为："
+    },
     "waitingForOpponent": "等待通话中的成员加入...",
     "matchVs": "{{host}} 对阵 {{guest}}",
     "categories": {
