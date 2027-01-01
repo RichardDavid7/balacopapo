@@ -153,6 +153,8 @@ class BackspaceWebSocketClient(
     val voiceMovedEvents: SharedFlow<VoiceMovedEvent> = _voiceMovedEvents.asSharedFlow()
     private val _voiceModerationEvents = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val voiceModerationEvents: SharedFlow<String> = _voiceModerationEvents.asSharedFlow()
+    private val _sessionExpired = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val sessionExpired: SharedFlow<String> = _sessionExpired.asSharedFlow()
     private val p2pHelloReplyLastMs = ConcurrentHashMap<String, Long>()
     private val dmTypingLabelByKey = ConcurrentHashMap<String, String>()
     private val numericIdRegex = Regex("^\\d+$")
@@ -839,6 +841,11 @@ class BackspaceWebSocketClient(
 
                 override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                     heartbeatJob?.cancel()
+                    val httpCode = response?.code
+                    if (httpCode == 401 || httpCode == 403) {
+                        handleAuthRejected("Sessão expirada (HTTP $httpCode)")
+                        return
+                    }
                     _snapshot.update {
                         it.copy(
                             connectionState = WsConnectionState.RECONNECTING,
@@ -850,6 +857,10 @@ class BackspaceWebSocketClient(
 
                 override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                     heartbeatJob?.cancel()
+                    if (code in setOf(4001, 4003, 4401, 4403) || isPermanentAuthError(reason)) {
+                        handleAuthRejected(reason.ifBlank { "Sessão expirada" })
+                        return
+                    }
                     if (shouldReconnect && code != 1000) {
                         scheduleReconnect()
                     } else {
@@ -889,6 +900,38 @@ class BackspaceWebSocketClient(
         webSocket?.send(payload.toString())
     }
 
+    private fun isPermanentAuthError(raw: String?): Boolean {
+        val msg = raw?.trim()?.lowercase().orEmpty()
+        if (msg.isEmpty()) return false
+        return msg.contains("invalid token") ||
+            msg.contains("token expired") ||
+            msg.contains("session expired") ||
+            msg.contains("invalid session") ||
+            msg.contains("unauthorized") ||
+            msg.contains("account deleted") ||
+            msg.contains("account banned") ||
+            msg.contains("user not found") ||
+            msg.contains("authentication failed")
+    }
+
+    private fun handleAuthRejected(reason: String) {
+        val wasActive = shouldReconnect || activeToken != null
+        shouldReconnect = false
+        heartbeatJob?.cancel()
+        reconnectJob?.cancel()
+        clearAllDeferredNotifications()
+        activeToken = null
+        webSocket?.close(1000, "auth_rejected")
+        webSocket = null
+        _snapshot.value = RealtimeSnapshot(
+            connectionState = WsConnectionState.DISCONNECTED,
+            lastError = reason,
+        )
+        if (wasActive) {
+            _sessionExpired.tryEmit(reason)
+        }
+    }
+
     private fun handleIncomingMessage(raw: String) {
         val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
         val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return
@@ -898,7 +941,11 @@ class BackspaceWebSocketClient(
             "pong" -> Unit
             "error" -> {
                 val message = obj["message"]?.jsonPrimitive?.contentOrNull ?: "WebSocket error"
-                _snapshot.update { it.copy(lastError = message) }
+                if (isPermanentAuthError(message)) {
+                    handleAuthRejected(message)
+                } else {
+                    _snapshot.update { it.copy(lastError = message) }
+                }
             }
             "voice_state_update" -> handleVoiceStateUpdate(obj)
             "voice_status_update" -> handleVoiceStatusUpdate(obj)

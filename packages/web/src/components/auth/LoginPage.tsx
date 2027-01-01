@@ -31,8 +31,10 @@ export function LoginPage() {
     return () => { cancelled = true; };
   }, []);
 
+  const isDesktopApp = Boolean((window as unknown as { backspace?: unknown }).backspace);
   const [oidcBrowserPending, setOidcBrowserPending] = useState(false);
   const [oidcUserCode, setOidcUserCode] = useState<string | null>(null);
+  const [oidcCodeCopied, setOidcCodeCopied] = useState(false);
   const [oidcHandoffError, setOidcHandoffError] = useState('');
   const handoffTimerRef = useRef<number | null>(null);
   const handoffActiveRef = useRef(false);
@@ -45,6 +47,7 @@ export function LoginPage() {
     }
     setOidcBrowserPending(false);
     setOidcUserCode(null);
+    setOidcCodeCopied(false);
   };
 
   useEffect(() => () => {
@@ -87,6 +90,11 @@ export function LoginPage() {
         return;
       }
       setOidcUserCode(userCode ?? null);
+      if (userCode && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(userCode).then(() => {
+          setOidcCodeCopied(true);
+        }).catch(() => {});
+      }
 
       const params = new URLSearchParams();
       params.set('client', 'desktop');
@@ -208,26 +216,29 @@ export function LoginPage() {
 
         {instanceInfo?.oidc?.enabled && (
           <div className="mb-5 space-y-2">
-            <button
-              type="button"
-              onClick={handleOidcLogin}
-              className="w-full py-2.5 bg-surface-overlay hover:bg-surface-elevated border border-border-soft text-txt-primary font-medium rounded transition-colors flex items-center justify-center gap-2"
-            >
-              <svg className="w-4 h-4 text-accent-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-              </svg>
-              {t('auth:oidc.signInWith', { provider: instanceInfo.oidc.displayName })}
-            </button>
-            <button
-              type="button"
-              onClick={handleOidcBrowserLogin}
-              className="w-full py-2 bg-surface-base hover:bg-surface-overlay border border-border-soft text-txt-secondary hover:text-txt-primary text-xs font-medium rounded transition-colors flex items-center justify-center gap-1.5"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-              </svg>
-              {t('auth:oidc.openInBrowser')}
-            </button>
+            {isDesktopApp ? (
+              <button
+                type="button"
+                onClick={handleOidcBrowserLogin}
+                className="w-full py-2.5 bg-surface-overlay hover:bg-surface-elevated border border-border-soft text-txt-primary font-medium rounded transition-colors flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4 text-accent-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                </svg>
+                {t('auth:oidc.signInWith', { provider: instanceInfo.oidc.displayName })}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleOidcLogin}
+                className="w-full py-2.5 bg-surface-overlay hover:bg-surface-elevated border border-border-soft text-txt-primary font-medium rounded transition-colors flex items-center justify-center gap-2"
+              >
+                <svg className="w-4 h-4 text-accent-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                </svg>
+                {t('auth:oidc.signInWith', { provider: instanceInfo.oidc.displayName })}
+              </button>
+            )}
             {oidcBrowserPending && (
               <div className="flex flex-col gap-1.5 px-3 py-2 rounded bg-surface-base border border-border-soft text-xs text-txt-tertiary">
                 <div className="flex items-center justify-between gap-2">
@@ -241,11 +252,25 @@ export function LoginPage() {
                   </button>
                 </div>
                 {oidcUserCode && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-border-soft/60">
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border-soft/60">
                     <span className="text-[11px] text-txt-secondary">{t('auth:oidc.verifyCode')}</span>
-                    <code className="font-mono text-sm font-bold tracking-widest text-txt-primary select-all">
-                      {oidcUserCode}
-                    </code>
+                    <div className="flex items-center gap-2">
+                      <code className="font-mono text-sm font-bold tracking-widest text-txt-primary select-all">
+                        {oidcUserCode}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!oidcUserCode) return;
+                          navigator.clipboard?.writeText(oidcUserCode).then(() => {
+                            setOidcCodeCopied(true);
+                          }).catch(() => {});
+                        }}
+                        className="px-2 py-0.5 rounded bg-surface-overlay hover:bg-surface-elevated border border-border-soft text-[11px] font-medium text-txt-primary transition-colors"
+                      >
+                        {oidcCodeCopied ? t('common:actions.copied', { defaultValue: 'Copied!' }) : t('common:actions.copy', { defaultValue: 'Copy' })}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

@@ -239,6 +239,24 @@ private fun BackspaceRootApp(
         }
     }
 
+    LaunchedEffect(container.wsClient) {
+        container.wsClient.sessionExpired.collect {
+            container.sessionStorage.clear()
+            container.voiceEngine.disconnect()
+            BalacopapoBackgroundService.stop(context)
+            session = null
+            Toast.makeText(
+                context,
+                "Sua sessão expirou. Faça login novamente.",
+                Toast.LENGTH_LONG,
+            ).show()
+            navController.navigate("auth") {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     LaunchedEffect(deepLinkUri, session) {
         val uri = deepLinkUri ?: return@LaunchedEffect
         if (uri.scheme != "balacopapo") {

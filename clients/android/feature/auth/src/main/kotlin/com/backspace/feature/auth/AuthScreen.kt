@@ -2,6 +2,7 @@ package com.backspace.feature.auth
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,16 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,12 +46,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.backspace.core.designsystem.AetherPrimaryButton
 import com.backspace.core.designsystem.AetherSurfaceCard
 import com.backspace.core.designsystem.BalacopapoBrandBadge
@@ -53,15 +62,27 @@ import com.backspace.core.designsystem.LocalAetherColors
 import com.backspace.core.model.InstanceInfo
 import com.backspace.core.network.BackspaceRestClient
 import com.backspace.core.network.SecureSessionStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class ActiveOidcHandoff(
+    val instanceUrl: String,
+    val handoffId: String,
+    val pollToken: String,
+    val userCode: String,
+    val authUrl: String,
+    val expiresAtMs: Long,
+)
+
 /**
  * Security (HIGH-A1): Tracks an active user-initiated OIDC sign-in flow in memory
  * (5-minute TTL) so unsolicited deep-links (`balacopapo://auth/callback?oidc_ticket=...`)
- * cannot hijack a logged-out Android app via Login CSRF.
+ * cannot hijack a logged-out Android app via Login CSRF, AND preserves the userCode
+ * + polling credentials across background/foreground transitions when switching to
+ * the external browser.
  */
 object OidcPendingFlowRegistry {
     private const val FLOW_TTL_MS = 5L * 60L * 1000L
@@ -69,11 +90,30 @@ object OidcPendingFlowRegistry {
     @Volatile
     private var expiresAtMs: Long = 0L
 
+    @Volatile
+    private var currentHandoff: ActiveOidcHandoff? = null
+
     fun markInitiated() {
         expiresAtMs = System.currentTimeMillis() + FLOW_TTL_MS
     }
 
+    fun setActiveHandoff(handoff: ActiveOidcHandoff) {
+        currentHandoff = handoff
+        expiresAtMs = handoff.expiresAtMs.coerceAtLeast(System.currentTimeMillis() + 30_000L)
+    }
+
+    fun activeHandoff(): ActiveOidcHandoff? {
+        val h = currentHandoff ?: return null
+        if (h.expiresAtMs <= System.currentTimeMillis()) {
+            currentHandoff = null
+            expiresAtMs = 0L
+            return null
+        }
+        return h
+    }
+
     fun clear() {
+        currentHandoff = null
         expiresAtMs = 0L
     }
 
@@ -100,10 +140,18 @@ fun AuthScreen(
 ) {
     val colors = LocalAetherColors.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
+    val restoredHandoff = remember { OidcPendingFlowRegistry.activeHandoff() }
     var isRegisterMode by remember { mutableStateOf(false) }
-    var instanceUrl by remember { mutableStateOf("https://") }
+    var instanceUrl by remember {
+        mutableStateOf(
+            restoredHandoff?.instanceUrl
+                ?: sessionStorage.loadLastInstanceUrl()
+                ?: "https://",
+        )
+    }
     var username by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -112,15 +160,95 @@ fun AuthScreen(
     var instanceInfo by remember { mutableStateOf<InstanceInfo?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var oidcHandoffActive by remember { mutableStateOf(false) }
-    var oidcUserCode by remember { mutableStateOf("") }
+    var activeHandoff by remember { mutableStateOf(restoredHandoff) }
+    var codeCopied by remember { mutableStateOf(false) }
     var oidcHandoffJob by remember { mutableStateOf<Job?>(null) }
+
+    fun startPollingHandoff(handoff: ActiveOidcHandoff) {
+        oidcHandoffJob?.cancel()
+        oidcHandoffJob = scope.launch {
+            try {
+                while (isActive && System.currentTimeMillis() < handoff.expiresAtMs) {
+                    delay(1500L)
+                    val poll = try {
+                        restClient.pollOidcHandoff(
+                            instanceUrl = handoff.instanceUrl,
+                            handoffId = handoff.handoffId,
+                            pollToken = handoff.pollToken,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Transient network failure (e.g. Android paused sockets while app
+                        // was in background in the external browser): keep code visible and
+                        // retry until deadline.
+                        delay(1000L)
+                        continue
+                    }
+
+                    when (poll.status) {
+                        "ready" -> {
+                            val ticket = poll.ticket
+                            if (ticket.isNullOrBlank()) {
+                                OidcPendingFlowRegistry.clear()
+                                activeHandoff = null
+                                errorMessage = "Ticket OIDC ausente na resposta"
+                                return@launch
+                            }
+                            runCatching {
+                                val resp = restClient.exchangeOidcTicket(handoff.instanceUrl, ticket)
+                                sessionStorage.save(handoff.instanceUrl, resp.token)
+                                resp
+                            }.onSuccess { resp ->
+                                OidcPendingFlowRegistry.clear()
+                                activeHandoff = null
+                                onAuthenticated(handoff.instanceUrl, resp.token)
+                            }.onFailure { err ->
+                                OidcPendingFlowRegistry.clear()
+                                activeHandoff = null
+                                errorMessage = err.message ?: "Falha ao concluir login OIDC"
+                            }
+                            return@launch
+                        }
+                        "error" -> {
+                            OidcPendingFlowRegistry.clear()
+                            activeHandoff = null
+                            errorMessage = poll.error?.takeIf { it.isNotBlank() }
+                                ?: "Falha no login OIDC"
+                            return@launch
+                        }
+                        "expired" -> {
+                            OidcPendingFlowRegistry.clear()
+                            activeHandoff = null
+                            errorMessage = "Login OIDC expirado. Tente novamente."
+                            return@launch
+                        }
+                    }
+                }
+                if (isActive) {
+                    OidcPendingFlowRegistry.clear()
+                    activeHandoff = null
+                    errorMessage = "Tempo esgotado aguardando login no navegador."
+                }
+            } catch (_: CancellationException) {
+                // Composable left composition (e.g. config change) or user cancelled;
+                // OidcPendingFlowRegistry is intentionally preserved unless explicitly cleared.
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val existing = OidcPendingFlowRegistry.activeHandoff()
+        if (existing != null) {
+            activeHandoff = existing
+            startPollingHandoff(existing)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             oidcHandoffJob?.cancel()
             oidcHandoffJob = null
-            OidcPendingFlowRegistry.clear()
         }
     }
 
@@ -145,20 +273,20 @@ fun AuthScreen(
     LaunchedEffect(pendingOidcTicket, instanceUrl) {
         val ticket = pendingOidcTicket?.trim()
         if (ticket.isNullOrBlank()) return@LaunchedEffect
-        val trimmed = instanceUrl.trim()
-        val hostPart = trimmed.removePrefix("https://").removePrefix("http://")
+        val targetUrl = OidcPendingFlowRegistry.activeHandoff()?.instanceUrl
+            ?: instanceUrl.trim()
+        val hostPart = targetUrl.removePrefix("https://").removePrefix("http://")
         if (hostPart.length < 3 || !hostPart.contains('.')) return@LaunchedEffect
 
         oidcHandoffJob?.cancel()
         oidcHandoffJob = null
-        oidcHandoffActive = false
-        oidcUserCode = ""
+        activeHandoff = null
         OidcPendingFlowRegistry.clear()
 
         isLoading = true
         errorMessage = null
         runCatching {
-            val normalized = SecureSessionStorage.normalizeInstanceUrl(trimmed)
+            val normalized = SecureSessionStorage.normalizeInstanceUrl(targetUrl)
             val resp = restClient.exchangeOidcTicket(normalized, ticket)
             sessionStorage.save(normalized, resp.token)
             normalized to resp.token
@@ -229,16 +357,17 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (oidcEnabled) {
+            if (oidcEnabled || activeHandoff != null) {
                 Spacer(Modifier.height(12.dp))
-                if (oidcHandoffActive) {
+                val handoffNow = activeHandoff
+                if (handoffNow != null) {
                     Surface(
                         color = colors.accentPrimary.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(
@@ -256,32 +385,95 @@ fun AuthScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            if (oidcUserCode.isNotBlank()) {
+                            if (handoffNow.userCode.isNotBlank()) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = "Digite este código no navegador para confirmar:",
+                                        text = if (codeCopied) {
+                                            "Código copiado! Cole no navegador para confirmar:"
+                                        } else {
+                                            "Cole ou digite este código no navegador para confirmar:"
+                                        },
                                         color = colors.textSecondary,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
-                                    Text(
-                                        text = oidcUserCode,
-                                        color = colors.textPrimary,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
+                                    Surface(
+                                        color = colors.bgBase.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = handoffNow.userCode,
+                                                color = colors.textPrimary,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                letterSpacing = 3.sp,
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(handoffNow.userCode))
+                                                codeCopied = true
+                                                Toast.makeText(
+                                                    context,
+                                                    "Código ${handoffNow.userCode} copiado!",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = colors.accentPrimary.copy(alpha = 0.22f),
+                                                contentColor = colors.textPrimary,
+                                            ),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (codeCopied) "Copiado!" else "Copiar código")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(handoffNow.authUrl)),
+                                                    )
+                                                }.onFailure { err ->
+                                                    errorMessage = err.message ?: "Não foi possível abrir o navegador"
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.OpenInBrowser,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = colors.textPrimary,
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Navegador", color = colors.textPrimary)
+                                        }
+                                    }
                                 }
                             }
                             OutlinedButton(
                                 onClick = {
                                     oidcHandoffJob?.cancel()
                                     oidcHandoffJob = null
-                                    oidcHandoffActive = false
-                                    oidcUserCode = ""
+                                    activeHandoff = null
+                                    codeCopied = false
                                     OidcPendingFlowRegistry.clear()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
@@ -292,11 +484,11 @@ fun AuthScreen(
                     }
                 } else {
                     AetherPrimaryButton(
-                        text = "Entrar com $oidcDisplayName",
+                        text = "Entrar com $oidcDisplayName (no navegador)",
                         enabled = !isLoading && instanceUrl.isNotBlank(),
                         onClick = {
                             oidcHandoffJob?.cancel()
-                            oidcHandoffJob = scope.launch {
+                            scope.launch {
                                 isLoading = true
                                 errorMessage = null
                                 val startResult = runCatching {
@@ -318,71 +510,38 @@ fun AuthScreen(
                                 }
 
                                 val encodedHandoff = Uri.encode(handoff.handoffId)
-                                val authUri = Uri.parse(
-                                    "$normalized/api/auth/oidc/start?client=mobile&handoff=$encodedHandoff",
+                                val authUrl = "$normalized/api/auth/oidc/start?client=mobile&handoff=$encodedHandoff"
+                                val code = handoff.userCode.trim()
+                                val deadline = System.currentTimeMillis() + handoff.expiresInMs.coerceAtLeast(30_000L)
+                                val active = ActiveOidcHandoff(
+                                    instanceUrl = normalized,
+                                    handoffId = handoff.handoffId,
+                                    pollToken = handoff.pollToken,
+                                    userCode = code,
+                                    authUrl = authUrl,
+                                    expiresAtMs = deadline,
                                 )
-                                OidcPendingFlowRegistry.markInitiated()
-                                oidcUserCode = handoff.userCode.trim()
-                                val opened = runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, authUri))
-                                }
-                                if (opened.isFailure) {
-                                    OidcPendingFlowRegistry.clear()
-                                    oidcUserCode = ""
-                                    errorMessage = opened.exceptionOrNull()?.message
-                                        ?: "Não foi possível abrir o navegador"
-                                    return@launch
+                                OidcPendingFlowRegistry.setActiveHandoff(active)
+                                activeHandoff = active
+
+                                if (code.isNotBlank()) {
+                                    clipboard.setText(AnnotatedString(code))
+                                    codeCopied = true
+                                    Toast.makeText(
+                                        context,
+                                        "Código $code copiado! Cole no navegador após entrar.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
                                 }
 
-                                oidcHandoffActive = true
-                                val deadline = System.currentTimeMillis() + handoff.expiresInMs.coerceAtLeast(30_000L)
-                                try {
-                                    while (isActive && System.currentTimeMillis() < deadline) {
-                                        delay(1500L)
-                                        val poll = runCatching {
-                                            restClient.pollOidcHandoff(
-                                                instanceUrl = normalized,
-                                                handoffId = handoff.handoffId,
-                                                pollToken = handoff.pollToken,
-                                            )
-                                        }.getOrElse { err ->
-                                            errorMessage = err.message ?: "Erro ao verificar login OIDC"
-                                            return@launch
-                                        }
-                                        when (poll.status) {
-                                            "ready" -> {
-                                                val ticket = poll.ticket
-                                                if (ticket.isNullOrBlank()) {
-                                                    errorMessage = "Ticket OIDC ausente na resposta"
-                                                    return@launch
-                                                }
-                                                runCatching {
-                                                    val resp = restClient.exchangeOidcTicket(normalized, ticket)
-                                                    sessionStorage.save(normalized, resp.token)
-                                                    resp
-                                                }.onSuccess { resp ->
-                                                    onAuthenticated(normalized, resp.token)
-                                                }.onFailure { err ->
-                                                    errorMessage = err.message ?: "Falha ao concluir login OIDC"
-                                                }
-                                                return@launch
-                                            }
-                                            "error" -> {
-                                                errorMessage = poll.error?.takeIf { it.isNotBlank() }
-                                                    ?: "Falha no login OIDC"
-                                                return@launch
-                                            }
-                                            "expired" -> {
-                                                errorMessage = "Login OIDC expirado. Tente novamente."
-                                                return@launch
-                                            }
-                                        }
-                                    }
-                                    if (isActive) {
-                                        errorMessage = "Tempo esgotado aguardando login no navegador."
-                                    }
-                                } finally {
-                                    oidcHandoffActive = false
+                                startPollingHandoff(active)
+
+                                val opened = runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
+                                }
+                                if (opened.isFailure) {
+                                    errorMessage = opened.exceptionOrNull()?.message
+                                        ?: "Não foi possível abrir o navegador"
                                 }
                             }
                         },

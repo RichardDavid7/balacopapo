@@ -36,8 +36,13 @@ class SecureSessionStorage(context: Context) {
         return StoredSession(instanceUrl = url, token = token)
     }
 
+    fun loadLastInstanceUrl(): String? {
+        val url = prefs.getString(KEY_INSTANCE_URL, null) ?: return null
+        return url.takeIf { it.isNotBlank() }
+    }
+
     fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit().remove(KEY_TOKEN).apply()
     }
 
     companion object {

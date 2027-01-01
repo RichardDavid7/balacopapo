@@ -220,7 +220,7 @@ export async function oidcRoutes(app: FastifyInstance): Promise<void> {
         <input type="hidden" name="confirmToken" value="${opts.confirmToken}" />
         <input type="hidden" name="action" value="approve" />
         <label for="userCode">${codeLabel}</label>
-        <input id="userCode" name="userCode" type="text" required maxlength="12" autocomplete="one-time-code" placeholder="XXXX-XXXX" autofocus />
+        <input id="userCode" name="userCode" type="text" required maxlength="16" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="XXXX-XXXX" autofocus />
         <button class="btn" type="submit">${approveLabel}</button>
       </form>
       <form method="POST" action="/api/auth/oidc/handoff/confirm">
