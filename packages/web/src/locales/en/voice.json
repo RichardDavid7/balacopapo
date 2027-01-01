@@ -737,6 +737,17 @@
     "flipBoard": "Flip board",
     "timeControlLabel": "Time control",
     "timeUnlimited": "Free",
+    "resign": "Resign",
+    "offerDraw": "Offer draw",
+    "drawOfferedByYou": "Draw offered...",
+    "opponentOfferedDraw": "Opponent offered a draw",
+    "acceptDraw": "Accept",
+    "declineDraw": "Decline",
+    "difficulty": {
+      "normal": "Normal",
+      "hard": "Hard",
+      "insane": "Insane"
+    },
     "chess": {
       "moveHistory": "Move history",
       "noMovesYet": "No moves yet",
@@ -761,6 +772,10 @@
       "youLose": "You lost!",
       "timeoutWin": "Opponent ran out of time — you win!",
       "timeoutLose": "Time's up!",
+      "resignedWin": "Opponent resigned — you win!",
+      "resignedLose": "You resigned",
+      "drawAgreed": "Draw by agreement",
+      "drawInsufficient": "Draw by insufficient material",
       "draw": "Draw!"
     },
     "battleship": {
@@ -781,6 +796,8 @@
     },
     "arcade": {
       "score": "Score: {{value}}",
+      "wave": "Wave {{value}}",
+      "stage": "Stage {{value}}",
       "gameOver": "Game Over",
       "callLeaderboard": "Call Leaderboard",
       "leaderboardTitle": "Leaderboard & Records",
@@ -795,6 +812,8 @@
       "lines": "Lines: {{value}}",
       "controls": "Arrows / WASD to move & rotate · Space to hard drop",
       "next": "Next",
+      "hold": "Hold (C)",
+      "sideBySide": "Side by side",
       "level": "Lvl {{value}}"
     },
     "snake": {

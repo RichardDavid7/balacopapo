@@ -737,6 +737,17 @@
     "flipBoard": "Brett drehen",
     "timeControlLabel": "Zeitmodus",
     "timeUnlimited": "Frei",
+    "resign": "Aufgeben",
+    "offerDraw": "Remis anbieten",
+    "drawOfferedByYou": "Remis angeboten...",
+    "opponentOfferedDraw": "Gegner bietet Remis an",
+    "acceptDraw": "Annehmen",
+    "declineDraw": "Ablehnen",
+    "difficulty": {
+      "normal": "Mittel",
+      "hard": "Schwer",
+      "insane": "Wahnsinnig"
+    },
     "chess": {
       "moveHistory": "Zugverlauf",
       "noMovesYet": "Noch keine Züge",
@@ -761,6 +772,10 @@
       "youLose": "Verloren!",
       "timeoutWin": "Zeit des Gegners abgelaufen — du gewinnst!",
       "timeoutLose": "Zeit abgelaufen!",
+      "resignedWin": "Gegner hat aufgegeben — du gewinnst!",
+      "resignedLose": "Du hast aufgegeben",
+      "drawAgreed": "Remis vereinbart",
+      "drawInsufficient": "Remis durch ungenügendes Material",
       "draw": "Unentschieden!"
     },
     "battleship": {
@@ -781,6 +796,8 @@
     },
     "arcade": {
       "score": "Punkte: {{value}}",
+      "wave": "Welle {{value}}",
+      "stage": "Phase {{value}}",
       "gameOver": "Spiel vorbei",
       "callLeaderboard": "Anruf-Bestenliste",
       "leaderboardTitle": "Rangliste & Rekorde",
@@ -795,6 +812,8 @@
       "lines": "Reihen: {{value}}",
       "controls": "Pfeile / WASD bewegen & drehen · Leertaste fallen lassen",
       "next": "Nächster",
+      "hold": "Halten (C)",
+      "sideBySide": "Nebeneinander",
       "level": "Stufe {{value}}"
     },
     "snake": {

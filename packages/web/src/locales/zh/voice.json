@@ -735,6 +735,17 @@
     "flipBoard": "翻转棋盘",
     "timeControlLabel": "时间模式",
     "timeUnlimited": "不限时",
+    "resign": "认输",
+    "offerDraw": "提议和棋",
+    "drawOfferedByYou": "已提议和棋...",
+    "opponentOfferedDraw": "对手提议和棋",
+    "acceptDraw": "接受",
+    "declineDraw": "拒绝",
+    "difficulty": {
+      "normal": "普通",
+      "hard": "困难",
+      "insane": "疯狂"
+    },
     "chess": {
       "moveHistory": "走法记录",
       "noMovesYet": "暂无走法",
@@ -759,6 +770,10 @@
       "youLose": "你输了！",
       "timeoutWin": "对手超时 — 你赢了！",
       "timeoutLose": "你的时间已耗尽！",
+      "resignedWin": "对手认输 — 你赢了！",
+      "resignedLose": "你已认输",
+      "drawAgreed": "双方议和",
+      "drawInsufficient": "子力不足和棋",
       "draw": "平局！"
     },
     "battleship": {
@@ -779,6 +794,8 @@
     },
     "arcade": {
       "score": "得分：{{value}}",
+      "wave": "第 {{value}} 波",
+      "stage": "第 {{value}} 关",
       "gameOver": "游戏结束",
       "callLeaderboard": "通话排行榜",
       "leaderboardTitle": "排行榜与纪录",
@@ -793,6 +810,8 @@
       "lines": "消除行数：{{value}}",
       "controls": "方向键 / WASD 移动与旋转 · 空格键快速下落",
       "next": "下一个",
+      "hold": "暂存 (C)",
+      "sideBySide": "并排显示",
       "level": "等级 {{value}}"
     },
     "snake": {

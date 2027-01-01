@@ -739,6 +739,17 @@
     "flipBoard": "Girar tabuleiro",
     "timeControlLabel": "Modalidade de tempo",
     "timeUnlimited": "Livre",
+    "resign": "Render-se",
+    "offerDraw": "Propor empate",
+    "drawOfferedByYou": "Empate proposto...",
+    "opponentOfferedDraw": "Oponente propôs empate",
+    "acceptDraw": "Aceitar",
+    "declineDraw": "Recusar",
+    "difficulty": {
+      "normal": "Padrão",
+      "hard": "Difícil",
+      "insane": "Insano"
+    },
     "chess": {
       "moveHistory": "Histórico de lances",
       "noMovesYet": "Nenhum lance ainda",
@@ -763,6 +774,10 @@
       "youLose": "Você perdeu!",
       "timeoutWin": "Tempo do oponente esgotado — você venceu!",
       "timeoutLose": "Seu tempo esgotou!",
+      "resignedWin": "Oponente se rendeu — você venceu!",
+      "resignedLose": "Você se rendeu",
+      "drawAgreed": "Empate por acordo",
+      "drawInsufficient": "Empate por material insuficiente",
       "draw": "Empate!"
     },
     "battleship": {
@@ -783,6 +798,8 @@
     },
     "arcade": {
       "score": "Pontos: {{value}}",
+      "wave": "Onda {{value}}",
+      "stage": "Fase {{value}}",
       "gameOver": "Fim de Jogo",
       "callLeaderboard": "Ranking da Call",
       "leaderboardTitle": "Ranking & Recordes",
@@ -797,6 +814,8 @@
       "lines": "Linhas: {{value}}",
       "controls": "Setas / WASD movem e giram · Espaço derruba",
       "next": "Próxima",
+      "hold": "Guardar (C)",
+      "sideBySide": "Lado a lado",
       "level": "Nível {{value}}"
     },
     "snake": {

@@ -367,6 +367,20 @@ export function applyChessPositionMove(pos: ChessPosition, move: ChessMove): {
   };
 }
 
+export function isInsufficientMaterial(board: ChessPiece[]): boolean {
+  const nonKings: Exclude<ChessPiece, null>[] = [];
+  for (const p of board) {
+    if (!p || p === 'K' || p === 'k') continue;
+    nonKings.push(p);
+  }
+  if (nonKings.length === 0) return true;
+  if (nonKings.length === 1) {
+    const kind = nonKings[0]!.toLowerCase();
+    return kind === 'b' || kind === 'n';
+  }
+  return false;
+}
+
 export function getLegalChessMoves(pos: ChessPosition, side: ChessSide = pos.turn): ChessMove[] {
   return generatePseudoMoves(pos, side).filter((m) => {
     const { next } = applyChessPositionMove(pos, m);
@@ -530,6 +544,9 @@ export function ChessGame() {
   const [whiteTimeMs, setWhiteTimeMs] = useState<number>(300_000);
   const [blackTimeMs, setBlackTimeMs] = useState<number>(300_000);
   const [timeoutWinner, setTimeoutWinner] = useState<ChessSide | null>(null);
+  const [resignedSide, setResignedSide] = useState<ChessSide | null>(null);
+  const [drawAgreed, setDrawAgreed] = useState(false);
+  const [drawOfferBy, setDrawOfferBy] = useState<ChessSide | null>(null);
   const timeControlRef = useRef(timeControlSec);
   timeControlRef.current = timeControlSec;
 
@@ -540,9 +557,16 @@ export function ChessGame() {
     () => (inCheck ? board.indexOf(turn === 'w' ? 'K' : 'k') : -1),
     [board, inCheck, turn],
   );
+  const insufficientMaterial = useMemo(() => isInsufficientMaterial(board), [board]);
   const boardResult: 'w' | 'b' | 'draw' | null =
-    legalMoves.length === 0 ? (inCheck ? (turn === 'w' ? 'b' : 'w') : 'draw') : null;
-  const gameResult: 'w' | 'b' | 'draw' | null = timeoutWinner ?? boardResult;
+    legalMoves.length === 0
+      ? (inCheck ? (turn === 'w' ? 'b' : 'w') : 'draw')
+      : insufficientMaterial
+        ? 'draw'
+        : null;
+  const resignedWinner: ChessSide | null = resignedSide ? (resignedSide === 'w' ? 'b' : 'w') : null;
+  const gameResult: 'w' | 'b' | 'draw' | null =
+    drawAgreed ? 'draw' : (resignedWinner ?? timeoutWinner ?? boardResult);
 
   const isMyTurn = !isSpectator && !gameResult && !waitingForOpponent && turn === mySide;
   const activeSelection = dragFrom ?? selected;
@@ -573,6 +597,9 @@ export function ChessGame() {
     setWhiteTimeMs(sec * 1000);
     setBlackTimeMs(sec * 1000);
     setTimeoutWinner(null);
+    setResignedSide(null);
+    setDrawAgreed(false);
+    setDrawOfferBy(null);
   }, []);
 
   const commitMove = useCallback((move: ChessMove) => {
@@ -625,6 +652,24 @@ export function ChessGame() {
       if (msg.gameId !== 'chess') return;
       if (typeof msg.payload.timeControlSec === 'number') {
         resetLocalBoard(false, msg.payload.timeControlSec);
+        return;
+      }
+      if (msg.payload.kind === 'resign' && (msg.payload.side === 'w' || msg.payload.side === 'b')) {
+        setResignedSide(msg.payload.side);
+        setDrawOfferBy(null);
+        return;
+      }
+      if (msg.payload.kind === 'draw_offer' && (msg.payload.side === 'w' || msg.payload.side === 'b')) {
+        setDrawOfferBy(msg.payload.side);
+        return;
+      }
+      if (msg.payload.kind === 'draw_accept') {
+        setDrawAgreed(true);
+        setDrawOfferBy(null);
+        return;
+      }
+      if (msg.payload.kind === 'draw_decline') {
+        setDrawOfferBy(null);
         return;
       }
       const from = msg.payload.from;
@@ -723,17 +768,50 @@ export function ChessGame() {
     URL.revokeObjectURL(url);
   };
 
+  const handleResign = () => {
+    if (isSpectator || gameResult || waitingForOpponent) return;
+    setResignedSide(mySide);
+    setDrawOfferBy(null);
+    if (!isSolo) sendMove({ kind: 'resign', side: mySide }, userId);
+  };
+
+  const handleOfferDraw = () => {
+    if (isSpectator || gameResult || waitingForOpponent) return;
+    if (isSolo) {
+      setDrawAgreed(true);
+      return;
+    }
+    setDrawOfferBy(mySide);
+    sendMove({ kind: 'draw_offer', side: mySide }, userId);
+  };
+
+  const handleRespondDraw = (accept: boolean) => {
+    setDrawOfferBy(null);
+    if (accept) {
+      setDrawAgreed(true);
+      if (!isSolo) sendMove({ kind: 'draw_accept' }, userId);
+    } else if (!isSolo) {
+      sendMove({ kind: 'draw_decline' }, userId);
+    }
+  };
+
   const statusText = waitingForOpponent
     ? t('activities.waitingForOpponent')
-    : timeoutWinner
-      ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
-      : gameResult === 'draw'
-        ? t('activities.status.draw')
-        : gameResult
-          ? (gameResult === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
-          : isMyTurn
-            ? (inCheck ? t('activities.status.yourTurnCheck') : t('activities.status.yourTurn'))
-            : t('activities.status.opponentTurn');
+    : drawAgreed
+      ? t('activities.status.drawAgreed')
+      : resignedSide
+        ? (resignedSide === mySide ? t('activities.status.resignedLose') : t('activities.status.resignedWin'))
+        : timeoutWinner
+          ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
+          : insufficientMaterial
+            ? t('activities.status.drawInsufficient')
+            : gameResult === 'draw'
+              ? t('activities.status.draw')
+              : gameResult
+                ? (gameResult === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
+                : isMyTurn
+                  ? (inCheck ? t('activities.status.yourTurnCheck') : t('activities.status.yourTurn'))
+                  : t('activities.status.opponentTurn');
 
   const topSide: ChessSide = flipped ? 'w' : 'b';
   const bottomSide: ChessSide = flipped ? 'b' : 'w';
@@ -960,6 +1038,50 @@ export function ChessGame() {
         </div>
 
         <div className="w-full">{renderPlayerCard(bottomSide)}</div>
+
+        {/* Draw offer banner + Resign / Offer Draw buttons */}
+        {!isSpectator && !gameResult && !waitingForOpponent && (
+          <div className="w-full flex flex-col gap-1.5">
+            {drawOfferBy && drawOfferBy !== mySide && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-accent-amber/15 border border-accent-amber/50 text-xs">
+                <span className="font-medium text-amber-200">{t('activities.opponentOfferedDraw')}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleRespondDraw(true)}
+                    className="px-2.5 py-1 rounded bg-status-online text-zinc-950 font-semibold hover:opacity-90"
+                  >
+                    {t('activities.acceptDraw')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRespondDraw(false)}
+                    className="px-2.5 py-1 rounded bg-surface-base border border-white/10 text-txt-primary hover:bg-interactive-hover"
+                  >
+                    {t('activities.declineDraw')}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={drawOfferBy === mySide}
+                onClick={handleOfferDraw}
+                className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover disabled:opacity-50 border border-white/[0.08] text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+              >
+                {drawOfferBy === mySide ? t('activities.drawOfferedByYou') : t('activities.offerDraw')}
+              </button>
+              <button
+                type="button"
+                onClick={handleResign}
+                className="px-2.5 py-1 rounded-lg bg-accent-rose/15 hover:bg-accent-rose/25 border border-accent-rose/40 text-xs font-medium text-accent-rose transition-colors"
+              >
+                {t('activities.resign')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Right column: Move history table + Copy/Export PGN */}

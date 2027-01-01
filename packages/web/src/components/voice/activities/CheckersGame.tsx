@@ -51,37 +51,72 @@ function pieceSide(p: Piece): Side | null {
   return p === 'r' || p === 'R' ? 'r' : 'b';
 }
 
-function getLegalMoves(board: Piece[], side: Side): Move[] {
+function getLegalMoves(board: Piece[], side: Side, forcedFrom: number | null = null): Move[] {
   const captures: Move[] = [];
   const normals: Move[] = [];
+  const inBounds = (r: number, c: number) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
   for (let i = 0; i < 64; i++) {
+    if (forcedFrom !== null && i !== forcedFrom) continue;
     const p = board[i] ?? null;
     if (pieceSide(p) !== side) continue;
     const r = Math.floor(i / 8);
     const c = i % 8;
     const isKing = p === 'R' || p === 'B';
-    const dirs: readonly [number, number][] = isKing
-      ? [[-1, -1], [-1, 1], [1, -1], [1, 1]]
-      : side === 'r'
+
+    if (isKing) {
+      // Flying king (Damas Brasileiras / Internacionais): slides any distance diagonally
+      // and captures an enemy piece at distance, landing on any empty square beyond it.
+      for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) {
+        let nr = r + dr;
+        let nc = c + dc;
+        let enemyIdx: number | null = null;
+        while (inBounds(nr, nc)) {
+          const idx = nr * 8 + nc;
+          const cell = board[idx] ?? null;
+          if (cell === null) {
+            if (enemyIdx === null) {
+              if (forcedFrom === null) normals.push({ from: i, to: idx });
+            } else {
+              captures.push({ from: i, to: idx, capture: enemyIdx });
+            }
+          } else if (pieceSide(cell) !== side) {
+            if (enemyIdx === null) {
+              enemyIdx = idx;
+            } else {
+              break; // two pieces in a row block the diagonal
+            }
+          } else {
+            break; // own piece blocks
+          }
+          nr += dr;
+          nc += dc;
+        }
+      }
+    } else {
+      // Regular men move forward 1 square, and can capture forward or backward (Brazilian rules)
+      const moveDirs: readonly [number, number][] = side === 'r'
         ? [[-1, -1], [-1, 1]]
         : [[1, -1], [1, 1]];
-
-    for (const [dr, dc] of dirs) {
-      const nr = r + dr;
-      const nc = c + dc;
-      if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
-        const nIdx = nr * 8 + nc;
-        const nPiece = board[nIdx] ?? null;
-        if (nPiece === null) {
-          normals.push({ from: i, to: nIdx });
-        } else if (pieceSide(nPiece) !== side) {
-          const jr = nr + dr;
-          const jc = nc + dc;
-          if (jr >= 0 && jr < 8 && jc >= 0 && jc < 8) {
-            const jIdx = jr * 8 + jc;
-            if ((board[jIdx] ?? null) === null) {
-              captures.push({ from: i, to: jIdx, capture: nIdx });
-            }
+      if (forcedFrom === null) {
+        for (const [dr, dc] of moveDirs) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (inBounds(nr, nc) && (board[nr * 8 + nc] ?? null) === null) {
+            normals.push({ from: i, to: nr * 8 + nc });
+          }
+        }
+      }
+      for (const [dr, dc] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) {
+        const nr = r + dr;
+        const nc = c + dc;
+        const jr = nr + dr;
+        const jc = nc + dc;
+        if (inBounds(jr, jc)) {
+          const nIdx = nr * 8 + nc;
+          const nPiece = board[nIdx] ?? null;
+          if (nPiece !== null && pieceSide(nPiece) !== side && (board[jr * 8 + jc] ?? null) === null) {
+            captures.push({ from: i, to: jr * 8 + jc, capture: nIdx });
           }
         }
       }
@@ -137,7 +172,10 @@ export function CheckersGame() {
     : (hostPlaysRed ? (session?.guestName ?? t('activities.waitingShort')) : (session?.hostName ?? myDisplayName));
 
   const [board, setBoard] = useState<Piece[]>(() => initialBoard());
+  const boardRef = useRef(board);
+  boardRef.current = board;
   const [turn, setTurn] = useState<Side>('r');
+  const [chainFrom, setChainFrom] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [lastMove, setLastMove] = useState<{ from: number; to: number } | null>(null);
@@ -146,13 +184,17 @@ export function CheckersGame() {
   const [redTimeMs, setRedTimeMs] = useState<number>(300_000);
   const [blackTimeMs, setBlackTimeMs] = useState<number>(300_000);
   const [timeoutWinner, setTimeoutWinner] = useState<Side | null>(null);
+  const [resignedSide, setResignedSide] = useState<Side | null>(null);
+  const [drawAgreed, setDrawAgreed] = useState(false);
+  const [drawOfferBy, setDrawOfferBy] = useState<Side | null>(null);
   const [moveCount, setMoveCount] = useState<number>(0);
   const timeControlRef = useRef(timeControlSec);
   timeControlRef.current = timeControlSec;
 
-  const legalMoves = useMemo(() => getLegalMoves(board, turn), [board, turn]);
+  const legalMoves = useMemo(() => getLegalMoves(board, turn, chainFrom), [board, chainFrom, turn]);
   const boardWinner: Side | null = legalMoves.length === 0 ? (turn === 'r' ? 'b' : 'r') : null;
-  const winner: Side | null = timeoutWinner ?? boardWinner;
+  const resignedWinner: Side | null = resignedSide ? (resignedSide === 'r' ? 'b' : 'r') : null;
+  const winner: Side | 'draw' | null = drawAgreed ? 'draw' : (resignedWinner ?? timeoutWinner ?? boardWinner);
   const isMyTurn = !isSpectator && !winner && !waitingForOpponent && turn === mySide;
 
   const redCount = useMemo(() => board.filter((p) => pieceSide(p) === 'r').length, [board]);
@@ -170,13 +212,36 @@ export function CheckersGame() {
     if (nextTimeSec !== undefined) setTimeControlSec(nextTimeSec);
     setBoard(initialBoard());
     setTurn('r');
+    setChainFrom(null);
     setSelected(null);
     setDragFrom(null);
     setLastMove(null);
     setRedTimeMs(sec * 1000);
     setBlackTimeMs(sec * 1000);
     setTimeoutWinner(null);
+    setResignedSide(null);
+    setDrawAgreed(false);
+    setDrawOfferBy(null);
     setMoveCount(0);
+  }, []);
+
+  const commitBoardMove = useCallback((move: Move, movingSide: Side) => {
+    const nextBoard = applyMove(boardRef.current, move);
+    const furtherCaptures = move.capture !== undefined
+      ? getLegalMoves(nextBoard, movingSide, move.to).filter((m) => m.capture !== undefined)
+      : [];
+    setBoard(nextBoard);
+    setLastMove({ from: move.from, to: move.to });
+    setDragFrom(null);
+    setMoveCount((c) => c + 1);
+    if (furtherCaptures.length > 0) {
+      setChainFrom(move.to);
+      setSelected(move.to);
+    } else {
+      setChainFrom(null);
+      setSelected(null);
+      setTurn(movingSide === 'r' ? 'b' : 'r');
+    }
   }, []);
 
   useEffect(() => {
@@ -210,16 +275,30 @@ export function CheckersGame() {
         resetLocalBoard(false, msg.payload.timeControlSec);
         return;
       }
+      if (msg.payload.kind === 'resign' && (msg.payload.side === 'r' || msg.payload.side === 'b')) {
+        setResignedSide(msg.payload.side);
+        setDrawOfferBy(null);
+        return;
+      }
+      if (msg.payload.kind === 'draw_offer' && (msg.payload.side === 'r' || msg.payload.side === 'b')) {
+        setDrawOfferBy(msg.payload.side);
+        return;
+      }
+      if (msg.payload.kind === 'draw_accept') {
+        setDrawAgreed(true);
+        setDrawOfferBy(null);
+        return;
+      }
+      if (msg.payload.kind === 'draw_decline') {
+        setDrawOfferBy(null);
+        return;
+      }
       const from = msg.payload.from;
       const to = msg.payload.to;
       const capture = typeof msg.payload.capture === 'number' ? msg.payload.capture : undefined;
       if (typeof from !== 'number' || typeof to !== 'number') return;
-      setBoard((prev) => applyMove(prev, { from, to, capture }));
-      setTurn((prev) => (prev === 'r' ? 'b' : 'r'));
-      setLastMove({ from, to });
-      setSelected(null);
-      setDragFrom(null);
-      setMoveCount((c) => c + 1);
+      const movingSide = pieceSide(boardRef.current[from] ?? null) ?? turn;
+      commitBoardMove({ from, to, capture }, movingSide);
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'checkers') return;
@@ -229,29 +308,21 @@ export function CheckersGame() {
       unsubMove();
       unsubReset();
     };
-  }, [resetLocalBoard]);
+  }, [commitBoardMove, resetLocalBoard, turn]);
 
   useEffect(() => {
     if (!isSolo || winner || turn !== botSide) return;
     const timer = window.setTimeout(() => {
-      const moves = getLegalMoves(board, botSide);
+      const moves = getLegalMoves(boardRef.current, botSide, chainFrom);
       const choice = moves[Math.floor(Math.random() * moves.length)];
       if (!choice) return;
-      setBoard((prev) => applyMove(prev, choice));
-      setLastMove({ from: choice.from, to: choice.to });
-      setTurn(mySide);
-      setMoveCount((c) => c + 1);
+      commitBoardMove(choice, botSide);
     }, 360);
     return () => window.clearTimeout(timer);
-  }, [board, botSide, isSolo, mySide, turn, winner]);
+  }, [board, botSide, chainFrom, commitBoardMove, isSolo, turn, winner]);
 
   const executePlayerMove = (targetMove: Move) => {
-    setBoard((prev) => applyMove(prev, targetMove));
-    setLastMove({ from: targetMove.from, to: targetMove.to });
-    setTurn(turn === 'r' ? 'b' : 'r');
-    setSelected(null);
-    setDragFrom(null);
-    setMoveCount((c) => c + 1);
+    commitBoardMove(targetMove, turn);
     if (!isSolo) {
       sendMove(
         {
@@ -284,15 +355,48 @@ export function CheckersGame() {
     if (!isSolo) sendMove({ timeControlSec: sec }, userId);
   };
 
+  const handleResign = () => {
+    if (isSpectator || winner || waitingForOpponent) return;
+    setResignedSide(mySide);
+    setDrawOfferBy(null);
+    if (!isSolo) sendMove({ kind: 'resign', side: mySide }, userId);
+  };
+
+  const handleOfferDraw = () => {
+    if (isSpectator || winner || waitingForOpponent) return;
+    if (isSolo) {
+      setDrawAgreed(true);
+      return;
+    }
+    setDrawOfferBy(mySide);
+    sendMove({ kind: 'draw_offer', side: mySide }, userId);
+  };
+
+  const handleRespondDraw = (accept: boolean) => {
+    setDrawOfferBy(null);
+    if (accept) {
+      setDrawAgreed(true);
+      if (!isSolo) sendMove({ kind: 'draw_accept' }, userId);
+    } else if (!isSolo) {
+      sendMove({ kind: 'draw_decline' }, userId);
+    }
+  };
+
   const statusText = waitingForOpponent
     ? t('activities.waitingForOpponent')
-    : timeoutWinner
-      ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
-      : winner
-        ? (winner === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
-        : isMyTurn
-          ? t('activities.status.yourTurn')
-          : t('activities.status.opponentTurn');
+    : drawAgreed
+      ? t('activities.status.drawAgreed')
+      : resignedSide
+        ? (resignedSide === mySide ? t('activities.status.resignedLose') : t('activities.status.resignedWin'))
+        : timeoutWinner
+          ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
+          : winner === 'draw'
+            ? t('activities.status.draw')
+            : winner
+              ? (winner === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
+              : isMyTurn
+                ? t('activities.status.yourTurn')
+                : t('activities.status.opponentTurn');
 
   const topSide: Side = flipped ? 'r' : 'b';
   const bottomSide: Side = flipped ? 'b' : 'r';
@@ -462,6 +566,49 @@ export function CheckersGame() {
 
       {/* Your card on bottom */}
       <div className="w-full">{renderPlayerCard(bottomSide)}</div>
+
+      {!isSpectator && !winner && !waitingForOpponent && (
+        <div className="w-full flex flex-col gap-1.5">
+          {drawOfferBy && drawOfferBy !== mySide && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-accent-amber/15 border border-accent-amber/50 text-xs">
+              <span className="font-medium text-amber-200">{t('activities.opponentOfferedDraw')}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleRespondDraw(true)}
+                  className="px-2.5 py-1 rounded bg-status-online text-zinc-950 font-semibold hover:opacity-90"
+                >
+                  {t('activities.acceptDraw')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRespondDraw(false)}
+                  className="px-2.5 py-1 rounded bg-surface-base border border-white/10 text-txt-primary hover:bg-interactive-hover"
+                >
+                  {t('activities.declineDraw')}
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={drawOfferBy === mySide}
+              onClick={handleOfferDraw}
+              className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover disabled:opacity-50 border border-white/[0.08] text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+            >
+              {drawOfferBy === mySide ? t('activities.drawOfferedByYou') : t('activities.offerDraw')}
+            </button>
+            <button
+              type="button"
+              onClick={handleResign}
+              className="px-2.5 py-1 rounded-lg bg-accent-rose/15 hover:bg-accent-rose/25 border border-accent-rose/40 text-xs font-medium text-accent-rose transition-colors"
+            >
+              {t('activities.resign')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

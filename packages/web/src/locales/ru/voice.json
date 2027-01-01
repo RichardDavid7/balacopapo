@@ -741,6 +741,17 @@
     "flipBoard": "Перевернуть доску",
     "timeControlLabel": "Контроль времени",
     "timeUnlimited": "Без таймера",
+    "resign": "Сдаться",
+    "offerDraw": "Предложить ничью",
+    "drawOfferedByYou": "Ничья предложена...",
+    "opponentOfferedDraw": "Соперник предложил ничью",
+    "acceptDraw": "Принять",
+    "declineDraw": "Отклонить",
+    "difficulty": {
+      "normal": "Обычная",
+      "hard": "Сложная",
+      "insane": "Безумная"
+    },
     "chess": {
       "moveHistory": "История ходов",
       "noMovesYet": "Ходов пока нет",
@@ -765,6 +776,10 @@
       "youLose": "Поражение!",
       "timeoutWin": "У соперника вышло время — вы победили!",
       "timeoutLose": "Время вышло!",
+      "resignedWin": "Соперник сдался — вы победили!",
+      "resignedLose": "Вы сдались",
+      "drawAgreed": "Ничья по соглашению",
+      "drawInsufficient": "Ничья (недостаточно фигур)",
       "draw": "Ничья!"
     },
     "battleship": {
@@ -785,6 +800,8 @@
     },
     "arcade": {
       "score": "Счёт: {{value}}",
+      "wave": "Волна {{value}}",
+      "stage": "Уровень {{value}}",
       "gameOver": "Игра окончена",
       "callLeaderboard": "Рейтинг звонка",
       "leaderboardTitle": "Рейтинг и рекорды",
@@ -799,6 +816,8 @@
       "lines": "Линии: {{value}}",
       "controls": "Стрелки / WASD — движение и поворот · Пробел — сброс",
       "next": "Далее",
+      "hold": "Запас (C)",
+      "sideBySide": "Рядом",
       "level": "Ур. {{value}}"
     },
     "snake": {
