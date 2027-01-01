@@ -60,11 +60,22 @@ export interface ActivityMoveMessage {
   payload: Record<string, unknown>;
 }
 
+export type ActivityVoteKind = 'restart' | 'next_round';
+
 export interface ActivityResetMessage {
   type: 'activity_reset';
   gameId: ActivityGameId;
   sessionId: string;
   senderId: string;
+  kind?: ActivityVoteKind;
+}
+
+export interface ActivityVoteMessage {
+  type: 'activity_vote';
+  gameId: ActivityGameId;
+  sessionId: string;
+  senderId: string;
+  vote: ActivityVoteKind;
 }
 
 export interface ActivityLeaveMessage {
@@ -100,6 +111,7 @@ export type ActivityMessage =
   | ActivityJoinMessage
   | ActivityMoveMessage
   | ActivityResetMessage
+  | ActivityVoteMessage
   | ActivityLeaveMessage
   | ActivityScoreMessage
   | ActivityQueueJoinMessage
@@ -166,14 +178,29 @@ export function decodeActivityMessage(payload: Uint8Array): ActivityMessage | nu
           senderId: obj.senderId,
           payload: obj.payload as Record<string, unknown>,
         };
-      case 'activity_reset':
+      case 'activity_reset': {
         if (!isNonEmptyStr(obj.sessionId) || !isNonEmptyStr(obj.senderId)) return null;
+        const kind: ActivityVoteKind | undefined =
+          obj.kind === 'restart' || obj.kind === 'next_round' ? obj.kind : undefined;
         return {
           type: 'activity_reset',
           gameId,
           sessionId: obj.sessionId,
           senderId: obj.senderId,
+          ...(kind ? { kind } : {}),
         };
+      }
+      case 'activity_vote': {
+        if (!isNonEmptyStr(obj.sessionId) || !isNonEmptyStr(obj.senderId)) return null;
+        if (obj.vote !== 'restart' && obj.vote !== 'next_round') return null;
+        return {
+          type: 'activity_vote',
+          gameId,
+          sessionId: obj.sessionId,
+          senderId: obj.senderId,
+          vote: obj.vote,
+        };
+      }
       case 'activity_leave':
         if (!isNonEmptyStr(obj.sessionId) || !isNonEmptyStr(obj.senderId)) return null;
         return {

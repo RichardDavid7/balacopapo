@@ -731,6 +731,12 @@
     "vsBot": "vs Bot",
     "play": "Play",
     "restart": "Restart",
+    "nextRound": "Next round",
+    "voteTooltip": "Room vote: {{votes}}/{{required}} votes (60% required)",
+    "backToCall": "Back to Call",
+    "flipBoard": "Flip board",
+    "timeControlLabel": "Time control",
+    "timeUnlimited": "Free",
     "waitingForOpponent": "Waiting for someone in the call to join...",
     "matchVs": "{{host}} vs {{guest}}",
     "categories": {
@@ -745,6 +751,8 @@
       "opponentTurn": "Opponent's turn...",
       "youWin": "You win!",
       "youLose": "You lost!",
+      "timeoutWin": "Opponent ran out of time — you win!",
+      "timeoutLose": "Time's up!",
       "draw": "Draw!"
     },
     "battleship": {

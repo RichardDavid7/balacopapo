@@ -9,7 +9,12 @@ import {
   type ActivityMessage,
   type ActivityMoveMessage,
   type ActivityResetMessage,
+  type ActivityVoteKind,
 } from '../utils/activityProtocol';
+
+export function getRequiredActivityVotes(playerCount: number): number {
+  return Math.max(1, Math.ceil(Math.max(1, playerCount) * 0.6));
+}
 
 export interface ActiveGamePlayer {
   gameId: ActivityGameId;
@@ -191,6 +196,7 @@ interface ActivityGameState {
   lobbyView: boolean;
   activeGameId: ActivityGameId | null;
   session: ActivitySession | null;
+  votes: { restart: string[]; next_round: string[] };
   invites: Record<string, ActivityInvite>;
   queues: Partial<Record<ActivityGameId, SessionPlayer[]>>;
   activePlayers: Record<string, ActiveGamePlayer>;
@@ -213,7 +219,8 @@ interface ActivityGameState {
   joinQueue: (gameId: ActivityGameId, userId: string, userName: string) => void;
   leaveQueue: (gameId: ActivityGameId, userId: string) => void;
   sendMove: (payload: Record<string, unknown>, senderId: string) => void;
-  sendReset: (senderId: string) => void;
+  sendReset: (senderId: string, kind?: ActivityVoteKind) => void;
+  castVote: (kind: ActivityVoteKind, senderId: string) => void;
   reportScore: (gameId: ActivityGameId, userId: string, userName: string, score: number) => void;
   leaveGame: (senderId?: string) => void;
   handleIncomingMessage: (msg: ActivityMessage, senderUserId: string, senderName: string) => void;
@@ -247,6 +254,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
   lobbyView: true,
   activeGameId: null,
   session: null,
+  votes: { restart: [], next_round: [] },
   invites: {},
   queues: {},
   activePlayers: {},
@@ -505,15 +513,72 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
     });
   },
 
-  sendReset: (senderId) => {
+  sendReset: (senderId, kind = 'next_round') => {
     const s = get().session;
+    set({ votes: { restart: [], next_round: [] } });
     if (!s || s.role === 'solo') return;
     publishActivityMessage({
       type: 'activity_reset',
       gameId: s.gameId,
       sessionId: s.sessionId,
       senderId,
+      kind,
     });
+  },
+
+  castVote: (kind, senderId) => {
+    const state = get();
+    const s = state.session;
+    if (!s || s.role === 'spectator') return;
+
+    const triggerLocalReset = () => {
+      const msg: ActivityResetMessage = {
+        type: 'activity_reset',
+        gameId: s.gameId,
+        sessionId: s.sessionId,
+        senderId,
+        kind,
+      };
+      for (const listener of resetListeners) listener(msg);
+    };
+
+    if (s.role === 'solo' || s.players.length <= 1) {
+      set({ votes: { restart: [], next_round: [] } });
+      triggerLocalReset();
+      return;
+    }
+
+    const currentVoters = state.votes[kind];
+    if (currentVoters.includes(senderId)) return;
+    const nextVoters = [...currentVoters, senderId];
+    const required = getRequiredActivityVotes(s.players.length);
+
+    publishActivityMessage({
+      type: 'activity_vote',
+      gameId: s.gameId,
+      sessionId: s.sessionId,
+      senderId,
+      vote: kind,
+    });
+
+    if (nextVoters.length >= required) {
+      set({ votes: { restart: [], next_round: [] } });
+      publishActivityMessage({
+        type: 'activity_reset',
+        gameId: s.gameId,
+        sessionId: s.sessionId,
+        senderId,
+        kind,
+      });
+      triggerLocalReset();
+    } else {
+      set({
+        votes: {
+          ...state.votes,
+          [kind]: nextVoters,
+        },
+      });
+    }
   },
 
   reportScore: (gameId, userId, userName, score) => {
@@ -573,7 +638,13 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       else if (s?.role === 'host') delete nextPlayers[s.hostId];
       else if (s?.role === 'guest' && s.guestId) delete nextPlayers[s.guestId];
       else if (s?.role === 'solo') delete nextPlayers[s.hostId];
-      return { activeGameId: null, session: null, lobbyView: true, activePlayers: nextPlayers };
+      return {
+        activeGameId: null,
+        session: null,
+        votes: { restart: [], next_round: [] },
+        lobbyView: true,
+        activePlayers: nextPlayers,
+      };
     });
     syncCallGameRichPresence(null);
   },
@@ -699,7 +770,36 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       }
       case 'activity_reset': {
         if (state.session && state.session.sessionId === msg.sessionId) {
+          set({ votes: { restart: [], next_round: [] } });
           for (const listener of resetListeners) listener(msg);
+        }
+        break;
+      }
+      case 'activity_vote': {
+        if (!state.session || state.session.sessionId !== msg.sessionId) break;
+        const voterId = senderUserId || msg.senderId;
+        if (!voterId) break;
+        const currentVoters = state.votes[msg.vote];
+        if (currentVoters.includes(voterId)) break;
+        const nextVoters = [...currentVoters, voterId];
+        const required = getRequiredActivityVotes(state.session.players.length);
+        if (nextVoters.length >= required) {
+          set({ votes: { restart: [], next_round: [] } });
+          const resetMsg: ActivityResetMessage = {
+            type: 'activity_reset',
+            gameId: msg.gameId,
+            sessionId: msg.sessionId,
+            senderId: voterId,
+            kind: msg.vote,
+          };
+          for (const listener of resetListeners) listener(resetMsg);
+        } else {
+          set({
+            votes: {
+              ...state.votes,
+              [msg.vote]: nextVoters,
+            },
+          });
         }
         break;
       }
@@ -783,6 +883,7 @@ export const useActivityGameStore = create<ActivityGameState>((set, get) => ({
       modalOpen: false,
       activeGameId: null,
       session: null,
+      votes: { restart: [], next_round: [] },
       invites: {},
       queues: {},
       activePlayers: {},

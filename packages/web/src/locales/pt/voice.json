@@ -733,6 +733,12 @@
     "vsBot": "Contra Bot",
     "play": "Jogar",
     "restart": "Reiniciar",
+    "nextRound": "Próxima rodada",
+    "voteTooltip": "Votação da sala: {{votes}}/{{required}} votos (mínimo 60%)",
+    "backToCall": "Voltar para a Call",
+    "flipBoard": "Girar tabuleiro",
+    "timeControlLabel": "Modalidade de tempo",
+    "timeUnlimited": "Livre",
     "waitingForOpponent": "Aguardando alguém da call entrar...",
     "matchVs": "{{host}} x {{guest}}",
     "categories": {
@@ -747,6 +753,8 @@
       "opponentTurn": "Vez do oponente...",
       "youWin": "Você venceu!",
       "youLose": "Você perdeu!",
+      "timeoutWin": "Tempo do oponente esgotado — você venceu!",
+      "timeoutLose": "Seu tempo esgotou!",
       "draw": "Empate!"
     },
     "battleship": {

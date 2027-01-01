@@ -729,6 +729,12 @@
     "vsBot": "人机对战",
     "play": "开始",
     "restart": "重新开始",
+    "nextRound": "下一回合",
+    "voteTooltip": "房间投票：{{votes}}/{{required}} 票（需达到 60%）",
+    "backToCall": "返回通话",
+    "flipBoard": "翻转棋盘",
+    "timeControlLabel": "时间模式",
+    "timeUnlimited": "不限时",
     "waitingForOpponent": "等待通话中的成员加入...",
     "matchVs": "{{host}} 对阵 {{guest}}",
     "categories": {
@@ -743,6 +749,8 @@
       "opponentTurn": "对手回合...",
       "youWin": "你赢了！",
       "youLose": "你输了！",
+      "timeoutWin": "对手超时 — 你赢了！",
+      "timeoutLose": "你的时间已耗尽！",
       "draw": "平局！"
     },
     "battleship": {

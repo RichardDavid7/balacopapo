@@ -731,6 +731,12 @@
     "vsBot": "Gegen Bot",
     "play": "Spielen",
     "restart": "Neu starten",
+    "nextRound": "Nächste Runde",
+    "voteTooltip": "Raumabstimmung: {{votes}}/{{required}} Stimmen (60 % nötig)",
+    "backToCall": "Zurück zum Anruf",
+    "flipBoard": "Brett drehen",
+    "timeControlLabel": "Zeitmodus",
+    "timeUnlimited": "Frei",
     "waitingForOpponent": "Warte auf Mitspieler im Anruf...",
     "matchVs": "{{host}} gegen {{guest}}",
     "categories": {
@@ -745,6 +751,8 @@
       "opponentTurn": "Gegner ist dran...",
       "youWin": "Du gewinnst!",
       "youLose": "Verloren!",
+      "timeoutWin": "Zeit des Gegners abgelaufen — du gewinnst!",
+      "timeoutLose": "Zeit abgelaufen!",
       "draw": "Unentschieden!"
     },
     "battleship": {

@@ -735,6 +735,12 @@
     "vsBot": "vs Бот",
     "play": "Играть",
     "restart": "Заново",
+    "nextRound": "Следующий раунд",
+    "voteTooltip": "Голосование комнаты: {{votes}}/{{required}} голосов (нужно 60%)",
+    "backToCall": "Вернуться в звонок",
+    "flipBoard": "Перевернуть доску",
+    "timeControlLabel": "Контроль времени",
+    "timeUnlimited": "Без таймера",
     "waitingForOpponent": "Ожидание соперника из звонка...",
     "matchVs": "{{host}} против {{guest}}",
     "categories": {
@@ -749,6 +755,8 @@
       "opponentTurn": "Ход соперника...",
       "youWin": "Победа!",
       "youLose": "Поражение!",
+      "timeoutWin": "У соперника вышло время — вы победили!",
+      "timeoutLose": "Время вышло!",
       "draw": "Ничья!"
     },
     "battleship": {

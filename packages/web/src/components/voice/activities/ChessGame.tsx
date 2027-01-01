@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   useActivityGameStore,
@@ -16,6 +16,14 @@ interface ChessMove {
   to: number;
 }
 
+const TIME_CONTROLS = [
+  { sec: 0, labelKey: 'activities.timeUnlimited' as const },
+  { sec: 60, label: '1m' },
+  { sec: 180, label: '3m' },
+  { sec: 300, label: '5m' },
+  { sec: 600, label: '10m' },
+] as const;
+
 const PIECE_GLYPHS: Record<Exclude<ChessPiece, null>, string> = {
   K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
   k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟',
@@ -24,6 +32,16 @@ const PIECE_GLYPHS: Record<Exclude<ChessPiece, null>, string> = {
 const PIECE_VALUES: Record<string, number> = {
   p: 1, n: 3, b: 3, r: 5, q: 9, k: 100,
 };
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
+
+function formatClock(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSec = Math.ceil(clamped / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 function initialChessBoard(): ChessPiece[] {
   return [
@@ -171,12 +189,12 @@ export function ChessGame() {
   const { t } = useTranslation('voice');
   const session = useActivityGameStore((s) => s.session);
   const sendMove = useActivityGameStore((s) => s.sendMove);
-  const sendReset = useActivityGameStore((s) => s.sendReset);
   const user = useAuthStore((s) => s.user);
   const userId = user?.id ?? 'local';
   const myDisplayName = user?.displayName || user?.username || 'You';
 
   const isSolo = !session || session.role === 'solo';
+  const isSpectator = session?.role === 'spectator';
   const [roundOffset, setRoundOffset] = useState(0);
   const hostPlaysWhite = roundOffset % 2 === 0;
   const mySide: ChessSide = isSolo
@@ -184,6 +202,10 @@ export function ChessGame() {
     : (session?.role === 'guest' ? (hostPlaysWhite ? 'b' : 'w') : (hostPlaysWhite ? 'w' : 'b'));
   const botSide: ChessSide = mySide === 'w' ? 'b' : 'w';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
+
+  // Player always sees themselves at the bottom; optional manual flip for spectators or preference
+  const [manualFlip, setManualFlip] = useState(false);
+  const flipped = (isSpectator ? false : mySide === 'b') !== manualFlip;
 
   const whiteUserId = isSolo
     ? (hostPlaysWhite ? userId : null)
@@ -201,9 +223,19 @@ export function ChessGame() {
   const [board, setBoard] = useState<ChessPiece[]>(() => initialChessBoard());
   const [turn, setTurn] = useState<ChessSide>('w');
   const [selected, setSelected] = useState<number | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [lastMove, setLastMove] = useState<ChessMove | null>(null);
   const [capturedByWhite, setCapturedByWhite] = useState<Exclude<ChessPiece, null>[]>([]);
   const [capturedByBlack, setCapturedByBlack] = useState<Exclude<ChessPiece, null>[]>([]);
+
+  // Time control (seconds per player; 0 = unlimited)
+  const [timeControlSec, setTimeControlSec] = useState<number>(300);
+  const [whiteTimeMs, setWhiteTimeMs] = useState<number>(300_000);
+  const [blackTimeMs, setBlackTimeMs] = useState<number>(300_000);
+  const [timeoutWinner, setTimeoutWinner] = useState<ChessSide | null>(null);
+  const [moveCount, setMoveCount] = useState<number>(0);
+  const timeControlRef = useRef(timeControlSec);
+  timeControlRef.current = timeControlSec;
 
   const legalMoves = useMemo(() => getLegalChessMoves(board, turn), [board, turn]);
   const inCheck = useMemo(() => isKingInCheck(board, turn), [board, turn]);
@@ -211,14 +243,33 @@ export function ChessGame() {
     () => (inCheck ? board.indexOf(turn === 'w' ? 'K' : 'k') : -1),
     [board, inCheck, turn],
   );
-  const gameResult: 'w' | 'b' | 'draw' | null =
+  const boardResult: 'w' | 'b' | 'draw' | null =
     legalMoves.length === 0 ? (inCheck ? (turn === 'w' ? 'b' : 'w') : 'draw') : null;
+  const gameResult: 'w' | 'b' | 'draw' | null = timeoutWinner ?? boardResult;
 
-  const isMyTurn = !gameResult && !waitingForOpponent && turn === mySide;
+  const isMyTurn = !isSpectator && !gameResult && !waitingForOpponent && turn === mySide;
+  const activeSelection = dragFrom ?? selected;
   const selectedMoves = useMemo(
-    () => (selected !== null ? legalMoves.filter((m) => m.from === selected) : []),
-    [legalMoves, selected],
+    () => (activeSelection !== null ? legalMoves.filter((m) => m.from === activeSelection) : []),
+    [legalMoves, activeSelection],
   );
+
+  const resetLocalBoard = useCallback((swapSides: boolean, nextTimeSec?: number) => {
+    const sec = nextTimeSec ?? timeControlRef.current;
+    if (swapSides) setRoundOffset((v) => 1 - v);
+    if (nextTimeSec !== undefined) setTimeControlSec(nextTimeSec);
+    setBoard(initialChessBoard());
+    setTurn('w');
+    setSelected(null);
+    setDragFrom(null);
+    setLastMove(null);
+    setCapturedByWhite([]);
+    setCapturedByBlack([]);
+    setWhiteTimeMs(sec * 1000);
+    setBlackTimeMs(sec * 1000);
+    setTimeoutWinner(null);
+    setMoveCount(0);
+  }, []);
 
   const commitMove = useCallback((move: ChessMove, movingSide: ChessSide) => {
     setBoard((prev) => {
@@ -232,22 +283,42 @@ export function ChessGame() {
     setLastMove(move);
     setTurn(movingSide === 'w' ? 'b' : 'w');
     setSelected(null);
+    setDragFrom(null);
+    setMoveCount((c) => c + 1);
   }, []);
 
-  const resetGame = useCallback((broadcast: boolean) => {
-    setRoundOffset((v) => 1 - v);
-    setBoard(initialChessBoard());
-    setTurn('w');
-    setSelected(null);
-    setLastMove(null);
-    setCapturedByWhite([]);
-    setCapturedByBlack([]);
-    if (broadcast && !isSolo) sendReset(userId);
-  }, [isSolo, sendReset, userId]);
+  // Countdown clock (starts once first move is made or immediately in solo/multi once opponent is present)
+  useEffect(() => {
+    if (timeControlSec <= 0 || gameResult || waitingForOpponent || moveCount === 0) return;
+    let lastTick = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const delta = now - lastTick;
+      lastTick = now;
+      if (turn === 'w') {
+        setWhiteTimeMs((prev) => {
+          const next = Math.max(0, prev - delta);
+          if (next === 0) setTimeoutWinner('b');
+          return next;
+        });
+      } else {
+        setBlackTimeMs((prev) => {
+          const next = Math.max(0, prev - delta);
+          if (next === 0) setTimeoutWinner('w');
+          return next;
+        });
+      }
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [gameResult, moveCount, timeControlSec, turn, waitingForOpponent]);
 
   useEffect(() => {
     const unsubMove = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'chess') return;
+      if (typeof msg.payload.timeControlSec === 'number') {
+        resetLocalBoard(false, msg.payload.timeControlSec);
+        return;
+      }
       const from = msg.payload.from;
       const to = msg.payload.to;
       if (typeof from !== 'number' || typeof to !== 'number') return;
@@ -258,19 +329,13 @@ export function ChessGame() {
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'chess') return;
-      setRoundOffset((v) => 1 - v);
-      setBoard(initialChessBoard());
-      setTurn('w');
-      setSelected(null);
-      setLastMove(null);
-      setCapturedByWhite([]);
-      setCapturedByBlack([]);
+      resetLocalBoard(msg.kind !== 'restart');
     });
     return () => {
       unsubMove();
       unsubReset();
     };
-  }, [commitMove]);
+  }, [commitMove, resetLocalBoard]);
 
   useEffect(() => {
     if (!isSolo || gameResult || turn !== botSide) return;
@@ -282,12 +347,16 @@ export function ChessGame() {
     return () => window.clearTimeout(timer);
   }, [board, botSide, commitMove, gameResult, isSolo, turn]);
 
+  const executePlayerMove = (move: ChessMove) => {
+    commitMove(move, turn);
+    if (!isSolo) sendMove({ from: move.from, to: move.to }, userId);
+  };
+
   const handleSquareClick = (idx: number) => {
     if (!isMyTurn) return;
     const targetMove = selectedMoves.find((m) => m.to === idx);
     if (targetMove) {
-      commitMove(targetMove, turn);
-      if (!isSolo) sendMove({ from: targetMove.from, to: targetMove.to }, userId);
+      executePlayerMove(targetMove);
       return;
     }
     if (sideOf(board[idx] ?? null) === turn && legalMoves.some((m) => m.from === idx)) {
@@ -297,86 +366,151 @@ export function ChessGame() {
     }
   };
 
+  const handleTimeControlChange = (sec: number) => {
+    if (isSpectator) return;
+    resetLocalBoard(false, sec);
+    if (!isSolo) sendMove({ timeControlSec: sec }, userId);
+  };
+
   const statusText = waitingForOpponent
     ? t('activities.waitingForOpponent')
-    : gameResult === 'draw'
-      ? t('activities.status.draw')
-      : gameResult
-        ? (gameResult === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
-        : isMyTurn
-          ? (inCheck ? t('activities.status.yourTurnCheck') : t('activities.status.yourTurn'))
-          : t('activities.status.opponentTurn');
+    : timeoutWinner
+      ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
+      : gameResult === 'draw'
+        ? t('activities.status.draw')
+        : gameResult
+          ? (gameResult === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
+          : isMyTurn
+            ? (inCheck ? t('activities.status.yourTurnCheck') : t('activities.status.yourTurn'))
+            : t('activities.status.opponentTurn');
+
+  const topSide: ChessSide = flipped ? 'w' : 'b';
+  const bottomSide: ChessSide = flipped ? 'b' : 'w';
+
+  const renderPlayerCard = (side: ChessSide) => {
+    const isWhite = side === 'w';
+    const ms = isWhite ? whiteTimeMs : blackTimeMs;
+    const isLow = timeControlSec > 0 && ms <= 15_000 && !gameResult && turn === side;
+    const captured = isWhite ? capturedByWhite : capturedByBlack;
+    return (
+      <PlayerAvatarCard
+        userId={isWhite ? whiteUserId : blackUserId}
+        isBot={isSolo && (isWhite ? !hostPlaysWhite : hostPlaysWhite)}
+        name={isWhite ? whiteName : blackName}
+        active={!gameResult && turn === side}
+        accentClass={isWhite ? 'bg-accent-primary/15 border-accent-primary/60' : 'bg-accent-amber/15 border-accent-amber/60'}
+        roleBadge={
+          <span
+            className={`w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-channel ${
+              isWhite ? 'bg-zinc-100 text-zinc-900' : 'bg-zinc-900 text-zinc-200'
+            }`}
+            aria-hidden="true"
+          >
+            {isWhite ? '♔' : '♚'}
+          </span>
+        }
+        subtitle={
+          captured.length > 0
+            ? captured.map((p) => PIECE_GLYPHS[p]).join('')
+            : undefined
+        }
+        trailing={
+          timeControlSec > 0 ? (
+            <span
+              className={`px-2 py-0.5 rounded font-mono text-xs font-bold tabular-nums border ${
+                isLow
+                  ? 'bg-accent-rose/25 border-accent-rose/60 text-accent-rose animate-pulse'
+                  : !gameResult && turn === side
+                    ? 'bg-accent-primary/20 border-accent-primary/50 text-txt-primary'
+                    : 'bg-surface-base/70 border-white/[0.08] text-txt-secondary'
+              }`}
+            >
+              {formatClock(ms)}
+            </span>
+          ) : undefined
+        }
+      />
+    );
+  };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[520px]">
-      {/* Player cards with avatar + name + captured pieces */}
-      <div className="grid grid-cols-2 gap-2 w-full">
-        <PlayerAvatarCard
-          userId={whiteUserId}
-          isBot={isSolo && !hostPlaysWhite}
-          name={whiteName}
-          active={!gameResult && turn === 'w'}
-          accentClass="bg-accent-primary/15 border-accent-primary/60"
-          roleBadge={
-            <span className="w-4 h-4 rounded-full bg-zinc-100 text-zinc-900 text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
-              ♔
-            </span>
-          }
-          subtitle={
-            capturedByWhite.length > 0
-              ? capturedByWhite.map((p) => PIECE_GLYPHS[p]).join('')
-              : undefined
-          }
-        />
-
-        <PlayerAvatarCard
-          userId={blackUserId}
-          isBot={isSolo && hostPlaysWhite}
-          name={blackName}
-          active={!gameResult && turn === 'b'}
-          accentClass="bg-accent-amber/15 border-accent-amber/60"
-          roleBadge={
-            <span className="w-4 h-4 rounded-full bg-zinc-900 text-zinc-200 text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-channel" aria-hidden="true">
-              ♚
-            </span>
-          }
-          subtitle={
-            capturedByBlack.length > 0
-              ? capturedByBlack.map((p) => PIECE_GLYPHS[p]).join('')
-              : undefined
-          }
-        />
-      </div>
-
-      <div className="flex items-center justify-between w-full px-0.5">
+    <div className="flex flex-col items-center gap-2.5 py-1 w-full max-w-[520px]">
+      {/* Controls bar: status + time control + flip */}
+      <div className="flex items-center justify-between gap-2 w-full flex-wrap px-0.5">
         <span className={`text-sm font-semibold ${gameResult === mySide ? 'text-status-online' : gameResult && gameResult !== 'draw' ? 'text-accent-rose' : 'text-txt-primary'}`}>
           {statusText}
         </span>
-        <button
-          type="button"
-          onClick={() => resetGame(true)}
-          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-primary transition-colors"
-        >
-          {t('activities.restart')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {!isSpectator && (
+            <div className="flex items-center gap-0.5 rounded-lg bg-surface-base border border-white/[0.08] p-0.5" title={t('activities.timeControlLabel')}>
+              {TIME_CONTROLS.map((tc) => (
+                <button
+                  key={tc.sec}
+                  type="button"
+                  onClick={() => handleTimeControlChange(tc.sec)}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                    timeControlSec === tc.sec
+                      ? 'bg-accent-primary text-white'
+                      : 'text-txt-tertiary hover:text-txt-primary'
+                  }`}
+                >
+                  {'labelKey' in tc ? t(tc.labelKey) : tc.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setManualFlip((v) => !v)}
+            title={t('activities.flipBoard')}
+            aria-label={t('activities.flipBoard')}
+            className="px-2 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+          >
+            ⇅
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl select-none">
-        {board.map((piece, i) => {
+      {/* Opponent card on top */}
+      <div className="w-full">{renderPlayerCard(topSide)}</div>
+
+      {/* Fixed 8x8 square board with perspective + drag & drop */}
+      <div className="grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl select-none">
+        {Array.from({ length: 64 }, (_, displayIdx) => {
+          const i = flipped ? 63 - displayIdx : displayIdx;
+          const piece = board[i] ?? null;
           const r = Math.floor(i / 8);
           const c = i % 8;
+          const dispR = Math.floor(displayIdx / 8);
+          const dispC = displayIdx % 8;
           const dark = (r + c) % 2 === 1;
-          const isSelected = selected === i;
+          const isSelected = activeSelection === i;
           const isTarget = selectedMoves.some((m) => m.to === i);
           const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
           const isCheckedKing = i === kingInCheckIdx;
           const isWhitePiece = sideOf(piece) === 'w';
+          const canDrag = isMyTurn && sideOf(piece) === turn && legalMoves.some((m) => m.from === i);
+
           return (
             <button
-              key={i}
+              key={displayIdx}
               type="button"
               onClick={() => handleSquareClick(i)}
-              className={`relative flex items-center justify-center text-2xl desktop:text-3xl leading-none transition-colors ${
+              onDragOver={(e) => {
+                if (dragFrom !== null) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (!isMyTurn || dragFrom === null) return;
+                const dropMove = legalMoves.find((m) => m.from === dragFrom && m.to === i);
+                setDragFrom(null);
+                if (dropMove) {
+                  executePlayerMove(dropMove);
+                } else {
+                  setSelected(null);
+                }
+              }}
+              className={`relative aspect-square min-w-0 min-h-0 overflow-hidden flex items-center justify-center text-2xl desktop:text-3xl leading-none transition-colors ${
                 dark ? 'bg-slate-700' : 'bg-slate-400/75'
               } ${isLast ? 'bg-accent-amber/30' : ''} ${
                 isCheckedKing ? 'bg-accent-rose/65 ring-2 ring-inset ring-rose-300' : ''
@@ -384,24 +518,53 @@ export function ChessGame() {
                 isTarget ? 'bg-status-online/40' : ''
               }`}
             >
+              {dispC === 0 && (
+                <span className={`absolute top-0.5 left-1 text-[9px] font-bold pointer-events-none opacity-65 ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
+                  {8 - r}
+                </span>
+              )}
+              {dispR === 7 && (
+                <span className={`absolute bottom-0.5 right-1 text-[9px] font-bold pointer-events-none opacity-65 ${dark ? 'text-slate-200' : 'text-slate-800'}`}>
+                  {FILES[c]}
+                </span>
+              )}
               {piece && (
                 <span
-                  className={
+                  draggable={canDrag}
+                  onDragStart={(e) => {
+                    if (!canDrag) {
+                      e.preventDefault();
+                      return;
+                    }
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(i));
+                    setDragFrom(i);
+                    setSelected(i);
+                  }}
+                  onDragEnd={() => {
+                    setDragFrom(null);
+                  }}
+                  className={`flex items-center justify-center w-full h-full ${
+                    canDrag ? 'cursor-grab active:cursor-grabbing' : ''
+                  } ${
                     isWhitePiece
                       ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]'
                       : 'text-zinc-950 drop-shadow-[0_1px_1px_rgba(255,255,255,0.45)]'
-                  }
+                  }`}
                 >
                   {PIECE_GLYPHS[piece]}
                 </span>
               )}
               {!piece && isTarget && (
-                <span className="w-2.5 h-2.5 rounded-full bg-status-online shadow" />
+                <span className="w-2.5 h-2.5 rounded-full bg-status-online shadow pointer-events-none" />
               )}
             </button>
           );
         })}
       </div>
+
+      {/* Your card on bottom */}
+      <div className="w-full">{renderPlayerCard(bottomSide)}</div>
     </div>
   );
 }

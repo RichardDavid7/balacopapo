@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   useActivityGameStore,
@@ -15,6 +15,22 @@ interface Move {
   from: number;
   to: number;
   capture?: number;
+}
+
+const TIME_CONTROLS = [
+  { sec: 0, labelKey: 'activities.timeUnlimited' as const },
+  { sec: 60, label: '1m' },
+  { sec: 180, label: '3m' },
+  { sec: 300, label: '5m' },
+  { sec: 600, label: '10m' },
+] as const;
+
+function formatClock(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSec = Math.ceil(clamped / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function initialBoard(): Piece[] {
@@ -90,12 +106,12 @@ export function CheckersGame() {
   const { t } = useTranslation('voice');
   const session = useActivityGameStore((s) => s.session);
   const sendMove = useActivityGameStore((s) => s.sendMove);
-  const sendReset = useActivityGameStore((s) => s.sendReset);
   const user = useAuthStore((s) => s.user);
   const userId = user?.id ?? 'local';
   const myDisplayName = user?.displayName || user?.username || 'You';
 
   const isSolo = !session || session.role === 'solo';
+  const isSpectator = session?.role === 'spectator';
   const [roundOffset, setRoundOffset] = useState(0);
   const hostPlaysRed = roundOffset % 2 === 0;
   const mySide: Side = isSolo
@@ -103,6 +119,9 @@ export function CheckersGame() {
     : (session?.role === 'guest' ? (hostPlaysRed ? 'b' : 'r') : (hostPlaysRed ? 'r' : 'b'));
   const botSide: Side = mySide === 'r' ? 'b' : 'r';
   const waitingForOpponent = session?.role === 'host' && !session.guestId;
+
+  const [manualFlip, setManualFlip] = useState(false);
+  const flipped = (isSpectator ? false : mySide === 'b') !== manualFlip;
 
   const redUserId = isSolo
     ? (hostPlaysRed ? userId : null)
@@ -120,32 +139,77 @@ export function CheckersGame() {
   const [board, setBoard] = useState<Piece[]>(() => initialBoard());
   const [turn, setTurn] = useState<Side>('r');
   const [selected, setSelected] = useState<number | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [lastMove, setLastMove] = useState<{ from: number; to: number } | null>(null);
 
+  const [timeControlSec, setTimeControlSec] = useState<number>(300);
+  const [redTimeMs, setRedTimeMs] = useState<number>(300_000);
+  const [blackTimeMs, setBlackTimeMs] = useState<number>(300_000);
+  const [timeoutWinner, setTimeoutWinner] = useState<Side | null>(null);
+  const [moveCount, setMoveCount] = useState<number>(0);
+  const timeControlRef = useRef(timeControlSec);
+  timeControlRef.current = timeControlSec;
+
   const legalMoves = useMemo(() => getLegalMoves(board, turn), [board, turn]);
-  const winner: Side | null = legalMoves.length === 0 ? (turn === 'r' ? 'b' : 'r') : null;
-  const isMyTurn = !winner && !waitingForOpponent && turn === mySide;
+  const boardWinner: Side | null = legalMoves.length === 0 ? (turn === 'r' ? 'b' : 'r') : null;
+  const winner: Side | null = timeoutWinner ?? boardWinner;
+  const isMyTurn = !isSpectator && !winner && !waitingForOpponent && turn === mySide;
 
   const redCount = useMemo(() => board.filter((p) => pieceSide(p) === 'r').length, [board]);
   const blackCount = useMemo(() => board.filter((p) => pieceSide(p) === 'b').length, [board]);
 
+  const activeSelection = dragFrom ?? selected;
   const selectedMoves = useMemo(
-    () => (selected !== null ? legalMoves.filter((m) => m.from === selected) : []),
-    [legalMoves, selected],
+    () => (activeSelection !== null ? legalMoves.filter((m) => m.from === activeSelection) : []),
+    [legalMoves, activeSelection],
   );
 
-  const resetGame = useCallback((broadcast: boolean) => {
-    setRoundOffset((v) => 1 - v);
+  const resetLocalBoard = useCallback((swapSides: boolean, nextTimeSec?: number) => {
+    const sec = nextTimeSec ?? timeControlRef.current;
+    if (swapSides) setRoundOffset((v) => 1 - v);
+    if (nextTimeSec !== undefined) setTimeControlSec(nextTimeSec);
     setBoard(initialBoard());
     setTurn('r');
     setSelected(null);
+    setDragFrom(null);
     setLastMove(null);
-    if (broadcast && !isSolo) sendReset(userId);
-  }, [isSolo, sendReset, userId]);
+    setRedTimeMs(sec * 1000);
+    setBlackTimeMs(sec * 1000);
+    setTimeoutWinner(null);
+    setMoveCount(0);
+  }, []);
+
+  useEffect(() => {
+    if (timeControlSec <= 0 || winner || waitingForOpponent || moveCount === 0) return;
+    let lastTick = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const delta = now - lastTick;
+      lastTick = now;
+      if (turn === 'r') {
+        setRedTimeMs((prev) => {
+          const next = Math.max(0, prev - delta);
+          if (next === 0) setTimeoutWinner('b');
+          return next;
+        });
+      } else {
+        setBlackTimeMs((prev) => {
+          const next = Math.max(0, prev - delta);
+          if (next === 0) setTimeoutWinner('r');
+          return next;
+        });
+      }
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [moveCount, timeControlSec, turn, waitingForOpponent, winner]);
 
   useEffect(() => {
     const unsubMove = subscribeActivityMove((msg) => {
       if (msg.gameId !== 'checkers') return;
+      if (typeof msg.payload.timeControlSec === 'number') {
+        resetLocalBoard(false, msg.payload.timeControlSec);
+        return;
+      }
       const from = msg.payload.from;
       const to = msg.payload.to;
       const capture = typeof msg.payload.capture === 'number' ? msg.payload.capture : undefined;
@@ -154,20 +218,18 @@ export function CheckersGame() {
       setTurn((prev) => (prev === 'r' ? 'b' : 'r'));
       setLastMove({ from, to });
       setSelected(null);
+      setDragFrom(null);
+      setMoveCount((c) => c + 1);
     });
     const unsubReset = subscribeActivityReset((msg) => {
       if (msg.gameId !== 'checkers') return;
-      setRoundOffset((v) => 1 - v);
-      setBoard(initialBoard());
-      setTurn('r');
-      setLastMove(null);
-      setSelected(null);
+      resetLocalBoard(msg.kind !== 'restart');
     });
     return () => {
       unsubMove();
       unsubReset();
     };
-  }, []);
+  }, [resetLocalBoard]);
 
   useEffect(() => {
     if (!isSolo || winner || turn !== botSide) return;
@@ -178,28 +240,35 @@ export function CheckersGame() {
       setBoard((prev) => applyMove(prev, choice));
       setLastMove({ from: choice.from, to: choice.to });
       setTurn(mySide);
+      setMoveCount((c) => c + 1);
     }, 360);
     return () => window.clearTimeout(timer);
   }, [board, botSide, isSolo, mySide, turn, winner]);
+
+  const executePlayerMove = (targetMove: Move) => {
+    setBoard((prev) => applyMove(prev, targetMove));
+    setLastMove({ from: targetMove.from, to: targetMove.to });
+    setTurn(turn === 'r' ? 'b' : 'r');
+    setSelected(null);
+    setDragFrom(null);
+    setMoveCount((c) => c + 1);
+    if (!isSolo) {
+      sendMove(
+        {
+          from: targetMove.from,
+          to: targetMove.to,
+          ...(targetMove.capture !== undefined ? { capture: targetMove.capture } : {}),
+        },
+        userId,
+      );
+    }
+  };
 
   const handleSquareClick = (idx: number) => {
     if (!isMyTurn) return;
     const targetMove = selectedMoves.find((m) => m.to === idx);
     if (targetMove) {
-      setBoard((prev) => applyMove(prev, targetMove));
-      setLastMove({ from: targetMove.from, to: targetMove.to });
-      setTurn(turn === 'r' ? 'b' : 'r');
-      setSelected(null);
-      if (!isSolo) {
-        sendMove(
-          {
-            from: targetMove.from,
-            to: targetMove.to,
-            ...(targetMove.capture !== undefined ? { capture: targetMove.capture } : {}),
-          },
-          userId,
-        );
-      }
+      executePlayerMove(targetMove);
       return;
     }
     if (pieceSide(board[idx] ?? null) === turn && legalMoves.some((m) => m.from === idx)) {
@@ -209,69 +278,139 @@ export function CheckersGame() {
     }
   };
 
+  const handleTimeControlChange = (sec: number) => {
+    if (isSpectator) return;
+    resetLocalBoard(false, sec);
+    if (!isSolo) sendMove({ timeControlSec: sec }, userId);
+  };
+
   const statusText = waitingForOpponent
     ? t('activities.waitingForOpponent')
-    : winner
-      ? (winner === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
-      : isMyTurn
-        ? t('activities.status.yourTurn')
-        : t('activities.status.opponentTurn');
+    : timeoutWinner
+      ? (timeoutWinner === mySide ? t('activities.status.timeoutWin') : t('activities.status.timeoutLose'))
+      : winner
+        ? (winner === mySide ? t('activities.status.youWin') : t('activities.status.youLose'))
+        : isMyTurn
+          ? t('activities.status.yourTurn')
+          : t('activities.status.opponentTurn');
+
+  const topSide: Side = flipped ? 'r' : 'b';
+  const bottomSide: Side = flipped ? 'b' : 'r';
+
+  const renderPlayerCard = (side: Side) => {
+    const isRed = side === 'r';
+    const ms = isRed ? redTimeMs : blackTimeMs;
+    const isLow = timeControlSec > 0 && ms <= 15_000 && !winner && turn === side;
+    const count = isRed ? redCount : blackCount;
+    return (
+      <PlayerAvatarCard
+        userId={isRed ? redUserId : blackUserId}
+        isBot={isSolo && (isRed ? !hostPlaysRed : hostPlaysRed)}
+        name={isRed ? redName : blackName}
+        active={!winner && turn === side}
+        accentClass={isRed ? 'bg-accent-rose/15 border-accent-rose/60' : 'bg-accent-amber/15 border-accent-amber/60'}
+        roleBadge={
+          <span
+            className={`w-4 h-4 rounded-full border-2 ring-2 ring-surface-channel ${
+              isRed ? 'bg-rose-500 border-rose-200' : 'bg-zinc-900 border-zinc-400'
+            }`}
+          />
+        }
+        trailing={
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-txt-secondary tabular-nums">{count}</span>
+            {timeControlSec > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded font-mono text-xs font-bold tabular-nums border ${
+                  isLow
+                    ? 'bg-accent-rose/25 border-accent-rose/60 text-accent-rose animate-pulse'
+                    : !winner && turn === side
+                      ? 'bg-accent-primary/20 border-accent-primary/50 text-txt-primary'
+                      : 'bg-surface-base/70 border-white/[0.08] text-txt-secondary'
+                }`}
+              >
+                {formatClock(ms)}
+              </span>
+            )}
+          </div>
+        }
+      />
+    );
+  };
 
   return (
-    <div className="flex flex-col items-center gap-3 py-1 w-full max-w-[500px]">
-      {/* Player cards with avatar + name */}
-      <div className="grid grid-cols-2 gap-2 w-full">
-        <PlayerAvatarCard
-          userId={redUserId}
-          isBot={isSolo && !hostPlaysRed}
-          name={redName}
-          active={!winner && turn === 'r'}
-          accentClass="bg-accent-rose/15 border-accent-rose/60"
-          roleBadge={
-            <span className="w-4 h-4 rounded-full bg-rose-500 border-2 border-rose-200 ring-2 ring-surface-channel" />
-          }
-          trailing={<span className="text-xs font-bold text-txt-secondary tabular-nums">{redCount}</span>}
-        />
-        <PlayerAvatarCard
-          userId={blackUserId}
-          isBot={isSolo && hostPlaysRed}
-          name={blackName}
-          active={!winner && turn === 'b'}
-          accentClass="bg-accent-amber/15 border-accent-amber/60"
-          roleBadge={
-            <span className="w-4 h-4 rounded-full bg-zinc-900 border-2 border-zinc-400 ring-2 ring-surface-channel" />
-          }
-          trailing={<span className="text-xs font-bold text-txt-secondary tabular-nums">{blackCount}</span>}
-        />
-      </div>
-
-      <div className="flex items-center justify-between w-full px-0.5">
+    <div className="flex flex-col items-center gap-2.5 py-1 w-full max-w-[500px]">
+      <div className="flex items-center justify-between gap-2 w-full flex-wrap px-0.5">
         <span className={`text-sm font-semibold ${winner === mySide ? 'text-status-online' : winner ? 'text-accent-rose' : 'text-txt-primary'}`}>
           {statusText}
         </span>
-        <button
-          type="button"
-          onClick={() => resetGame(true)}
-          className="px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-primary transition-colors"
-        >
-          {t('activities.restart')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {!isSpectator && (
+            <div className="flex items-center gap-0.5 rounded-lg bg-surface-base border border-white/[0.08] p-0.5" title={t('activities.timeControlLabel')}>
+              {TIME_CONTROLS.map((tc) => (
+                <button
+                  key={tc.sec}
+                  type="button"
+                  onClick={() => handleTimeControlChange(tc.sec)}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                    timeControlSec === tc.sec
+                      ? 'bg-accent-primary text-white'
+                      : 'text-txt-tertiary hover:text-txt-primary'
+                  }`}
+                >
+                  {'labelKey' in tc ? t(tc.labelKey) : tc.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setManualFlip((v) => !v)}
+            title={t('activities.flipBoard')}
+            aria-label={t('activities.flipBoard')}
+            className="px-2 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors"
+          >
+            ⇅
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl">
-        {board.map((piece, i) => {
+      {/* Opponent on top */}
+      <div className="w-full">{renderPlayerCard(topSide)}</div>
+
+      {/* Fixed 8x8 square board with perspective + drag & drop */}
+      <div className="grid grid-cols-8 grid-rows-8 w-full aspect-square rounded-xl overflow-hidden border-2 border-white/15 shadow-xl select-none">
+        {Array.from({ length: 64 }, (_, displayIdx) => {
+          const i = flipped ? 63 - displayIdx : displayIdx;
+          const piece = board[i] ?? null;
           const r = Math.floor(i / 8);
           const c = i % 8;
           const dark = (r + c) % 2 === 1;
-          const isSelected = selected === i;
+          const isSelected = activeSelection === i;
           const isTarget = selectedMoves.some((m) => m.to === i);
           const isLast = lastMove && (lastMove.from === i || lastMove.to === i);
           const isKing = piece === 'R' || piece === 'B';
+          const canDrag = isMyTurn && pieceSide(piece) === turn && legalMoves.some((m) => m.from === i);
+
           return (
             <button
-              key={i}
+              key={displayIdx}
               type="button"
               onClick={() => handleSquareClick(i)}
+              onDragOver={(e) => {
+                if (dragFrom !== null) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (!isMyTurn || dragFrom === null) return;
+                const dropMove = legalMoves.find((m) => m.from === dragFrom && m.to === i);
+                setDragFrom(null);
+                if (dropMove) {
+                  executePlayerMove(dropMove);
+                } else {
+                  setSelected(null);
+                }
+              }}
               className={`relative aspect-square min-w-0 min-h-0 overflow-hidden flex items-center justify-center transition-colors ${
                 dark ? 'bg-slate-800' : 'bg-slate-500/45'
               } ${isLast ? 'bg-accent-amber/20' : ''} ${
@@ -280,7 +419,23 @@ export function CheckersGame() {
             >
               {piece && (
                 <span
+                  draggable={canDrag}
+                  onDragStart={(e) => {
+                    if (!canDrag) {
+                      e.preventDefault();
+                      return;
+                    }
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(i));
+                    setDragFrom(i);
+                    setSelected(i);
+                  }}
+                  onDragEnd={() => {
+                    setDragFrom(null);
+                  }}
                   className={`w-[78%] h-[78%] rounded-full flex items-center justify-center text-xs leading-none select-none font-bold shadow-lg border-2 ${
+                    canDrag ? 'cursor-grab active:cursor-grabbing' : ''
+                  } ${
                     pieceSide(piece) === 'r'
                       ? 'bg-gradient-to-br from-rose-400 to-rose-600 border-rose-200 text-white'
                       : 'bg-gradient-to-br from-zinc-700 to-zinc-950 border-zinc-400 text-amber-300'
@@ -291,12 +446,15 @@ export function CheckersGame() {
                 </span>
               )}
               {!piece && isTarget && (
-                <span className="w-3 h-3 rounded-full bg-status-online shadow" />
+                <span className="w-3 h-3 rounded-full bg-status-online shadow pointer-events-none" />
               )}
             </button>
           );
         })}
       </div>
+
+      {/* Your card on bottom */}
+      <div className="w-full">{renderPlayerCard(bottomSide)}</div>
     </div>
   );
 }

@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { GAME_MAX_PLAYERS, useActivityGameStore } from '../../../stores/activityGameStore';
+import {
+  GAME_MAX_PLAYERS,
+  getRequiredActivityVotes,
+  useActivityGameStore,
+} from '../../../stores/activityGameStore';
 import { useAuthStore } from '../../../stores/authStore';
 import type { ActivityGameId } from '../../../utils/activityProtocol';
 import { TicTacToeGame } from './TicTacToeGame';
@@ -55,6 +59,8 @@ export function ActivitiesModal({ embedded = false }: { embedded?: boolean } = {
   const lobbyView = useActivityGameStore((s) => s.lobbyView);
   const activeGameId = useActivityGameStore((s) => s.activeGameId);
   const session = useActivityGameStore((s) => s.session);
+  const votes = useActivityGameStore((s) => s.votes);
+  const castVote = useActivityGameStore((s) => s.castVote);
   const invites = useActivityGameStore((s) => s.invites);
   const queues = useActivityGameStore((s) => s.queues);
   const leaderboard = useActivityGameStore((s) => s.leaderboard);
@@ -178,7 +184,49 @@ export function ActivitiesModal({ embedded = false }: { embedded?: boolean } = {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+            {showingGame && activeGameId && activeGameId !== 'whiteboard' && session?.role !== 'spectator' && (() => {
+              const isMulti = Boolean(session && session.role !== 'solo' && session.players.length > 1);
+              const required = isMulti ? getRequiredActivityVotes(session!.players.length) : 1;
+              const restartCount = votes.restart.length;
+              const nextRoundCount = votes.next_round.length;
+              const votedRestart = votes.restart.includes(userId);
+              const votedNextRound = votes.next_round.includes(userId);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => castVote('restart', userId)}
+                    title={isMulti ? t('voice:activities.voteTooltip', { required, votes: restartCount }) : t('voice:activities.restart')}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                      restartCount > 0
+                        ? votedRestart
+                          ? 'bg-accent-primary/25 border-accent-primary/60 text-accent-primary'
+                          : 'bg-accent-amber/20 border-accent-amber/60 text-accent-amber animate-pulse'
+                        : 'bg-surface-base hover:bg-interactive-hover border-white/[0.08] text-txt-primary'
+                    }`}
+                  >
+                    {t('voice:activities.restart')}
+                    {isMulti && restartCount > 0 ? ` (${restartCount}/${required})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => castVote('next_round', userId)}
+                    title={isMulti ? t('voice:activities.voteTooltip', { required, votes: nextRoundCount }) : t('voice:activities.nextRound')}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                      nextRoundCount > 0
+                        ? votedNextRound
+                          ? 'bg-accent-primary/25 border-accent-primary/60 text-accent-primary'
+                          : 'bg-accent-amber/20 border-accent-amber/60 text-accent-amber animate-pulse'
+                        : 'bg-surface-base hover:bg-interactive-hover border-white/[0.08] text-txt-primary'
+                    }`}
+                  >
+                    {t('voice:activities.nextRound')}
+                    {isMulti && nextRoundCount > 0 ? ` (${nextRoundCount}/${required})` : ''}
+                  </button>
+                </>
+              );
+            })()}
             {activeGameId && (
               <button
                 type="button"
@@ -207,11 +255,20 @@ export function ActivitiesModal({ embedded = false }: { embedded?: boolean } = {
               type="button"
               onClick={() => setModalOpen(false)}
               aria-label={t('common:actions.close')}
-              className="p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors"
+              title={embedded ? t('voice:activities.backToCall') : t('common:actions.close')}
+              className={
+                embedded
+                  ? 'px-2.5 py-1 rounded-lg bg-surface-base hover:bg-interactive-hover border border-white/[0.08] text-xs font-medium text-txt-secondary hover:text-txt-primary transition-colors'
+                  : 'p-1.5 rounded-lg text-txt-tertiary hover:text-txt-primary hover:bg-interactive-hover transition-colors'
+              }
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-              </svg>
+              {embedded ? (
+                t('voice:activities.backToCall')
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+                </svg>
+              )}
             </button>
           </div>
         </div>
