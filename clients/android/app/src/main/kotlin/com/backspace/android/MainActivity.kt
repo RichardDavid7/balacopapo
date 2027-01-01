@@ -242,7 +242,7 @@ private fun BackspaceRootApp(
     LaunchedEffect(container.wsClient) {
         container.wsClient.sessionExpired.collect {
             container.sessionStorage.clear()
-            container.voiceEngine.disconnect()
+            container.voiceEngine.leaveChannel()
             BalacopapoBackgroundService.stop(context)
             session = null
             Toast.makeText(
