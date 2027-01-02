@@ -11,8 +11,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -47,9 +49,54 @@ object VoiceServiceControllerBridge {
  */
 class VoiceForegroundService : Service() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+    }
+
+    private fun acquireCallLocks() {
+        runCatching {
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "balacopapo:voice-call-wakelock",
+                )?.apply {
+                    setReferenceCounted(false)
+                    // 12h safety timeout; released explicitly on disconnect/destroy
+                    acquire(12L * 60L * 60L * 1000L)
+                }
+            }
+        }
+        runCatching {
+            if (wifiLock?.isHeld != true) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "balacopapo:voice-call-wifilock")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        }
+    }
+
+    private fun releaseCallLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -68,6 +115,7 @@ class VoiceForegroundService : Service() {
                 return START_NOT_STICKY
             }
             VoiceServiceActions.ACTION_DISCONNECT -> {
+                releaseCallLocks()
                 runCatching { VoiceServiceControllerBridge.onDisconnect?.invoke() }
                 stopSelf(startId)
                 return START_NOT_STICKY
@@ -110,21 +158,30 @@ class VoiceForegroundService : Service() {
         }.getOrDefault(false)
 
         if (!startedForeground) {
+            releaseCallLocks()
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
+        acquireCallLocks()
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int) {
+        releaseCallLocks()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseCallLocks()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(startId)
+    }
+
+    override fun onDestroy() {
+        releaseCallLocks()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

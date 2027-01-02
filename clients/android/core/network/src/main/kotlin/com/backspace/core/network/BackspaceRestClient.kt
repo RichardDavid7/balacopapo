@@ -366,7 +366,7 @@ class BackspaceRestClient(
         return executeGet("$base/api/settings/streaming", token = token)
     }
 
-    private val androidVoiceDeviceTag: String =
+    val androidVoiceDeviceTag: String =
         "android-${java.util.UUID.randomUUID().toString().replace("-", "").take(6)}"
 
     suspend fun requestLiveKitToken(

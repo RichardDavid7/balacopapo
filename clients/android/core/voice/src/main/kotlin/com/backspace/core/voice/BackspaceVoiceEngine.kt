@@ -569,6 +569,7 @@ class BackspaceVoiceEngine(
     private val uiSounds = VoiceUiSoundPlayer(appContext)
     private val soundboardPlayer = SoundboardAudioPlayer(appContext)
     private val vadGateProcessor = VadGateAudioProcessor()
+    @Volatile private var lastMicRecoveryAtMs: Long = 0L
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val _state = MutableStateFlow(
@@ -2071,12 +2072,17 @@ class BackspaceVoiceEngine(
                         if (remoteAudioTrack != null) {
                             val remoteSid = event.participant.sid.value
                             val remoteUserId = (event.participant.identity?.value ?: "").split(":").firstOrNull().orEmpty()
+                            val localUserId = (lkRoom.localParticipant.identity?.value ?: "").split(":").firstOrNull().orEmpty()
+                            val isSiblingSelf = localUserId.isNotBlank() && remoteUserId == localUserId
                             val vol = if (event.publication.source == Track.Source.SCREEN_SHARE_AUDIO) {
                                 val matchingScreenKey = event.participant.videoTrackPublications
                                     .firstOrNull { (vPub, _) -> vPub.source == Track.Source.SCREEN_SHARE }
                                     ?.let { (vPub, _) -> "$remoteSid:${vPub.sid}" }
                                     ?: "$remoteSid:${event.publication.sid}"
                                 computeStreamAudioVolume(matchingScreenKey, remoteUserId, deafened = _state.value.isDeafened)
+                            } else if (isSiblingSelf) {
+                                // Never echo our own microphone from another device logged into the same account
+                                0f
                             } else {
                                 computeRemoteVolume(remoteUserId, deafened = _state.value.isDeafened)
                             }
@@ -2112,6 +2118,16 @@ class BackspaceVoiceEngine(
                                 iceState = "CONNECTED",
                             )
                         }
+                        runCatching {
+                            audioRouter.enterVoiceMode()
+                            audioRouter.ensureHardwareMicUnmuted()
+                            audioRouter.setOutputRoute(_state.value.outputRoute)
+                        }
+                        val cur = _state.value
+                        val shouldMicBeOn = !cur.isMuted && !cur.isDeafened && !cur.isIdleSuspended &&
+                            (cur.userPrefs.transmissionMode != TransmissionMode.PUSH_TO_TALK || cur.isPttPressed)
+                        runCatching { lkRoom.localParticipant.setMicrophoneEnabled(shouldMicBeOn) }
+                        applyRemoteAudioVolume(lkRoom, muted = cur.isDeafened)
                         syncRemoteSubscriptions(lkRoom)
                         refreshParticipants(lkRoom)
                     }
@@ -2589,6 +2605,34 @@ class BackspaceVoiceEngine(
                 }
 
                 val processorFresh = (nowMs - vadGateProcessor.lastFrameTimeMs) < 1_000L
+                val micShouldBeCapturing = cur.status == VoiceConnectionStatus.CONNECTED &&
+                    !cur.isMuted && !cur.isDeafened && !cur.isIdleSuspended &&
+                    (cur.userPrefs.transmissionMode != TransmissionMode.PUSH_TO_TALK || cur.isPttPressed)
+                if (
+                    micShouldBeCapturing &&
+                    vadGateProcessor.lastFrameTimeMs > 0L &&
+                    (nowMs - vadGateProcessor.lastFrameTimeMs) > 6_000L &&
+                    (nowMs - lastMicRecoveryAtMs) > 15_000L
+                ) {
+                    lastMicRecoveryAtMs = nowMs
+                    scope.launch {
+                        runCatching {
+                            audioRouter.enterVoiceMode()
+                            audioRouter.ensureHardwareMicUnmuted()
+                            audioRouter.setOutputRoute(_state.value.outputRoute)
+                            lkRoom.localParticipant.setMicrophoneEnabled(false)
+                            delay(150L)
+                            val latest = _state.value
+                            if (
+                                latest.status == VoiceConnectionStatus.CONNECTED &&
+                                !latest.isMuted && !latest.isDeafened && !latest.isIdleSuspended &&
+                                (latest.userPrefs.transmissionMode != TransmissionMode.PUSH_TO_TALK || latest.isPttPressed)
+                            ) {
+                                lkRoom.localParticipant.setMicrophoneEnabled(true)
+                            }
+                        }
+                    }
+                }
                 val rawLevel = when {
                     cur.isMuted || cur.isDeafened || cur.isIdleSuspended -> 0f
                     cur.userPrefs.transmissionMode == TransmissionMode.PUSH_TO_TALK && !cur.isPttPressed -> 0f
@@ -2797,6 +2841,7 @@ class BackspaceVoiceEngine(
 
         val watchedKeys = prev.watchedStreamKeys
         val validRemoteStreamKeys = mutableSetOf<String>()
+        val remoteByUserId = LinkedHashMap<String, VoiceParticipantUi>()
 
         lkRoom.remoteParticipants.values.forEach { remote ->
             val rawIdentity = remote.identity?.value.orEmpty()
@@ -2843,6 +2888,19 @@ class BackspaceVoiceEngine(
                 }
             }
 
+            // Same account connected on another device (e.g. PC + Android): merge media/speaking
+            // into the local entry without duplicating the user row or clobbering local mute.
+            if (localUserId.isNotBlank() && remoteUserId == localUserId) {
+                val localEntry = list[0]
+                list[0] = localEntry.copy(
+                    isSpeaking = localEntry.isSpeaking || remote.isSpeaking,
+                    hasVideo = localEntry.hasVideo || remoteHasCamera || remoteHasScreenShare,
+                    hasCamera = localEntry.hasCamera || remoteHasCamera,
+                    hasScreenShare = localEntry.hasScreenShare || remoteHasScreenShare,
+                )
+                return@forEach
+            }
+
             val wsDeafened = voiceUserStates[remoteUserId]?.isDeafened == true
             val dcDeafened = deafenedIdentities.contains(remoteUserId) ||
                 (rawIdentity.isNotBlank() && deafenedIdentities.contains(rawIdentity)) ||
@@ -2850,23 +2908,39 @@ class BackspaceVoiceEngine(
             val remoteSpaceVoice = currentSpaceId?.let { spaceVoiceStates["$it:$remoteUserId"] }
             val isRemoteSpaceMuted = remoteSpaceVoice?.spaceMuted == true || remoteSpaceVoice?.permissionMuted == true
             val isRemoteSpaceDeafened = remoteSpaceVoice?.spaceDeafened == true
+            val deviceMuted = !remote.isMicrophoneEnabled() || isRemoteSpaceMuted
+            val deviceDeafened = wsDeafened || dcDeafened || isRemoteSpaceDeafened
 
-            list.add(
+            val existing = remoteByUserId[remoteUserId]
+            remoteByUserId[remoteUserId] = if (existing == null) {
                 VoiceParticipantUi(
                     userId = remoteUserId,
                     username = remoteName,
                     isSpeaking = remote.isSpeaking,
-                    isMuted = !remote.isMicrophoneEnabled() || isRemoteSpaceMuted,
-                    isDeafened = wsDeafened || dcDeafened || isRemoteSpaceDeafened,
+                    isMuted = deviceMuted,
+                    isDeafened = deviceDeafened,
                     hasVideo = remoteHasCamera || remoteHasScreenShare,
                     hasCamera = remoteHasCamera,
                     hasScreenShare = remoteHasScreenShare,
                     isSpaceMuted = isRemoteSpaceMuted,
                     isSpaceDeafened = isRemoteSpaceDeafened,
                     isLocal = false,
-                ),
-            )
+                )
+            } else {
+                // Multi-device remote user: muted only if ALL devices are muted; media/speaking if ANY is active
+                existing.copy(
+                    isSpeaking = existing.isSpeaking || remote.isSpeaking,
+                    isMuted = existing.isMuted && deviceMuted,
+                    isDeafened = existing.isDeafened && deviceDeafened,
+                    hasVideo = existing.hasVideo || remoteHasCamera || remoteHasScreenShare,
+                    hasCamera = existing.hasCamera || remoteHasCamera,
+                    hasScreenShare = existing.hasScreenShare || remoteHasScreenShare,
+                    isSpaceMuted = existing.isSpaceMuted || isRemoteSpaceMuted,
+                    isSpaceDeafened = existing.isSpaceDeafened || isRemoteSpaceDeafened,
+                )
+            }
         }
+        list.addAll(remoteByUserId.values)
 
         val prunedWatched = watchedKeys.intersect(validRemoteStreamKeys)
         val hasRemoteParticipants = lkRoom.remoteParticipants.isNotEmpty()
@@ -2931,9 +3005,11 @@ class BackspaceVoiceEngine(
     }
 
     private fun applyRemoteAudioVolume(lkRoom: Room, muted: Boolean) {
+        val localUserId = (lkRoom.localParticipant.identity?.value ?: "").split(":").firstOrNull().orEmpty()
         lkRoom.remoteParticipants.values.forEach { remote ->
             val remoteSid = remote.sid.value
             val uid = (remote.identity?.value ?: "").split(":").firstOrNull().orEmpty()
+            val isSiblingSelf = localUserId.isNotBlank() && uid == localUserId
             val screenKey = remote.videoTrackPublications
                 .firstOrNull { (pub, _) -> pub.source == Track.Source.SCREEN_SHARE }
                 ?.let { (pub, _) -> "$remoteSid:${pub.sid}" }
@@ -2941,6 +3017,8 @@ class BackspaceVoiceEngine(
                 val audioTrack = track as? RemoteAudioTrack ?: return@forEach
                 val vol = if (pub.source == Track.Source.SCREEN_SHARE_AUDIO) {
                     computeStreamAudioVolume(screenKey ?: "$remoteSid:${pub.sid}", uid, deafened = muted)
+                } else if (isSiblingSelf) {
+                    0f
                 } else {
                     computeRemoteVolume(uid, deafened = muted)
                 }

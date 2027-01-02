@@ -1,23 +1,58 @@
 package com.backspace.core.voice
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import com.backspace.core.model.AudioOutputRoute
 
 /**
  * Roteador nativo de áudio Android (estilo Mumble/Mumla) em MODE_IN_COMMUNICATION.
- * Suporta Bluetooth (SCO/LE), Fone com fio (P2/USB), Viva-voz e Auricular (API 26–35).
+ * Suporta Bluetooth (SCO/LE), Fone com fio (P2/USB), Viva-voz e Auricular (API 26–35),
+ * além de AudioFocus dedicado para evitar congelamento/suspensão em segundo plano.
  */
 class VoiceAudioRouter(context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            runCatching {
+                if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
+                if (audioManager.isMicrophoneMute) {
+                    audioManager.isMicrophoneMute = false
+                }
+            }
+        }
+    }
 
     fun enterVoiceMode() {
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+            audioFocusRequest = req
+            audioManager.requestAudioFocus(req)
+        }
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        ensureHardwareMicUnmuted()
     }
 
     fun exitVoiceMode() {
+        runCatching {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            audioFocusRequest = null
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { audioManager.clearCommunicationDevice() }
         } else {

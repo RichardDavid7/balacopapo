@@ -360,6 +360,7 @@ class BackspaceWebSocketClient(
         sendJson(
             buildJsonObject {
                 put("type", "voice_status")
+                put("deviceTag", restClient.androidVoiceDeviceTag)
                 put("isMuted", isMuted)
                 put("isDeafened", isDeafened)
                 put("isCameraOn", isCameraOn)
